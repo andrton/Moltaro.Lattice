@@ -11,7 +11,7 @@ public sealed class UnsavedChangeTests
 
     public static MatrixTheoryData<UserPartEnum, bool> Changes => UserParts.AddedAndRemoved;
 
-    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [Theory]
     [MemberData(nameof(Changes))]
     public async Task Change_a_validator_refused_is_stored_once_by_the_next_save_of_the_user(UserPartEnum part, bool removed)
     {
@@ -39,7 +39,7 @@ public sealed class UnsavedChangeTests
         Assert.Equal(removed ? 0 : 1, UserParts.Count(app, userId, part));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Role_added_before_a_role_the_user_has_is_stored_by_the_next_save_of_the_user()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -57,7 +57,7 @@ public sealed class UnsavedChangeTests
     }
 
     // A role has two ways to stay unsaved, and a test of its own below.
-    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [Theory]
     [InlineData(UserPartEnum.Claim)]
     [InlineData(UserPartEnum.Login)]
     [InlineData(UserPartEnum.Token)]
@@ -77,7 +77,7 @@ public sealed class UnsavedChangeTests
         Assert.Equal(0, UserParts.Count(app, userId, part));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Claim_added_without_a_save_and_then_replaced_is_stored_with_its_new_value_only()
     {
         var validator = new ControlledValidator();
@@ -92,7 +92,7 @@ public sealed class UnsavedChangeTests
         Assert.Equal(["level=4"], await UserParts.StoredClaimsAsync(app, userId));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Claim_removed_without_a_save_and_then_replaced_leaves_neither_value()
     {
         var validator = new ControlledValidator();
@@ -108,7 +108,7 @@ public sealed class UnsavedChangeTests
         Assert.Empty(await UserParts.StoredClaimsAsync(app, userId));
     }
 
-    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [Theory]
     [InlineData(UnsavedChangeEnum.RefusedByAValidator)]
     [InlineData(UnsavedChangeEnum.StoppedAtAnotherRole)]
     public async Task Role_added_without_a_save_and_then_removed_is_not_stored(UnsavedChangeEnum unsaved)
@@ -135,7 +135,7 @@ public sealed class UnsavedChangeTests
         Assert.Equal([Held], await StoredRolesAsync(app, userId));
     }
 
-    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [Theory]
     [InlineData(UnsavedChangeEnum.RefusedByAValidator)]
     [InlineData(UnsavedChangeEnum.StoppedAtAnotherRole)]
     public async Task Role_removed_without_a_save_and_then_added_again_is_saved_without_an_error(UnsavedChangeEnum unsaved)

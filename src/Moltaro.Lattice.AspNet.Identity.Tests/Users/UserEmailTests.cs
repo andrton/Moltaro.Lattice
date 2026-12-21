@@ -6,7 +6,7 @@ public sealed class UserEmailTests
     private static readonly LatticeSchema OneUserPerEmail =
         AppSchema.CompileWith(tables => tables.Table("User").Named("Indexes", "ByNormalizedEmail")["Unique"] = true);
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Email_of_two_users_finds_neither_and_is_an_error()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -18,7 +18,7 @@ public sealed class UserEmailTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => scope.Users.FindByEmailAsync("team@example.org"));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Email_declared_unique_is_refused_for_a_second_user()
     {
         await using var app = await IdentityApp.StartAsync(schema: OneUserPerEmail);
@@ -37,7 +37,7 @@ public sealed class UserEmailTests
         Assert.Null(app.Database.Set<AppUser>().Get(graceId)!.Email);
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Users_without_an_email_are_stored_when_the_email_is_declared_unique()
     {
         await using var app = await IdentityApp.StartAsync(schema: OneUserPerEmail);

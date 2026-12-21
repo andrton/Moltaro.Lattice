@@ -4,7 +4,7 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
 // looks for a duplicate before the save. These tests get past that look, as a race does.
 public sealed class UserUniquenessTests
 {
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task One_external_login_added_to_many_users_at_once_is_given_to_one()
     {
         const int callers = 16;
@@ -34,7 +34,7 @@ public sealed class UserUniquenessTests
             number => Assert.Equal(number == winner ? 1 : 0, UserParts.Count(app, userIds[number], UserPartEnum.Login)));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Role_the_user_has_is_named_when_it_is_added_again_through_the_store()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -61,7 +61,7 @@ public sealed class UserUniquenessTests
         Assert.Equal(1, UserParts.Count(app, userId, UserPartEnum.Role));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task User_renamed_through_the_store_to_a_taken_name_is_a_duplicate_user_name()
     {
         await using var app = await IdentityApp.StartAsync();

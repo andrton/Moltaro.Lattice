@@ -3,7 +3,7 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
 // An external login is found by its provider and key alone, and still belongs to one user.
 public sealed class UserLoginTests
 {
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Login_of_another_user_is_not_removed()
     {
         await using var app = await IdentityApp.StartAsync();

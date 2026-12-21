@@ -8,8 +8,7 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests;
 // tells them how to get a store, a user and a role.
 //
 // The tests are inherited, so they cannot carry a Skip of their own: every one of them starts
-// by asking for a test context, and that is where they are skipped. The stores are not
-// implemented yet: remove that skip when they exist, and the tests have to pass.
+// by asking for a test context, and that is where the four tests of passkeys are skipped.
 public sealed class LatticeSpecificationTests : IdentitySpecificationTestBase<SpecificationUser, SpecificationRole>, IDisposable
 {
     private const string PasskeysNotImplemented = "The Lattice Identity stores do not support passkeys yet: S02 of Epic 2.";
@@ -65,7 +64,6 @@ public sealed class LatticeSpecificationTests : IdentitySpecificationTestBase<Sp
     protected override object CreateTestContext()
     {
         Assert.SkipWhen(PasskeyTests.Contains(TestContext.Current.TestMethod?.MethodName), PasskeysNotImplemented);
-        Assert.Skip(SkipReason.StoresNotImplemented);
 
         var database = LatticeDatabase.Create(new LatticeDatabaseOptions
         {

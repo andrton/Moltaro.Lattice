@@ -8,7 +8,7 @@ public sealed class LostRaceTests
 {
     public static MatrixTheoryData<UserPartEnum, bool> Changes => UserParts.AddedAndRemoved;
 
-    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [Theory]
     [MemberData(nameof(Changes))]
     public async Task Change_of_an_outdated_user_is_refused_and_never_stored(UserPartEnum part, bool removed)
     {
@@ -42,7 +42,7 @@ public sealed class LostRaceTests
         Assert.Equal(before, UserParts.Count(app, userId, part));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Claim_replaced_for_an_outdated_user_keeps_its_stored_value()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -62,7 +62,7 @@ public sealed class LostRaceTests
         Assert.Equal(["level=3"], await UserParts.StoredClaimsAsync(app, userId));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task First_value_of_a_token_set_by_another_unit_of_work_stays()
     {
         var validator = new ControlledValidator();
@@ -96,7 +96,7 @@ public sealed class LostRaceTests
     }
 
     // The role or the login exists when this unit of work saves. What it lost is the user, and that is reported.
-    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [Theory]
     [InlineData(UserPartEnum.Role)]
     [InlineData(UserPartEnum.Login)]
     public async Task Same_change_made_by_another_unit_of_work_is_a_concurrency_failure(UserPartEnum part)

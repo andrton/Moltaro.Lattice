@@ -7,7 +7,7 @@ public sealed class RoleStoreTests
 {
     private static readonly Claim Permission = new("permission", "read");
 
-    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Claim_changed_with_an_outdated_role_is_refused_and_never_stored(bool removed)
@@ -38,7 +38,7 @@ public sealed class RoleStoreTests
         Assert.Equal(before, CountClaims(app, roleId));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Saving_one_copy_of_a_role_does_not_write_what_was_changed_for_another_copy()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -58,7 +58,7 @@ public sealed class RoleStoreTests
     }
 
     // RoleManager saves the role after each change of a claim, so the store is called directly.
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Claim_added_without_a_save_and_then_removed_is_not_stored()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -76,7 +76,7 @@ public sealed class RoleStoreTests
 
     // RoleManager looks for the name before it calls the store. The store is called directly here, as
     // if the name had been taken after that look.
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Role_that_takes_the_name_of_another_through_the_store_is_a_duplicate_role_name()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -97,7 +97,7 @@ public sealed class RoleStoreTests
         Assert.Equal(["Auditor", "Reviewer"], app.Database.Set<AppRole>().Enumerate().Select(role => role.Name).Order());
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Deleting_a_role_removes_its_claims_and_memberships_and_a_new_role_with_its_id_has_none()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -130,7 +130,7 @@ public sealed class RoleStoreTests
         Assert.Empty(await scope.Roles.GetClaimsAsync(successor));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Deleting_an_outdated_copy_of_a_role_is_a_concurrency_failure_and_deletes_nothing()
     {
         await using var app = await IdentityApp.StartAsync();

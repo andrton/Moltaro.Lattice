@@ -3,8 +3,8 @@ using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.AspNet.Identity.Tests;
 
-// What is in place today: the default declaration of the Identity data, the check of a
-// schema the application supplies, and the registration of the stores.
+// The default declaration of the Identity data, the check of a schema the application
+// supplies, and the registration of the stores.
 public sealed class ContractTests
 {
     [Fact]
@@ -228,16 +228,6 @@ public sealed class ContractTests
         var services = new ServiceCollection();
 
         Assert.Throws<InvalidOperationException>(() => services.AddIdentityCore<IdentityUser<Guid>>().AddLatticeStores());
-    }
-
-    [Fact]
-    public async Task Stores_are_not_implemented_yet()
-    {
-        await using var app = await IdentityApp.StartAsync();
-        await using var scope = app.NewScope();
-
-        await Assert.ThrowsAsync<NotSupportedException>(() => scope.Users.FindByIdAsync("1"));
-        await Assert.ThrowsAsync<NotSupportedException>(() => scope.Roles.FindByIdAsync("1"));
     }
 
     [Fact]

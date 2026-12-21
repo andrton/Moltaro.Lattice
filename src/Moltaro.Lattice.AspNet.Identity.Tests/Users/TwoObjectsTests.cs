@@ -3,7 +3,7 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
 // Two user objects in one unit of work. A change belongs to the object it was made with.
 public sealed class TwoObjectsTests
 {
-    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [Theory]
     [InlineData(UserPartEnum.Role)]
     [InlineData(UserPartEnum.Claim)]
     [InlineData(UserPartEnum.Login)]
@@ -30,7 +30,7 @@ public sealed class TwoObjectsTests
         Assert.Equal(1, UserParts.Count(app, adaId, part));
     }
 
-    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [Theory]
     [InlineData(UserPartEnum.Role)]
     [InlineData(UserPartEnum.Claim)]
     [InlineData(UserPartEnum.Login)]
@@ -55,7 +55,7 @@ public sealed class TwoObjectsTests
         Assert.Equal(0, UserParts.Count(app, userId, part));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Unsaved_role_and_token_are_found_through_their_object_and_not_through_another_copy()
     {
         var validator = new ControlledValidator();

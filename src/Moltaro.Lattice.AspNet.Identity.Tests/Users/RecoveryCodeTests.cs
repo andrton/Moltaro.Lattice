@@ -3,7 +3,7 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
 // A recovery code signs its user in once, whatever else happens at the time.
 public sealed class RecoveryCodeTests
 {
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Code_redeemed_by_two_units_of_work_at_once_works_for_one()
     {
         var validator = new ControlledValidator();
@@ -30,7 +30,7 @@ public sealed class RecoveryCodeTests
 
     // This unit of work redeems a code, and a validator refuses the user before the save. Another one
     // redeems a second code, which the list kept here still contains.
-    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Redemption_that_was_not_saved_does_not_bring_back_a_code_redeemed_meanwhile(bool readAgain)

@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests.Failures;
 // stores are called directly: the managers pass no token of the caller and refuse a disposed state themselves.
 public sealed class EndedOperationTests
 {
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Cancelled_token_ends_every_operation_and_nothing_is_written()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -37,7 +37,7 @@ public sealed class EndedOperationTests
     }
 
     // The token is cancelled before the call, or while the database commits.
-    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Cancelled_save_drops_the_changes(bool beforeTheCall)
@@ -71,7 +71,7 @@ public sealed class EndedOperationTests
         }
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Disposed_store_refuses_every_operation_and_nothing_is_written()
     {
         await using var app = await IdentityApp.StartAsync();

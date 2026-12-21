@@ -7,7 +7,7 @@ public sealed class UserDeletionTests
 {
     private static readonly UserPartEnum[] EveryPart = Enum.GetValues<UserPartEnum>();
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Deleting_a_user_leaves_nothing_that_it_owned()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -36,7 +36,7 @@ public sealed class UserDeletionTests
         Assert.Equal([1, 0, 0, 1], EveryPart.Select(part => UserParts.Count(app, graceId, part)));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task User_that_owns_nothing_is_deleted()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -50,7 +50,7 @@ public sealed class UserDeletionTests
         Assert.Equal([0, 0, 0, 0], EveryPart.Select(part => UserParts.Count(app, userId, part)));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Deleting_a_user_does_not_store_a_change_that_was_not_saved()
     {
         var validator = new ControlledValidator();
@@ -69,7 +69,7 @@ public sealed class UserDeletionTests
         Assert.Equal([0, 0, 0, 0], EveryPart.Select(part => UserParts.Count(app, userId, part)));
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Deleting_an_outdated_copy_is_a_concurrency_failure_and_deletes_nothing()
     {
         await using var app = await IdentityApp.StartAsync();

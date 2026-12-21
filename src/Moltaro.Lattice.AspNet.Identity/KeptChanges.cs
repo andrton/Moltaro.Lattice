@@ -1,0 +1,120 @@
+using Microsoft.AspNetCore.Identity;
+using Moltaro.Lattice.Access;
+
+namespace Moltaro.Lattice.AspNet.Identity;
+
+// The changes of what one user or role owns, kept until that object is saved and written with it in
+// one batch. The version of the object protects them: when another copy was saved since this one was
+// read, the whole batch is refused.
+internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, string ownerIndex)
+{
+    // A batch takes one operation per entity, so the last change of a record is the one kept.
+    private readonly Dictionary<(string EntityName, object Key), KeptChange> _changes = [];
+
+    // The record as the changes kept so far leave it.
+    public LatticeRecord? Get(string entityName, object key)
+    {
+        if (_changes.TryGetValue((entityName, key), out var change))
+        {
+            return change.IsRemoval ? null : change.Record;
+        }
+
+        return database.Set(entityName).Get(key);
+    }
+
+    // The records of the owner as the changes kept so far leave them.
+    public List<LatticeRecord> Find(string entityName, string ownerId)
+    {
+        var untouched = Stored(entityName, ownerId)
+            .Where(record => !_changes.ContainsKey(IdOf(record)));
+        var kept = _changes.Values
+            .Where(change => !change.IsRemoval && change.Record.EntityType.Name == entityName)
+            .Select(change => change.Record);
+
+        return [.. untouched, .. kept];
+    }
+
+    // Adds a record whose key must be free, or the save reports the error. Ask Restore first.
+    public void Add(LatticeRecord record, IdentityError whenTaken) =>
+        _changes[IdOf(record)] = new KeptChange(record, WhenTaken: whenTaken);
+
+    // Stores a record that nobody but the owner can have, over the stored one if there is one.
+    public void Put(LatticeRecord record) => _changes[IdOf(record)] = new KeptChange(record);
+
+    // Cancels a kept removal: the record is still stored and is returned. Null when none is kept.
+    public LatticeRecord? Restore(string entityName, object key)
+    {
+        if (!_changes.TryGetValue((entityName, key), out var change) || !change.IsRemoval)
+        {
+            return null;
+        }
+
+        _changes.Remove((entityName, key));
+        return change.Record;
+    }
+
+    // Removes a record that Get or Find returned. One that was never saved is only forgotten.
+    public void Remove(LatticeRecord record)
+    {
+        var id = IdOf(record);
+        _changes.Remove(id);
+
+        var stored = database.Set(id.EntityName).Get(id.Key);
+        if (stored is not null && Equals(stored[ownerField], record[ownerField]))
+        {
+            _changes[id] = new KeptChange(stored, IsRemoval: true);
+        }
+    }
+
+    // For the delete of the owner: every stored record it owns is removed and no other change is left.
+    // A read limit of the database ends this with an error, never with a part of the records.
+    public void RemoveEverything(string ownerId, params ReadOnlySpan<string> entityNames)
+    {
+        _changes.Clear();
+        foreach (var entityName in entityNames)
+        {
+            foreach (var record in Stored(entityName, ownerId))
+            {
+                _changes[IdOf(record)] = new KeptChange(record, IsRemoval: true);
+            }
+        }
+    }
+
+    // Commits the changes with the operation of the owner, the only one in the batch so far. A lost
+    // race is then reported as such, whatever else the batch holds. A refusal that Identity has no
+    // error for, and every other failure, reaches the caller as the database reported it.
+    public async Task<IdentityResult> CommitAsync(
+        ILatticeWriteBatch batch,
+        Func<LatticeException, IdentityError?> errorOfOwner,
+        CancellationToken cancellationToken)
+    {
+        KeptChange[] changes = [.. _changes.Values];
+        foreach (var change in changes)
+        {
+            change.AddTo(batch);
+        }
+
+        try
+        {
+            await batch.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return IdentityResult.Success;
+        }
+        catch (LatticeException refusal) when (ErrorOf(refusal) is { } error)
+        {
+            return IdentityResult.Failed(error);
+        }
+
+        IdentityError? ErrorOf(LatticeException refusal) => refusal.OperationIndex switch
+        {
+            null => null,
+            0 => errorOfOwner(refusal),
+            { } index => refusal.Error == LatticeErrorEnum.DuplicateKey ? changes[index - 1].WhenTaken : null,
+        };
+    }
+
+    private IEnumerable<LatticeRecord> Stored(string entityName, string ownerId) =>
+        database.Set(entityName).Index(ownerIndex).Find(IndexKey.Equal(ownerId));
+
+    private static (string EntityName, object Key) IdOf(LatticeRecord record) =>
+        (record.EntityType.Name, IdentityRecords.KeyOf(record));
+}

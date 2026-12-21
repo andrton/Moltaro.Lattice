@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests.Failures;
 // A failure that Identity has no error for reaches the caller as the database reported it.
 public sealed class DatabaseErrorTests
 {
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task User_created_with_an_id_that_exists_is_a_duplicate_key()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -20,7 +20,7 @@ public sealed class DatabaseErrorTests
         Assert.Equal("ada", app.Database.Set<AppUser>().Get(userId)!.UserName);
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Unique_index_of_the_application_is_named_and_is_no_duplicate_of_Identity()
     {
         await using var app = await IdentityApp.StartAsync(
@@ -35,7 +35,7 @@ public sealed class DatabaseErrorTests
         Assert.Equal("ByTenant", exception.IndexName);
     }
 
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Role_created_with_an_id_that_exists_is_a_duplicate_key()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -50,7 +50,7 @@ public sealed class DatabaseErrorTests
     }
 
     // The store is called directly, because RoleManager gives two roles of one name the same normalized name.
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Unique_index_of_the_application_on_the_role_is_named_and_is_no_duplicate_of_Identity()
     {
         await using var app = await IdentityApp.StartAsync(schema: AppSchema.CompileWith(tables =>
@@ -69,7 +69,7 @@ public sealed class DatabaseErrorTests
     }
 
     // The membership makes either delete a batch.
-    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    [Fact]
     public async Task Delete_with_an_uncertain_end_reports_it()
     {
         FailingDatabase? failing = null;
@@ -96,7 +96,7 @@ public sealed class DatabaseErrorTests
 
     // The write may have been executed, or was, so the caller has to look. Whatever it finds, the changes
     // of the failed save are not written again with the next one.
-    [Theory(Skip = SkipReason.StoresNotImplemented)]
+    [Theory]
     [InlineData(LatticeErrorEnum.IndeterminateOutcome)]
     [InlineData(LatticeErrorEnum.SynchronizationTimeout)]
     public async Task Save_with_an_uncertain_end_reports_it_and_drops_the_changes(LatticeErrorEnum error)
