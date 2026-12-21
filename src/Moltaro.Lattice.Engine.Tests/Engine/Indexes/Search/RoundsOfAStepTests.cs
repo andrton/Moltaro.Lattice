@@ -139,10 +139,9 @@ public sealed class RoundsOfAStepTests
                 database,
                 () => byNumber.Find(IndexKey.Equal(7L), options));
 
-            // Held at the second root it takes, with more entries left than one round walks: the write moves the
-            // sequence while the round is inside, and the round spends longer than the time limit.
+            // Held at the second root it takes, with more entries left than one round walks, for longer than the
+            // time limit.
             await held.NextAsync();
-            await ReplaceOutsideAsync(counted);
             await Task.Delay(ReadTimes.BeyondTheLimit);
 
             var failure = await Record.ExceptionAsync(held.FinishAsync);

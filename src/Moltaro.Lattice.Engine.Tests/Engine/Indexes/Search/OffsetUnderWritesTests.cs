@@ -48,11 +48,9 @@ public sealed class OffsetUnderWritesTests
 
         var quiet = rounds.Readings;
 
-        // The same search while another thread writes without pause, and every take waits for a publication, so
-        // that every round that takes a root meets one: the round that exhausts the walk, and a round that walks
-        // again over what it passed. Both searches take one step, and the rounds before the walk is exhausted do
-        // not depend on publications, so the step's readings beyond the quiet ones are its rounds after it.
-        // Past the bound the takes stop waiting and the writer stops, so that a step that would not end does.
+        // The same search under writes without pause, with a publication inside every round that takes a root. The
+        // readings beyond the quiet search's are the rounds after the walk is exhausted. Past the bound the takes
+        // stop waiting and the writer stops, so that a step that would not end does.
         var pastTheBound = () => rounds.Readings - quiet > RoundsAfterTheEnd;
         var stop = false;
 
