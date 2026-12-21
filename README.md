@@ -211,11 +211,15 @@ indexes.
 
 ## Using the database
 
+From here on the examples use the schema of the previous section, not the one of the quick
+start: `schema` is that schema compiled, and `database` a database opened with it.
+
 ### Entities as classes or by name
 
 Every operation exists twice, with the same rules: for a .NET class, and for records
 addressed by name. The class of `User` above is an ordinary class with `Id`, `Name` and
-`Department` properties.
+`Department` properties. `ClrType` names a class by its full name, so this one is declared
+in the namespace `MyApp`.
 
 ```csharp
 var users = database.Set<User>();

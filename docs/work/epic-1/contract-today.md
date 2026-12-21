@@ -18,8 +18,9 @@ matches up to four leading fields, with an optional range on the next field.
 Searches support both directions and pages with Offset and Limit (S15, part 1).
 A write batch can span entity types (S17). Partial updates assign fields and edit
 Lists, Maps and Sets, alone or in a batch (S20). A write through a child succeeds
-once that child has applied it. Sessions carry positions between calls and waits
-for a position have a timeout.
+once that child has applied it. Every read answers at once from what the node has; an
+application carries the position of its last write and waits for it once with
+`WaitForPositionAsync`, which has a timeout. No call takes a session (S33F, part 5).
 
 Both sets offer protected views, by name or through generated typed properties
 (S21–S22). The application reads one entity in place in a short synchronous callback.
@@ -72,8 +73,8 @@ under one lock of the writes, one write at a time, and handed to a storage step 
 groups of at most 32 writes or 8 MiB; in MemoryOnly that step completes at once and the
 call publishes in the same hold. The master orders conflicting writes at admission.
 Calls still waiting for room have no FIFO guarantee. A token can withdraw a write until dispatch. A publication failure leaves the
-instance `Faulted`. Later close calls join the same operation. The token of an asynchronous read
-is honored in every wait of its step; a key is given by name without a box. From S10 a master of the engine listens on its `ListenUri` and a child of the engine
+instance `Faulted`. Later close calls join the same operation. Since S33F, part 5 every read is
+synchronous and takes no token; a key is given by name without a box. From S10 a master of the engine listens on its `ListenUri` and a child of the engine
 connects over TCP, loads the schema and every entity with its revision, and becomes Ready;
 a frame carries a CRC32C and no address travels; `OpenTimeout` bounds reaching the master
 and the time without a frame. From S11 the master keeps writing while children
