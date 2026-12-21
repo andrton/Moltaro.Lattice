@@ -46,6 +46,10 @@ Examples: `epic-1/sprint-03-index-search`, `fix/child-reconnect-timeout`,
 - **A branch that fell behind `main` is updated by merging `main` into it.** A branch with
   an open pull request is never force-pushed.
 - **The branch is deleted after the merge.**
+- **Dependabot looks once a month** for newer versions of the actions that the workflows
+  pin by commit ([`.github/dependabot.yml`](../../.github/dependabot.yml)) and opens a pull
+  request for each, on a branch `dependabot/…` of its own. It is checked and merged as any
+  pull request is.
 
 A maintenance branch `release/<major>.<minor>`, cut from a release tag to fix a released
 version after `main` has moved on, is not needed yet and is not set up. It is added when
@@ -103,14 +107,21 @@ only documents: a required check that does not run would block the pull request.
   `0.x.y` with a pre-release label, for example `0.1.0-alpha.1`.
 - **A release is made by the owner**: with `main` green, tag the commit and push the tag.
   The [Publish](../../.github/workflows/publish.yml) workflow builds, tests and packs that
-  commit and pushes the packages to nuget.org; it refuses a tag that is not on `main`.
+  commit in a job that cannot publish, then pushes the packages to nuget.org from a job of
+  its own in the environment `release`; it refuses a tag that is not on `main`.
 - **A published version is public at once and stays.** nuget.org never deletes a version;
   it can only be unlisted. The first push of a package also takes its name there.
 - **A release tag is permanent.** The ruleset in
   [`.github/rulesets/release-tags.json`](../../.github/rulesets/release-tags.json) refuses
   moving or deleting a `v*` tag. A wrong release is followed by a new version, never by a
   re-tag.
-- **An agent does not create a release tag.**
+- **Only an administrator of the repository creates a release tag.** The ruleset in
+  [`.github/rulesets/release-tag-creation.json`](../../.github/rulesets/release-tag-creation.json)
+  refuses creating a `v*` tag to everyone else. It is a ruleset of its own because whoever
+  may bypass a ruleset bypasses every rule of it: in `release-tags.json` the administrators
+  could also move or delete a tag.
+- **An agent does not create a release tag.** That ruleset cannot tell an agent from the
+  owner, since agents act with the owner's credentials; this rule holds by this document.
 
 ```bash
 git tag v0.1.0-alpha.1
@@ -123,10 +134,17 @@ git push origin v0.1.0-alpha.1
 ## Setting up publishing on nuget.org
 
 The workflow stores no API key. It uses Trusted Publishing: nuget.org trusts this
-repository's Publish workflow and gives it a key that lives for an hour. The owner sets
-it up once, before the first release.
+repository's Publish workflow in the environment `release` and gives its push job a key
+that lives for an hour. The job that builds and tests has no permission to ask for one.
+The owner sets it up once, before the first release.
 
-1. On nuget.org, signed in as the account that will own the packages: the user menu,
+1. On GitHub, in the settings of this repository, **Environments**, an environment named
+   `release`. Its protection rules are the owner's to set: with the owner as a required
+   reviewer, for example, every push to nuget.org waits for his approval in the run. A
+   workflow that names an environment that does not exist creates it without protection
+   rules, so it is made before the first tag.
+
+2. On nuget.org, signed in as the account that will own the packages: the user menu,
    **Trusted Publishing**, add a policy with
 
    | Field | Value |
@@ -134,7 +152,7 @@ it up once, before the first release.
    | Repository Owner | the owner of this repository on GitHub |
    | Repository | `Moltaro.Lattice` |
    | Workflow File | `publish.yml` (the file name only) |
-   | Environment | empty |
+   | Environment | `release` |
    | Scope | push new packages and new versions of packages |
    | Package pattern | `Moltaro.Lattice*` |
 
@@ -143,7 +161,7 @@ it up once, before the first release.
    later ones with that prefix. A package whose id does not begin so needs the policy
    edited first.
 
-2. On GitHub, in the settings of this repository, **Secrets and variables → Actions**, a
+3. On GitHub, in the settings of this repository, **Secrets and variables → Actions**, a
    repository secret `NUGET_USER` with the name of that nuget.org account: the profile
    name, not the e-mail address.
 
@@ -159,7 +177,7 @@ read them by itself. The owner applies them: once, after the first push, and aga
 whenever a file changes. With the GitHub CLI signed in as the owner, from the repository
 root.
 
-The first time, each file creates its ruleset:
+The first time, each file creates its ruleset, and so does a file added later:
 
 ```bash
 gh api repos/{owner}/{repo}/rulesets --input .github/rulesets/main.json
@@ -167,6 +185,10 @@ gh api repos/{owner}/{repo}/rulesets --input .github/rulesets/main.json
 
 ```bash
 gh api repos/{owner}/{repo}/rulesets --input .github/rulesets/release-tags.json
+```
+
+```bash
+gh api repos/{owner}/{repo}/rulesets --input .github/rulesets/release-tag-creation.json
 ```
 
 ```bash
