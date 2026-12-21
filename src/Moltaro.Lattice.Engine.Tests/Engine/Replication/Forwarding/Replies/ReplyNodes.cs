@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
+using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
@@ -57,10 +58,12 @@ internal sealed class ReplyNodes : IAsyncDisposable
     }
 
     // The reading of the master pauses: a timer due in SlowPeerTimeout on the operation clock, which the tests do not
-    // move while they wait for it, as the pause for a piece arms one (RequestReceiver.WaitForPieceAsync).
+    // move while they wait for it, as every pause arms one (Replication.ReadingPause).
     public bool Paused => Operations.HasTimerDueIn(SlowPeerTimeout);
 
-    public static async Task<ReplyNodes> OpenAsync(Func<CancellationToken, ValueTask>? beforeReplyDrain = null, Action? beforeSend = null)
+    // MemoryOnly, or Durable on the store given.
+    public static async Task<ReplyNodes> OpenAsync(Func<CancellationToken, ValueTask>? beforeReplyDrain = null, Action? beforeSend = null,
+        ControlledProvider? store = null)
     {
         var operations = new ControlledTime();
         var delivery = new ControlledTime();
@@ -69,7 +72,10 @@ internal sealed class ReplyNodes : IAsyncDisposable
         var master = await LoadedPeer.OpenMasterAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
-            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            PersistenceMode = store is null ? LatticePersistenceModeEnum.MemoryOnly : LatticePersistenceModeEnum.Durable,
+            PersistenceProvider = store,
+            // Longer than a test moves the clock while it holds the store.
+            PersistenceAttemptTimeout = ReplicationNodes.BeyondTheBound,
             Schema = MarkedRoot.Schema,
             ListenUri = MasterAndChild.Loopback,
             SlowPeerTimeout = SlowPeerTimeout,

@@ -213,15 +213,21 @@ stays connected. Send it again once memory is free.
 
 If the master cannot hold the rest of a request's body as it arrives, it stops reading from
 that child. The child's later writes, its `GetOperationStatusAsync` lookups and its
-acknowledgements of applied changes wait behind that request. The master gives such a request up
-after half of its own `SlowPeerTimeout` at most, so a write held behind it may fail with
-`Unavailable` sooner than half of its own time. The master also stops reading while it has no
-memory for a reply that the child has not taken yet. A child that then reads too slowly is
-disconnected after about `SlowPeerTimeout`; one that reads as fast as the master sends is not.
-The master still disconnects a child that falls behind:
-when, during the pause, the changes the child has not acknowledged pass the master's
-`PendingDeliveryByteLimit`, or the oldest of them becomes `SlowPeerTimeout` old. Reopen the
-child to resume.
+acknowledgements of applied changes wait behind that request. A master whose memory is full
+also stops at a request that comes behind a delete it is still executing, and waits for the
+delete, which can take long while PostgreSQL is away. In both cases the master gives the request
+up after half of its own `SlowPeerTimeout` at most, so this request, and any held behind it, may
+fail with `Unavailable` sooner than half of its own time. It was not executed: send it again once
+memory is free. A lookup given up this way returns `Unknown`.
+
+The master also stops reading from a child while it has no memory for a reply that child has
+not taken yet. In any of these pauses it disconnects the child when:
+
+- the child takes its replies too slowly, for about `SlowPeerTimeout` in all;
+- the changes the child has not confirmed pass the master's `PendingDeliveryByteLimit`; or
+- the oldest of those changes becomes `SlowPeerTimeout` old.
+
+Open a new child to resume. If this repeats, raise the master's `MemoryLimit`.
 
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).
 

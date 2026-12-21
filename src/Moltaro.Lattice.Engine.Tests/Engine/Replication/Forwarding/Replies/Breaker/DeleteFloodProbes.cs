@@ -6,8 +6,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.Bre
 
 // A single delete that the full budget refuses a piece is read in place and owes an uncharged reply
 // (docs/design/milestone-1-engine-contract.md, "Memory" and "A pause of the reading"). When its result has no room, it
-// waits for it, so its reply is not recorded and the reading does not pause: what a peer that floods such deletes and
-// reads nothing makes the master hold has to have a bound all the same, as for status requests (StatusFloodTests).
+// waits for it and its reply is recorded only later: what a peer that floods such deletes and reads nothing makes the
+// master hold has to have a bound all the same, as for status requests (StatusFloodTests).
 public sealed class DeleteFloodProbes
 {
     private const int Flood = 64 * 1024;

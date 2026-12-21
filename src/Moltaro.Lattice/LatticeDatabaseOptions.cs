@@ -316,9 +316,10 @@ public sealed class LatticeDatabaseOptions
     /// unconfirmed change. The second runs while a send makes no progress.
     /// Sending more bytes only restarts the second interval. This also applies
     /// to a stalled heartbeat send. When closing, the master gives all connections
-    /// together this long to finish before resetting those that remain. A master that
-    /// stops reading a child's writes while it waits for memory gives up the waiting
-    /// write after half of this time at most. A change the child had not confirmed before
+    /// together this long to finish before resetting those that remain. A master stops
+    /// reading a child's requests while one of them waits for memory, or waits behind a
+    /// delete whose reply the master has no memory for. It gives up the waiting request
+    /// after half of this time at most. A change the child had not confirmed before
     /// the pause can still reach this age within it, and the master then disconnects the
     /// child. The master also stops reading while it has no memory for a reply the child
     /// has not taken yet. Once its sends have waited for the child for this long in total

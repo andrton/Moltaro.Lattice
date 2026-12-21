@@ -42,8 +42,8 @@ internal sealed class RequestReceiver : IDisposable
     // What the tests of the engine observe after each frame (EngineTestInputs.ObserveMasterRequestFrame).
     private readonly Action<RequestReceiver>? _observeFrame;
 
-    // The connection the requests arrive on, watched while a piece waits, and the master's own SlowPeerTimeout,
-    // half of which bounds a pause of its reading.
+    // The connection the requests arrive on, watched while a request waits, and the master's own SlowPeerTimeout,
+    // half of which bounds that wait.
     private readonly FrameConnection _connection;
 
     private readonly TimeSpan _peerTimeout;
@@ -97,15 +97,14 @@ internal sealed class RequestReceiver : IDisposable
     }
 
     // Takes one WriteRequest frame (docs/design/milestone-1-engine-contract.md, "The requests of a child on the
-    // master"), once no uncharged reply waits to be sent. A piece the budget cannot hold is waited for before the next
-    // frame is read, until its bound (WaitForPieceAsync) or the close of the master (finishing), which give the request
-    // up; a status request or a single delete received whole in that frame is read in place instead. ValidationFailed
-    // for a request that is not valid; OperationCanceledException once the connection ends (ending) or the child departs
-    // while a piece waits.
+    // master"). A request behind an uncharged reply, and a piece the budget cannot hold, are waited for before the next
+    // frame is read, until their bound (WaitWithinBoundAsync) or the close of the master (finishing), which give the
+    // request up; a status request or a single delete received whole in that frame needs no piece and is read in place.
+    // ValidationFailed for a request that is not valid; OperationCanceledException once the connection ends (ending) or
+    // the child departs during such a wait.
     public async ValueTask AcceptAsync(ReceivedFrame frame, CancellationToken ending, CancellationToken finishing)
     {
-        await WaitForUnchargedRepliesAsync(ending).ConfigureAwait(false);
-
+        var gaveUp = false;
         var begins = !_requests.InProgress;
         if (begins)
         {
@@ -117,6 +116,13 @@ internal sealed class RequestReceiver : IDisposable
             // A request that arrived during a pause counts its arrival from the start of the pause.
             _lastId = frame.CorrelationId;
             _arrival = _pause.Since ?? _writes.OperationTime.GetTimestamp();
+
+            // Only its first frame waits: until its last one the request owes nothing itself, and one given up here takes
+            // nothing more.
+            if (_replies.OwesUncharged)
+            {
+                gaveUp = !await WaitForUnchargedRepliesAsync(frame, ending, finishing).ConfigureAwait(false);
+            }
         }
 
         var memoryLimit = _writes.MemoryLimit;
@@ -129,22 +135,21 @@ internal sealed class RequestReceiver : IDisposable
             pieceBytes += LockBudget.RegistrationBytes;
         }
 
-        var reserved = pieceBytes;
-        var gaveUp = false;
-        if (pieceBytes != 0 && !_writes.Budget.TryReserve(pieceBytes))
+        var reserved = gaveUp ? 0 : pieceBytes;
+        if (reserved != 0 && !_writes.Budget.TryReserve(reserved))
         {
             reserved = 0;
             if (!ReadsInPlace(whole))
             {
                 // The head of the request is in the first frame, or among the pieces taken before this one.
-                var received = begins ? new ReadOnlySequence<byte>(frame.Payload[sizeof(ulong)..]) : _requests.Received;
+                var received = begins ? BodyIn(frame) : _requests.Received;
 
                 gaveUp = !await WaitForPieceAsync(pieceBytes, TimeLeftIn(received), ending, finishing).ConfigureAwait(false);
                 reserved = gaveUp ? 0 : pieceBytes;
             }
         }
 
-        var step = _requests.Accept(frame, memoryLimit, reserved, out var correlationId, out var body);
+        var step = _requests.Accept(frame, memoryLimit, reserved, gaveUp, out var correlationId, out var body);
         _observeFrame?.Invoke(this);
         if (gaveUp)
         {
@@ -179,20 +184,31 @@ internal sealed class RequestReceiver : IDisposable
         }
     }
 
-    // The master owes replies the budget holds nothing for: the reading pauses until the sender has taken them, or the
-    // connection ends (ending), which the pause itself can do (Replication.ReadingPause).
-    private async ValueTask WaitForUnchargedRepliesAsync(CancellationToken ending)
+    // The master owes a reply the budget holds nothing for. The request of this first frame waits within its bound until
+    // the one that is still executed without a charge for its reply has its outcome, so that what the child sent behind
+    // it, an Applied among it, is read in time; false when it gives the request up. An uncharged reply already recorded
+    // is waited for in any case, until the sender has taken it or the connection ends (ending), which the pause itself
+    // can do (Replication.ReadingPause). So at most two are owed: one of a request in execution, one of a refusal.
+    private async Task<bool> WaitForUnchargedRepliesAsync(ReceivedFrame frame, CancellationToken ending, CancellationToken finishing)
     {
-        var charged = _replies.WhenCharged();
-        if (charged.IsCompleted)
+        var answered = _replies.WhenAnswered();
+        var inTime = answered.IsCompleted ||
+            await WaitWithinBoundAsync((_, token) => answered.WaitAsync(token), TimeLeftIn(BodyIn(frame)), ending, finishing).ConfigureAwait(false);
+
+        var sent = _replies.WhenSent();
+        if (!sent.IsCompleted)
         {
-            return;
+            _pause.Begin(_writes.OperationTime.GetTimestamp());
+            await sent.WaitAsync(ending).ConfigureAwait(false);
+            _pauseEnds = _connection.ArrivedBytes;
         }
 
-        _pause.Begin(_writes.OperationTime.GetTimestamp());
-        await charged.WaitAsync(ending).ConfigureAwait(false);
-        _pauseEnds = _connection.ArrivedBytes;
+        return inTime;
     }
+
+    // The part of the body of a request in its first frame, after the length the frame announces.
+    private static ReadOnlySequence<byte> BodyIn(ReceivedFrame frame) =>
+        frame.Payload.Length < sizeof(ulong) ? default : new ReadOnlySequence<byte>(frame.Payload[sizeof(ulong)..]);
 
     // Whether a request received whole in the frame whose piece the budget refused needs no piece: a status
     // request, or a single delete, of whose body nothing is kept once it is submitted. Whole is empty for a frame
@@ -216,9 +232,42 @@ internal sealed class RequestReceiver : IDisposable
         received.Length < ForwardEncoding.IdLength + ForwardEncoding.TimeLeftLength ? TimeSpan.Zero : ForwardEncoding.ReadTimeLeft(received);
 
     // Waits in the line of memory for the bytes of a piece while the reading pauses: true once they are reserved,
-    // false at the close of the master or at the bound (docs/design/milestone-1-engine-contract.md, "A pause of the
-    // reading"). OperationCanceledException once the connection ends or the child departs.
+    // otherwise as WaitWithinBoundAsync.
     private async Task<bool> WaitForPieceAsync(long bytes, TimeSpan timeLeft, CancellationToken ending, CancellationToken finishing)
+    {
+        // Ends the wait for the reads that hold retired memory.
+        using var waiting = new CancellationTokenSource();
+        _writes.Coordinator.FreeRetired(waiting.Token);
+        var reserved = false;
+
+        try
+        {
+            return await WaitWithinBoundAsync(ReserveAsync, timeLeft, ending, finishing).ConfigureAwait(false);
+        }
+        catch when (reserved)
+        {
+            // Nothing takes the piece now: its bytes go back.
+            _writes.Budget.Release(bytes);
+            throw;
+        }
+        finally
+        {
+            await waiting.CancelAsync().ConfigureAwait(false);
+        }
+
+        async Task ReserveAsync(ForwardedDeadline bound, CancellationToken token)
+        {
+            await _line.ReservePieceAsync(bytes, bound, _writes.OperationTime, token).ConfigureAwait(false);
+            reserved = true;
+        }
+    }
+
+    // The one wait of a request while the reading pauses, for a piece or for the outcome of the request before it: true
+    // once the wait given has ended, false at the close of the master or at the bound
+    // (docs/design/milestone-1-engine-contract.md, "A pause of the reading"). OperationCanceledException once the
+    // connection ends or the child departs.
+    private async Task<bool> WaitWithinBoundAsync(Func<ForwardedDeadline, CancellationToken, Task> wait, TimeSpan timeLeft,
+        CancellationToken ending, CancellationToken finishing)
     {
         var time = _writes.OperationTime;
         var since = _pause.Since ?? time.GetTimestamp();
@@ -231,48 +280,36 @@ internal sealed class RequestReceiver : IDisposable
         }
 
         using var departed = new CancellationTokenSource();
-        // Ends what runs beside the wait: the wait for the reads that hold retired memory and the watch.
         using var watching = new CancellationTokenSource();
-        _writes.Coordinator.FreeRetired(watching.Token);
         var watch = WatchAsync(departed, watching.Token);
-        var reserved = false;
+        var inTime = false;
 
         try
         {
-            try
-            {
-                // Armed right before the piece joins the line: an armed deadline shows that the piece is about to join
-                // it, not that it has.
-                using var deadline = bound.Arm(time);
-                _pause.Begin(since);
-                using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing, departed.Token);
-                await _line.ReservePieceAsync(bytes, bound, time, ends.Token).ConfigureAwait(false);
-                reserved = true;
-            }
-            catch (Exception exception) when ((exception is OperationCanceledException or TimeoutException) && !ending.IsCancellationRequested && !departed.IsCancellationRequested)
-            {
-                // The bound passed or the master closes: the request is given up.
-            }
-            finally
-            {
-                await watching.CancelAsync().ConfigureAwait(false);
-                await watch.ConfigureAwait(false);
-            }
-
-            // A reset of the connection may dispose its socket before it ends the reading.
-            _pauseEnds = _connection.ArrivedBytes;
+            // Armed right before the wait begins: an armed deadline shows that a piece is about to join the line of
+            // memory, not that it has.
+            using var deadline = bound.Arm(time);
+            _pause.Begin(since);
+            using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing, departed.Token);
+            await wait(bound, ends.Token).ConfigureAwait(false);
+            inTime = true;
         }
-        catch when (reserved)
+        catch (Exception exception) when ((exception is OperationCanceledException or TimeoutException) && !ending.IsCancellationRequested && !departed.IsCancellationRequested)
         {
-            // Nothing takes the piece now: its bytes go back.
-            _writes.Budget.Release(bytes);
-            throw;
+            // The bound passed or the master closes: the request is given up.
+        }
+        finally
+        {
+            await watching.CancelAsync().ConfigureAwait(false);
+            await watch.ConfigureAwait(false);
         }
 
-        return reserved;
+        // A reset of the connection may dispose its socket before it ends the reading.
+        _pauseEnds = _connection.ArrivedBytes;
+        return inTime;
     }
 
-    // While a piece waits, the connection is watched: what the child sends meanwhile is received into the room of
+    // During such a wait the connection is watched: what the child sends meanwhile is received into the room of
     // its buffer, unread, and the end of the child's stream or a reset of the connection cancels departed. An end
     // behind more than that room holds is found once the reading goes on, at the bound of the wait at the latest.
     private async Task WatchAsync(CancellationTokenSource departed, CancellationToken stop)
@@ -536,6 +573,7 @@ internal sealed class RequestReceiver : IDisposable
     {
         var state = _writes.Lifecycle.Read();
 
+        _replies.Owe();
         _replies.Refuse(correlationId, charge: 0, state.RefusesReads ? ForwardedOrigin.RefusalOf(state.ReadRefusal()) : memory, indexId: null);
     }
 

@@ -347,10 +347,11 @@ instance has one; a structure made alone in a test has an unlimited one.
     its write is admitted, until the reply is among the frames to send: two of its places in the
     queue of the connection, which doubles as it grows (288 bytes), and for updates an array of
     one bit for each command. It is taken out of what the request holds already, or, when that
-    is less, out of the estimate of the write. A status request reserves its two places when its
-    reply is recorded. A reply the budget cannot hold, and the refusal of a request the receiver
-    itself refuses for memory or gives up, is uncharged, and the receiver takes no further
-    request until it is sent ([a pause of the
+    is less, out of the estimate of the write, or, when the budget has no room for that, it is
+    the little the request holds. A status request reserves its two places when its reply is
+    recorded. At a full budget the reply of a status request or a single delete read in place is
+    uncharged, and so is the refusal of a request the receiver itself refuses for memory or gives
+    up; a connection owes at most two such replies at a time ([a pause of the
     reading](milestone-1-engine-contract.md#the-requests-of-a-child-on-the-master));
   - a single write on a child, before its request is encoded, and the encoded length of
     the request, which holds the root once more, once it is encoded and before it is sent;

@@ -1053,15 +1053,15 @@ its transaction (Writes.WriteExecutor), a refusal where its outcome is given
 (Writes.ForwardedOrigin.Refuse). The receiver awaits nothing of it. The sender of the
 connection sends them (Delivery.RecordedReplies). A reply holds its bytes of the budget until
 it is among the frames to send ([the memory
-budget](storage-and-maintenance.md#the-memory-budget)). Two kinds are uncharged: a
-reply the budget holds no room for, and the refusal of a request the receiver itself refuses
-for memory or gives up. While an uncharged reply waits to be sent, the receiver takes no
-further request, so of the replies the receiver records itself at most one is uncharged at a
-time. The writes it admitted before may add theirs. A reply recorded once the connection sends
-no more is dropped with its charge. A
-request received whole is a submitted
-write: it runs although the connection ends, and its reply is dropped then; an incomplete
-request is dropped.
+budget](storage-and-maintenance.md#the-memory-budget)). Two kinds are uncharged: the reply of a
+status request or a single delete read in place while the budget holds no room for it, and the
+refusal of a request the receiver itself refuses for memory or gives up. The reply of such a
+delete is owed from its admission, long before it is recorded. While an uncharged reply is
+owed, the receiver executes no further request (see a pause of the reading), so a connection
+owes at most two: the reply of one request in execution, and the refusal of one given up behind
+it. A reply recorded once the connection sends no more is dropped with its charge. A request
+received whole is a submitted write: it runs although the connection ends, and its reply is
+dropped then; an incomplete request is dropped.
 
 One thread at a time uses a receiver: the task that receives on the connection. The submit
 holds the lock of the writes for as long as one write takes in memory, and waits for
@@ -1069,7 +1069,8 @@ nothing else: a forwarded write is never resolved on the receiving task ([write
 path](write-path.md#the-refusal), step 3), so its wait for memory runs off it, and the
 Applied and the later requests of that child go on meanwhile. They wait while a batch is
 checked, every root of it on the receiving task, and prepared and published in one hold of
-the lock of the writes, and while a piece waits for memory.
+the lock of the writes, while a piece waits for memory, and behind a request whose reply is
+uncharged.
 
 **Memory.** The pieces a request is received in and the import that checks its roots are
 buffers of the connection, charged to the budget of the master (MessageAssembler,
@@ -1087,7 +1088,9 @@ the request is registered, and before its write is admitted, the receiver sets a
 bytes of its reply, with an outcome for each command its updates carry, since a success is
 recorded where no charge can be refused. They come out of what the request holds already, or,
 when that is less, out of the estimate, so the reply makes no request need more of the
-budget. The receiver computes the rest of the estimate and reserves nothing more: for a single write
+budget; when the budget has no room for that either, the reply takes over the little the request
+holds, and that of a delete read in place, which holds nothing, is uncharged. The receiver
+computes the rest of the estimate and reserves nothing more: for a single write
 PerUnitBytes and PerMemberBytes, and for every write the composite keys and the encoded
 length of the commands of each update. The write path reserves it at the
 first try of the write, as for a write made on the master, and a refusal goes through the
@@ -1099,10 +1102,10 @@ ends ([the memory budget](storage-and-maintenance.md#the-memory-budget)).
 
 **The time left.** A forwarded write that waits on the master for memory — in the
 resolution of a refusal, or deferred behind one — for a place to record the result of a
-delete, on a durable master for a place of admission or for the reserve for one delete, or
-for a piece of its request, waits until half of the time its call had left when
-the child took it, counted from the arrival of the first frame of its request on the
-operation clock (Writes.ForwardedDeadline). The time left is read from the head of the
+delete, on a durable master for a place of admission or for the reserve for one delete, for
+a piece of its request, or behind a request whose reply is uncharged, waits until half of the
+time its call had left when the child took it, counted from the arrival of the first frame of
+its request on the operation clock (Writes.ForwardedDeadline). The time left is read from the head of the
 request, which a child sends in its first frame; a piece whose request has not brought its
 head yet does not wait. The deadline is armed only when such a wait begins. When it passes,
 the write is withdrawn, not executed, and its reply is Unavailable; the child keeps its
@@ -1110,17 +1113,23 @@ master. The clock is read before each try to prepare the write and before each a
 piece, so memory freed at the instant of the deadline is not taken. A write already
 dispatched is not withdrawn.
 
-**A pause of the reading.** While a piece waits, or an uncharged reply waits to be sent when the
-next request comes, the connection reads no frame after it, so the Applied frames and the later
-requests of that child wait behind it. The pause lasts
-from the start of its first wait until the reading has caught up with what arrived during
-it: a request whose first frame arrived in that time counts its arrival from the start of
-the pause. Under steady pressure the next piece may wait before the reading has caught up, so
+**A pause of the reading.** While a piece waits, or a request waits because an uncharged reply
+is owed, the connection reads no frame after it, so the Applied frames and the later requests of
+that child wait behind it. The pause lasts from the start of its first wait until the reading
+has caught up with what arrived during it: a request whose first frame arrived in that time
+counts its arrival from the start of the pause. Under steady pressure the next piece may wait before the reading has caught up, so
 the pause goes on unbroken, and a later request may be given up, Unavailable, well before
 half of its own time left. A piece waits no longer than half of the master's own
-SlowPeerTimeout from the start of the pause either, whichever comes first. An
-uncharged reply is waited for until the sender has taken it, which depends on how fast the
-child reads.
+SlowPeerTimeout from the start of the pause either, whichever comes first.
+
+The same bound holds for a request behind one that is still executed without a charge for its
+reply, a single delete at a full budget, whose outcome can take a commit or a whole recovery
+of the store. A commit that ends within the bound costs the request nothing. Once the bound
+passes, the request is given up as one whose piece did not come: Unavailable and not executed,
+a status request too, which its child reports as Unknown. The reading then goes on to what the
+child sent behind it, its Applied among it, and each further request is given up without
+another wait while the pause lasts. An uncharged reply that is recorded is waited for until the
+sender has taken it, which depends on how fast the child reads.
 
 A send that makes progress has a new deadline, so a child that sends requests and reads a
 trickle would keep a pause, and the memory of its replies, without end. Therefore the master
@@ -1136,13 +1145,15 @@ The tail of the children still applies:
 the Applied frames of the child are not read during the pause, and once the transactions that
 child has not acknowledged pass `PendingDeliveryByteLimit`, or the oldest of them is
 SlowPeerTimeout old, the master ends its connection, as for any child that falls behind ([the
-tail of the children](#the-tail-of-the-children)). A change the child had not acknowledged
-when the pause began may so reach that age within the pause. A piece waits behind those
-ahead of it in the line of memory, as long as the one at the head waits, up to that one's bound. While it waits the
-connection is watched: what the child sends meanwhile is received into the room the buffer of
-the connection has, and the end of the child's stream or a reset of the connection ends the
-wait and the connection at once. An end behind more than that room holds is found once the
-reading goes on, at the bound of the wait at the latest.
+tail of the children](#the-tail-of-the-children)). A change already unacknowledged for half of
+SlowPeerTimeout when the pause began may so reach that age within the pause.
+
+A piece waits behind those ahead of it in the line of memory, as long as the one at the head
+waits, up to that one's bound. During a wait within the bound the connection is watched: what
+the child sends meanwhile is received into the room the buffer of the connection has, and the
+end of the child's stream or a reset of the connection ends the wait and the connection at once.
+An end behind more than that room holds is found once the reading goes on, at the bound of the
+wait at the latest.
 
 ### The tail of the children
 

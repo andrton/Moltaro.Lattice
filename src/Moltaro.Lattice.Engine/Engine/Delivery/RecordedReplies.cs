@@ -31,10 +31,10 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
 
     private readonly Queue<RecordedReply> _queue = [];
 
-    // The uncharged replies recorded and not sent, and the signal of the receiver that waits for them.
-    private int _uncharged;
+    // The uncharged replies, each from Owe until it is sent: those whose request has no outcome yet, and those recorded.
+    private readonly Pending _unanswered = new();
 
-    private TaskCompletionSource? _charged;
+    private readonly Pending _unsent = new();
 
     private bool _ended;
 
@@ -62,18 +62,43 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
     public static long ChargeOf(int commands) =>
         commands == 0 ? PlaceBytes : PlaceBytes + MemoryBudget.ArrayBytes<byte>((int)((commands + 7L) / 8));
 
-    // For the receiver: completed once no uncharged reply waits to be sent.
-    public Task WhenCharged()
+    // The receiver took a request whose reply the budget holds nothing for. The reply counts from here until it is sent,
+    // however long the request takes to have one; it is recorded with a charge of 0.
+    public void Owe()
     {
         lock (_gate)
         {
-            if (_uncharged == 0)
-            {
-                return Task.CompletedTask;
-            }
+            _unanswered.Add();
+        }
+    }
 
-            _charged ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            return _charged.Task;
+    // For the receiver: whether an uncharged reply is owed.
+    public bool OwesUncharged
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return !_unanswered.IsNone || !_unsent.IsNone;
+            }
+        }
+    }
+
+    // For the receiver: completed once every request taken without a charge for its reply has that reply recorded.
+    public Task WhenAnswered()
+    {
+        lock (_gate)
+        {
+            return _unanswered.WhenNone();
+        }
+    }
+
+    // For the receiver: completed once no uncharged reply recorded waits to be sent.
+    public Task WhenSent()
+    {
+        lock (_gate)
+        {
+            return _unsent.WhenNone();
         }
     }
 
@@ -95,6 +120,11 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
     public void Observe(ulong correlationId, LatticeOperationId id)
     {
         var charge = budget.TryReserveWithinLimit(PlaceBytes) ? PlaceBytes : 0;
+        if (charge == 0)
+        {
+            Owe();
+        }
+
         Record(new RecordedReply(correlationId, charge, default, null, null, StatusId: id));
         tail.Wake();
     }
@@ -132,18 +162,10 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
             return;
         }
 
-        TaskCompletionSource? charged = null;
         lock (_gate)
         {
-            _uncharged--;
-            if (_uncharged == 0)
-            {
-                charged = _charged;
-                _charged = null;
-            }
+            _unsent.Remove();
         }
-
-        charged?.TrySetResult();
     }
 
     // No reply is sent any more: those recorded let go of their charge, and so does every later one at once.
@@ -166,7 +188,8 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
         {
             if (reply.Charge == 0)
             {
-                _uncharged++;
+                _unsent.Add();
+                _unanswered.Remove();
             }
 
             if (!_ended)
@@ -177,5 +200,39 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
         }
 
         Release(reply);
+    }
+
+    // Under the lock of the queue: a count, and the signal of the receiver that waits until it is zero.
+    private sealed class Pending
+    {
+        private int _count;
+
+        private TaskCompletionSource? _none;
+
+        public bool IsNone => _count == 0;
+
+        public void Add() => _count++;
+
+        public void Remove()
+        {
+            _count--;
+            if (_count == 0)
+            {
+                _none?.TrySetResult();
+                _none = null;
+            }
+        }
+
+        // What waits goes on outside the lock.
+        public Task WhenNone()
+        {
+            if (_count == 0)
+            {
+                return Task.CompletedTask;
+            }
+
+            _none ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            return _none.Task;
+        }
     }
 }

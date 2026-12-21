@@ -9,8 +9,11 @@ namespace Moltaro.Lattice.Engine.Writes;
 // A joined attempt can outlive the input (docs/design/write-path.md).
 internal sealed class ForwardedOrigin
 {
-    // What the request charged to the budget, 0 once it is released.
+    // What the request charged to the budget, 0 once it is released, and whether it charged anything: a request read in
+    // place took no piece.
     private readonly MemoryBudget _budget;
+
+    private readonly bool _tookPieces;
 
     private long _charged;
 
@@ -25,6 +28,7 @@ internal sealed class ForwardedOrigin
         Root = root;
         _budget = budget;
         _charged = charged;
+        _tookPieces = charged != 0;
         Estimate = estimate;
         Operation = operation;
         Deadline = deadline;
@@ -42,7 +46,7 @@ internal sealed class ForwardedOrigin
 
     public long Estimate { get; private set; }
 
-    // What the reply holds of the budget until it is sent, 0 for a reply the budget refused to charge.
+    // What the reply holds of the budget until it is sent, 0 for one that is uncharged.
     public long ReplyCharge { get; private set; }
 
     public ForwardedDeadline Deadline { get; }
@@ -59,24 +63,30 @@ internal sealed class ForwardedOrigin
 
     // Once the request is registered, before its write is admitted, as a success is recorded where no charge can be refused:
     // the reply takes its bytes from what covers the write, its input charge or else its estimate, so that the request
-    // takes no more of the budget for it.
+    // takes no more of the budget for it. At a full budget it takes over the smaller input charge as it is, and the reply
+    // of a request read in place, which has none, is uncharged.
     public void ReserveReply(int commands)
     {
         var bytes = RecordedReplies.ChargeOf(commands);
         if (_charged > bytes)
         {
             _charged -= bytes;
+            ReplyCharge = bytes;
         }
         else if (_budget.TryReserveWithinLimit(bytes))
         {
             Estimate -= bytes;
+            ReplyCharge = bytes;
+        }
+        else if (_tookPieces)
+        {
+            ReplyCharge = _charged;
+            _charged = 0;
         }
         else
         {
-            return;
+            Replies.Owe();
         }
-
-        ReplyCharge = bytes;
     }
 
     // Under the lock of the writes, once, when the write begins to wait for memory: the token its deadline
@@ -117,7 +127,7 @@ internal sealed class ForwardedOrigin
         _deadline?.Dispose();
         // An in-place delete has no input charge. Its registration is just
         // the reference on this origin and a count in the current group.
-        Attempt?.ReleaseInput(_original, charged != 0);
+        Attempt?.ReleaseInput(_original, _tookPieces);
         _original = null;
         Attempt = null;
     }
