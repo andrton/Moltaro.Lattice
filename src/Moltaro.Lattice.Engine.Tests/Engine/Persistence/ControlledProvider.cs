@@ -154,6 +154,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         ulong expectedSequence, long lastRootId,
         ReadOnlyMemory<byte> admissionState,
         ReadOnlyMemory<LatticePersistenceDecision> decisions,
+        Action reportProgress,
         CancellationToken cancellationToken)
     {
         Enter();
@@ -339,7 +340,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     }
 
     public async ValueTask SaveBaseAsync(ReadOnlyMemory<long> removedRootIds, ReadOnlyMemory<LatticeSavedRoot> roots,
-        CancellationToken cancellationToken)
+        Action reportProgress, CancellationToken cancellationToken)
     {
         EnterSaving();
         try

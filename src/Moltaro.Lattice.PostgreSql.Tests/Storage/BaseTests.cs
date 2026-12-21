@@ -54,11 +54,11 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
         var newer = saved with { RootId = 2, Image = new ReadOnlySequence<byte>(new byte[] { 20 }) };
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, token);
-            await session.SaveBaseAsync(default, new[] { saved }, token);
+            await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, ProgressReports.Ignored, token);
+            await session.SaveBaseAsync(default, new[] { saved }, ProgressReports.Ignored, token);
             await ExecuteAsync("UPDATE base_fence.leadership SET number = number + 1", token);
             var failure = await Assert.ThrowsAsync<LatticeException>(() =>
-                session.SaveBaseAsync(new long[] { 1 }, new[] { newer }, token).AsTask());
+                session.SaveBaseAsync(new long[] { 1 }, new[] { newer }, ProgressReports.Ignored, token).AsTask());
             Assert.Equal(LatticeErrorEnum.LeadershipLost, failure.Error);
         }, create: true);
 
@@ -97,7 +97,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
                 SELECT pg_advisory_lock(403926)
                 """, observer);
             await hold.ExecuteNonQueryAsync(token);
-            var commit = session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, token)
+            var commit = session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, ProgressReports.Ignored, token)
                 .AsTask();
             await using var waiting = new NpgsqlCommand("""
                 SELECT EXISTS(SELECT FROM pg_locks WHERE locktype = 'advisory'
@@ -109,7 +109,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
             }
 
             var root = new LatticeSavedRoot(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>(new byte[] { 10 }));
-            await session.SaveBaseAsync(default, new[] { root }, token);
+            await session.SaveBaseAsync(default, new[] { root }, ProgressReports.Ignored, token);
             Assert.False(commit.IsCompleted);
 
             await using var release = new NpgsqlCommand("SELECT pg_advisory_unlock(403926)", observer);
@@ -126,9 +126,9 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
             await session.CommitAsync(0, 2, new byte[] { 1 },
-                new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) }, token);
+                new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) }, ProgressReports.Ignored, token);
             var kept = new LatticeSavedRoot(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>(new byte[] { 10 }));
-            await session.SaveBaseAsync(default, new[] { kept }, token);
+            await session.SaveBaseAsync(default, new[] { kept }, ProgressReports.Ignored, token);
 
             // An earlier save whose reply was lost is still open on the server, as a base transaction is:
             // it holds the base position and has inserted the row of root 2, which is deleted since.
@@ -151,7 +151,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
                 COMMIT
                 """, earlier);
             var committed = commit.ExecuteNonQueryAsync(token);
-            var removal = session.SaveBaseAsync(new long[] { 2 }, default, token).AsTask();
+            var removal = session.SaveBaseAsync(new long[] { 2 }, default, ProgressReports.Ignored, token).AsTask();
             await Task.WhenAll(removal, committed);
 
             Assert.Equal([10], Assert.Single(await ProviderBase.ReadAsync(session, token)));
@@ -165,7 +165,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
             await session.CommitAsync(0, 2, new byte[] { 1 },
-                new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) }, token);
+                new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) }, ProgressReports.Ignored, token);
         }, create: true);
 
         // The move of a master whose own connection is gone, still open on its connection for the base.

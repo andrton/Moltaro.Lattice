@@ -66,7 +66,7 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
         var provider = database.Provider("overlap");
         var admissions = Enumerable.Range(1, 7).Select(value => ProviderWrites.Admission((byte)value)).ToArray();
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
-            await session.CommitAsync(0, 3, new byte[] { 1 }, Successes(admissions[..3]), token), create: true);
+            await session.CommitAsync(0, 3, new byte[] { 1 }, Successes(admissions[..3]), ProgressReports.Ignored, token), create: true);
         await ExecuteAsync($"UPDATE overlap.control SET sequence = {Span - 3}");
 
         // A move of the position waits inside its transaction while the observer holds this lock. The wait is free of
@@ -83,8 +83,8 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
 
         var token = TestContext.Current.CancellationToken;
         var predecessor = await provider.OpenAsync(null, AnyCatalog.Accepted, token);
-        Assert.Equal((ulong)Span + 1, await predecessor.CommitAsync((ulong)(Span - 3), 7, new byte[] { 2 }, Successes(admissions[3..]), token));
-        await predecessor.SaveBaseAsync(default, new[] { new LatticeSavedRoot(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>(new byte[] { 10 })) }, token);
+        Assert.Equal((ulong)Span + 1, await predecessor.CommitAsync((ulong)(Span - 3), 7, new byte[] { 2 }, Successes(admissions[3..]), ProgressReports.Ignored, token));
+        await predecessor.SaveBaseAsync(default, new[] { new LatticeSavedRoot(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>(new byte[] { 10 })) }, ProgressReports.Ignored, token);
 
         await using var observer = await ConnectAsync();
         await QueryAsync(observer, "SELECT pg_advisory_lock(735012)");

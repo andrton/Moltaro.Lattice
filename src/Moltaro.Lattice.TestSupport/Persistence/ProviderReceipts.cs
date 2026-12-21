@@ -19,7 +19,7 @@ internal static class ProviderReceipts
         await InSessionAsync(provider, async (session, token) =>
         {
             Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 },
-                new[] { Rejection(first), Rejection(second), Rejection(third), Rejection(fourth) }, token));
+                new[] { Rejection(first), Rejection(second), Rejection(third), Rejection(fourth) }, ProgressReports.Ignored, token));
 
             // Through the generation of the second and the third: a limit one below the three receipts at or below
             // it, then the one left, then none; the fourth, of the generation above, stays.
@@ -37,7 +37,7 @@ internal static class ProviderReceipts
         await InSessionAsync(provider, async (session, token) =>
         {
             Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 2 },
-                new[] { Rejection(fifth), Rejection(sixth), Rejection(seventh) }, token));
+                new[] { Rejection(fifth), Rejection(sixth), Rejection(seventh) }, ProgressReports.Ignored, token));
 
             // Through the generation of the fifth and the sixth, with a limit exactly at the three receipts at or
             // below it: the generation itself goes, the one above it stays.
@@ -69,7 +69,7 @@ internal static class ProviderReceipts
         var session = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, token);
         try
         {
-            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 }, new[] { Rejection(retired) }, token));
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 }, new[] { Rejection(retired) }, ProgressReports.Ignored, token));
 
             await endSession();
             await TakeAndReleaseAsync(provider, token);

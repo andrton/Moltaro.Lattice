@@ -17,8 +17,8 @@ public sealed class RoundTripTests(PostgreSqlDatabase database) : IClassFixture<
         group[2] = group[2] with { Effects = new ReadOnlySequence<byte>(new byte[200 * 1024]) };
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.Equal(1, await RoundTripsAsync(() => session.CommitAsync(0, 0, new byte[] { 1 }, default, token)));
-            Assert.Equal(1, await RoundTripsAsync(() => session.CommitAsync(0, 31, new byte[] { 2 }, group, token)));
+            Assert.Equal(1, await RoundTripsAsync(() => session.CommitAsync(0, 0, new byte[] { 1 }, default, ProgressReports.Ignored, token)));
+            Assert.Equal(1, await RoundTripsAsync(() => session.CommitAsync(0, 31, new byte[] { 2 }, group, ProgressReports.Ignored, token)));
             Assert.Equal(31ul, (await session.FindReceiptAsync(group[^1].Admission.OperationId, token))?.Sequence);
         }, create: true);
     }

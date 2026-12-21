@@ -28,15 +28,15 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         try
         {
             await session.CommitAsync(0, 2, new byte[] { 1 },
-                new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) }, token);
-            await session.SaveBaseAsync(default, new[] { Root(1, 1, 10) }, token);
+                new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) }, ProgressReports.Ignored, token);
+            await session.SaveBaseAsync(default, new[] { Root(1, 1, 10) }, ProgressReports.Ignored, token);
             var maintenance = await MaintenanceBackendAsync(token);
 
             // The checkpoint saves root 2; its request is held in the network and the attempt gives up.
             proxy.Stall();
             using (var attempt = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
-                var late = session.SaveBaseAsync(default, new[] { Root(2, 2, 20) }, attempt.Token).AsTask();
+                var late = session.SaveBaseAsync(default, new[] { Root(2, 2, 20) }, ProgressReports.Ignored, attempt.Token).AsTask();
                 await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The proxy held no request of the save.");
                 await attempt.CancelAsync();
                 var failure = await Assert.ThrowsAnyAsync<Exception>(() => late);
@@ -45,7 +45,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
 
             // Root 2 is deleted since: the next checkpoint removes its row and moves the base past the delete.
             proxy.Restore();
-            await session.SaveBaseAsync(new long[] { 2 }, default, token);
+            await session.SaveBaseAsync(new long[] { 2 }, default, ProgressReports.Ignored, token);
             await session.MoveBaseAsync(2, new byte[] { 2 }, token);
 
             // The held request arrives, followed by the end of its connection.

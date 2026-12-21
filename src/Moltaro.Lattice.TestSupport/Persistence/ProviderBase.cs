@@ -16,23 +16,23 @@ internal static class ProviderBase
             Assert.True(session.HeadAtOpen.BaseState.IsEmpty);
             Assert.Empty(await ReadAsync(session, token));
             var decisions = new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) };
-            Assert.Equal(2UL, await session.CommitAsync(0, 2, new byte[] { 1 }, decisions, token));
+            Assert.Equal(2UL, await session.CommitAsync(0, 2, new byte[] { 1 }, decisions, ProgressReports.Ignored, token));
 
             // The same key bytes under another entity type are another row.
-            await session.SaveBaseAsync(default, new[] { Root(1, [1], 1, [10]), Root(1, [2], 2, [20, 21]), Root(2, [1], 3, [30]) }, token);
+            await session.SaveBaseAsync(default, new[] { Root(1, [1], 1, [10]), Root(1, [2], 2, [20, 21]), Root(2, [1], 3, [30]) }, ProgressReports.Ignored, token);
             AssertImages([[10], [20, 21], [30]], await ReadAsync(session, token));
 
             // A later lifetime of a key replaces its row whatever the order, and a removal of the
             // earlier lifetime then removes nothing.
-            await session.SaveBaseAsync(new long[] { 2 }, new[] { Root(1, [2], 4, [40]) }, token);
-            await session.SaveBaseAsync(new long[] { 2 }, default, token);
+            await session.SaveBaseAsync(new long[] { 2 }, new[] { Root(1, [2], 4, [40]) }, ProgressReports.Ignored, token);
+            await session.SaveBaseAsync(new long[] { 2 }, default, ProgressReports.Ignored, token);
             AssertImages([[10], [40], [30]], await ReadAsync(session, token));
 
-            await session.SaveBaseAsync(new long[] { 1, 3, 99 }, default, token);
+            await session.SaveBaseAsync(new long[] { 1, 3, 99 }, default, ProgressReports.Ignored, token);
             AssertImages([[40]], await ReadAsync(session, token));
 
             // Within one save a later root of a key replaces an earlier one.
-            await session.SaveBaseAsync(default, new[] { Root(1, [5], 5, [50]), Root(1, [5], 6, [60]) }, token);
+            await session.SaveBaseAsync(default, new[] { Root(1, [5], 5, [50]), Root(1, [5], 6, [60]) }, ProgressReports.Ignored, token);
             AssertImages([[40], [60]], await ReadAsync(session, token));
 
             await session.MoveBaseAsync(1, new byte[] { 7 }, token);
@@ -58,7 +58,7 @@ internal static class ProviderBase
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
             var decisions = new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) };
-            await session.CommitAsync(0, 2, new byte[] { 1 }, decisions, token);
+            await session.CommitAsync(0, 2, new byte[] { 1 }, decisions, ProgressReports.Ignored, token);
             await session.MoveBaseAsync(1, new byte[] { 1 }, token);
         }, create: true);
 
@@ -95,12 +95,12 @@ internal static class ProviderBase
                 roots.Add(Root(1, Key(length, 1), ++id, [(byte)id]));
             }
 
-            await session.SaveBaseAsync(default, roots.ToArray(), token);
+            await session.SaveBaseAsync(default, roots.ToArray(), ProgressReports.Ignored, token);
             AssertImages([.. roots.Select(root => root.Image.ToArray())], await ReadAsync(session, token));
 
             var replaced = lengths.Select((length, index) => Root(1, Key(length, 0), 100 + index, [(byte)(100 + index)])).ToArray();
-            await session.SaveBaseAsync(default, replaced, token);
-            await session.SaveBaseAsync(new long[] { 100, 105 }, default, token);
+            await session.SaveBaseAsync(default, replaced, ProgressReports.Ignored, token);
+            await session.SaveBaseAsync(new long[] { 100, 105 }, default, ProgressReports.Ignored, token);
             byte[][] expected = [.. roots.Where(root => root.RootId % 2 == 0).Select(root => root.Image.ToArray()), [101], [102], [103], [104]];
             AssertImages(expected, await ReadAsync(session, token));
         }, create: true);
@@ -114,7 +114,7 @@ internal static class ProviderBase
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
             var image = JournalSegment.Pair(large.AsMemory(0, 1000).ToArray(), large.AsMemory(1000).ToArray());
-            await session.SaveBaseAsync(default, new[] { new LatticeSavedRoot(1, new byte[] { 1 }, 1, image) }, token);
+            await session.SaveBaseAsync(default, new[] { new LatticeSavedRoot(1, new byte[] { 1 }, 1, image) }, ProgressReports.Ignored, token);
         }, create: true);
 
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
@@ -139,7 +139,7 @@ internal static class ProviderBase
 
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            await session.SaveBaseAsync(default, roots.ToArray(), token);
+            await session.SaveBaseAsync(default, roots.ToArray(), ProgressReports.Ignored, token);
         }, create: true);
 
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>

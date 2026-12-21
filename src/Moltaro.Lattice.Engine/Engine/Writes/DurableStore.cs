@@ -25,6 +25,10 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     private volatile AdmissionState _state = null!;
     private volatile bool _ended;
 
+    // What the session calls whenever the store has taken more of a commit or of a save of the base. The deadline of
+    // an attempt does not use it yet: an attempt has one deadline, whatever it carries.
+    public static readonly Action Progressed = static () => { };
+
     // Under the turn: the last generation whose receipts are known removed. Kept apart from the journal and the
     // admission state, and 0 at open, so that a retirement after an open removes what a crash left behind.
     private long _removedThrough;
@@ -58,7 +62,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         try
         {
             await session.CommitAsync(head.Sequence, head.LastRootId, initial.Encode(),
-                ReadOnlyMemory<LatticePersistenceDecision>.Empty, cancellationToken).ConfigureAwait(false);
+                ReadOnlyMemory<LatticePersistenceDecision>.Empty, Progressed, cancellationToken).ConfigureAwait(false);
         }
         catch (LatticeException error) when (error.Error == LatticeErrorEnum.LeadershipLost)
         {
@@ -167,7 +171,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
                     try
                     {
                         var committed = await AttemptAsync(
-                            token => session.CommitAsync(expected, lastRoot, encoded, decisions, token),
+                            token => session.CommitAsync(expected, lastRoot, encoded, decisions, Progressed, token),
                             recovery.Deadline, cancellationToken).ConfigureAwait(false);
                         _state = state;
                         return committed;

@@ -108,7 +108,7 @@ internal sealed partial class PostgreSqlSession
     }
 
     public async ValueTask SaveBaseAsync(ReadOnlyMemory<long> removedRootIds, ReadOnlyMemory<LatticeSavedRoot> roots,
-        CancellationToken cancellationToken)
+        Action reportProgress, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var types = new int[roots.Length];

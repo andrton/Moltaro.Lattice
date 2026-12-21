@@ -145,6 +145,8 @@ public sealed class LatticeDatabaseOptions
     /// This also extends the wait to discover a failure. MemoryOnly uses no such wait.
     /// </summary>
     /// <remarks>
+    /// An attempt ends once this long passes without progress: a commit or a save of the base that the
+    /// store keeps taking, a statement at a time or bytes at a time, may take longer in all.
     /// A commit that times out ends as the provider reports it. When the provider is certain that
     /// nothing committed, the write reports <see cref="LatticeErrorEnum.Unavailable"/> and the master
     /// stays Ready. When the commit may have committed, or the master lost its connection to the

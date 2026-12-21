@@ -45,6 +45,7 @@ internal sealed partial class PostgreSqlSession(
         ulong expectedSequence, long lastRootId,
         ReadOnlyMemory<byte> admissionState,
         ReadOnlyMemory<LatticePersistenceDecision> decisions,
+        Action reportProgress,
         CancellationToken cancellationToken)
     {
         var successes = Validate(decisions.Span);

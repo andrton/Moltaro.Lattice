@@ -450,7 +450,7 @@ internal sealed class Checkpoint
         using (var deadline = Deadline(cancellationToken))
         {
             var roots = withRoots ? batch.Take() : ReadOnlyMemory<LatticeSavedRoot>.Empty;
-            await _session.SaveBaseAsync(removals, roots, deadline.Token).ConfigureAwait(false);
+            await _session.SaveBaseAsync(removals, roots, DurableStore.Progressed, deadline.Token).ConfigureAwait(false);
         }
 
         if (withRoots)

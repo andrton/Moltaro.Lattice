@@ -74,6 +74,13 @@ public interface ILatticePersistenceSession
     /// <param name="lastRootId">Last allocated root ID after this group. Unchanged without a success.</param>
     /// <param name="admissionState">Opaque engine metadata that replaces the stored state.</param>
     /// <param name="decisions">Distinct operations, each committed or rejected, in position order.</param>
+    /// <param name="reportProgress">
+    /// Call it whenever the store has taken more of this call: a statement completed, or more bytes of a large
+    /// value sent. It is cheap, never blocks and may be called from any thread; a call after the returned task
+    /// completed is ignored. The engine ends the attempt through the token once
+    /// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> passes without a call; a provider that never
+    /// calls it has one deadline per attempt.
+    /// </param>
     /// <param name="cancellationToken">Bounds this attempt independently of write callers.</param>
     /// <returns>The final committed sequence.</returns>
     /// <exception cref="ArgumentException">
@@ -93,6 +100,7 @@ public interface ILatticePersistenceSession
         ulong expectedSequence, long lastRootId,
         ReadOnlyMemory<byte> admissionState,
         ReadOnlyMemory<LatticePersistenceDecision> decisions,
+        Action reportProgress,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -156,6 +164,10 @@ public interface ILatticePersistenceSession
     /// </remarks>
     /// <param name="removedRootIds">Stored root IDs whose rows are removed. An ID without a row is ignored.</param>
     /// <param name="roots">Roots to store, with distinct root IDs, none of them among the removed ones.</param>
+    /// <param name="reportProgress">
+    /// Call it whenever the store has taken more of this call, as for <see cref="CommitAsync"/>: the engine ends
+    /// the attempt once <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> passes without a call.
+    /// </param>
     /// <param name="cancellationToken">Bounds this attempt.</param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing changed.
@@ -166,6 +178,7 @@ public interface ILatticePersistenceSession
     /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing changed.</exception>
     ValueTask SaveBaseAsync(
         ReadOnlyMemory<long> removedRootIds, ReadOnlyMemory<LatticeSavedRoot> roots,
+        Action reportProgress,
         CancellationToken cancellationToken);
 
     /// <summary>

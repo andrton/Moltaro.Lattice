@@ -18,10 +18,10 @@ internal static class ProviderWrites
         {
             AssertHead(session, 0, 0, []);
             Assert.Null(await session.FindReceiptAsync(original.OperationId, token));
-            Assert.Equal(0ul, await session.CommitAsync(0, 0, state, default, token));
+            Assert.Equal(0ul, await session.CommitAsync(0, 0, state, default, ProgressReports.Ignored, token));
             Array.Clear(state);
             var candidate = Success(original with { Fingerprint = fingerprint });
-            Assert.Equal(1ul, await session.CommitAsync(0, 1, new byte[] { 2 }, new[] { candidate }, token));
+            Assert.Equal(1ul, await session.CommitAsync(0, 1, new byte[] { 2 }, new[] { candidate }, ProgressReports.Ignored, token));
             Array.Clear(fingerprint);
             AssertHead(session, 0, 0, []);
         }, create: true);
@@ -33,7 +33,7 @@ internal static class ProviderWrites
                 LatticeOperationStateEnum.Committed, 1, [1]);
             var duplicate = original with { Fingerprint = fresh.Fingerprint, ExpiresAt = original.ExpiresAt.AddDays(1) };
             var error = await Assert.ThrowsAsync<LatticeException>(() => session.CommitAsync(
-                1, 2, new byte[] { 7 }, new[] { Success(fresh), Success(duplicate) }, token).AsTask());
+                1, 2, new byte[] { 7 }, new[] { Success(fresh), Success(duplicate) }, ProgressReports.Ignored, token).AsTask());
             Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
         });
 
@@ -43,7 +43,7 @@ internal static class ProviderWrites
             Assert.Null(await session.FindReceiptAsync(fresh.OperationId, token));
             AssertReceipt(await session.FindReceiptAsync(original.OperationId, token), original,
                 LatticeOperationStateEnum.Committed, 1, [1]);
-            Assert.Equal(1ul, await session.CommitAsync(1, 1, new byte[] { 9 }, default, token));
+            Assert.Equal(1ul, await session.CommitAsync(1, 1, new byte[] { 9 }, default, ProgressReports.Ignored, token));
         });
 
         await InSessionAsync(provider, (session, _) =>
@@ -60,7 +60,7 @@ internal static class ProviderWrites
         await InSessionAsync(provider, async (session, token) =>
         {
             await Assert.ThrowsAnyAsync<ArgumentException>(() => session.CommitAsync(
-                0, 2, new byte[] { 1 }, new[] { Success(original), Success(invalid) }, token).AsTask());
+                0, 2, new byte[] { 1 }, new[] { Success(original), Success(invalid) }, ProgressReports.Ignored, token).AsTask());
         }, create: true);
 
         await InSessionAsync(provider, async (session, token) =>
@@ -89,13 +89,13 @@ internal static class ProviderWrites
                 new(rejected, new byte[] { 6 }, null),
                 new(noChange, new byte[] { 7 }, ReadOnlySequence<byte>.Empty),
             ];
-            Assert.Equal(2ul, await session.CommitAsync(0, 2, new byte[] { 7 }, group, token));
+            Assert.Equal(2ul, await session.CommitAsync(0, 2, new byte[] { 7 }, group, ProgressReports.Ignored, token));
             Array.Clear(first);
             Array.Clear(last);
             Array.Clear(outcome);
             committed = await session.FindReceiptAsync(batch.OperationId, token);
             var refusal = new LatticePersistenceDecision(another, new byte[] { 8 }, null);
-            Assert.Equal(2ul, await session.CommitAsync(2, 2, new byte[] { 8 }, new[] { refusal }, token));
+            Assert.Equal(2ul, await session.CommitAsync(2, 2, new byte[] { 8 }, new[] { refusal }, ProgressReports.Ignored, token));
             AssertHead(session, 0, 0, []);
         }, create: true);
 
@@ -143,10 +143,10 @@ internal static class ProviderWrites
         await InSessionAsync(provider, async (session, token) =>
         {
             await Assert.ThrowsAnyAsync<ArgumentException>(() =>
-                session.CommitAsync(0, 1, new byte[] { 5 }, new[] { success, success }, token).AsTask());
+                session.CommitAsync(0, 1, new byte[] { 5 }, new[] { success, success }, ProgressReports.Ignored, token).AsTask());
             await Assert.ThrowsAnyAsync<ArgumentException>(() => session.CommitAsync(
-                0, 1, new byte[] { 5 }, new[] { success, success with { Effects = null } }, token).AsTask());
-            Assert.Equal(1ul, await session.CommitAsync(0, 3, new byte[] { 9 }, new[] { Success(done) }, token));
+                0, 1, new byte[] { 5 }, new[] { success, success with { Effects = null } }, ProgressReports.Ignored, token).AsTask());
+            Assert.Equal(1ul, await session.CommitAsync(0, 3, new byte[] { 9 }, new[] { Success(done) }, ProgressReports.Ignored, token));
         }, create: true);
 
         await RefusedAsync(0, 4, success);
@@ -163,14 +163,14 @@ internal static class ProviderWrites
             AssertReceipt(await session.FindReceiptAsync(done.OperationId, token), done,
                 LatticeOperationStateEnum.Committed, 1, [1]);
             Assert.Null(await session.FindReceiptAsync(waiting.OperationId, token));
-            Assert.Equal(2ul, await session.CommitAsync(1, 4, new byte[] { 10 }, new[] { success }, token));
+            Assert.Equal(2ul, await session.CommitAsync(1, 4, new byte[] { 10 }, new[] { success }, ProgressReports.Ignored, token));
         });
 
         Task RefusedAsync(ulong sequence, long root, params LatticePersistenceDecision[] group) =>
             InSessionAsync(provider, async (session, token) =>
             {
                 var error = await Assert.ThrowsAsync<LatticeException>(() =>
-                    session.CommitAsync(sequence, root, new byte[] { 5 }, group, token).AsTask());
+                    session.CommitAsync(sequence, root, new byte[] { 5 }, group, ProgressReports.Ignored, token).AsTask());
                 Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
             });
     }
@@ -182,11 +182,11 @@ internal static class ProviderWrites
         var cancelled = new CancellationToken(canceled: true);
         await InSessionAsync(provider, async (session, token) =>
         {
-            Assert.Equal(1ul, await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { Success(committed) }, token));
+            Assert.Equal(1ul, await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { Success(committed) }, ProgressReports.Ignored, token));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.CommitAsync(
-                1, 2, new byte[] { 2 }, new[] { Success(absent) }, cancelled).AsTask());
+                1, 2, new byte[] { 2 }, new[] { Success(absent) }, ProgressReports.Ignored, cancelled).AsTask());
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                session.CommitAsync(1, 1, new byte[] { 3 }, default, cancelled).AsTask());
+                session.CommitAsync(1, 1, new byte[] { 3 }, default, ProgressReports.Ignored, cancelled).AsTask());
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 session.FindReceiptAsync(committed.OperationId, cancelled).AsTask());
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
@@ -211,14 +211,14 @@ internal static class ProviderWrites
         await InSessionAsync(provider, async (session, token) =>
         {
             LatticePersistenceDecision[] group = [Entry(1), Entry(2), Entry(3)];
-            Assert.Equal(3ul, await session.CommitAsync(0, 3, new byte[] { 1 }, group, token));
+            Assert.Equal(3ul, await session.CommitAsync(0, 3, new byte[] { 1 }, group, ProgressReports.Ignored, token));
 
             var sequence = 0ul;
             await using (var entries = session.ReadJournalAsync(0, 3, token).GetAsyncEnumerator(token))
             {
                 Assert.True(await entries.MoveNextAsync());
                 ExpectEntry(entries.Current, ++sequence);
-                Assert.Equal(4ul, await session.CommitAsync(3, 4, new byte[] { 2 }, new[] { Entry(4) }, token));
+                Assert.Equal(4ul, await session.CommitAsync(3, 4, new byte[] { 2 }, new[] { Entry(4) }, ProgressReports.Ignored, token));
                 while (await entries.MoveNextAsync())
                 {
                     ExpectEntry(entries.Current, ++sequence);
