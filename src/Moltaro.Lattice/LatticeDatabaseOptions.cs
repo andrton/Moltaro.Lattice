@@ -133,6 +133,10 @@ public sealed class LatticeDatabaseOptions
     /// another name.
     /// </para>
     /// <para>
+    /// Ending a call to the store of a Durable master can take the provider longer than this time; its
+    /// documentation says how long.
+    /// </para>
+    /// <para>
     /// <see cref="Validate"/> refuses zero, a negative value, <see cref="Timeout.InfiniteTimeSpan"/>
     /// and a value of more than one day, for a master as for a child.
     /// </para>
@@ -145,12 +149,10 @@ public sealed class LatticeDatabaseOptions
     /// This also extends the wait to discover a failure. MemoryOnly uses no such wait.
     /// </summary>
     /// <remarks>
-    /// An attempt ends once this long passes without progress: a commit or a save of the base that the
-    /// store keeps taking, a statement at a time or bytes at a time, may take longer in all. Ending a
-    /// call can take the provider time of its own: on a network gone silent the PostgreSQL provider
-    /// ends it up to twice the connect <c>Timeout</c> of its connection string later, plus a lookup of
-    /// the host name, as the provider's documentation says. The same holds for every call the master
-    /// ends: an open, a close and the maintenance of the base as well.
+    /// An attempt ends once this long passes without progress. Only a large commit or save of the base
+    /// reports progress, while the store keeps taking it, and may take longer in all; the provider's
+    /// documentation says from which size. Ending a call can take the provider longer; its
+    /// documentation says how long.
     /// A commit that times out ends as the provider reports it. When the provider is certain that
     /// nothing committed, the write reports <see cref="LatticeErrorEnum.Unavailable"/> and the master
     /// stays Ready. When the commit may have committed, or the master lost its connection to the

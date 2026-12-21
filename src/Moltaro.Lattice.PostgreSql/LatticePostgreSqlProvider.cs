@@ -36,17 +36,19 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     /// <remarks>
     /// Leave <c>Command Timeout</c> out of the connection string. The engine bounds every call to the
     /// store: an attempt ends once <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> passes
-    /// without progress, so a commit that the store keeps taking may run longer than a command timeout.
+    /// without progress. A commit or a save of the base of more than 2 MiB makes progress while the
+    /// store keeps taking its data or finishes parts of it, and may take longer in all; a smaller one
+    /// has to finish within that time.
     /// <para>
     /// Before Npgsql breaks a connection whose call the engine ends, it sends a cancel request to the
     /// server on a new connection. On a network gone silent that request waits for the connect
     /// <c>Timeout</c>, twice when <c>GssEncryptionMode</c> is <c>Prefer</c>, its default, since
     /// Npgsql then tries again without GSS encryption, and a host name is looked up first. So an
     /// attempt ends within <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> of its last
-    /// progress plus at most twice <c>Timeout</c> and that lookup; an open, a close and the maintenance
-    /// of the base end that much after their own deadlines. Keep <c>Timeout</c> short, give an IP
-    /// address or use a reliable resolver, and set <c>GssEncryptionMode=Disable</c> where the server
-    /// does not use GSS encryption.
+    /// progress plus at most twice <c>Timeout</c> and that lookup; an open, a close and a save of the
+    /// base end that much after their own deadlines. The lookup depends on the resolver of the system,
+    /// which has to be reliable. A shorter <c>Timeout</c> shortens the rest, and so does
+    /// <c>GssEncryptionMode=Disable</c> where the server does not use GSS encryption.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
