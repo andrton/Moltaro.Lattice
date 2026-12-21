@@ -4,13 +4,13 @@ using Moltaro.Lattice.TestSupport;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 
-// A search whose Offset lies past its last match ends a few rounds after its walk is exhausted, however often
-// another entity type is written, with no token and no ReadTimeLimit to end it (docs/design/ordered-index.md, "How
-// a range is walked", 7). The test counts the roots the step takes (TakenRoots): a round that walks again over an
-// entry it passed takes that root again.
+// A search whose Offset lies past its last match ends a few rounds after its walk is exhausted, whatever another
+// entity type publishes meanwhile, with no token and no ReadTimeLimit to end it (docs/design/ordered-index.md,
+// "How a range is walked", 7). The test counts the rounds of the step (SearchRounds) and makes a publication land
+// inside every round that takes a root (PublicationAtEachTake).
 public sealed class OffsetUnderWritesTests
 {
-    // The rounds after the walk is exhausted that may walk again over an entry it passed.
+    // The rounds a step may walk after the round that exhausts its walk.
     private const int RoundsAfterTheEnd = 2;
 
     // The key of the matches of the search by a full key, and the leading field of those of the search by
@@ -32,7 +32,9 @@ public sealed class OffsetUnderWritesTests
     [MemberData(nameof(Searches))]
     public async Task Find_whose_Offset_lies_past_its_last_match_ends_while_another_entity_type_is_written_without_pause(bool fullKey, int matches)
     {
-        await using var database = await EngineMaster.OpenAsync(IndexSchema.Utf8);
+        var rounds = new SearchRounds();
+
+        await using var database = await OpenAsync(rounds);
         var uncounted = database.Set<IndexSchema.Uncounted>();
         var options = new LatticeFindOptions { Offset = matches + 1 };
         var search = fullKey
@@ -41,33 +43,55 @@ public sealed class OffsetUnderWritesTests
 
         await uncounted.InsertAsync(new IndexSchema.Uncounted { Id = 1, Number = 0 });
 
-        // The roots the walk takes when nothing is published.
-        var quiet = TakenRoots.Arm(database, waitingTakes: 0);
+        // On a quiet database the round that exhausts the walk is the last one.
+        Assert.Equal((0, false), rounds.Count(search));
 
-        Assert.Equal((0, false), search());
+        var quiet = rounds.Readings;
 
         // The same search while another thread writes without pause, and every take waits for a publication, so
-        // that every round that takes a root sees one. A round that ends for room or after EntriesPerRound entries
-        // does not look at the sequence: only rounds after the walk is exhausted take roots beyond the quiet count.
-        var walked = quiet.Taken;
-        var underWrites = TakenRoots.Arm(database, waitingTakes: walked + RoundsAfterTheEnd);
+        // that every round that takes a root meets one: the round that exhausts the walk, and a round that walks
+        // again over what it passed. Both searches take one step, and the rounds before the walk is exhausted do
+        // not depend on publications, so the step's readings beyond the quiet ones are its rounds after it.
+        // Past the bound the takes stop waiting and the writer stops, so that a step that would not end does.
+        var pastTheBound = () => rounds.Readings - quiet > RoundsAfterTheEnd;
         var stop = false;
+
+        PublicationAtEachTake.Arm(database, waits: () => !pastTheBound());
+
         var writer = OwnThread.Run(() =>
         {
-            for (var number = 1L; !Volatile.Read(ref stop) && !underWrites.PastWaits; number++)
+            for (var number = 1L; !Volatile.Read(ref stop) && !pastTheBound(); number++)
             {
                 OwnThread.Wait(uncounted.ReplaceAsync(new IndexSchema.Uncounted { Id = 1, Number = number }));
             }
         });
 
-        var answer = await OwnThread.Run(search).WaitAsync(TestWait.Bound);
+        var answer = await OwnThread.Run(() => rounds.Count(search)).WaitAsync(TestWait.Bound);
 
         Volatile.Write(ref stop, true);
         await writer.WaitAsync(TestWait.Bound);
 
         Assert.Equal((0, false), answer);
-        Assert.True(underWrites.Taken - walked <= RoundsAfterTheEnd,
-            $"Under the writes the step took {underWrites.Taken} roots, {walked} on a quiet database: after its walk was exhausted it walked again over what it had passed.");
+        Assert.True(rounds.Readings - quiet <= RoundsAfterTheEnd,
+            $"Under the writes the step walked {rounds.Readings - quiet} rounds after the round that exhausted its walk, at most {RoundsAfterTheEnd} expected.");
+    }
+
+    // A master whose reads take their timestamps from the rounds counted, under a time limit they never reach.
+    private static async Task<EngineDatabase> OpenAsync(SearchRounds rounds)
+    {
+        var database = EngineDatabase.Create(
+            new LatticeDatabaseOptions
+            {
+                DatabaseName = TestOptions.DatabaseName,
+                PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+                Schema = IndexSchema.Utf8,
+                ReadTimeLimit = TimeSpan.FromDays(1),
+            },
+            new EngineTestInputs { ReadTimestamps = rounds.Timestamps });
+
+        await database.OpenAsync();
+
+        return database;
     }
 
     // Matches of Counted at the key Number, between two entities of the keys beside it, and the search by the
