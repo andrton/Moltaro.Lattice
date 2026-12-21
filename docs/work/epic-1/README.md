@@ -12,7 +12,9 @@ with a master whose sends to its children never wait for a write ([S33FL](sprint
 the write coordinator and the journal regrouped after [the review](decisions.md#the-review-of-18-december-2026)
 ([S33FR](sprints/s33fr.md#record)). The [status](#status) lists every sprint, and the
 [current contract](contract-today.md) and the [architecture](../../design/architecture.md) say what
-exists. Next [S34](sprints/s34.md).
+exists. Next, in the order the owner approved after [the review of 21 December
+2026](decisions.md#the-review-of-21-december-2026): [S33C](sprints/s33c.md), [S33S](sprints/s33s.md),
+[S34B](sprints/s34b.md), [S34L](sprints/s34l.md), [S34](sprints/s34.md) and [S34T](sprints/s34t.md).
 
 ## Goal
 
@@ -126,7 +128,7 @@ S01 ground
                                              └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
                                                  └─ S29 fast start, one durable transaction, saved base, recovery under failure
                                                      └─ S33 bounded delivery ── S34A advisory locks ── S33R ── S33D ── S33F review fixes, receipt cleanup, simpler contract ── S33G encoding refusals ── S33H database name ── S33FL load failures ── S33FR
-                                                         └─ S34 reconnect ── S25Q several values and indexes ── S35 cluster
+                                                         └─ S33C documents, release workflow ── S33S waits with an end ── S34B deadlines ── S34L listener ── S34 reconnect ── S34T test causes ── S25Q several values and indexes ── S35 cluster
                                                              └─ S36 restore ── S37 offline migration
                                                                  └─ S39 ── S40 ── S41 ── S42
 ```
@@ -242,7 +244,12 @@ Why this order:
 | [S33H](sprints/s33h.md) | A database name that the application sets and that a child checks against its master; a Durable store keeps the name it was created with | Full | Done on 20 December 2026. [Record](sprints/s33h.md#record) |
 | [S33FL](sprints/s33fl.md) | Fixes of tests failing under load on main, before S33FR | Full | Done on 20 December 2026. [Record](sprints/s33fl.md#record) |
 | [S33FR](sprints/s33fr.md) | The write coordinator's files regrouped ([B1](../refactoring-archive.md#after-s33-and-s34a)), the journal in a sub-folder ([B7](../refactoring-archive.md#review-of-18-december-2026)), MemoryOnly's own counter removed; one timer rounding ([B10](../refactoring.md#after-the-last-review-round-of-s33f)) moved to S34 | Refactoring | Done on 20 December 2026. [Record](sprints/s33fr.md#record) |
-| [S34](sprints/s34.md) | Reconnect, reload and a restarted master | Full | Not started |
+| [S33C](sprints/s33c.md) | Documents and the release workflow after the review of 21 December 2026 | Light | Not started |
+| [S33S](sprints/s33s.md) | No wait without an end at the store, at a peer or in a search | Full, critical | Not started |
+| [S34B](sprints/s34b.md) | A write's deadline decides its admission ([Q94](../open-questions-answered.md)); re-armed timers; receive deadlines | Full, critical | Not started |
+| [S34L](sprints/s34l.md) | The listener and the deadline of a handshake | Full | Not started |
+| [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | Not started. Waits for the owner's answers named in its brief |
+| [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
 | [S36](sprints/s36.md) | Restore and a new history | Full | Not started |

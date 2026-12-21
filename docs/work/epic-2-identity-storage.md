@@ -1,6 +1,9 @@
 # Epic 2: Storage for ASP.NET Core Identity
 
-**Status:** the core delivers what the stores need, except a version declared in the schema for `ConcurrencyStamp` ([S33F part 5](epic-1/sprints/s33f.md)); the package is a contract and its stores are not implemented · 18 December 2026 · follows [Epic 1](epic-1/README.md)
+**Status:** the core delivers everything the stores need, a version declared in the schema
+included ([S33F part 5](epic-1/sprints/s33f.md)). The package is a contract, and its stores are
+not implemented. Whether this epic runs beside Epic 1 is the owner's decision · 21 December 2026 ·
+follows [Epic 1](epic-1/README.md)
 
 ## Goal
 
@@ -103,12 +106,14 @@ claims is one batch. By decision O18 of Epic 1 a batch has no limit of its own, 
 is deleted in one step however many belongings it has; a batch that the master cannot
 hold is refused as a whole, and the store reports that and does not delete in parts.
 
-**Concurrency.** Planned with the versions of [S33F part 5](epic-1/sprints/s33f.md); a
-schema cannot declare a version yet, and `identity.schema.json` declares
-`ConcurrencyStamp` as an ordinary field. The plan: the schema declares `ConcurrencyStamp`
-as the version of users and roles, a `String` that the database fills with the revision
-on read. Saving a user replaces the entity, and the master compares the stamp in the copy
-with the current revision in the same write. A stale stamp fails with `RevisionConflict`,
+**Concurrency.** A schema declares a version since [S33F part 5](epic-1/sprints/s33f.md)
+(`"Version": "ConcurrencyStamp"`, see the [schema guide](../guide/schema.md#versions)).
+`identity.schema.json` and the schema of the tests still declare `ConcurrencyStamp` as an
+ordinary field, and `LatticeIdentitySchema.Validate` does not require a version; stage 2
+changes all three. The schema declares `ConcurrencyStamp` as the version of users and roles,
+a `String` that the database fills with the revision on read. Saving a user replaces the
+entity, and the master compares the stamp in the copy with the current revision in the same
+write. A stale stamp fails with `RevisionConflict`,
 which the store reports as the concurrency error; on success the copy carries the new
 stamp. `SecurityStamp` stays an ordinary field.
 
@@ -150,7 +155,7 @@ Making them configurable is not planned until an application needs it.
 | # | Requirement | Needed for | State in the core |
 | --- | --- | --- | --- |
 | R1 | A unique index, on one field or several, enforced by the master on every write | User names, role names, external logins, memberships, token names; one user per name under concurrent registration | **Works**: declared in the schema, enforced by the master on every write and reported as `UniqueConstraintViolation` |
-| R2 | Search through a declared index, by equality on all or on the leading fields | Every lookup that is not by primary key | **Works**: `Index(name)` with `Find` or `FindAsync`, by equality on up to four leading fields |
+| R2 | Search through a declared index, by equality on all or on the leading fields | Every lookup that is not by primary key | **Works**: `Index(name)` with `Find`, by equality on up to four leading fields |
 | R3 | Fields that hold collections | — | Not used by this package. Part of the engine scope regardless |
 | R4 | Find entities by a value inside one of their collections | — | Not used by this package. Outside the first engine milestone |
 | R5 | A .NET class bound to an entity type may take its properties from a base class in another assembly and add its own | The application's user class derives from `IdentityUser<string>` | **Works**; covered by tests |
@@ -159,7 +164,7 @@ Making them configurable is not planned until an application needs it.
 | R8 | A write that succeeds only if the entity still has the revision that was read | Optimistic concurrency | **Works** |
 | R9 | Keys of type String and Guid. Fields of type String, Boolean, Int32, nullable DateTimeOffset | The fields of the Identity data classes | **Works** |
 | R10 | Several databases in one application, each obtainable by name from dependency injection | Identity data in a database of its own | **Works** |
-| R11 | Enumerating all entities of a type, within a budget | `IQueryable` over users and roles, for administrative lists | **Works**: `Enumerate` and `EnumerateAsync`, within the read limits of the options; cost to be measured at 100,000 users |
+| R11 | Enumerating all entities of a type, within a budget | `IQueryable` over users and roles, for administrative lists | **Works**: `Enumerate`, within the read limits of the options; cost to be measured at 100,000 users. `Users` and `Roles` will be LINQ to objects over it: every `Where` will copy every entity, and the asynchronous operators of Entity Framework, such as `ToListAsync`, will not apply; the guide of the package will say so |
 | R12 | A write submitted through a child completes when that child has applied it, and related operations can require a position | An application on a replica creates a user and reads it back | **Works**: a write through a child returns once the child has applied it; on another node, `WaitForPositionAsync` with the `Position` of the write makes the reads after it see that write |
 | R13 | A write batch: several inserts, replaces and deletes, also of different entity types, with their conditions, applied atomically at one position | Deleting a user or a role with what belongs to it; several claims at once | **Works**: `ILatticeWriteBatch` |
 
@@ -191,13 +196,22 @@ requirement of [Epic 3](epic-3-after-the-first-milestone.md).
 6. **A custom schema.** The tests run on a schema the application edited: its own user
    class with its own fields, and its own entity type in the same database.
 7. **Release only:** the data survives a restart of the application.
+8. **Release only: the guide of the package says where its secrets travel.** Password
+   hashes, security stamps, authenticator keys and recovery codes are stored data, so every
+   child holds them, and they cross the replication port. That port has no authentication
+   and no TLS ([replication and hosting](../decisions/replication-and-hosting.md)). The guide
+   says to keep the Identity data on a master alone, or to run children only on a network
+   trusted as the database is.
 
 ## Open questions
 
-1. **When does a pending change reach the database?** Identity calls the store to add a
-   role and then calls it again to save the user. The store either writes each call at
-   once, or collects them and writes one batch when the user is saved. The second is
-   atomic and is what the relational stores do.
+1. **When does a pending change reach the database?** Decided by the planner on 21 December
+   2026, after [the review of that day](epic-1/decisions.md#the-review-of-21-december-2026):
+   the store collects the changes and writes them with the user in one batch, in
+   `UpdateAsync`. This is a matter of correctness. `UserManager.AddToRoleAsync` calls the
+   store and then `UpdateUserAsync`. If the role were written at once and the user's replace
+   then lost a race, Identity would report a failure while the role stayed. The same holds
+   for claims, logins and tokens. The relational stores roll both back.
 2. **Which key types does the first version support?** String now. Guid costs little.
    Integer keys need generated ids, which the database does not provide.
 3. **How does the store carry a position between requests (R12)?** A write through a child is
@@ -207,7 +221,9 @@ requirement of [Epic 3](epic-3-after-the-first-milestone.md).
    that keeps the position of its last write for its lifetime (one web request) and waits for
    it before a read, or an application that waits for it from its request context before it
    calls the store. The host has to carry the position from a response to the next request
-   either way.
+   either way. Two requests in parallel give two positions, and an application cannot tell
+   today which is later, because `LatticePosition` exposes no order. Choosing the later of
+   two positions within one history is part of this answer.
 4. **What does deleting a user with many belongings do?** Answered by decision O18 of
    Epic 1: a batch has no limit of its own, so the user and all it owns are one batch. A
    batch the master cannot hold is refused as a whole and the store reports that; it never
@@ -215,6 +231,17 @@ requirement of [Epic 3](epic-3-after-the-first-milestone.md).
 5. **How does the default declaration reach an application that installs the package?**
    Today it is a file in the sources and a method that returns its text. It can also be
    shipped as a content file of the package.
+6. **Natural keys for the five record entity types?** Composite primary keys exist since
+   [S25K](epic-1/sprints/s25k.md). Keying a role of a user by (user, role), a login by
+   (provider, key) and a token by (user, provider, name) removes a generated id and one
+   unique index per type. Removing a role, a login or a token then becomes a delete by key
+   with no read first. This is the uniqueness from primary keys that the owner chose on
+   14 November 2026, before composite keys existed. Recommended for stage 2; until then the
+   table above stands.
+7. **Several users with one e-mail.** `ByNormalizedEmail` is not unique, so
+   `FindByEmailAsync` can meet two users. Its behavior in that case is stated in stage 2,
+   as the relational store's is. An application that sets `RequireUniqueEmail` declares the
+   index unique, which `Validate` allows.
 
 ## Stages
 

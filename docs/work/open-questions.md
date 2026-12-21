@@ -154,7 +154,7 @@ in the meantime.
 | **Question** | Recovery compares the count of each entity type after the replay with the count saved at the base position, plus the inserts and less the deletes of the replayed journal. A store that loses the row of one entity and keeps the row of one deleted before the position leaves every count right, and the master opens Ready with the wrong entities. Should recovery detect that too? |
 | **Until answered** | Accepted as the limit of S33F part 1 (the planner, 18 December 2026): the brief prescribed the count and named this case as the one it cannot catch. `docs/decisions/checkpoint-and-journal.md` says a base that lost or gained a row that changes the count of its entity type never opens, and that a substitution which keeps every count is not detected yet. `SubstitutedRowProbes` stays in the tree, skipped with that reason. |
 | **Planned** | Beside each count, an order-independent digest of the root IDs of that entity type, adjusted by every insert and delete as the count is, saved with the base at its position and adjusted by the replayed journal; recovery compares it after the replay. Cost: one hash and one addition per insert and delete on the publishing thread, one digest per entity type in the stored base, and at recovery one hash per loaded root and per replayed effect. A fuzzy base is read while writes go on, so the digest, like the count, has to be the one of the saved position, not one computed from the rows read. |
-| **Decides** | The planner, at the architect's review at the end of stage 7: a place in the plan, or a written refusal. |
+| **Decides** | Placed in [S36](epic-1/sprints/s36.md) by the planner on 21 December 2026, after [the review of that day](epic-1/decisions.md#the-review-of-21-december-2026): a restore validates a store, and the digest is part of that validation. |
 
 ### Q92. Does a view confirm a miss, or only a test say so?
 
@@ -173,7 +173,7 @@ in the meantime.
 | **Found** | 20 December 2026, by an implementer of [S33FL](epic-1/sprints/s33fl.md). |
 | **Question** | Once in about 10,000 runs under load, `TextMetadataMigrationTests` found 400 B held on the master beyond its charge at rest. A raw connection that sends nothing to a test's master gives exactly that: the two buffers of a handshake, which are held and, by design, not charged. The test's own child does not open such a connection there, so the likely source is a foreign peer reaching a reused port. Should a reading at rest exclude connections in their handshake, or should tests listen where no foreign peer can reach them? |
 | **Until answered** | Nothing changes. One such source is known and gone since S33FL: a flood in `DatabaseNameProbes` dialed ports at 127.0.0.1 that its master had freed, and reached another test's proxy. If it appears in a loaded round of the final head of S33FL or in CI, it stops that merge. |
-| **Decides** | The planner, at the architect's review at the end of stage 7. |
+| **Decides** | Placed in [S34T](epic-1/sprints/s34t.md) by the planner on 21 December 2026: every test listens on an address of its own, where no foreign peer reaches it. |
 
 ### Q96. A child's status request waits for a write
 
@@ -201,5 +201,25 @@ in the meantime.
 | **Question** | A close cancels an attempt of a checkpoint that a caller started, but not one of the background worker. That one ends at its deadline, so a close of a master whose store hangs takes up to `PersistenceAttemptTimeout`. `AttemptDeadlineProbes` states that. Should the close cancel it as well? |
 | **Until answered** | Nothing changes. The close completes within the attempt timeout. |
 | **Decides** | The planner, at the architect's review at the end of stage 7. |
+
+### Q99. Does a frozen child keep its advisory locks?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by [the review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-2026). |
+| **Question** | A master reads a child's stream with no deadline, an idle child sends nothing, and no socket has a keepalive. A child whose host dies keeps its grants until TCP gives up, about 15 minutes on Linux. A child whose process is frozen (a suspended VM, a debugger) keeps its grants without end, because its kernel keeps acknowledging. [S34](epic-1/sprints/s34.md) gives the master a deadline on a child's stream and the child a liveness frame. The question is whether a frozen child, which sends no liveness frame, loses its grants. If it does, a grant becomes a lease, and a caller that holds a lock across a pause longer than the deadline can lose it while it still works. |
+| **Recommended** | Yes, as the detection of a lost connection, not as a lease the application renews. The engine of the child sends the frame, never application code, so only a process that has stopped as a whole misses it; the master then treats the child as lost, and its grants end as they do on any loss. The [advisory locks](../decisions/advisory-locks.md) decision says "There is no lease expiry" and turns leases down under "Costs and alternatives". A yes amends that decision: it adds that a child silent beyond the liveness deadline is lost. |
+| **Until answered** | Nothing changes. S34 does not start without the answer. |
+| **Decides** | The owner. It amends an accepted decision record. |
+
+### Q100. Does a durable store keep the .NET class of an entity type?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by [the review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-2026). |
+| **Question** | The saved schema holds each entity type's `ClrType` (`SchemaBinaryFormat`), and a master opens a store only with a schema equal to the saved one, byte for byte (`DurableCatalog`). An application that moves `MyApp.User` to another namespace cannot open its store with the new schema. Without the schema, it loads the old name, and `Set<User>()` fails. Until the offline migration of [S37](epic-1/sprints/s37.md) exists, the same holds for a new field or index. The Identity package writes the application's user class into `ClrType`, so moving that class locks the user store. |
+| **Recommended** | The store keeps no class. The class is bound when the instance opens, from the schema the application supplies; principle 1 matches a class to its entity type once, and a class name is not part of what the data means. The layouts still have to be equal. |
+| **Until answered** | Nothing changes. The saved format is fixed for the release in [S42](epic-1/sprints/s42.md), so the answer is needed before then. If the store keeps no class, the change goes into S37, which already changes how a saved schema is compared. |
+| **Decides** | The owner. It changes the saved format and what an open accepts. |
 
 Answered entries are kept in the [answered questions](open-questions-answered.md).

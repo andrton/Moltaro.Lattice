@@ -10,7 +10,7 @@ entry is written and answered is in [how the register is used](open-questions.md
 | --- | --- |
 | **Found** | 20 December 2026, by the implementer of [S33FL](epic-1/sprints/s33fl.md), in `UpdateBitmapTests` under load. |
 | **Question** | A new operation ID is admitted only in its own generation or the next, about 60–120 s (`docs/design/operation-retry-protocol.md`), while a write's deadline and `SlowPeerTimeout` can be much longer. A forwarded write that reaches the master late is refused with `OperationExpired` and never executed, although its deadline has not passed. Is that the behavior an application should get? |
-| **Answered** | By the owner on 20 December 2026: no. [S34](epic-1/sprints/s34.md) revises the rule and its decision record so that admission honors the write's deadline, and keeps every exactly-once guarantee. Until then the code follows the decision as it stands; in S33FL the master of `UpdateBitmapTests` runs on an operation clock that does not move, since the test does not state the generation window. |
+| **Answered** | By the owner on 20 December 2026: no. [S34B](epic-1/sprints/s34b.md) revises the rule and its decision record so that admission honors the write's deadline, and keeps every exactly-once guarantee. Until then the code follows the decision as it stands; in S33FL the master of `UpdateBitmapTests` runs on an operation clock that does not move, since the test does not state the generation window. |
 
 ### Q93. A durable write refused for memory when its group is encoded
 
