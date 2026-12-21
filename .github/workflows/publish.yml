@@ -3,50 +3,79 @@ name: Publish
 # Pushing a tag such as v0.1.0 or v0.2.0-alpha.1 builds, tests and publishes that version
 # of the packages to nuget.org. A release is cut from main only; see docs/work/branches.md.
 #
-# No API key is stored. The workflow proves to nuget.org which repository and workflow it
-# is (Trusted Publishing) and receives a key that lives for an hour. Two things have to
-# exist before the first release, and docs/work/branches.md lists them: the trusted
-# publishing policy in the owner's account on nuget.org, and the repository secret
-# NUGET_USER with the name of that account.
+# Two jobs, so that nothing a build or a test runs can publish. The first builds, packs and
+# tests with read access only and keeps the packages as an artifact of the run. The second
+# runs in the environment release, takes the packages and pushes them; only it may ask
+# GitHub for the token that nuget.org exchanges for a key.
+#
+# No API key is stored. The second job proves to nuget.org which repository, workflow and
+# environment it is (Trusted Publishing) and receives a key that lives for an hour. What has
+# to exist before the first release is listed in docs/work/branches.md, "Setting up
+# publishing on nuget.org".
 on:
   push:
     tags: ['v*']
 
 permissions:
   contents: read
-  # Lets the job ask GitHub for the token that nuget.org exchanges for the key.
-  id-token: write
-
-defaults:
-  run:
-    working-directory: src
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: src
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The whole history, to tell whether the tagged commit is on main.
           fetch-depth: 0
       - name: Refuse a tag that is not on main
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: src/global.json
       - name: Take the version from the tag
         run: echo "PACKAGE_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
       - run: dotnet build --configuration Release -p:Version=$PACKAGE_VERSION
-      - run: dotnet test --configuration Release --no-build
       - run: dotnet pack --configuration Release --no-build -p:Version=$PACKAGE_VERSION --output ../artifacts
-      # Asked for after the build and the tests, right before the push: the key lives an hour.
+      # The global.json goes with the packages, so that the push job installs the SDK line of
+      # src/global.json without a checkout of the code.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: |
+            artifacts/*.nupkg
+            src/global.json
+          if-no-files-found: error
+      # After the upload, so that no code a test runs can change what was packed; a failure still stops the push.
+      - run: dotnet test --configuration Release --no-build
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    # The owner's protection rules of this environment decide whether the push may run.
+    environment: release
+    permissions:
+      # Lets the job ask GitHub for the token that nuget.org exchanges for the key.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: src/global.json
+      # Asked for right before the push: the key lives an hour.
       - name: Get a short-lived key from nuget.org
         id: login
-        uses: NuGet/login@v1
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           user: ${{ secrets.NUGET_USER }}
       - name: Push to nuget.org
         run: >
-          dotnet nuget push "../artifacts/*.nupkg"
+          dotnet nuget push "artifacts/*.nupkg"
           --source "https://api.nuget.org/v3/index.json"
           --api-key "${{ steps.login.outputs.NUGET_API_KEY }}"
