@@ -32,9 +32,14 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     /// </summary>
     /// <param name="connectionString">The Npgsql connection string for the physical database.</param>
     /// <param name="schemaName">The dedicated PostgreSQL schema name, without SQL quoting.</param>
+    /// <remarks>
+    /// Leave <c>Command Timeout</c> out of the connection string. The engine bounds every call to the
+    /// store: an attempt ends once <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> passes
+    /// without progress, so a commit that the store keeps taking may run longer than a command timeout.
+    /// </remarks>
     /// <exception cref="ArgumentException">
-    /// An argument is missing or blank, the connection string is malformed, the driver
-    /// connection timeout or command timeout is infinite (<c>Timeout=0</c>, <c>Command Timeout=0</c>) or the schema
+    /// An argument is missing or blank, the connection string is malformed, sets an infinite
+    /// connection timeout (<c>Timeout=0</c>) or sets <c>Command Timeout</c> to any value, or the schema
     /// name contains a null character, is invalid Unicode, exceeds 63 UTF-8 bytes or uses
     /// a reserved namespace (<c>public</c>, <c>information_schema</c> or a <c>pg_</c> prefix).
     /// </exception>

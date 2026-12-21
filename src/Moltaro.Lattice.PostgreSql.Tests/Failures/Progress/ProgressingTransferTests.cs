@@ -10,16 +10,21 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 // An attempt is ended by time without progress, not by its size: a write or a save of the base that a working
 // connection carries for longer than PersistenceAttemptTimeout completes, and one the store stops taking ends within
 // that timeout of its last progress (ILatticePersistenceSession.CommitAsync, reportProgress). The connection runs
-// through a proxy that takes at most Transfer.BytesPerSecond from the client.
+// through a proxy that takes at most a given rate from the client, Transfer.BytesPerSecond unless a test says another.
 public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    // What the end of an attempt may lag behind its timeout, counted from its last progress: the timer of the
-    // deadline, the thread that runs it and the end of the provider's call on a loaded machine. A cancel request
-    // that waits for its new connection is not in it: new connections get no answer while the store has stopped.
-    private static readonly TimeSpan Lag = TimeSpan.FromSeconds(1);
+    // What the end of an attempt may lag behind its timeout, counted from its last progress. Generous, out of reach of
+    // a loaded machine: the engine's tests state the exact point (Commits/AttemptProgressTests).
+    private static readonly TimeSpan Lag = TimeSpan.FromSeconds(10);
 
-    // The entities of the write batch, each a part of three attempt timeouts.
+    // The entities of a write batch, each a part of what the batch carries.
     private const int Parts = 48;
+
+    // A transfer that outlasts Npgsql's default Command Timeout of 30 s by more than half of it, at a rate low enough
+    // that the batch stays small: 24 MiB at 512 KiB a second take 48 s.
+    private const int SlowBytesPerSecond = 512 * 1024;
+    private const int SlowBytes = 24 * 1024 * 1024;
+    private static readonly TimeSpan SlowTransfer = TimeSpan.FromSeconds(SlowBytes / SlowBytesPerSecond);
 
     [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
     public async Task A_write_batch_whose_transfer_takes_three_attempt_timeouts_commits()
@@ -117,23 +122,23 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     }
 
     // Npgsql's Command Timeout counts on the read of a command from when it is sent, and a group sent with one Sync
-    // gets no byte back before its end.
+    // gets no byte back before its end. The connection string leaves it at its default; the attempt timeout is above
+    // the whole transfer, so that only the command timeout can end the commit.
     [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
-    public async Task A_write_batch_commits_while_its_transfer_takes_longer_than_the_Command_Timeout_of_the_connection()
+    public async Task A_write_batch_whose_transfer_takes_longer_than_the_default_Command_Timeout_of_Npgsql_commits()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);
-        var connection = new NpgsqlConnectionStringBuilder(proxy.ConnectionString) { CommandTimeout = Transfer.AttemptSeconds }.ConnectionString;
-        await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(connection, "command_timeout"),
-            attempt: TimeSpan.FromSeconds(10 * Transfer.AttemptSeconds)));
+        await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(proxy.ConnectionString, "command_timeout"),
+            attempt: 2 * SlowTransfer));
         var blobs = master.Set("Blob");
         var batch = master.CreateWriteBatch();
         for (var id = 1L; id <= Parts; id++)
         {
-            batch.Insert(Blob(blobs, id, Transfer.ThreeTimeouts / Parts));
+            batch.Insert(Blob(blobs, id, SlowBytes / Parts));
         }
 
-        proxy.BytesPerSecond = Transfer.BytesPerSecond;
-        var written = await batch.CommitAsync().AsTask().WaitAsync(TestWait.Bound);
+        proxy.BytesPerSecond = SlowBytesPerSecond;
+        var written = await batch.CommitAsync().AsTask().WaitAsync(SlowTransfer + TestWait.Bound);
 
         Assert.True(written.Changed);
     }
