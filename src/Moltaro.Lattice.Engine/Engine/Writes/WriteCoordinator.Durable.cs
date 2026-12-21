@@ -546,7 +546,7 @@ internal sealed partial class WriteCoordinator
         if (write.Forwarded is { } forwarded)
         {
             forwarded.ReleaseInput();
-            forwarded.Replies.Replay(forwarded.CorrelationId, answer.Result, answer.Updates);
+            forwarded.Replies.Replay(forwarded.CorrelationId, forwarded.ReplyCharge, answer.Result, answer.Updates);
         }
 
         DecideSuccess(write, answer.Result, ref hold);

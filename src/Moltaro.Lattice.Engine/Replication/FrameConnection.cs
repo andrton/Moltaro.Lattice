@@ -32,6 +32,9 @@ internal sealed class FrameConnection : IDisposable
 
     private readonly Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? _beforeMasterSend;
 
+    // For a master: the pause of its reading from the child, which counts how long its sends wait for it.
+    private readonly ReadingPause? _pause;
+
     // Received bytes: the unread ones lie from _start to _end. The full buffer holds two of the largest
     // frames: a frame is used before the next is received, so one frame and the start of the next always
     // fit, and the payload a receive returns lies here until the next ReceiveAsync; ReceiveAheadAsync leaves it
@@ -45,10 +48,8 @@ internal sealed class FrameConnection : IDisposable
 
     private int _end;
 
-    // The bytes of the frames taken so far, and where the last of them begins, in the stream of the peer.
-    private long _taken;
-
-    public long FrameStart { get; private set; }
+    // The bytes of the frames taken so far, in the stream of the peer.
+    public long TakenBytes { get; private set; }
 
     // The frames added and not sent yet. The full buffer holds an Applied and the largest frame
     // (Protocol.AppliedAndMaxFrame), which a child's sender adds before one send, and never grows: a caller
@@ -88,11 +89,13 @@ internal sealed class FrameConnection : IDisposable
     // and the handshake waits for the reply to a small frame, so the socket sends at once, without the delay
     // that holds back a small segment.
     public FrameConnection(Socket socket, MemoryBudget budget, PeerDeadline? sendDeadline,
-        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? beforeMasterSend, Action? checkDelivery)
+        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? beforeMasterSend, Action? checkDelivery,
+        ReadingPause? pause = null)
     {
         _sendDeadline = sendDeadline;
         _beforeMasterSend = beforeMasterSend;
         _checkDelivery = checkDelivery;
+        _pause = pause;
         _socket = socket;
         _socket.NoDelay = true;
         _budget = budget;
@@ -197,7 +200,7 @@ internal sealed class FrameConnection : IDisposable
 
     // How far the stream of the peer has arrived, in bytes: the frames taken, the bytes received and not taken,
     // and those the system holds for the next receive. ObjectDisposedException once the connection has ended.
-    public long ArrivedBytes => _taken + (_end - _start) + _socket.Available;
+    public long ArrivedBytes => TakenBytes + (_end - _start) + _socket.Available;
 
     // Whether the system holds bytes of the peer for the next receive: once WaitForPeerAsync has completed, bytes
     // rather than the end of the stream.
@@ -253,7 +256,21 @@ internal sealed class FrameConnection : IDisposable
 
             _checkDelivery?.Invoke();
             _sendDeadline?.Admit();
-            var sent = await _socket.SendAsync(unsent, SocketFlags.None, cancellationToken).ConfigureAwait(false);
+            var sending = _socket.SendAsync(unsent, SocketFlags.None, cancellationToken);
+
+            // A send the socket does not take at once waits for the peer. One that fails ends the connection and its pause.
+            var waits = !sending.IsCompleted;
+            if (waits)
+            {
+                _pause?.BeginWait();
+            }
+
+            var sent = await sending.ConfigureAwait(false);
+            if (waits)
+            {
+                _pause?.EndWait();
+            }
+
             if (sent == 0 && _sendDeadline is not null)
             {
                 throw new IOException("The child stopped receiving frames.");
@@ -440,8 +457,7 @@ internal sealed class FrameConnection : IDisposable
         _expected++;
         frame = new ReceivedFrame(header, _received.AsMemory(_start + Protocol.HeaderSize, (int)payload.Length));
         _start += (int)reader.Consumed;
-        FrameStart = _taken;
-        _taken += reader.Consumed;
+        TakenBytes += reader.Consumed;
 
         return true;
     }

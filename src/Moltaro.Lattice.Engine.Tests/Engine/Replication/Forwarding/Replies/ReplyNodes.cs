@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -102,6 +103,21 @@ internal sealed class ReplyNodes : IAsyncDisposable
         }
     }
 
+    // Until the reading of the master pauses and a send of the master waits for the peer, which reads nothing meanwhile.
+    // The same send waits at ten looks in a row: one that waits only until the sockets have moved some bytes goes on.
+    public async Task SendWaitsAsync()
+    {
+        var sends = 0L;
+        var looks = 0;
+        await Eventually.HoldsAsync(() =>
+        {
+            var before = sends;
+            sends = _sent.Sends;
+            looks = ConnectionProbe.AnyPauseGrows(Master) && sends == before ? looks + 1 : 0;
+            return looks == 10;
+        }, "No send of the master waited for the peer while the reading of the master paused.");
+    }
+
     // Moves both clocks, and delivers the timers due on them.
     public void Advance(TimeSpan by)
     {
@@ -183,13 +199,19 @@ internal sealed class ReplyNodes : IAsyncDisposable
     {
         private long _count;
 
+        private long _sends;
+
         // Written by the sending task alone.
         private long _inLastSend;
 
         public long Count => Interlocked.Read(ref _count);
 
+        // The socket sends begun.
+        public long Sends => Interlocked.Read(ref _sends);
+
         public void BeforeSend(ReadOnlyMemory<byte> unsent)
         {
+            Interlocked.Increment(ref _sends);
             if (!MemoryMarshal.TryGetArray(unsent, out var bytes) || bytes.Offset != 0)
             {
                 return;

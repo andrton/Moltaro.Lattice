@@ -211,9 +211,12 @@ stays connected. Send it again once memory is free.
 
 If the master cannot hold the rest of a request's body as it arrives, it stops reading from
 that child. The child's later writes, its `GetOperationStatusAsync` lookups and its
-acknowledgements of applied changes wait behind that request. Such a pause lasts at most half
-of the master's `SlowPeerTimeout`, so a write held behind it may fail with `Unavailable`
-sooner than half of its own time. The master still disconnects a child that falls behind:
+acknowledgements of applied changes wait behind that request. The master gives such a request up
+after half of its own `SlowPeerTimeout` at most, so a write held behind it may fail with
+`Unavailable` sooner than half of its own time. The master also stops reading while it has no
+memory for a reply that the child has not taken yet. A child that then reads too slowly is
+disconnected after about `SlowPeerTimeout`; one that reads as fast as the master sends is not.
+The master still disconnects a child that falls behind:
 when, during the pause, the changes the child has not acknowledged pass the master's
 `PendingDeliveryByteLimit`, or the oldest of them becomes `SlowPeerTimeout` old. Reopen the
 child to resume.

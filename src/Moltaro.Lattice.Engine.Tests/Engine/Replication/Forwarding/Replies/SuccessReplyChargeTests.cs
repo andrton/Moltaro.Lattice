@@ -15,7 +15,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies;
 // of commands, each reply at least a bit for each command, pin that growth.
 public sealed class SuccessReplyChargeTests
 {
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(4096)]
     [InlineData(8192)]
     public async Task A_forwarded_update_keeps_a_charge_of_at_least_the_size_of_its_reply_until_the_reply_is_sent(int commands)

@@ -1051,7 +1051,15 @@ before the write leaves the barrier of the close ([write
 path](write-path.md#forwarded-writes)): a success by the hold that publishes it, before
 its transaction (Writes.WriteExecutor), a refusal where its outcome is given
 (Writes.ForwardedOrigin.Refuse). The receiver awaits nothing of it. The sender of the
-connection sends them (Delivery.RecordedReplies). A request received whole is a submitted
+connection sends them (Delivery.RecordedReplies). A reply holds its bytes of the budget until
+it is among the frames to send ([the memory
+budget](storage-and-maintenance.md#the-memory-budget)). Two kinds are uncharged: a
+reply the budget holds no room for, and the refusal of a request the receiver itself refuses
+for memory or gives up. While an uncharged reply waits to be sent, the receiver takes no
+further request, so of the replies the receiver records itself at most one is uncharged at a
+time. The writes it admitted before may add theirs. A reply recorded once the connection sends
+no more is dropped with its charge. A
+request received whole is a submitted
 write: it runs although the connection ends, and its reply is dropped then; an incomplete
 request is dropped.
 
@@ -1074,8 +1082,12 @@ once what is retired and no read can reach is freed; while writes in flight or r
 retired memory hold memory that will be released, it waits for that memory in the line of
 memory as a piece does, until the bound of a piece; otherwise, and at once when the request
 could never fit in the memory limit, the request is refused with WriteRejected and Memory and
-the connection goes on. Both charges pass to the record of the write with the pieces. The
-receiver computes the rest of the estimate and reserves nothing: for a single write
+the connection goes on. Both charges pass to the record of the write with the pieces. Once
+the request is registered, and before its write is admitted, the receiver sets aside the
+bytes of its reply, with an outcome for each command its updates carry, since a success is
+recorded where no charge can be refused. They come out of what the request holds already, or,
+when that is less, out of the estimate, so the reply makes no request need more of the
+budget. The receiver computes the rest of the estimate and reserves nothing more: for a single write
 PerUnitBytes and PerMemberBytes, and for every write the composite keys and the encoded
 length of the commands of each update. The write path reserves it at the
 first try of the write, as for a write made on the master, and a refusal goes through the
@@ -1098,15 +1110,29 @@ master. The clock is read before each try to prepare the write and before each a
 piece, so memory freed at the instant of the deadline is not taken. A write already
 dispatched is not withdrawn.
 
-**A pause of the reading.** While a piece waits, the connection reads no frame after it, so the
-Applied frames and the later requests of that child wait behind it. The pause lasts
+**A pause of the reading.** While a piece waits, or an uncharged reply waits to be sent when the
+next request comes, the connection reads no frame after it, so the Applied frames and the later
+requests of that child wait behind it. The pause lasts
 from the start of its first wait until the reading has caught up with what arrived during
 it: a request whose first frame arrived in that time counts its arrival from the start of
 the pause. Under steady pressure the next piece may wait before the reading has caught up, so
 the pause goes on unbroken, and a later request may be given up, Unavailable, well before
 half of its own time left. A piece waits no longer than half of the master's own
-SlowPeerTimeout from the start of the pause either, whichever comes first, so that the pause
-alone never lasts as long as its SlowPeerTimeout. The tail of the children still applies:
+SlowPeerTimeout from the start of the pause either, whichever comes first. An
+uncharged reply is waited for until the sender has taken it, which depends on how fast the
+child reads.
+
+A send that makes progress has a new deadline, so a child that sends requests and reads a
+trickle would keep a pause, and the memory of its replies, without end. Therefore the master
+counts how long both hold at once: its reading pauses, and one of its sends waits for the child
+(Replication.ReadingPause, on the operation clock). At any other time the count falls at the
+same rate, to zero at the least; neither a new pause nor a send that goes on starts it again.
+When it reaches SlowPeerTimeout, the master ends the connection. A child that reads as fast as
+the master sends is not ended by it, a loading child included, and short pauses of a child on a
+link the stream just fills do not add up. The cost: a child for which both hold less than half
+of the time is never ended by this bound, and only the budget limits what it holds.
+
+The tail of the children still applies:
 the Applied frames of the child are not read during the pause, and once the transactions that
 child has not acknowledged pass `PendingDeliveryByteLimit`, or the oldest of them is
 SlowPeerTimeout old, the master ends its connection, as for any child that falls behind ([the

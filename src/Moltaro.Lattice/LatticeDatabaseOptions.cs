@@ -312,9 +312,12 @@ public sealed class LatticeDatabaseOptions
     /// to a stalled heartbeat send. When closing, the master gives all connections
     /// together this long to finish before resetting those that remain. A master that
     /// stops reading a child's writes while it waits for memory gives up the waiting
-    /// write after half of this time at most, so that the pause alone never lasts this
-    /// long. A change the child had not confirmed before the pause can still reach this
-    /// age within it, and the master then disconnects the child.
+    /// write after half of this time at most. A change the child had not confirmed before
+    /// the pause can still reach this age within it, and the master then disconnects the
+    /// child. The master also stops reading while it has no memory for a reply the child
+    /// has not taken yet. Once its sends have waited for the child for this long in total
+    /// during such pauses, it disconnects the child; time without such a wait is
+    /// subtracted from that total.
     /// </para>
     /// <para>
     /// Allow more time if children regularly need longer to apply a large write. This

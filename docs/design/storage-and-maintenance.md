@@ -341,8 +341,17 @@ instance has one; a structure made alone in a test has an unlimited one.
     `PerMemberBytes` each, right after the head, and an update for the array of its decoded
     commands before it registers; both pass to the record of the write with its pieces
     ([the requests of a child on the master](milestone-1-engine-contract.md#the-requests-of-a-child-on-the-master)).
-    The receiver computes the rest of the estimate and reserves nothing, and the
+    The receiver computes the rest of the estimate and reserves nothing more, and the
     coordinator reserves it at the first preparation, until the write ends;
+  - the reply of a forwarded request on the master, once the request is registered and before
+    its write is admitted, until the reply is among the frames to send: two of its places in the
+    queue of the connection, which doubles as it grows (288 bytes), and for updates an array of
+    one bit for each command. It is taken out of what the request holds already, or, when that
+    is less, out of the estimate of the write. A status request reserves its two places when its
+    reply is recorded. A reply the budget cannot hold, and the refusal of a request the receiver
+    itself refuses for memory or gives up, is uncharged, and the receiver takes no further
+    request until it is sent ([a pause of the
+    reading](milestone-1-engine-contract.md#the-requests-of-a-child-on-the-master));
   - a single write on a child, before its request is encoded, and the encoded length of
     the request, which holds the root once more, once it is encoded and before it is sent;
     a write able to claim a unique value also keeps one attempted
@@ -360,7 +369,9 @@ instance has one; a structure made alone in a test has an unlimited one.
 
 Not charged: the owner objects of the structures and of their pieces (their arrays are),
 the working objects of a write under its estimate — edits, claims, decoded commands (but
-those of an update forwarded to the master) and keys, the key set of a batch, replies, the registration of a forwarded call —
+those of an update forwarded to the master) and keys, the key set of a batch, the
+registration of a forwarded call —, an uncharged reply (above), the exception of a refusal
+and the encoded body of a reply while the sender frames it,
 application memory and garbage awaiting collection, the workspace of an enumeration,
 which the read budget bounds, and a master's shared delivery history. The
 [delivery policy](milestone-1-engine-contract.md#the-tail-of-the-children)

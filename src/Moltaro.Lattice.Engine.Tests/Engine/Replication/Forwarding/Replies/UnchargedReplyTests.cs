@@ -20,7 +20,7 @@ public sealed class UnchargedReplyTests
     // beside the request.
     private const int Commands = 1024;
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task At_a_full_budget_the_master_reads_no_request_after_a_status_request_until_its_reply_is_sent()
     {
         using var drain = new HeldEngineCallback();
@@ -48,7 +48,7 @@ public sealed class UnchargedReplyTests
 
     // A child sends three updates whose decoded commands do not fit beside their requests, with nothing in flight that
     // would free memory: the master refuses each for memory once it has read it.
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task At_a_budget_that_refuses_forwarded_updates_for_memory_the_master_reads_no_request_after_a_refusal_until_its_reply_is_sent()
     {
         using var drain = new HeldEngineCallback();

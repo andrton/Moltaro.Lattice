@@ -40,7 +40,10 @@ internal sealed class ForwardedOrigin
 
     public void Observe(Task original) => _original = original;
 
-    public long Estimate { get; }
+    public long Estimate { get; private set; }
+
+    // What the reply holds of the budget until it is sent, 0 for a reply the budget refused to charge.
+    public long ReplyCharge { get; private set; }
 
     public ForwardedDeadline Deadline { get; }
 
@@ -53,6 +56,28 @@ internal sealed class ForwardedOrigin
     // The root after its envelope: its layout version, its root payload and its values out of line
     // (Replication.Load.BlockImport); empty for a delete and for a batch.
     public ReadOnlySequence<byte> Root { get; private set; }
+
+    // Once the request is registered, before its write is admitted, as a success is recorded where no charge can be refused:
+    // the reply takes its bytes from what covers the write, its input charge or else its estimate, so that the request
+    // takes no more of the budget for it.
+    public void ReserveReply(int commands)
+    {
+        var bytes = RecordedReplies.ChargeOf(commands);
+        if (_charged > bytes)
+        {
+            _charged -= bytes;
+        }
+        else if (_budget.TryReserveWithinLimit(bytes))
+        {
+            Estimate -= bytes;
+        }
+        else
+        {
+            return;
+        }
+
+        ReplyCharge = bytes;
+    }
 
     // Under the lock of the writes, once, when the write begins to wait for memory: the token its deadline
     // cancels.
@@ -74,7 +99,7 @@ internal sealed class ForwardedOrigin
 
         try
         {
-            Replies.Refuse(CorrelationId, refusal, refusal.IndexName is null ? null : IndexId);
+            Replies.Refuse(CorrelationId, ReplyCharge, refusal, refusal.IndexName is null ? null : IndexId);
         }
         finally
         {

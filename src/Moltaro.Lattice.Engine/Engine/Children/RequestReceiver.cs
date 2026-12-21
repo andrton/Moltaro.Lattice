@@ -48,18 +48,17 @@ internal sealed class RequestReceiver : IDisposable
 
     private readonly TimeSpan _peerTimeout;
 
+    // The pause of the reading, on the operation clock: from its first wait, for a piece or for uncharged replies, until
+    // the stream of the child has been read as far as it had arrived when its last wait ended (_pauseEnds).
+    private readonly ReadingPause _pause;
+
+    private long _pauseEnds;
+
     // The correlation id of the last request of the connection, and when its first frame arrived on the
     // operation clock (Writes.ForwardedDeadline).
     private ulong _lastId;
 
     private long _arrival;
-
-    // The pause of the reading: when its first piece began to wait on the operation clock, null while the reading
-    // does not pause, and how far the stream of the child had arrived when its last wait ended. A frame that begins
-    // before that point arrived during the pause.
-    private long? _pausedSince;
-
-    private long _pauseEnds;
 
     // What the request being submitted holds of the budget: its pieces and its registration, the charge of the count
     // of a batch and its decoded commands (TryChargeAsync). Its record takes it, and it is 0 then.
@@ -67,13 +66,14 @@ internal sealed class RequestReceiver : IDisposable
 
     // Takes the import, which the receiver disposes.
     public RequestReceiver(ForwardedWrites writes, BlockImport import, RecordedReplies replies, LoadTurn line,
-        FrameConnection connection, TimeSpan peerTimeout, MasterLockConnection locks, Action reset, EngineTestInputs? inputs)
+        FrameConnection connection, ReadingPause pause, TimeSpan peerTimeout, MasterLockConnection locks, Action reset, EngineTestInputs? inputs)
     {
         _writes = writes;
         _import = import;
         _replies = replies;
         _line = line;
         _connection = connection;
+        _pause = pause;
         _peerTimeout = peerTimeout;
         _observeFrame = inputs?.ObserveMasterRequestFrame;
         _locks = locks;
@@ -97,17 +97,14 @@ internal sealed class RequestReceiver : IDisposable
     }
 
     // Takes one WriteRequest frame (docs/design/milestone-1-engine-contract.md, "The requests of a child on the
-    // master"). A piece the budget cannot hold is waited for before the next frame is read, until its bound
-    // (WaitForPieceAsync) or the close of the master (finishing), which give the request up; a status request or a
-    // single delete received whole in that frame is read in place instead. ValidationFailed for a request that is not
-    // valid; OperationCanceledException once the connection ends (ending) or the child departs while a piece waits.
+    // master"), once no uncharged reply waits to be sent. A piece the budget cannot hold is waited for before the next
+    // frame is read, until its bound (WaitForPieceAsync) or the close of the master (finishing), which give the request
+    // up; a status request or a single delete received whole in that frame is read in place instead. ValidationFailed
+    // for a request that is not valid; OperationCanceledException once the connection ends (ending) or the child departs
+    // while a piece waits.
     public async ValueTask AcceptAsync(ReceivedFrame frame, CancellationToken ending, CancellationToken finishing)
     {
-        // The pause ends once what arrived during it is read.
-        if (_pausedSince is not null && _connection.FrameStart >= _pauseEnds)
-        {
-            _pausedSince = null;
-        }
+        await WaitForUnchargedRepliesAsync(ending).ConfigureAwait(false);
 
         var begins = !_requests.InProgress;
         if (begins)
@@ -119,7 +116,7 @@ internal sealed class RequestReceiver : IDisposable
 
             // A request that arrived during a pause counts its arrival from the start of the pause.
             _lastId = frame.CorrelationId;
-            _arrival = _pausedSince ?? _writes.OperationTime.GetTimestamp();
+            _arrival = _pause.Since ?? _writes.OperationTime.GetTimestamp();
         }
 
         var memoryLimit = _writes.MemoryLimit;
@@ -152,30 +149,49 @@ internal sealed class RequestReceiver : IDisposable
         if (gaveUp)
         {
             Refuse(correlationId, ForwardedOrigin.DeadlinePassed());
+        }
+        else if (step == MessageStepEnum.Refused)
+        {
+            Refuse(correlationId, TooLarge(memoryLimit));
+        }
+        else if (step == MessageStepEnum.Whole)
+        {
+            _charged = _requests.TakeCharge();
+            try
+            {
+                await SubmitAsync(correlationId, body, ending, finishing).ConfigureAwait(false);
+            }
+            finally
+            {
+                // A request that did not reach its record, refused or not valid, keeps no charge.
+                _writes.Budget.Release(_charged);
+                _charged = 0;
+            }
+        }
+    }
+
+    // Before the next frame is read: the pause ends once what arrived during it has been read.
+    public void EndPauseOnceRead()
+    {
+        if (_pause.Since is not null && _connection.TakenBytes >= _pauseEnds)
+        {
+            _pause.End();
+        }
+    }
+
+    // The master owes replies the budget holds nothing for: the reading pauses until the sender has taken them, or the
+    // connection ends (ending), which the pause itself can do (Replication.ReadingPause).
+    private async ValueTask WaitForUnchargedRepliesAsync(CancellationToken ending)
+    {
+        var charged = _replies.WhenCharged();
+        if (charged.IsCompleted)
+        {
             return;
         }
 
-        switch (step)
-        {
-            case MessageStepEnum.Refused:
-                Refuse(correlationId, TooLarge(memoryLimit));
-                break;
-
-            case MessageStepEnum.Whole:
-                _charged = _requests.TakeCharge();
-                try
-                {
-                    await SubmitAsync(correlationId, body, ending, finishing).ConfigureAwait(false);
-                }
-                finally
-                {
-                    // A request that did not reach its record, refused or not valid, keeps no charge.
-                    _writes.Budget.Release(_charged);
-                    _charged = 0;
-                }
-
-                break;
-        }
+        _pause.Begin(_writes.OperationTime.GetTimestamp());
+        await charged.WaitAsync(ending).ConfigureAwait(false);
+        _pauseEnds = _connection.ArrivedBytes;
     }
 
     // Whether a request received whole in the frame whose piece the budget refused needs no piece: a status
@@ -205,10 +221,10 @@ internal sealed class RequestReceiver : IDisposable
     private async Task<bool> WaitForPieceAsync(long bytes, TimeSpan timeLeft, CancellationToken ending, CancellationToken finishing)
     {
         var time = _writes.OperationTime;
-        _pausedSince ??= time.GetTimestamp();
+        var since = _pause.Since ?? time.GetTimestamp();
 
         var bound = new ForwardedDeadline(_arrival, timeLeft);
-        var pause = new ForwardedDeadline(_pausedSince.Value, _peerTimeout);
+        var pause = new ForwardedDeadline(since, _peerTimeout);
         if (pause.Left(time) < bound.Left(time))
         {
             bound = pause;
@@ -228,6 +244,7 @@ internal sealed class RequestReceiver : IDisposable
                 // Armed right before the piece joins the line: an armed deadline shows that the piece is about to join
                 // it, not that it has.
                 using var deadline = bound.Arm(time);
+                _pause.Begin(since);
                 using var ends = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, ending, finishing, departed.Token);
                 await _line.ReservePieceAsync(bytes, bound, time, ends.Token).ConfigureAwait(false);
                 reserved = true;
@@ -305,13 +322,13 @@ internal sealed class RequestReceiver : IDisposable
                 return;
             }
 
-            var (members, keys, estimate, decoded) = ReadMembers(count, write);
+            var (members, keys, estimate, decoded, commands) = ReadMembers(count, write);
             if (!await TryChargeAsync(correlationId, decoded, timeLeft, ending, finishing).ConfigureAwait(false))
             {
                 return;
             }
 
-            if (Register(correlationId, default, estimate, operation, deadline) is { } batch)
+            if (Register(correlationId, commands, default, estimate, operation, deadline) is { } batch)
             {
                 _writes.Coordinator.Forward(members, keys, batch);
             }
@@ -325,7 +342,8 @@ internal sealed class RequestReceiver : IDisposable
             return;
         }
 
-        if (Register(correlationId, single.Root, single.Estimate, operation, deadline) is { } origin)
+        var updated = single.Update?.Commands.Length ?? 0;
+        if (Register(correlationId, updated, single.Root, single.Estimate, operation, deadline) is { } origin)
         {
             _writes.Coordinator.Forward(single.Table, single.Head.Kind, single.Key, origin, single.Head.Expected, single.Update);
         }
@@ -377,7 +395,7 @@ internal sealed class RequestReceiver : IDisposable
     // The members of a write batch after its head, every member and the batch as a whole checked (see the class), the
     // roots slices of the body of the request. The estimate holds the composite keys and encoded commands of each: the
     // charge of the count was taken at the head.
-    private (BatchMember[] Members, BatchEntities Keys, long Estimate, long Decoded) ReadMembers(int count, ReadOnlySequence<byte> write)
+    private (BatchMember[] Members, BatchEntities Keys, long Estimate, long Decoded, int Commands) ReadMembers(int count, ReadOnlySequence<byte> write)
     {
         var reader = new SequenceReader<byte>(write);
         var members = new BatchMember[count];
@@ -413,7 +431,7 @@ internal sealed class RequestReceiver : IDisposable
 
         ForwardEncoding.ExpectEnd(reader);
 
-        return (members, keys, estimate, decoded);
+        return (members, keys, estimate, decoded, (int)commands);
     }
 
     // Takes bytes more for the request being submitted (_charged), by the rule of a write: a request is refused for
@@ -473,7 +491,8 @@ internal sealed class RequestReceiver : IDisposable
         Limit = LatticeLimitEnum.Memory,
     };
 
-    private ForwardedOrigin? Register(ulong correlationId, ReadOnlySequence<byte> root, long estimate, OperationIdentity operation,
+    // Null once the connection has ended. The count is of the commands of its updates, whose outcomes the reply carries.
+    private ForwardedOrigin? Register(ulong correlationId, int commands, ReadOnlySequence<byte> root, long estimate, OperationIdentity operation,
         ForwardedDeadline deadline)
     {
         var inPlace = _charged == 0;
@@ -487,7 +506,13 @@ internal sealed class RequestReceiver : IDisposable
         }
 
         _inputs?.AfterForwardedRegistration?.Invoke(accepted, _reset);
-        return accepted ? origin : null;
+        if (!accepted)
+        {
+            return null;
+        }
+
+        origin.ReserveReply(commands);
+        return origin;
     }
 
     // The decoded key and the encoded commands live beside the encoded body until the write ends.
@@ -506,12 +531,12 @@ internal sealed class RequestReceiver : IDisposable
     // the request (docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance"), so it is read
     // first and the word after it: a master that is Closed or Faulted answers as its write path would, the
     // barrier of the close or the fault (Writes.ForwardedOrigin.RefusalOf), and the closed charge of the
-    // budget never decides the outcome alone.
+    // budget never decides the outcome alone. Its reply is uncharged.
     private void Refuse(ulong correlationId, LatticeException memory)
     {
         var state = _writes.Lifecycle.Read();
 
-        _replies.Refuse(correlationId, state.RefusesReads ? ForwardedOrigin.RefusalOf(state.ReadRefusal()) : memory, indexId: null);
+        _replies.Refuse(correlationId, charge: 0, state.RefusesReads ? ForwardedOrigin.RefusalOf(state.ReadRefusal()) : memory, indexId: null);
     }
 
     private static UpdateInput? UpdateOf(EntityTable table, WriteKindEnum kind, ref SequenceReader<byte> reader)
