@@ -112,7 +112,7 @@ internal sealed partial class PostgreSqlSession
             throw Unavailable("Could not open the PostgreSQL journal.", error);
         }
 
-        await using (reader.ConfigureAwait(false))
+        try
         {
             // The caller consumes one entry before advancing. ReadAsync buffers
             // each row with cancellation, so GetBytes needs no synchronous I/O.
@@ -145,6 +145,22 @@ internal sealed partial class PostgreSqlSession
 
                 yield return entry;
             }
+        }
+        finally
+        {
+            await EndAsync(reader, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // The end of a read that may be left with much unread: reads the rest under the token first, which the disposal of
+    // the reader would do without one, for as long as a silent network lasts. The caller has what it read, or a failure
+    // of its own; a connection that ends here is found by its next use.
+    private static async ValueTask EndAsync(NpgsqlDataReader reader, CancellationToken token)
+    {
+        await using (reader.ConfigureAwait(false))
+        {
+            Task rest = reader.NextResultAsync(token);
+            await rest.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 

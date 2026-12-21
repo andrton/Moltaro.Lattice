@@ -122,6 +122,15 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
+    // As DropReplies, for the connection opened last that the server has answered, as StallLast chooses it.
+    public void DropRepliesOfLast()
+    {
+        lock (_gate)
+        {
+            _pairs.Last(pair => pair.Answered).Unheard = true;
+        }
+    }
+
     // Closes each new connection at once and leaves those that are open.
     public void Refuse()
     {
@@ -424,7 +433,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
                 lock (_gate)
                 {
                     pair.Answered = true;
-                    dropping = _droppingReplies;
+                    dropping = _droppingReplies || pair.Unheard;
                 }
 
                 if (dropping)
@@ -464,6 +473,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
         public MemoryStream Pending { get; } = new();
         public bool Held { get; set; }
         public bool Answered { get; set; }
+        public bool Unheard { get; set; }
         public bool ClientGone { get; set; }
 
         // Since when the rate counts, and what the proxy has taken from the client since.

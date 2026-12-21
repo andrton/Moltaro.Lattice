@@ -42,6 +42,11 @@ internal sealed partial class PostgreSqlSession
 
     private readonly SemaphoreSlim _maintaining = new(1, 1);
 
+    // How long the creation of partitions in the background may take: the time the connection string gives a connection,
+    // since no call of the engine, with a bound of its own, waits for it. A creation that lost its reply would hold
+    // _maintaining for ever.
+    private readonly TimeSpan _extendingTimeout = TimeSpan.FromSeconds(new NpgsqlConnectionStringBuilder(connectionString).Timeout);
+
     // Ends the creation of partitions in the background when the session closes.
     private readonly CancellationTokenSource _closing = new();
 
@@ -75,7 +80,7 @@ internal sealed partial class PostgreSqlSession
             throw Unavailable("Could not read the PostgreSQL base.", error);
         }
 
-        await using (rows.ConfigureAwait(false))
+        try
         {
             var image = Array.Empty<byte>();
             while (true)
@@ -104,6 +109,10 @@ internal sealed partial class PostgreSqlSession
 
                 yield return new ReadOnlySequence<byte>(image, 0, length);
             }
+        }
+        finally
+        {
+            await EndAsync(rows, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -283,7 +292,9 @@ internal sealed partial class PostgreSqlSession
 
         try
         {
-            await TryCreateAheadAsync(_closing.Token).ConfigureAwait(false);
+            using var bound = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
+            bound.CancelAfter(_extendingTimeout);
+            await TryCreateAheadAsync(bound.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -302,8 +313,8 @@ internal sealed partial class PostgreSqlSession
         }
         catch (Exception)
         {
-            // A lock not granted in time, lost leadership, a lost connection or the close. A failed DDL
-            // transaction leaves the connection in it, so the next use connects again.
+            // A lock not granted in time, a bound that passed, lost leadership, a lost connection or the close. A
+            // failed DDL transaction leaves the connection in it, so the next use connects again.
             await DropMaintenanceAsync().ConfigureAwait(false);
         }
     }
@@ -351,7 +362,22 @@ internal sealed partial class PostgreSqlSession
             ALTER TABLE {schema}.journal ATTACH PARTITION {schema}.journal_{lower} FOR VALUES FROM ({lower}) TO ({upper})
             """));
         batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
-        await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            AddPartition(lower);
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.DuplicateTable)
+        {
+            // An earlier creation committed and its reply was lost. The transaction is aborted, so this one fails as
+            // any other; the next begins after this partition.
+            AddPartition(lower);
+            throw;
+        }
+    }
+
+    private void AddPartition(ulong lower)
+    {
         lock (partitions)
         {
             partitions.Add(lower);

@@ -216,6 +216,10 @@ the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
   move that gives up fails and the checkpoint is tried again; a removal or a creation
   that gives up is tried again after a later move or commit. Only if creations failed for
   the whole lead, 131,072 commits, would a commit find no partition and fail.
+- No call of the engine waits for the creation of a partition, so it has a bound of its
+  own, the `Timeout` of the connection string: a creation whose reply is lost would keep
+  the second connection, and with it every later save. When it had committed after all, the
+  next creation finds the partition and goes on after it.
 
 ## Fast loading
 
