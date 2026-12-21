@@ -96,7 +96,7 @@ public sealed class LargeGroupTests(PostgreSqlDatabase database) : IClassFixture
         }, create: true);
     }
 
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task A_connection_that_ends_after_progress_and_before_the_reply_to_COMMIT_reports_IndeterminateOutcome()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text;
 using Npgsql;
 
@@ -36,6 +37,17 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     /// Leave <c>Command Timeout</c> out of the connection string. The engine bounds every call to the
     /// store: an attempt ends once <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> passes
     /// without progress, so a commit that the store keeps taking may run longer than a command timeout.
+    /// <para>
+    /// Before Npgsql breaks a connection whose call the engine ends, it sends a cancel request to the
+    /// server on a new connection. On a network gone silent that request waits for the connect
+    /// <c>Timeout</c>, twice when <c>GssEncryptionMode</c> is <c>Prefer</c>, its default, since
+    /// Npgsql then tries again without GSS encryption, and a host name is looked up first. So an
+    /// attempt ends within <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> of its last
+    /// progress plus at most twice <c>Timeout</c> and that lookup; an open, a close and the maintenance
+    /// of the base end that much after their own deadlines. Keep <c>Timeout</c> short, give an IP
+    /// address or use a reliable resolver, and set <c>GssEncryptionMode=Disable</c> where the server
+    /// does not use GSS encryption.
+    /// </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
     /// An argument is missing or blank, the connection string is malformed, sets an infinite
@@ -77,12 +89,18 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             throw new ArgumentException("Connection negotiation requires a finite Npgsql Timeout.", nameof(connectionString));
         }
 
-        // A command without a deadline would wait for a silent network for good, and hold the maintenance of the base.
-        if (settings.CommandTimeout == 0)
+        // Npgsql counts a command timeout from the send of a batch, which gets no byte back before its end: it would end
+        // a commit that the store keeps taking. The engine bounds every call through its token instead.
+        var given = new DbConnectionStringBuilder { ConnectionString = connectionString };
+        if (given.ContainsKey("Command Timeout") || given.ContainsKey("CommandTimeout"))
         {
-            throw new ArgumentException("Every command requires a finite Npgsql Command Timeout.", nameof(connectionString));
+            throw new ArgumentException(
+                "Leave Command Timeout out of the connection string: the engine ends each call to the store once " +
+                "PersistenceAttemptTimeout passes without progress, which a command timeout could not honor.",
+                nameof(connectionString));
         }
 
+        settings.CommandTimeout = 0;
         _connectionString = settings.ConnectionString;
     }
 

@@ -89,6 +89,12 @@ leadership. If the connection string sets one of these to another value, such as
 message names the setting: remove it from the connection string. A role's or a database's
 value is overridden on the provider's sessions only.
 
+Leave `Command Timeout` out of the connection string as well. The provider sends every
+command without one, since a large write that PostgreSQL keeps taking can last longer than any
+fixed limit; the master ends a call that makes no progress instead, as
+`PersistenceAttemptTimeout` below says. A connection string that sets `Command Timeout`, to
+any value, is refused when you create the provider, with an `ArgumentException` that names it.
+
 **Opening takes time.** Before it serves requests, the master loads its saved base, replays the
 journal written after it and builds the indexes. `OpenTimeout`, 30 seconds by default,
 includes all of that; increase it when a larger database needs more time, at the cost of
@@ -165,9 +171,22 @@ A failed background checkpoint does not affect writes. It is tried again after a
 that doubles from 100 ms up to `CheckpointAge`, and `CheckpointFailures` in the
 [local status](replication.md#checking-local-status) counts the failures in a row.
 
-`PersistenceAttemptTimeout`, five seconds by default, bounds each provider attempt after
-opening; a lookup of an outcome and a commit each have their own deadline. Increase it for a slow store, at the
-cost of detecting a failure later. A lookup that cannot finish in time returns `Unknown`.
+`PersistenceAttemptTimeout`, five seconds by default, ends a call to PostgreSQL after opening
+that makes no progress for that long. A commit or a save of the base that PostgreSQL keeps
+taking, a statement at a time or a large value a stretch of bytes at a time, may take longer in
+all. A lookup of an outcome has one deadline of that length, its wait included. Increase it
+for a slow store, at the cost of detecting a failure later. A lookup that cannot finish in
+time returns `Unknown`.
+
+On a network that has gone silent, ending a call takes longer than that. Before the driver,
+Npgsql, breaks the connection, it sends PostgreSQL a request to cancel the call on a new
+connection, and that request waits for the connect `Timeout` of the connection string: twice
+with `GssEncryptionMode` at its default, `Prefer`, since Npgsql then tries again without GSS
+encryption, after a lookup of the host name. With `Timeout=15`, the default, a call can end up
+to 30 seconds after `PersistenceAttemptTimeout`, and an open, a close or a save of the base up to
+30 seconds after its own deadline. To keep that short, set a short `Timeout`, such as
+`Timeout=5`; give the server as an IP address, or use a resolver you trust to answer; and set
+`GssEncryptionMode=Disable` when your server does not use GSS encryption.
 
 ## Memory
 

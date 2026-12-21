@@ -14,7 +14,7 @@ public sealed class AttemptProgressTests
     // Shorter than an attempt: the time between two reports of progress while the store takes the commit.
     private static readonly TimeSpan Step = TimeSpan.FromSeconds(5);
 
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task An_attempt_that_makes_progress_for_three_attempt_timeouts_ends_just_after_PersistenceAttemptTimeout_from_its_last_progress_and_not_before()
     {
         var provider = new ControlledProvider();

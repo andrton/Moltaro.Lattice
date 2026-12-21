@@ -13,9 +13,14 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 // through a proxy that takes at most a given rate from the client, Transfer.BytesPerSecond unless a test says another.
 public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    // What the end of an attempt may lag behind its timeout, counted from its last progress. Generous, out of reach of
-    // a loaded machine: the engine's tests state the exact point (Commits/AttemptProgressTests).
+    // What the end of an attempt may lag behind its bound, counted from its last progress. Generous, out of reach of a
+    // loaded machine: the engine's tests state the exact point (Commits/AttemptProgressTests).
     private static readonly TimeSpan Lag = TimeSpan.FromSeconds(10);
+
+    // The connect timeout of the provider's connection when the store stops taking a call. Npgsql connects again to send
+    // its cancel request, twice with GSS encryption at Prefer, so that an attempt ends within the attempt timeout of its
+    // last progress and twice this (LatticeDatabaseOptions.PersistenceAttemptTimeout).
+    private const int ConnectSeconds = 2;
 
     // The entities of a write batch, each a part of what the batch carries.
     private const int Parts = 48;
@@ -26,7 +31,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     private const int SlowBytes = 24 * 1024 * 1024;
     private static readonly TimeSpan SlowTransfer = TimeSpan.FromSeconds(SlowBytes / SlowBytesPerSecond);
 
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task A_write_batch_whose_transfer_takes_three_attempt_timeouts_commits()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);
@@ -44,7 +49,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         Assert.True(written.Changed);
     }
 
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task A_single_value_whose_transfer_takes_three_attempt_timeouts_commits()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);
@@ -57,7 +62,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         Assert.True(written.Changed);
     }
 
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task A_base_image_whose_transfer_takes_three_attempt_timeouts_is_saved()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);
@@ -80,11 +85,12 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         Assert.True(reader.GetInt64(1) >= Transfer.ThreeTimeouts, $"The base holds {reader.GetInt64(1)} bytes.");
     }
 
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task An_attempt_ends_within_the_attempt_timeout_of_its_last_progress_once_the_store_stops_receiving()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);
-        var watched = new WatchedProvider(new LatticePostgreSqlProvider(proxy.ConnectionString, "stopped_store"), Transfer.LargeGroupBytes);
+        var connection = new NpgsqlConnectionStringBuilder(proxy.ConnectionString) { Timeout = ConnectSeconds }.ConnectionString;
+        var watched = new WatchedProvider(new LatticePostgreSqlProvider(connection, "stopped_store"), Transfer.LargeGroupBytes);
         await using var master = await LatticeDatabase.OpenAsync(Options(watched));
         var blobs = master.Set("Blob");
 
@@ -114,7 +120,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
             $"The attempt ended {Stopwatch.GetElapsedTime(call.Began, call.EndedAt).TotalSeconds:F1} s after it began, while the store still took it.");
         Assert.True(call.Reports > 0, "The session reported no progress.");
         var sinceProgress = Stopwatch.GetElapsedTime(call.LastProgress, call.EndedAt);
-        Assert.True(sinceProgress <= Transfer.AttemptTimeout + Lag,
+        Assert.True(sinceProgress <= Transfer.AttemptTimeout + 2 * TimeSpan.FromSeconds(ConnectSeconds) + Lag,
             $"The attempt ended {sinceProgress.TotalSeconds:F1} s after its last progress.");
 
         // What becomes of the write after the store takes it again is not this test's claim.
@@ -124,7 +130,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     // Npgsql's Command Timeout counts on the read of a command from when it is sent, and a group sent with one Sync
     // gets no byte back before its end. The connection string leaves it at its default; the attempt timeout is above
     // the whole transfer, so that only the command timeout can end the commit.
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task A_write_batch_whose_transfer_takes_longer_than_the_default_Command_Timeout_of_Npgsql_commits()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);

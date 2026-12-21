@@ -19,7 +19,7 @@ public sealed class ConnectionDeadlineTests
 
     // The engine bounds each call of the provider; a command timeout of the driver would end a commit that the store
     // keeps taking. Npgsql's default of 30 s is the value of the second row.
-    [Theory(Skip = NotBuiltYet.Reason)]
+    [Theory]
     [InlineData(0)]
     [InlineData(30)]
     public void A_connection_string_that_sets_Command_Timeout_is_refused_at_construction_with_the_keyword_in_the_message(int seconds)

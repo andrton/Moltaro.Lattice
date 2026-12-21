@@ -40,6 +40,10 @@ internal sealed class Checkpoint
 
     private readonly TimeSpan _timeout;
 
+    // The progress of the checkpoint's calls, on its clock (EngineTestInputs.CheckpointTime): a save reports it, and a
+    // read of the journal at each entry.
+    private readonly AttemptProgress _progress;
+
     private readonly Func<CancellationToken, Task>? _beforeCopy;
 
     private readonly Func<CancellationToken, Task>? _beforeRemovals;
@@ -81,6 +85,7 @@ internal sealed class Checkpoint
         _store = store;
         _age = age;
         _timeout = timeout;
+        _progress = new AttemptProgress(store.Unsaved.Time);
         _batchRoots = batchRoots ?? CheckpointBatch.MostRoots;
         _beforeCopy = beforeCopy;
         _beforeRemovals = beforeRemovals;
@@ -314,7 +319,7 @@ internal sealed class Checkpoint
 
     // Removes the rows of the deletes in the journal from the position given through the other, read PositionsPerRead
     // positions at a time and saved before the next read begins: a provider may read the journal and save the base on
-    // one connection. The deadline of a read detects a stall, so each entry arms it again. The roots of the batch wait,
+    // one connection. The deadline of a read detects a stall, so each entry reports progress. The roots of the batch wait,
     // so that no save stores a row this checkpoint removes. An entry that does not open or lies past the interval
     // fails the checkpoint. Returns the IDs read.
     private async Task<int> RemoveUnlistedAsync(CheckpointBatch batch, ulong since, ulong through,
@@ -340,7 +345,7 @@ internal sealed class Checkpoint
 
                         AddDeletes(batch.Budget, effects, effectCount, ref ids, ref count);
                         next++;
-                        deadline.Restart();
+                        _progress.Report();
                     }
                 }
 
@@ -461,7 +466,7 @@ internal sealed class Checkpoint
         using (var deadline = Deadline(cancellationToken))
         {
             var roots = withRoots ? batch.Take() : ReadOnlyMemory<LatticeSavedRoot>.Empty;
-            await _session.SaveBaseAsync(removals, roots, DurableStore.Progressed, deadline.Token).ConfigureAwait(false);
+            await _session.SaveBaseAsync(removals, roots, _progress.Report, deadline.Token).ConfigureAwait(false);
         }
 
         if (withRoots)
@@ -511,34 +516,6 @@ internal sealed class Checkpoint
         return true;
     }
 
-    private AttemptDeadline Deadline(CancellationToken cancellationToken) =>
-        new(_timeout, _store.Unsaved.Time, cancellationToken);
-
-    // The deadline of one attempt on the store, on the checkpoint's clock (EngineTestInputs.CheckpointTime), which
-    // the caller's token ends too. Restart arms it again for the whole timeout.
-    private sealed class AttemptDeadline : IDisposable
-    {
-        private readonly TimeSpan _timeout;
-
-        private readonly CancellationTokenSource _timer;
-
-        private readonly CancellationTokenSource _either;
-
-        public AttemptDeadline(TimeSpan timeout, TimeProvider time, CancellationToken cancellationToken)
-        {
-            _timeout = timeout;
-            _timer = new CancellationTokenSource(timeout, time);
-            _either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _timer.Token);
-        }
-
-        public CancellationToken Token => _either.Token;
-
-        public void Restart() => _timer.CancelAfter(_timeout);
-
-        public void Dispose()
-        {
-            _either.Dispose();
-            _timer.Dispose();
-        }
-    }
+    // One attempt on the store, which the caller's token ends too.
+    private AttemptDeadline Deadline(CancellationToken cancellationToken) => new(_timeout, _progress, cancellationToken);
 }

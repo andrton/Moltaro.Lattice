@@ -1827,7 +1827,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Explicit WriteBatch | Local snapshots and execution use the instance budget. A new lifetime needs an addressable root slot and a durable append needs capacity in the journal. The application chooses the number of operations and their size. |
 | Internal group | Up to 32 operations / 8 MiB; 1 ms collection delay for a durable commit only, not built before S27; never split a WriteBatch |
 | Queued write input | No limit of its own, by the owner's decision of 15 November 2026: neither on the number of requests nor on their bytes. A write waits for its turn, what waits is counted in the instance budget, and a write is refused only when the budget cannot hold it |
-| Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`) / 5 s per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait |
+| Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`) / 5 s without progress per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait |
 | Position wait (`SynchronizationTimeout`) / reload readiness wait | 10 s / 30 s, configurable; cancellation allowed for position waits |
 | Scan/query temporary memory and execution | No limit by default, by the owner's decision of 15 November 2026. An application may set a limit on the memory an enumeration remembers and on the engine time of a read, for the database (`ReadMemoryLimit`, `ReadTimeLimit`); only time inside the engine counts, not the time a caller spends between two items. That memory is not counted in the instance budget |
 | Child open | 30 s to reach the master and between two parts of the load, configurable; then the open fails with Unavailable |
@@ -2002,7 +2002,9 @@ write.
   back within the same deadline and reads again. A lookup the store refused ends the
   write with `Unavailable`, and the master stays Ready.
 - One deadline, `PersistenceRecoveryTimeout` from the first failure of the transaction,
-  covers every attempt; each attempt keeps its own `PersistenceAttemptTimeout`. When the
+  covers every attempt; each attempt ends once `PersistenceAttemptTimeout` passes without
+  progress, which the provider reports for each statement of a large commit or save that the
+  store completed and each stretch of a large value it sent. When the
   deadline passes, or another master has taken the store, the writes of a group that may
   have committed end with `IndeterminateOutcome`, every other waiting write with
   `Unavailable`, and the master becomes Faulted. The application settles an
@@ -2031,6 +2033,25 @@ and the connection is discarded. The provider takes the leadership back on a new
 connection only when it acquires the advisory lock, which proves that the backend of
 every earlier connection has ended, and then reads the leadership number in a statement
 of its own, whose snapshot follows the lock.
+
+The provider sends every command without a command timeout of the driver, which counts from
+the send of a group that gets no reply before its end; the token of the engine bounds each
+call instead. A group or a save of more than 2 MiB, the payload of one statement, places an
+error barrier after each statement, so that PostgreSQL answers each as it completes and the
+provider reports progress; inside the transaction a barrier commits nothing, and a statement
+that fails makes the ones after it fail and the COMMIT roll back. A single value of more than
+2 MiB goes as a stream that reports progress as the driver sends it. An ordinary group is
+sent as before, with one synchronization at its end.
+
+Npgsql ends a cancelled call by sending a cancel request to the server on a new connection, inside
+the token's callback and so on the thread that cancels the token, before it breaks the connection.
+On a network gone silent that request waits for the connect `Timeout`, twice with GSS encryption at
+Prefer, after the lookup of the host name. An attempt that makes no progress therefore ends within
+`PersistenceAttemptTimeout` of its last progress plus that time, and an open, a close and the
+maintenance of the base end that much after their own deadlines. The engine never cancels the token
+of a call to the session on a thread whose blocking stops other work: a timer ends an attempt, and a
+token that the application, the close or the bound of an attempt cancels reaches the call from a
+thread of the pool (`Writes.SessionCancellation`).
 
 A failed checkpoint never faults the master. It is started again after a pause that
 doubles from 100 ms up to `CheckpointAge`, and the failures in a row show in the local

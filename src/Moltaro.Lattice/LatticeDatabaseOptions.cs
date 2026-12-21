@@ -146,7 +146,11 @@ public sealed class LatticeDatabaseOptions
     /// </summary>
     /// <remarks>
     /// An attempt ends once this long passes without progress: a commit or a save of the base that the
-    /// store keeps taking, a statement at a time or bytes at a time, may take longer in all.
+    /// store keeps taking, a statement at a time or bytes at a time, may take longer in all. Ending a
+    /// call can take the provider time of its own: on a network gone silent the PostgreSQL provider
+    /// ends it up to twice the connect <c>Timeout</c> of its connection string later, plus a lookup of
+    /// the host name, as the provider's documentation says. The same holds for every call the master
+    /// ends: an open, a close and the maintenance of the base as well.
     /// A commit that times out ends as the provider reports it. When the provider is certain that
     /// nothing committed, the write reports <see cref="LatticeErrorEnum.Unavailable"/> and the master
     /// stays Ready. When the commit may have committed, or the master lost its connection to the

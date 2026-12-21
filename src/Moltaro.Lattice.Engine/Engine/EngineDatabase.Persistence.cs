@@ -67,6 +67,10 @@ internal sealed partial class EngineDatabase
         using var deadline = new CancellationTokenSource(_options.OpenTimeout, time);
         using var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token, deadline.Token);
         var token = opening.Token;
+
+        // The calls to the session take a token that the application and the close never cancel on their own thread
+        // (SessionCancellation); the deadline's timer cancels it at once.
+        using var call = new SessionCancellation(token, deadline.Token);
         ILatticePersistenceSession? session = null;
 
         try
@@ -80,7 +84,7 @@ internal sealed partial class EngineDatabase
             // that a refused open leaves the store as it was (ILatticePersistenceProvider.OpenAsync). A new store is not
             // checked: its catalog is the candidate this open installed.
             (Guid Id, ulong History, DatabaseLayout Layout)? stored = null;
-            session = await provider.OpenAsync(candidate?.Bytes, bytes => stored = DurableCatalog.Read(bytes.Span, candidate, name), token)
+            session = await provider.OpenAsync(candidate?.Bytes, bytes => stored = DurableCatalog.Read(bytes.Span, candidate, name), call.Token)
                 .ConfigureAwait(false);
             CheckDeadline();
             var catalog = stored ?? DurableCatalog.Read(session.Catalog.Span, candidate, name);
@@ -88,13 +92,13 @@ internal sealed partial class EngineDatabase
             var parts = Build(catalog.Layout.Schema, catalog.History, child: false, catalog.Layout);
             CheckDeadline();
             var unsaved = new UnsavedChanges(_budget, _testInputs?.CheckpointTime ?? TimeProvider.System, _options.CheckpointJournalBytes);
-            Recovery = await DurableRecovery.RecoverAsync(session, parts, unsaved, token).ConfigureAwait(false);
+            Recovery = await DurableRecovery.RecoverAsync(session, parts, unsaved, call.Token).ConfigureAwait(false);
             CheckDeadline();
             var store = new DurableStore(session, parts, _testInputs?.OperationTime ?? TimeProvider.System,
                 _options.PersistenceAttemptTimeout, _options.PersistenceRecoveryTimeout, _options.LeadershipCheckInterval,
                 _testInputs?.LeadershipTime ?? TimeProvider.System, _closing.Token,
                 _testInputs?.InitialStoredRootId ?? session.HeadAtOpen.LastRootId, unsaved, _testInputs?.WaitingForTurn);
-            await store.InitializeAsync(_options.OperationRetention, token).ConfigureAwait(false);
+            await store.InitializeAsync(_options.OperationRetention, call.Token).ConfigureAwait(false);
             parts.Coordinator.Attach(store);
             var checkpoint = new Checkpoint(session, parts, _epochs, store, _options.CheckpointAge,
                 _options.PersistenceAttemptTimeout, _testInputs?.CheckpointBatchRoots, _testInputs?.BeforeCheckpointCopy,
@@ -158,7 +162,7 @@ internal sealed partial class EngineDatabase
                 // immediately once the deadline or close has been observed.
                 var release = cancellationToken.IsCancellationRequested || IsClosed || time.GetElapsedTime(started) >= _options.OpenTimeout
                     ? new CancellationToken(canceled: true)
-                    : token;
+                    : call.Token;
                 try
                 {
                     await session.CloseAsync(release).ConfigureAwait(false);

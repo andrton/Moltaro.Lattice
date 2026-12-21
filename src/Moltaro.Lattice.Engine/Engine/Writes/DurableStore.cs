@@ -25,9 +25,9 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     private volatile AdmissionState _state = null!;
     private volatile bool _ended;
 
-    // What the session calls whenever the store has taken more of a commit or of a save of the base. The deadline of
-    // an attempt does not use it yet: an attempt has one deadline, whatever it carries.
-    public static readonly Action Progressed = static () => { };
+    // The progress of the calls under the turn, on the clock of the operations: each attempt ends once
+    // PersistenceAttemptTimeout passes without it (AttemptDeadline).
+    private readonly AttemptProgress _progress = new(time);
 
     // Under the turn: the last generation whose receipts are known removed. Kept apart from the journal and the
     // admission state, and 0 at open, so that a retirement after an open removes what a crash left behind.
@@ -62,7 +62,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         try
         {
             await session.CommitAsync(head.Sequence, head.LastRootId, initial.Encode(),
-                ReadOnlyMemory<LatticePersistenceDecision>.Empty, Progressed, cancellationToken).ConfigureAwait(false);
+                ReadOnlyMemory<LatticePersistenceDecision>.Empty, _progress.Report, cancellationToken).ConfigureAwait(false);
         }
         catch (LatticeException error) when (error.Error == LatticeErrorEnum.LeadershipLost)
         {
@@ -184,7 +184,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
                     try
                     {
                         var committed = await AttemptAsync(
-                            token => session.CommitAsync(expected, lastRoot, encoded, decisions, Progressed, token),
+                            token => session.CommitAsync(expected, lastRoot, encoded, decisions, _progress.Report, token),
                             recovery.Deadline).ConfigureAwait(false);
                         _state = state;
                         return committed;
@@ -329,13 +329,13 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         }
     }
 
-    // One call to the session, with a deadline of its own, PersistenceAttemptTimeout, inside the bound given. No
-    // caller's token reaches it: a token that fires during a call ends the connection that holds the store.
+    // One call to the session, with a deadline of its own, PersistenceAttemptTimeout from its last progress, inside the
+    // bound given. No caller's token reaches it: a token that fires during a call ends the connection that holds the
+    // store.
     private async ValueTask<T> AttemptAsync<T>(Func<CancellationToken, ValueTask<T>> call, CancellationToken bound)
     {
-        using var attempt = new CancellationTokenSource(timeout, time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(attempt.Token, bound);
-        return await call(linked.Token).ConfigureAwait(false);
+        using var attempt = new AttemptDeadline(timeout, _progress, bound);
+        return await call(attempt.Token).ConfigureAwait(false);
     }
 
     private void ThrowIfEnded()

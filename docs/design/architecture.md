@@ -211,8 +211,9 @@ or address a usable root slot. The exception reports `WriteRejected` with `Memor
 `RootSlots`, respectively. A single delete takes a reserve the master keeps for it, bytes
 in its headroom and blocks of the size of its index nodes, when nothing else is left. A resource failure of a batch has no operation index.
 
-After open the master limits each provider attempt to
-`PersistenceAttemptTimeout` (five seconds by default). A confirmed rollback
+After open the master ends a provider attempt that makes no progress for
+`PersistenceAttemptTimeout` (five seconds by default); a large commit or save of the base
+that the store keeps taking may last longer in all. A confirmed rollback
 gives `Unavailable` and leaves the master Ready. After a lost connection or an
 uncertain commit the master takes its leadership back and settles the group by
 its operation IDs, while the writes wait and reads go on, within
