@@ -21,10 +21,12 @@ public static class LatticeIdentityBuilderExtensions
     /// </para>
     /// <para>
     /// The schema of that database belongs to the application. It has to contain the entity
-    /// types, fields and indexes described by <see cref="LatticeIdentitySchema"/>, which also
-    /// provides a default declaration to start from. The schema is checked when a store is
-    /// created, with the database open; a schema that lacks something is refused with
-    /// <see cref="LatticeErrorEnum.InvalidSchema"/> and a list of what is missing.
+    /// types, fields, primary keys, versions and indexes described by
+    /// <see cref="LatticeIdentitySchema"/>, which also provides a default declaration to start
+    /// from. The schema is checked when a store is created, with the database open; one the
+    /// stores cannot use is refused with <see cref="LatticeErrorEnum.InvalidSchema"/> and a list
+    /// of what is missing or different. <see cref="LatticeIdentitySchema.Validate{TUser, TRole}"/>
+    /// makes the same check earlier.
     /// </para>
     /// <para>
     /// The user class derives from <see cref="IdentityUser{TKey}"/> and the role class from
@@ -32,8 +34,14 @@ public static class LatticeIdentityBuilderExtensions
     /// application's own classes with properties of their own.
     /// </para>
     /// <para>
-    /// <b>Not implemented yet.</b> The stores are registered and can be resolved, but their
-    /// operations throw <see cref="NotSupportedException"/>.
+    /// A role, a claim, an external login or a token is written together with its user, and a claim
+    /// of a role with its role, in one batch: all of it is stored or nothing. An outdated copy is
+    /// refused as Identity's concurrency failure. A failure that Identity has no error for reaches
+    /// the caller as a <see cref="LatticeException"/>, for example
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>.
+    /// </para>
+    /// <para>
+    /// Passkeys are not supported yet.
     /// </para>
     /// </remarks>
     /// <param name="builder">The Identity builder.</param>

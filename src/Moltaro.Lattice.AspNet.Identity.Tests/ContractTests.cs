@@ -3,8 +3,8 @@ using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.AspNet.Identity.Tests;
 
-// What is in place today: the default declaration of the Identity data, the check of a
-// schema the application supplies, and the registration of the stores.
+// The default declaration of the Identity data, the check of a schema the application
+// supplies, and the registration of the stores.
 public sealed class ContractTests
 {
     [Fact]
@@ -24,12 +24,15 @@ public sealed class ContractTests
         Assert.True(schema.TryGetEntityType(typeof(IdentityRole), out _));
         Assert.Equal(2, schema.EntityTypes.Count(entityType => entityType.ClrTypeName is not null));
 
-        // What must be unique is declared unique, and the database keeps it.
+        // What must be unique is the primary key or a unique index, and the database keeps it.
         Assert.Equal(
             [
-                "IdentityUser.ByNormalizedUserName", "IdentityRole.ByNormalizedName", "IdentityUserRole.ByUserAndRole",
-                "IdentityUserLogin.ByProviderAndKey", "IdentityUserToken.ByUserProviderAndName",
+                "IdentityUser (Id)", "IdentityRole (Id)", "IdentityUserRole (UserId, RoleId)", "IdentityUserClaim (Id)",
+                "IdentityUserLogin (LoginProvider, ProviderKey)", "IdentityUserToken (UserId, LoginProvider, Name)", "IdentityRoleClaim (Id)",
             ],
+            schema.EntityTypes.Select(entityType => $"{entityType.Name} ({string.Join(", ", entityType.PrimaryKey.Select(field => field.Name))})"));
+        Assert.Equal(
+            ["IdentityUser.ByNormalizedUserName", "IdentityRole.ByNormalizedName"],
             schema.EntityTypes.SelectMany(entityType => entityType.Indexes
                 .Where(index => index.IsUnique)
                 .Select(index => $"{entityType.Name}.{index.Name}")));
@@ -37,6 +40,21 @@ public sealed class ContractTests
         // An email may be shared unless the application decides otherwise.
         Assert.True(user.TryGetIndex("ByNormalizedEmail", out var byEmail));
         Assert.False(byEmail.IsUnique);
+
+        // The other lookups have an index each.
+        Assert.Equal(
+            [
+                "IdentityUserRole.ByUser (UserId)", "IdentityUserRole.ByRole (RoleId)",
+                "IdentityUserClaim.ByUser (UserId)", "IdentityUserClaim.ByClaim (ClaimType, ClaimValue)",
+                "IdentityUserLogin.ByUser (UserId)", "IdentityUserToken.ByUser (UserId)", "IdentityRoleClaim.ByRole (RoleId)",
+            ],
+            schema.EntityTypes.Where(entityType => entityType.ClrTypeName is null).SelectMany(entityType => entityType.Indexes
+                .Select(index => $"{entityType.Name}.{index.Name} ({string.Join(", ", index.Parts.Select(part => part.Field.Name))})")));
+
+        // The database refuses a save of an outdated user or role.
+        Assert.Equal(
+            ["IdentityUser.ConcurrencyStamp", "IdentityRole.ConcurrencyStamp"],
+            schema.EntityTypes.Where(entityType => entityType.Version is not null).Select(entityType => $"{entityType.Name}.{entityType.Version!.Name}"));
 
         LatticeIdentitySchema.Validate<IdentityUser, IdentityRole>(schema);
     }
@@ -108,8 +126,8 @@ public sealed class ContractTests
             () => Validate(tables => tables.Table("IdentityUserClaim")["Indexes"]!.AsArray().Remove(tables.Table("IdentityUserClaim").Named("Indexes", "ByClaim"))),
             "index 'IdentityUserClaim.ByClaim' on (ClaimType, ClaimValue) is missing");
         ExpectInvalid(
-            () => Validate(tables => tables.Table("IdentityUserRole").Named("Indexes", "ByUserAndRole")["Fields"] = new JsonArray(3, 2)),
-            "index 'IdentityUserRole.ByUserAndRole' must be on (UserId, RoleId)");
+            () => Validate(tables => tables.Table("IdentityUserClaim").Named("Indexes", "ByClaim")["Fields"] = new JsonArray(4, 3)),
+            "index 'IdentityUserClaim.ByClaim' must be on (ClaimType, ClaimValue)");
         ExpectInvalid(
             () => Validate(tables => tables.Table("User").Named("Indexes", "ByNormalizedUserName")["Unique"] = false),
             "index 'User.ByNormalizedUserName' must be unique");
@@ -157,7 +175,7 @@ public sealed class ContractTests
         Assert.True(scope.Roles.SupportsRoleClaims);
         Assert.True(scope.Roles.SupportsQueryableRoles);
 
-        // Passkeys are not part of the first version.
+        // Passkeys are not supported yet.
         Assert.False(users.SupportsUserPasskey);
     }
 
@@ -210,16 +228,6 @@ public sealed class ContractTests
         var services = new ServiceCollection();
 
         Assert.Throws<InvalidOperationException>(() => services.AddIdentityCore<IdentityUser<Guid>>().AddLatticeStores());
-    }
-
-    [Fact]
-    public async Task Stores_are_not_implemented_yet()
-    {
-        await using var app = await IdentityApp.StartAsync();
-        await using var scope = app.NewScope();
-
-        await Assert.ThrowsAsync<NotSupportedException>(() => scope.Users.FindByIdAsync("1"));
-        await Assert.ThrowsAsync<NotSupportedException>(() => scope.Roles.FindByIdAsync("1"));
     }
 
     [Fact]

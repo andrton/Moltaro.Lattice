@@ -3,7 +3,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <Description>Storage for ASP.NET Core Identity in a Moltaro.Lattice database: users and roles kept in Lattice instead of a relational database.</Description>
     <PackageTags>database;in-memory;identity;aspnetcore</PackageTags>
-    <!-- Only the contract exists: the stores are not implemented. Make the project packable when they are. -->
+    <!-- Not published yet: passkeys are not supported and the guide is not written. -->
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>

@@ -3,15 +3,11 @@ using System.Security.Claims;
 namespace Moltaro.Lattice.AspNet.Identity.Tests;
 
 // What an application does through UserManager and RoleManager, on the Lattice stores.
-//
-// The stores are not implemented yet. These tests are written against the contract and
-// skipped: remove their Skip when the stores exist, and they have to pass.
 public sealed class IdentityStoreTests
 {
-    private const string StoresNotImplemented = "The Lattice Identity stores are not implemented yet.";
     private const string Password = "Correct-Horse-9";
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task Created_user_is_found_by_id_by_name_and_by_email()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -26,7 +22,20 @@ public sealed class IdentityStoreTests
         Assert.Null(await scope.Users.FindByNameAsync("nobody"));
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    // An application may hand over a query value that is missing.
+    [Fact]
+    public async Task Missing_id_finds_no_user_and_no_role()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        await app.AddUserAsync("ada");
+        await app.AddRoleAsync("Auditor");
+        await using var scope = app.NewScope();
+
+        Assert.Null(await scope.Users.FindByIdAsync(null!));
+        Assert.Null(await scope.Roles.FindByIdAsync(null!));
+    }
+
+    [Fact]
     public async Task Password_is_checked_and_changed()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -46,7 +55,7 @@ public sealed class IdentityStoreTests
         Assert.False(await later.Users.CheckPasswordAsync(stored!, Password));
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task Two_users_cannot_have_the_same_name()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -61,7 +70,7 @@ public sealed class IdentityStoreTests
         Assert.Single(scope.Users.Users);
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task Registering_one_name_from_many_callers_at_once_creates_one_user()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -79,7 +88,7 @@ public sealed class IdentityStoreTests
         Assert.Single(check.Users.Users);
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task Update_based_on_an_outdated_copy_is_a_concurrency_failure()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -110,7 +119,7 @@ public sealed class IdentityStoreTests
         Assert.Equal("111", (await check.Users.FindByIdAsync(userId))?.PhoneNumber);
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task Renaming_a_user_frees_the_old_name_and_takes_the_new_one()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -128,7 +137,7 @@ public sealed class IdentityStoreTests
         Assert.False((await scope.Users.CreateAsync(new AppUser { UserName = "lovelace" })).Succeeded);
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task Failed_sign_ins_are_counted_and_lock_the_user()
     {
         await using var app = await IdentityApp.StartAsync(options => options.Lockout.MaxFailedAccessAttempts = 3);
@@ -151,7 +160,7 @@ public sealed class IdentityStoreTests
         Assert.NotNull(await later.Users.GetLockoutEndDateAsync(stored));
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task User_gets_roles_and_a_role_lists_its_users()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -178,7 +187,7 @@ public sealed class IdentityStoreTests
         Assert.Equal(["Administrator"], await scope.Users.GetRolesAsync(ada));
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task User_gets_claims_and_users_are_found_by_a_claim()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -202,7 +211,7 @@ public sealed class IdentityStoreTests
         Assert.Equal(["grace"], (await scope.Users.GetUsersForClaimAsync(department)).Select(user => user.UserName));
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task External_login_leads_to_its_user()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -225,7 +234,7 @@ public sealed class IdentityStoreTests
         Assert.Null(await scope.Users.FindByLoginAsync("github", "42"));
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task Tokens_authenticator_key_and_recovery_codes_are_kept_per_user()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -252,7 +261,7 @@ public sealed class IdentityStoreTests
         Assert.Null(await later.Users.GetAuthenticationTokenAsync(stored, "github", "access_token"));
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task Deleting_a_user_removes_everything_that_belonged_to_it()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -277,7 +286,7 @@ public sealed class IdentityStoreTests
         Assert.True((await scope.Users.CreateAsync(new AppUser { UserName = "ada" })).Succeeded);
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task Roles_are_created_renamed_deleted_and_have_claims()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -300,7 +309,7 @@ public sealed class IdentityStoreTests
         Assert.Empty(scope.Roles.Roles);
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task Role_that_was_deleted_is_no_longer_a_role_of_its_users()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -316,7 +325,7 @@ public sealed class IdentityStoreTests
         Assert.Empty(await scope.Users.GetRolesAsync(user));
     }
 
-    [Fact(Skip = StoresNotImplemented)]
+    [Fact]
     public async Task All_users_can_be_listed()
     {
         await using var app = await IdentityApp.StartAsync();

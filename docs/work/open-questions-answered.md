@@ -4,6 +4,24 @@ The entries of the [open questions](open-questions.md) that have been answered, 
 unchanged on 18 December 2026. Each says who answered it and where its rule now lives. How an
 entry is written and answered is in [how the register is used](open-questions.md#how-it-is-used).
 
+### Q105. May an application put the current version into an outdated user that has a kept change?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by the implementer of [S01 of Epic 2](epic-2/sprints/s01.md), and again by its reviewer. |
+| **Question** | A recovery code is redeemed with one copy of a user, a validator refuses the save, and the shorter list of codes stays kept. Another request redeems a second code. If the application then copies the current `ConcurrencyStamp` into its old copy before it saves, the save passes, and the kept list makes the second code valid again. The store could remember the version a kept change was made at and refuse the save. |
+| **First answer** | No check: an application that replaces the version asks for its old copy to win. The review showed that this reaches another user. A removal of an external login is kept unsaved in one store; the same object is saved through a second store, which removes the login; another user adds that login; the first store then saves, and deletes or takes over what is now the login of the other user. |
+| **Answered** | By the planner of Epic 2 on 21 December 2026: the store checks it. It remembers the version the object had at the first kept change and reports a concurrency failure when the object holds another one at the save. An object without kept changes is saved with the version it holds. The rule is in the [design of Epic 2](epic-2/README.md#design), and the guide of [S03](epic-2/sprints/s03.md) says what an application sees. |
+
+### Q104. Does a change of a user see the changes kept before it?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by the independent reviewer of [S01 of Epic 2](epic-2/sprints/s01.md). |
+| **Question** | A validator refuses a user after an external login was added to it, so the login stays kept and is not stored. The application then removes that login from the same object. The brief lets only the lookups of a token and of a membership see what is kept. A store that follows it literally finds no login in the database to remove, reports success, and the same save stores the login: whoever holds that account can sign in. A claim behaves the same way. |
+| **Until answered** | Taken by the coordinator of S01: a change is applied to the state that the changes kept before it for the same object left. A login or a claim that was added and never saved is removed or replaced like a stored one, and one whose removal is kept is absent. Lists and searches still read the database only. |
+| **Answered** | By the planner of Epic 2 on 21 December 2026: as taken. The removal of a login or a claim that a user no longer wants wins over an addition that was never saved. Where this departs from the relational stores, it is the safer side. The rule is in the [design of Epic 2](epic-2/README.md#design). |
+
 ### Q100. Does a durable store keep the .NET class of an entity type?
 
 | | |
