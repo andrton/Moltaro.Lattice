@@ -1,14 +1,15 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using Npgsql;
 
-namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
+namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 
-// A TCP proxy in front of the PostgreSQL server of the probes that can delay what a client sends, as a network
-// that holds segments and delivers them late does. Stall holds every byte a client of an open connection sends
-// from then on and closes each new connection at once; a client that gives up leaves its connection to the server
-// open, with what it sent held. Restore lets new connections through again and keeps holding the stalled ones.
-// Release delivers the held bytes and then ends each stalled connection whose client has left, as its FIN arrives.
+// A TCP proxy in front of the PostgreSQL server of the tests that can slow, hold, drop or end what passes, as a network
+// does. BytesPerSecond takes from each client at most that rate. StopReceiving takes nothing more from the clients
+// and holds new connections without an answer, as a silent network does. Stall holds what a client sends and closes
+// new connections; DropReplies drops what the server sends; Cut ends every connection. Restore lets new connections
+// through and takes from the clients again; Release delivers what Stall held and ends what the client left.
 internal sealed class StallingProxy : IAsyncDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
@@ -16,9 +17,14 @@ internal sealed class StallingProxy : IAsyncDisposable
     private readonly int _port;
     private readonly Lock _gate = new();
     private readonly List<Pair> _pairs = [];
+    private readonly List<TcpClient> _unanswered = [];
     private readonly CancellationTokenSource _stopping = new();
     private readonly Task _accepting;
     private bool _refusing;
+    private bool _receiving = true;
+    private bool _droppingReplies;
+    private long? _bytesPerSecond;
+    private long _forwarded;
 
     public StallingProxy(string connectionString)
     {
@@ -70,6 +76,52 @@ internal sealed class StallingProxy : IAsyncDisposable
         }
     }
 
+    // The bytes taken from the clients of every connection so far.
+    public long Forwarded
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _forwarded;
+            }
+        }
+    }
+
+    // The most bytes a second the proxy takes from the client of each connection, counted from when it is set; null
+    // for no limit.
+    public long? BytesPerSecond
+    {
+        set
+        {
+            lock (_gate)
+            {
+                _bytesPerSecond = value;
+                foreach (var pair in _pairs)
+                {
+                    pair.Since = Stopwatch.GetTimestamp();
+                    pair.Taken = 0;
+                }
+            }
+        }
+    }
+
+    public void StopReceiving()
+    {
+        lock (_gate)
+        {
+            _receiving = false;
+        }
+    }
+
+    public void DropReplies()
+    {
+        lock (_gate)
+        {
+            _droppingReplies = true;
+        }
+    }
+
     public void Stall()
     {
         lock (_gate)
@@ -94,11 +146,36 @@ internal sealed class StallingProxy : IAsyncDisposable
         }
     }
 
+    // New connections pass again, those held without an answer are closed, and the clients are read again.
     public void Restore()
     {
+        List<TcpClient> unanswered;
         lock (_gate)
         {
             _refusing = false;
+            _receiving = true;
+            unanswered = [.. _unanswered];
+            _unanswered.Clear();
+        }
+
+        foreach (var client in unanswered)
+        {
+            client.Dispose();
+        }
+    }
+
+    public void Cut()
+    {
+        List<Pair> pairs;
+        lock (_gate)
+        {
+            pairs = [.. _pairs];
+        }
+
+        foreach (var pair in pairs)
+        {
+            pair.Client.Dispose();
+            pair.Server.Dispose();
         }
     }
 
@@ -153,7 +230,13 @@ internal sealed class StallingProxy : IAsyncDisposable
                 pair.Server.Dispose();
             }
 
+            foreach (var client in _unanswered)
+            {
+                client.Dispose();
+            }
+
             _pairs.Clear();
+            _unanswered.Clear();
         }
 
         await _accepting.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -176,6 +259,12 @@ internal sealed class StallingProxy : IAsyncDisposable
             if (_refusing)
             {
                 client.Dispose();
+                return;
+            }
+
+            if (!_receiving)
+            {
+                _unanswered.Add(client);
                 return;
             }
         }
@@ -217,7 +306,8 @@ internal sealed class StallingProxy : IAsyncDisposable
         {
             while (true)
             {
-                var read = await pair.Client.GetStream().ReadAsync(buffer, _stopping.Token);
+                var allowed = await AllowanceAsync(pair, buffer.Length);
+                var read = await pair.Client.GetStream().ReadAsync(buffer.AsMemory(0, allowed), _stopping.Token);
                 if (read == 0)
                 {
                     break;
@@ -226,6 +316,8 @@ internal sealed class StallingProxy : IAsyncDisposable
                 bool held;
                 lock (_gate)
                 {
+                    pair.Taken += read;
+                    _forwarded += read;
                     held = pair.Held;
                     if (held)
                     {
@@ -264,6 +356,31 @@ internal sealed class StallingProxy : IAsyncDisposable
         }
     }
 
+    // Waits until the proxy may take more from the client of the connection, and returns how much: nothing while it
+    // has stopped receiving, what the rate allows since it was set, and a whole buffer without a rate.
+    private async Task<int> AllowanceAsync(Pair pair, int most)
+    {
+        while (true)
+        {
+            long allowed;
+            lock (_gate)
+            {
+                allowed = !_receiving
+                    ? 0
+                    : _bytesPerSecond is { } rate
+                        ? (long)(rate * Stopwatch.GetElapsedTime(pair.Since).TotalSeconds) - pair.Taken
+                        : most;
+            }
+
+            if (allowed > 0)
+            {
+                return (int)Math.Min(allowed, most);
+            }
+
+            await Task.Delay(1, _stopping.Token);
+        }
+    }
+
     private async Task ToClientAsync(Pair pair)
     {
         var buffer = new byte[64 * 1024];
@@ -277,9 +394,16 @@ internal sealed class StallingProxy : IAsyncDisposable
                     break;
                 }
 
+                bool dropping;
                 lock (_gate)
                 {
                     pair.Answered = true;
+                    dropping = _droppingReplies;
+                }
+
+                if (dropping)
+                {
+                    continue;
                 }
 
                 try
@@ -315,5 +439,9 @@ internal sealed class StallingProxy : IAsyncDisposable
         public bool Held { get; set; }
         public bool Answered { get; set; }
         public bool ClientGone { get; set; }
+
+        // Since when the rate counts, and what the proxy has taken from the client since.
+        public long Since { get; set; } = Stopwatch.GetTimestamp();
+        public long Taken { get; set; }
     }
 }
