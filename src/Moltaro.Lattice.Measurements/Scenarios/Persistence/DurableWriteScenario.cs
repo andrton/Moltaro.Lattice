@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Moltaro.Lattice.Measurements.Scenarios.Timing;
 using Moltaro.Lattice.PostgreSql;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Options;
@@ -39,7 +40,7 @@ internal static class DurableWriteScenario
         var times = new long[Timed];
         var report = new List<string>
         {
-            $"Fixture: the first {Number(users.Count)} users of the scalar form without its Unique marks, seed {ReferenceFixture.Seed}",
+            $"Fixture: the first {ReadSeries.Number(users.Count)} users of the scalar form without its Unique marks, seed {ReferenceFixture.Seed}",
         };
 
         try
@@ -71,7 +72,7 @@ internal static class DurableWriteScenario
             series.Stop();
             Array.Sort(times);
 
-            report.Add($"Durable insert, 1 caller, each awaited before the next: {Number(Timed)} writes after a warm-up of {Number(WarmUp)}, " +
+            report.Add($"Durable insert, 1 caller, each awaited before the next: {ReadSeries.Number(Timed)} writes after a warm-up of {ReadSeries.Number(WarmUp)}, " +
                 $"in {series.Elapsed.TotalSeconds.ToString("F3", CultureInfo.InvariantCulture)} s");
             report.Add($"Per write: p50 {Microseconds(Percentile(times, 0.50))}, p90 {Microseconds(Percentile(times, 0.90))}, " +
                 $"p99 {Microseconds(Percentile(times, 0.99))}, max {Microseconds(times[^1])}");
@@ -93,6 +94,4 @@ internal static class DurableWriteScenario
 
     private static string Microseconds(long ticks) =>
         $"{(ticks * 1_000_000.0 / Stopwatch.Frequency).ToString("F1", CultureInfo.InvariantCulture)} µs";
-
-    private static string Number(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
 }
