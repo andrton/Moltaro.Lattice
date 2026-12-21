@@ -6,9 +6,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Turn;
 
 // A write waits for the store's turn while its holder makes progress, and TurnBound (DurableStore) counts from that
-// progress. A write whose holder makes none is refused with Unavailable just after TurnBound, whichever way it waits
-// for the turn, and the master stays Ready: it faults only when the store has ended. The turn and the attempts run on
-// the operation clock, the recoveries and the check of the leadership on the clock of the leadership.
+// progress. A write whose holder makes none is refused with Unavailable just after TurnBound, whichever way it waits;
+// a status request reports Unknown at its own deadline; a check of the leadership tries again at its next interval.
+// The master stays Ready: it faults only when the store has ended. The turn and the attempts run on the operation
+// clock, the recoveries and the check of the leadership on the clock of the leadership.
 public sealed class StoreTurnTests
 {
     private static readonly TimeSpan Attempt = TimeSpan.FromSeconds(10);
@@ -165,6 +166,84 @@ public sealed class StoreTurnTests
         await StepAsync(leadership, arms, () => rotating.IsCompleted && write.IsCompleted);
         Assert.True((await rotating.WaitAsync(Bound)).Changed);
         Assert.True((await write.WaitAsync(Bound)).Changed);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+    }
+
+    // Its own deadline is PersistenceAttemptTimeout, the wait for the turn included (ILatticeDatabase.GetOperationStatusAsync).
+    [Fact]
+    public async Task A_status_request_that_does_not_get_the_turn_reports_Unknown_at_its_deadline_and_the_master_stays_Ready()
+    {
+        var provider = new ControlledProvider();
+        var time = new ControlledTime();
+        var leadership = new ControlledTime();
+        await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery, interval: Interval);
+        var written = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+
+        var release = await HoldTurnAsync(provider, leadership);
+        try
+        {
+            var arms = time.ArmCount;
+            var status = master.GetOperationStatusAsync(written.OperationId).AsTask();
+            await Eventually.HoldsAsync(() => time.ArmCount > arms && time.HasTimerDueIn(Attempt), "The status request did not wait.");
+
+            time.Advance(Attempt);
+            time.DeliverDueTimers();
+            Assert.Equal(LatticeOperationStateEnum.Unknown, (await status.WaitAsync(Bound)).State);
+            Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    // The holder is the commit of a write that the store keeps, whatever its token says. Both clocks move by TurnBound, so
+    // that the wait of the check ends on whichever it counts.
+    [Fact]
+    public async Task A_check_of_the_leadership_that_does_not_get_the_turn_leaves_the_master_Ready_and_checks_again_at_its_next_interval()
+    {
+        var provider = new ControlledProvider();
+        var time = new ControlledTime();
+        var leadership = new ControlledTime();
+        await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery, interval: Interval);
+        var pieces = master.Set<PieceSchema.Piece>();
+        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+
+        using var held = new HeldEngineCallback();
+        provider.Committing = _ => held.HoldAsync();
+        var write = pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask();
+        await held.ReachedAsync(write);
+        var confirmations = provider.Confirmations;
+        try
+        {
+            await Eventually.HoldsAsync(() => leadership.ArmedTimers > 0, "The check of the leadership did not wait for its interval.");
+            var turns = time.ArmCount;
+            var checks = leadership.ArmCount;
+            leadership.Advance(Interval);
+            leadership.DeliverDueTimers();
+            await Eventually.HoldsAsync(
+                () => (time.ArmCount > turns && time.HasTimerDueIn(TurnBound)) || (leadership.ArmCount > checks && leadership.HasTimerDueIn(TurnBound)),
+                "The check of the leadership did not wait for the turn.");
+
+            checks = leadership.ArmCount;
+            time.Advance(TurnBound);
+            leadership.Advance(TurnBound);
+            time.DeliverDueTimers();
+            leadership.DeliverDueTimers();
+            await Eventually.HoldsAsync(() => leadership.ArmCount > checks && leadership.HasTimerDueIn(Interval),
+                "The check of the leadership did not wait for its next interval.");
+            Assert.Equal(confirmations, provider.Confirmations);
+            Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        }
+        finally
+        {
+            held.Release();
+        }
+
+        Assert.True((await write.WaitAsync(Bound)).Changed);
+        leadership.Advance(Interval);
+        leadership.DeliverDueTimers();
+        await Eventually.HoldsAsync(() => provider.Confirmations > confirmations, "The check of the leadership did not check again at its next interval.");
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
     }
 
