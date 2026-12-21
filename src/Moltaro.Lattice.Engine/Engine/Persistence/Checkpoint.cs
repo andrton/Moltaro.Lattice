@@ -345,7 +345,7 @@ internal sealed class Checkpoint
 
                         AddDeletes(batch.Budget, effects, effectCount, ref ids, ref count);
                         next++;
-                        _progress.Report();
+                        deadline.Report();
                     }
                 }
 
@@ -466,7 +466,7 @@ internal sealed class Checkpoint
         using (var deadline = Deadline(cancellationToken))
         {
             var roots = withRoots ? batch.Take() : ReadOnlyMemory<LatticeSavedRoot>.Empty;
-            await _session.SaveBaseAsync(removals, roots, _progress.Report, deadline.Token).ConfigureAwait(false);
+            await _session.SaveBaseAsync(removals, roots, deadline.Report, deadline.Token).ConfigureAwait(false);
         }
 
         if (withRoots)

@@ -55,8 +55,9 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         var initial = AdmissionState.Open(head, time.GetUtcNow().UtcTicks, retention.Ticks);
         try
         {
+            // Bounded by the deadline of the open alone, whatever progress it makes.
             await session.CommitAsync(head.Sequence, head.LastRootId, initial.Encode(),
-                ReadOnlyMemory<LatticePersistenceDecision>.Empty, _turn.Progress.Report, cancellationToken).ConfigureAwait(false);
+                ReadOnlyMemory<LatticePersistenceDecision>.Empty, static () => { }, cancellationToken).ConfigureAwait(false);
         }
         catch (LatticeException error) when (error.Error == LatticeErrorEnum.LeadershipLost)
         {
@@ -177,9 +178,10 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
 
                     try
                     {
-                        var committed = await AttemptAsync(
-                            token => session.CommitAsync(expected, lastRoot, encoded, decisions, _turn.Progress.Report, token),
-                            CancellationToken.None).ConfigureAwait(false);
+                        using var attempt = new AttemptDeadline(timeout, _turn.Progress, CancellationToken.None);
+                        var committed = await session.CommitAsync(expected, lastRoot, encoded, decisions, attempt.Report, attempt.Token)
+                            .ConfigureAwait(false);
+                        attempt.Report();
                         _state = state;
                         return committed;
                     }
@@ -326,7 +328,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     {
         using var attempt = new AttemptDeadline(timeout, _turn.Progress, bound);
         var result = await call(attempt.Token).ConfigureAwait(false);
-        _turn.Progress.Report();
+        attempt.Report();
         return result;
     }
 
