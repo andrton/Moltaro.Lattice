@@ -392,8 +392,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// After the close a read throws <see cref="ObjectDisposedException"/>, also through a set or
     /// an index obtained earlier, and so does every step of an enumeration or a search, one begun
     /// before the close included: a pass never ends as if it had returned everything. So do
-    /// <see cref="Set{TEntity}"/>, <see cref="CreateWriteBatch"/>, starting an update and adding
-    /// to a batch. An uncancelled asynchronous call with valid arguments reports
+    /// <see cref="Set{TEntity}"/>, <see cref="Set(string)"/>, <see cref="CreateWriteBatch"/>,
+    /// starting an update and adding to a batch. A further close or dispose completes without an
+    /// error; every other uncancelled asynchronous call with valid arguments reports
     /// <see cref="ObjectDisposedException"/> through its returned task, also a write through a
     /// set obtained earlier and the submission of an update or a batch prepared earlier.
     /// <see cref="State"/> and <see cref="GetLocalStatus"/> still answer.

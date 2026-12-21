@@ -3,17 +3,15 @@ name: Publish
 # Pushing a tag such as v0.1.0 or v0.2.0-alpha.1 builds, tests and publishes that version
 # of the packages to nuget.org. A release is cut from main only; see docs/work/branches.md.
 #
-# Two jobs, so that nothing a build or a test runs can publish. The first builds, tests and
-# packs with read access only and keeps the packages as an artifact of the run. The second
+# Two jobs, so that nothing a build or a test runs can publish. The first builds, packs and
+# tests with read access only and keeps the packages as an artifact of the run. The second
 # runs in the environment release, takes the packages and pushes them; only it may ask
 # GitHub for the token that nuget.org exchanges for a key.
 #
 # No API key is stored. The second job proves to nuget.org which repository, workflow and
-# environment it is (Trusted Publishing) and receives a key that lives for an hour. Three
-# things have to exist before the first release, and docs/work/branches.md lists them: the
-# environment release in this repository, the trusted publishing policy in the owner's
-# account on nuget.org, bound to that environment, and the repository secret NUGET_USER
-# with the name of that account.
+# environment it is (Trusted Publishing) and receives a key that lives for an hour. What has
+# to exist before the first release is listed in docs/work/branches.md, "Setting up
+# publishing on nuget.org".
 on:
   push:
     tags: ['v*']
@@ -42,10 +40,9 @@ jobs:
       - name: Take the version from the tag
         run: echo "PACKAGE_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
       - run: dotnet build --configuration Release -p:Version=$PACKAGE_VERSION
-      - run: dotnet test --configuration Release --no-build
       - run: dotnet pack --configuration Release --no-build -p:Version=$PACKAGE_VERSION --output ../artifacts
-      # The global.json goes with the packages, so that the push uses the SDK that built them
-      # without a checkout of the code.
+      # The global.json goes with the packages, so that the push job installs the SDK line of
+      # src/global.json without a checkout of the code.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages
@@ -53,6 +50,8 @@ jobs:
             artifacts/*.nupkg
             src/global.json
           if-no-files-found: error
+      # After the upload, so that no code a test runs can change what was packed; a failure still stops the push.
+      - run: dotnet test --configuration Release --no-build
 
   publish:
     needs: build
