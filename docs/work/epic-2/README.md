@@ -136,7 +136,8 @@ wins as a whole, and one recovery code cannot be redeemed twice.
 - **It is always checked against the version it was based on.** The store remembers the version the
   object had at the first kept change. If the object holds another one at the save, because a second
   store saved it or the application replaced it, the save is a concurrency error
-  ([Q105](../open-questions-answered.md)).
+  ([Q105](../open-questions-answered.md)). An insert checks no version, so a user object for which a
+  stored record was removed is refused in the same way when it is created again.
 - **The user or the role is the first operation of the batch.** A lost race is then reported as such,
   whatever else the batch holds.
 - **A failed save drops the changes:** Identity reported the failure, so a later save does not write
