@@ -77,10 +77,11 @@ internal sealed class LatticeUserStore<TUser, TRole>
         return await changes.CommitAsync(batch, refusal => ErrorOf(refusal, user), cancellationToken).ConfigureAwait(false);
     }
 
+    // UserManager passes a null id on, for example a missing query value: nobody has it.
     public override Task<TUser?> FindByIdAsync(string userId, CancellationToken cancellationToken = default)
     {
         ThrowIfEnded(cancellationToken);
-        return Task.FromResult(Database.Set<TUser>().Get(userId));
+        return Task.FromResult(userId is null ? null : Database.Set<TUser>().Get(userId));
     }
 
     public override Task<TUser?> FindByNameAsync(string normalizedUserName, CancellationToken cancellationToken = default)

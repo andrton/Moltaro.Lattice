@@ -68,10 +68,11 @@ internal sealed class LatticeRoleStore<TRole>
         return await changes.CommitAsync(batch, refusal => ErrorOf(refusal, role), cancellationToken).ConfigureAwait(false);
     }
 
+    // RoleManager passes a null id on, for example a missing query value: no role has it.
     public override Task<TRole?> FindByIdAsync(string id, CancellationToken cancellationToken = default)
     {
         ThrowIfEnded(cancellationToken);
-        return Task.FromResult(Database.Set<TRole>().Get(id));
+        return Task.FromResult(id is null ? null : Database.Set<TRole>().Get(id));
     }
 
     public override Task<TRole?> FindByNameAsync(string normalizedName, CancellationToken cancellationToken = default)

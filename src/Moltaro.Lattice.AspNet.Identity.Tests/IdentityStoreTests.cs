@@ -22,6 +22,19 @@ public sealed class IdentityStoreTests
         Assert.Null(await scope.Users.FindByNameAsync("nobody"));
     }
 
+    // An application may hand over a query value that is missing.
+    [Fact]
+    public async Task Missing_id_finds_no_user_and_no_role()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        await app.AddUserAsync("ada");
+        await app.AddRoleAsync("Auditor");
+        await using var scope = app.NewScope();
+
+        Assert.Null(await scope.Users.FindByIdAsync(null!));
+        Assert.Null(await scope.Roles.FindByIdAsync(null!));
+    }
+
     [Fact]
     public async Task Password_is_checked_and_changed()
     {
