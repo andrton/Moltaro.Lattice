@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
 
 // Two user objects in one unit of work. A change belongs to the object it was made with.
@@ -76,5 +78,32 @@ public sealed class TwoObjectsTests
 
         // A list is read from the database alone.
         Assert.Empty(await scope.Users.GetRolesAsync(first));
+    }
+
+    [Fact]
+    public async Task Object_with_an_unsaved_change_is_not_kept_alive_by_the_store()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        await app.AddRoleAsync(UserParts.Role);
+        var userId = await app.AddUserAsync("ada");
+        await using var scope = app.NewScope();
+        var store = scope.UserStore;
+
+        var user = ChangeAndForget((IUserRoleStore<AppUser>)store, userId);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(user.TryGetTarget(out _));
+        GC.KeepAlive(store);
+    }
+
+    // A method of its own, so that no local of the test holds the user.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<AppUser> ChangeAndForget(IUserRoleStore<AppUser> store, string userId)
+    {
+        var user = store.FindByIdAsync(userId, CancellationToken.None).GetAwaiter().GetResult()!;
+        store.AddToRoleAsync(user, "AUDITOR", CancellationToken.None).GetAwaiter().GetResult();
+        return new WeakReference<AppUser>(user);
     }
 }

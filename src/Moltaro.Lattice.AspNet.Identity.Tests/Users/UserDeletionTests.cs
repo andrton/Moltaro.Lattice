@@ -70,6 +70,23 @@ public sealed class UserDeletionTests
     }
 
     [Fact]
+    public async Task Delete_that_a_read_limit_stops_deletes_nothing()
+    {
+        await using var app = await IdentityApp.StartAsync(readMemoryLimit: 1_024);
+        var userId = await app.AddUserAsync("ada");
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        var claims = Enumerable.Range(0, 1_000).Select(number => new Claim("level", $"{number}"));
+        Assert.True((await scope.Users.AddClaimsAsync(user, claims)).Succeeded);
+        var before = app.Database.Position;
+
+        var exception = await Assert.ThrowsAsync<LatticeException>(() => scope.Users.DeleteAsync(user));
+
+        Assert.Equal(LatticeErrorEnum.ReadLimitExceeded, exception.Error);
+        Assert.Equal(before, app.Database.Position);
+    }
+
+    [Fact]
     public async Task Deleting_an_outdated_copy_is_a_concurrency_failure_and_deletes_nothing()
     {
         await using var app = await IdentityApp.StartAsync();

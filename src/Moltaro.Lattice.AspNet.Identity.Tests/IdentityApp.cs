@@ -23,13 +23,15 @@ internal sealed class IdentityApp : IAsyncDisposable
         Action<IdentityOptions>? configure = null,
         LatticeSchema? schema = null,
         IUserValidator<AppUser>? validator = null,
-        Func<ILatticeDatabase, ILatticeDatabase>? decorate = null)
+        Func<ILatticeDatabase, ILatticeDatabase>? decorate = null,
+        long? readMemoryLimit = null)
     {
         var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema ?? AppSchema.Compiled,
+            ReadMemoryLimit = readMemoryLimit,
         });
 
         var services = new ServiceCollection();
