@@ -37,7 +37,7 @@ internal sealed class LatticeUserStore<TUser, TRole>
 
     // --- The user itself ---
 
-    // The insert checks no version. An object whose stored records were changed belonged to a user that
+    // The insert checks no version. An object whose stored records were removed belonged to a user that
     // was deleted since, and a login it had may be somebody else's.
     public override async Task<IdentityResult> CreateAsync(TUser user, CancellationToken cancellationToken = default)
     {

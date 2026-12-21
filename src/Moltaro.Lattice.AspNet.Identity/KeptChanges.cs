@@ -15,7 +15,8 @@ internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, 
     // The version the owner had when the first of the changes was made. A save at another one is refused.
     public string? OwnerVersion { get; private set; }
 
-    // Whether a stored record was removed, also when it was added again. The owner was stored then.
+    // Whether a stored record was removed since nothing was kept, even if it was added again later.
+    // The owner was stored then. Once nothing is kept, the next StartAt clears it.
     public bool RemovedStored { get; private set; }
 
     // Before a lookup or a change. The version is taken over only while nothing is kept.
