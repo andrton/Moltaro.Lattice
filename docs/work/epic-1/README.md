@@ -248,7 +248,7 @@ Why this order:
 | [S33S](sprints/s33s.md) | No wait without an end at the store, at a peer or in a search | Full, critical | Not started |
 | [S34B](sprints/s34b.md) | A write's deadline decides its admission ([Q94](../open-questions-answered.md)); re-armed timers; receive deadlines | Full, critical | Not started |
 | [S34L](sprints/s34l.md) | The listener and the deadline of a handshake | Full | Not started |
-| [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | Not started. Waits for the owner's answers named in its brief |
+| [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | Not started. The owner answered its questions and approved its Acceptance on 21 December 2026 |
 | [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |

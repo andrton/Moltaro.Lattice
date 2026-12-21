@@ -202,16 +202,6 @@ in the meantime.
 | **Until answered** | Nothing changes. The close completes within the attempt timeout. |
 | **Decides** | The planner, at the architect's review at the end of stage 7. |
 
-### Q99. Does a frozen child keep its advisory locks?
-
-| | |
-| --- | --- |
-| **Found** | 21 December 2026, by [the review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-2026). |
-| **Question** | A master reads a child's stream with no deadline, an idle child sends nothing, and no socket has a keepalive. A child whose host dies keeps its grants until TCP gives up, about 15 minutes on Linux. A child whose process is frozen (a suspended VM, a debugger) keeps its grants without end, because its kernel keeps acknowledging. [S34](epic-1/sprints/s34.md) gives the master a deadline on a child's stream and the child a liveness frame. The question is whether a frozen child, which sends no liveness frame, loses its grants. If it does, a grant becomes a lease, and a caller that holds a lock across a pause longer than the deadline can lose it while it still works. |
-| **Recommended** | Yes, as the detection of a lost connection, not as a lease the application renews. The engine of the child sends the frame, never application code, so only a process that has stopped as a whole misses it; the master then treats the child as lost, and its grants end as they do on any loss. The [advisory locks](../decisions/advisory-locks.md) decision says "There is no lease expiry" and turns leases down under "Costs and alternatives". A yes amends that decision: it adds that a child silent beyond the liveness deadline is lost. |
-| **Until answered** | Nothing changes. S34 does not start without the answer. |
-| **Decides** | The owner. It amends an accepted decision record. |
-
 ### Q100. Does a durable store keep the .NET class of an entity type?
 
 | | |
