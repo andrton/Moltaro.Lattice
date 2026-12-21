@@ -1,0 +1,115 @@
+using System.Security.Claims;
+
+namespace Moltaro.Lattice.AspNet.Identity.Tests.Failures;
+
+// A cancelled token and a disposed store end every operation that would touch the database. The
+// stores are called directly: the managers pass no token of the caller and refuse a disposed state themselves.
+public sealed class EndedOperationTests
+{
+    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    public async Task Cancelled_token_ends_every_operation_and_nothing_is_written()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        await app.AddRoleAsync("Auditor");
+        var userId = await app.AddUserAsync("ada");
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        var role = (await scope.Roles.FindByNameAsync("Auditor"))!;
+        var before = app.Database.Position;
+
+        foreach (var (name, run) in Operations(scope.UserStore, scope.RoleStore, user, role))
+        {
+            var exception = await Record.ExceptionAsync(() => run(new CancellationToken(canceled: true)));
+            Assert.True(exception is OperationCanceledException, $"{name} ended with {exception?.GetType().Name ?? "no error"}.");
+        }
+
+        Assert.Equal(before, app.Database.Position);
+
+        // Nor was a change kept for a later save.
+        Assert.True((await scope.Users.UpdateAsync(user)).Succeeded);
+        Assert.True((await scope.Roles.UpdateAsync(role)).Succeeded);
+        foreach (var entityName in new[] { "IdentityUserRole", "IdentityUserClaim", "IdentityUserLogin", "IdentityUserToken" })
+        {
+            Assert.Equal(0, app.Count(entityName, "ByUser", userId));
+        }
+
+        Assert.Equal(0, app.Count("IdentityRoleClaim", "ByRole", role.Id));
+    }
+
+    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    public async Task Disposed_store_refuses_every_operation_and_nothing_is_written()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        await app.AddRoleAsync("Auditor");
+        var userId = await app.AddUserAsync("ada");
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        var role = (await scope.Roles.FindByNameAsync("Auditor"))!;
+        var before = app.Database.Position;
+
+        scope.UserStore.Dispose();
+        scope.RoleStore.Dispose();
+
+        foreach (var (name, run) in Operations(scope.UserStore, scope.RoleStore, user, role))
+        {
+            var exception = await Record.ExceptionAsync(() => run(CancellationToken.None));
+            Assert.True(exception is ObjectDisposedException, $"{name} ended with {exception?.GetType().Name ?? "no error"}.");
+        }
+
+        Assert.Throws<ObjectDisposedException>(() => ((IQueryableUserStore<AppUser>)scope.UserStore).Users.ToList());
+        Assert.Throws<ObjectDisposedException>(() => ((IQueryableRoleStore<AppRole>)scope.RoleStore).Roles.ToList());
+        Assert.Equal(before, app.Database.Position);
+    }
+
+    // Every operation of the two stores that takes a token and reads or changes stored data.
+    private static IEnumerable<(string Name, Func<CancellationToken, Task> Run)> Operations(
+        IUserStore<AppUser> users,
+        IRoleStore<AppRole> roles,
+        AppUser user,
+        AppRole role)
+    {
+        var claim = new Claim("level", "3");
+        var login = new UserLoginInfo("github", "42", "GitHub");
+        var emails = (IUserEmailStore<AppUser>)users;
+        var memberships = (IUserRoleStore<AppUser>)users;
+        var claims = (IUserClaimStore<AppUser>)users;
+        var logins = (IUserLoginStore<AppUser>)users;
+        var tokens = (IUserAuthenticationTokenStore<AppUser>)users;
+        var roleClaims = (IRoleClaimStore<AppRole>)roles;
+
+        return
+        [
+            ("Create a user", token => users.CreateAsync(new AppUser { UserName = "grace", NormalizedUserName = "GRACE" }, token)),
+            ("Update a user", token => users.UpdateAsync(user, token)),
+            ("Delete a user", token => users.DeleteAsync(user, token)),
+            ("Find a user by id", token => users.FindByIdAsync(user.Id, token)),
+            ("Find a user by name", token => users.FindByNameAsync("ADA", token)),
+            ("Find a user by email", token => emails.FindByEmailAsync("ADA@EXAMPLE.ORG", token)),
+            ("Add to a role", token => memberships.AddToRoleAsync(user, "AUDITOR", token)),
+            ("Remove from a role", token => memberships.RemoveFromRoleAsync(user, "AUDITOR", token)),
+            ("Get the roles", token => memberships.GetRolesAsync(user, token)),
+            ("Is in a role", token => memberships.IsInRoleAsync(user, "AUDITOR", token)),
+            ("Get the users in a role", token => memberships.GetUsersInRoleAsync("AUDITOR", token)),
+            ("Get the claims", token => claims.GetClaimsAsync(user, token)),
+            ("Add claims", token => claims.AddClaimsAsync(user, [claim], token)),
+            ("Replace a claim", token => claims.ReplaceClaimAsync(user, claim, new Claim("level", "4"), token)),
+            ("Remove claims", token => claims.RemoveClaimsAsync(user, [claim], token)),
+            ("Get the users for a claim", token => claims.GetUsersForClaimAsync(claim, token)),
+            ("Add a login", token => logins.AddLoginAsync(user, login, token)),
+            ("Remove a login", token => logins.RemoveLoginAsync(user, "github", "42", token)),
+            ("Get the logins", token => logins.GetLoginsAsync(user, token)),
+            ("Find a user by login", token => logins.FindByLoginAsync("github", "42", token)),
+            ("Set a token", token => tokens.SetTokenAsync(user, "github", "access_token", "secret", token)),
+            ("Get a token", token => tokens.GetTokenAsync(user, "github", "access_token", token)),
+            ("Remove a token", token => tokens.RemoveTokenAsync(user, "github", "access_token", token)),
+            ("Create a role", token => roles.CreateAsync(new AppRole("Reviewer") { NormalizedName = "REVIEWER" }, token)),
+            ("Update a role", token => roles.UpdateAsync(role, token)),
+            ("Delete a role", token => roles.DeleteAsync(role, token)),
+            ("Find a role by id", token => roles.FindByIdAsync(role.Id, token)),
+            ("Find a role by name", token => roles.FindByNameAsync("AUDITOR", token)),
+            ("Get the claims of a role", token => roleClaims.GetClaimsAsync(role, token)),
+            ("Add a claim to a role", token => roleClaims.AddClaimAsync(role, claim, token)),
+            ("Remove a claim from a role", token => roleClaims.RemoveClaimAsync(role, claim, token)),
+        ];
+    }
+}

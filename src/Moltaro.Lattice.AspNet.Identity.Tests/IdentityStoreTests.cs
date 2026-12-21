@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests;
 // skipped: remove their Skip when the stores exist, and they have to pass.
 public sealed class IdentityStoreTests
 {
-    private const string StoresNotImplemented = "The Lattice Identity stores are not implemented yet.";
+    private const string StoresNotImplemented = SkipReason.StoresNotImplemented;
     private const string Password = "Correct-Horse-9";
 
     [Fact(Skip = StoresNotImplemented)]

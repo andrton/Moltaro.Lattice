@@ -1,0 +1,93 @@
+using System.Security.Claims;
+
+namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
+
+// A user is deleted with everything it owns, or not at all.
+public sealed class UserDeletionTests
+{
+    private static readonly UserPartEnum[] EveryPart = Enum.GetValues<UserPartEnum>();
+
+    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    public async Task Deleting_a_user_leaves_nothing_that_it_owned()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        await app.AddRoleAsync(UserParts.Role);
+        var adaId = await app.AddUserAsync("ada");
+        var graceId = await app.AddUserAsync("grace");
+        await UserParts.StoreAsync(app, adaId, UserPartEnum.Role);
+        await UserParts.StoreAsync(app, adaId, UserPartEnum.Login);
+        await UserParts.StoreAsync(app, adaId, UserPartEnum.Token);
+        await UserParts.StoreAsync(app, graceId, UserPartEnum.Role);
+        await UserParts.StoreAsync(app, graceId, UserPartEnum.Token);
+
+        await using var scope = app.NewScope();
+        var ada = (await scope.Users.FindByIdAsync(adaId))!;
+        var claims = Enumerable.Range(0, 1_000).Select(number => new Claim("level", $"{number}"));
+        Assert.True((await scope.Users.AddClaimsAsync(ada, claims)).Succeeded);
+        Assert.Equal([1, 1_000, 1, 1], EveryPart.Select(part => UserParts.Count(app, adaId, part)));
+
+        Assert.True((await scope.Users.DeleteAsync(ada)).Succeeded);
+
+        Assert.Null(app.Database.Set<AppUser>().Get(adaId));
+        Assert.Equal([0, 0, 0, 0], EveryPart.Select(part => UserParts.Count(app, adaId, part)));
+
+        // What belongs to somebody else stays.
+        Assert.NotNull(app.Database.Set<AppUser>().Get(graceId));
+        Assert.Equal([1, 0, 0, 1], EveryPart.Select(part => UserParts.Count(app, graceId, part)));
+    }
+
+    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    public async Task User_that_owns_nothing_is_deleted()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        var userId = await app.AddUserAsync("ada");
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+
+        Assert.True((await scope.Users.DeleteAsync(user)).Succeeded);
+
+        Assert.Null(app.Database.Set<AppUser>().Get(userId));
+        Assert.Equal([0, 0, 0, 0], EveryPart.Select(part => UserParts.Count(app, userId, part)));
+    }
+
+    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    public async Task Deleting_a_user_does_not_store_a_change_that_was_not_saved()
+    {
+        var validator = new ControlledValidator();
+        await using var app = await IdentityApp.StartAsync(validator: validator);
+        await app.AddRoleAsync(UserParts.Role);
+        var userId = await app.AddUserAsync("ada");
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        foreach (var part in EveryPart)
+        {
+            await validator.RefuseAsync(() => UserParts.AddAsync(scope.Users, user, part));
+        }
+
+        Assert.True((await scope.Users.DeleteAsync(user)).Succeeded);
+
+        Assert.Equal([0, 0, 0, 0], EveryPart.Select(part => UserParts.Count(app, userId, part)));
+    }
+
+    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    public async Task Deleting_an_outdated_copy_is_a_concurrency_failure_and_deletes_nothing()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        await app.AddRoleAsync(UserParts.Role);
+        var userId = await app.AddUserAsync("ada");
+        foreach (var part in EveryPart)
+        {
+            await UserParts.StoreAsync(app, userId, part);
+        }
+
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        await app.ChangeUserAsync(userId);
+
+        var result = await scope.Users.DeleteAsync(user);
+
+        Assert.Equal(nameof(IdentityErrorDescriber.ConcurrencyFailure), Assert.Single(result.Errors).Code);
+        Assert.NotNull(app.Database.Set<AppUser>().Get(userId));
+        Assert.Equal([1, 1, 1, 1], EveryPart.Select(part => UserParts.Count(app, userId, part)));
+    }
+}
