@@ -18,6 +18,24 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Review of 21 December 2026
+
+From the [review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-2026). Paths are in
+`src/Moltaro.Lattice.Engine`.
+
+- **B11, open, for the architect's review at the end of stage 7.** `WriteCoordinator` has about
+  3,400 lines in five partial files that share all their private state (`_group`, `_groupPending`,
+  `_prepared`, `_running`), so the split draws no boundary. `WriteCoordinator.Durable.cs` also does
+  the store's own work beside coordinating writes: the rotation of admission generations, the
+  retirement of receipts, the check of the leadership and the lookups of a status. After
+  [S33S](epic-1/sprints/s33s.md) gives the store's turn one way, that work moves to `DurableStore`
+  or to one type of its own in `Engine/Writes`, and `WriteCoordinator` keeps the admission,
+  preparation and publication of writes.
+- **B12, open, for the architect's review at the end of stage 7.** `Storage/Arena.cs` has 1,437
+  lines: the allocator, the directory of segments, the slot protocol of cold lookups and the
+  search for the destinations of relocation and evacuation (about lines 548–760). The search for
+  destinations is a responsibility of its own in `Storage/Allocation`.
+
 ## Review of 18 December 2026
 
 From the independent review of `0730040f`, part "architecture, code health and tests"
@@ -42,11 +60,11 @@ From the independent review of `0730040f`, part "architecture, code health and t
 From the code review of [S33F](epic-1/sprints/s33f.md) step 2, 19 December 2026. Paths are
 in `src/Moltaro.Lattice.Engine/Engine`.
 
-- **B10, joined to [S34](epic-1/sprints/s34.md); not a refactoring.** Tried in S33FR:
+- **B10, joined to [S34B](epic-1/sprints/s34b.md); not a refactoring.** Tried in S33FR:
   rounding every re-armed timer up to the whole millisecond moves deadlines that six
   engine tests state exactly under controlled time — `HeartbeatHandshakeTests` (three
   cases) and `ReceiveDeadlineTests` at `PendingRequests.ArmReceive`, two
-  `DeliveryDeadlineTests` at `DeliveryTail.Schedule`. S34 rebuilds the timers of
+  `DeliveryDeadlineTests` at `DeliveryTail.Schedule`. S34B rebuilds the timers of
   `PendingRequests` and takes it as a behavior item. A wait on a `TimeProvider` drops what
   is below a millisecond, so a timer armed with less ends at once. Three places round a remaining time up, each in
   its own way: `PositionClock.TimerDelay`, `PendingRequests.ArmReceive` with a floor of

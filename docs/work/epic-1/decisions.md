@@ -12,6 +12,31 @@ of them, and none is open. A question that
 appears later goes to the owner, as the [development process](../process.md) says; it is not
 settled inside a sprint.
 
+## The review of 21 December 2026
+
+On 21 December 2026, at the owner's request, `fb205359` was reviewed. Five independent agents read
+the engine, the write path and the provider, replication and security, the public contract with
+Identity, and the tests with the process; the planner checked the central findings in the code.
+The build had no warning, the format check was clean, and 7,423 tests ran with none failed.
+
+It found no lost, doubled or stale data. The owner approved, the same day, this order: [S33C](sprints/s33c.md)
+(documents and the release workflow), [S33S](sprints/s33s.md) (waits with no end at the store, at a
+peer, in a search), then S34 split into [S34B](sprints/s34b.md), [S34L](sprints/s34l.md) and
+[S34](sprints/s34.md), and [S34T](sprints/s34t.md) (the shared causes of the failures under load)
+before S25Q. The other findings went to the documents that own their code:
+
+| Finding | Where |
+| --- | --- |
+| A child that goes silent keeps its advisory locks: the master reads its stream with no deadline | S34, after the owner's answer to [Q99](../open-questions.md) |
+| A durable store compares the saved schema byte for byte, the .NET class name included | [Q100](../open-questions.md), for the owner |
+| Q91, a base row replaced with every count kept | Placed in [S36](sprints/s36.md) |
+| Q95, a handshake in a reading at rest | Placed in [S34T](sprints/s34t.md) |
+| No stress of reads against relocation that never stops, on ARM64 | [S35](sprints/s35.md) |
+| A durable write stream that never pauses may stop compaction | [S41](sprints/s41.md), with Q71 |
+| `WriteCoordinator` does the store's work; `Arena` holds the search for destinations | [B11, B12](../refactoring.md#review-of-21-december-2026) |
+| Identity: a write at once leaves a role after a lost race; its secrets cross the replication port | [Epic 2](../epic-2-identity-storage.md) |
+| The merges of S33G and S33H after a red run of `main` | A rule in the [development process](../process.md#cost-against-value) |
+
 ## S33H the database name
 
 On 19 December 2026 the owner decided that a database has a required name, set by the application

@@ -597,6 +597,11 @@ early is worth it, polishing tooling and chasing noise are not.
   - The fix is in the engine, or in the test when its premise is wrong.
   - A test or a case that reproduces the failure comes first.
   - The failure is not recorded as an open question and run again until it passes.
+  - A run of `main` after a merge counts as well. Before every merge, the one who merges
+    checks the last run of `main`. A red one stops every merge but the one that fixes that
+    failure, as a failing check of the pull request itself would. The pull requests of S33G
+    and S33H were merged after the push run of S33F failed on Windows. Its cause was found
+    only later, in S33FL (the owner, 21 December 2026).
 
   Q73, Q75 and Q81 were such failures. Q73 and Q75 were defects of the engine, Q81 a
   premise of a test. The rule holds for a test outside the sprint's own work as well.
@@ -655,6 +660,10 @@ replaces a check.
   duplicate check changed no decision, identify what to omit next time.
 
 ## When to stop and ask the owner
+
+A message to the owner asks one question. It starts from what an application sees, with a
+small example, and ends with the recommended answer. The next question waits for his
+answer (the owner, 23 November 2026).
 
 - The contract has to change in a guarantee written in a decision record, or after the
   first release.
