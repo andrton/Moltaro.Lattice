@@ -1853,7 +1853,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Explicit WriteBatch | Local snapshots and execution use the instance budget. A new lifetime needs an addressable root slot and a durable append needs capacity in the journal. The application chooses the number of operations and their size. |
 | Internal group | Up to 32 operations / 8 MiB; 1 ms collection delay for a durable commit only, not built before S27; never split a WriteBatch |
 | Queued write input | No limit of its own, by the owner's decision of 15 November 2026: neither on the number of requests nor on their bytes. A write waits for its turn, what waits is counted in the instance budget, and a write is refused only when the budget cannot hold it |
-| Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`) / 5 s without progress per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait |
+| Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`), which a send begun within it may outlast / 5 s without progress per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait |
 | Position wait (`SynchronizationTimeout`) / reload readiness wait | 10 s / 30 s, configurable; cancellation allowed for position waits |
 | Scan/query temporary memory and execution | No limit by default, by the owner's decision of 15 November 2026. An application may set a limit on the memory an enumeration remembers and on the engine time of a read, for the database (`ReadMemoryLimit`, `ReadTimeLimit`); only time inside the engine counts, not the time a caller spends between two items. That memory is not counted in the instance budget |
 | Child open | 30 s to reach the master and between two parts of the load, configurable; then the open fails with Unavailable |
@@ -2024,11 +2024,10 @@ write.
   store, since a token that fires during a call ends the connection that holds the
   leadership: the caller stops waiting, and the call ends within its own attempt.
 - One call to the store runs at a time, in a turn handed on in the order the callers came
-  (`Writes.StoreTurn`). A caller waits for the turn at most an attempt, the recovery wait
-  and a last attempt, `PersistenceRecoveryTimeout` and twice `PersistenceAttemptTimeout`,
-  counted from the latest of when it came, when the turn last changed hands and the last
-  progress of the call that holds it. So a write behind a large group that makes progress
-  waits for it, and one behind a call that makes none does not wait for ever. When that
+  (`Writes.StoreTurn`). A write behind a large group that makes progress waits for it, and
+  one behind a call that makes none does not wait for ever: the wait for the turn is long
+  enough for a first attempt, a recovery and a last attempt, and starts again with each
+  handover and each progress (the table below). When that
   bound passes and the store has not ended, every write prepared and not dispatched, and
   every one that waits for its lookup, ends with `Unavailable`, as nothing of it was sent,
   and the master stays Ready; a write behind it in the order of its entity takes its place
@@ -2040,13 +2039,18 @@ write.
   back within the same deadline and reads again. A lookup the store refused ends the
   write with `Unavailable`, and the master stays Ready.
 - One deadline, `PersistenceRecoveryTimeout` from the first failure of the transaction,
-  covers every attempt; each attempt ends once `PersistenceAttemptTimeout` passes without
-  progress, which the provider reports for each stretch of a large commit or save it sent
-  and each statement of it that the store completed. When the
+  bounds the recovery: each confirmation of the leadership, the lookup of the receipt, and
+  the start of a send. A group sent again before it passes goes on past it while it makes
+  progress, as a first send does; when that send fails too, nothing more is sent. When the
   deadline passes, or another master has taken the store, the writes of a group that may
   have committed end with `IndeterminateOutcome`, every other waiting write with
   `Unavailable`, and the master becomes Faulted. The application settles an
-  `IndeterminateOutcome` by its operation ID after a reopen.
+  `IndeterminateOutcome` by its operation ID after a reopen. When it passes after the lookup
+  found nothing and before the send, the writes of the group end with `Unavailable`, as
+  nothing of them is in the store, and the master stays Ready.
+- Each call to the store ends once `PersistenceAttemptTimeout` passes without progress,
+  which the provider reports for each stretch of a large commit or save it sent and each
+  statement of it that the store completed.
 - The master leads only a store that holds what it committed. A confirmation of the
   leadership also compares the counters of the store with those of the last commit the
   master saw confirmed, or of the one whose outcome is unknown: the sequence, the last root
@@ -2099,6 +2103,28 @@ maintenance of the base end that much after their own deadlines. The engine neve
 of a call to the session on a thread whose blocking stops other work: a timer ends an attempt, and a
 token that the application, the close or the bound of an attempt cancels reaches the call from a
 thread of the pool (`Writes.SessionCancellation`).
+
+**How the bounds of one durable write combine.** A write meets them in this order. All count on
+one monotonic clock; the engine takes it as two, the operation clock and the leadership clock,
+so that a test can move one and leave the other.
+
+| Bound | Length and clock | Starts | Starts again |
+| --- | --- | --- | --- |
+| Room among the admitted writes | `OperationAdmissionTimeout`, for a forwarded write what is left of its deadline when that is less; operation clock | with the call | never |
+| The turn of the store | `PersistenceRecoveryTimeout` and twice `PersistenceAttemptTimeout`; operation clock | when the group, or the lookup before it, comes to wait | at each handover of the turn and each progress of its holder |
+| One call to the store: a send, a lookup, a confirmation of the leadership | `PersistenceAttemptTimeout`; operation clock | with the call | at each progress of that call, which only a large send reports before its end |
+| The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the first failure of the transaction | never |
+| The end of a call whose token has fired | the provider's own; for PostgreSQL twice the connect `Timeout` and a lookup of the host name | when the token fires | never |
+
+- The recovery and a call bound each other: the end of the recovery also ends a confirmation
+  or a lookup in progress. It does not end a send, which has only the bound of a call.
+- So a group that is no larger than one statement holds the turn at most for a first send, a
+  recovery and a last send begun just before the recovery ended, and for the ends of two calls.
+  A larger one may take longer while the store keeps taking it, and a write behind it waits
+  that much longer.
+- A caller's cancellation ends the first two waits and no call to the store.
+- The close ends a recovery at once and waits for a send in progress, the first or a repeated
+  one, which ends by the bound of its call.
 
 A failed checkpoint never faults the master. It is started again after a pause that
 doubles from 100 ms up to `CheckpointAge`, and the failures in a row show in the local

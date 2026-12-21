@@ -217,7 +217,8 @@ that the store keeps taking may last longer in all. A confirmed rollback
 gives `Unavailable` and leaves the master Ready. After a lost connection or an
 uncertain commit the master takes its leadership back and settles the group by
 its operation IDs, while the writes wait and reads go on, within
-`PersistenceRecoveryTimeout` (30 seconds by default) from the first failure.
+`PersistenceRecoveryTimeout` (30 seconds by default) from the first failure; a large
+group sent again within it may last longer while the store keeps taking it.
 When that wait passes, or another master has taken the store, writes that may
 have committed report `IndeterminateOutcome`, the others `Unavailable`, and the
 master faults. The receipt lookup of a retry waits for the store in the same way.

@@ -6,23 +6,19 @@ namespace Moltaro.Lattice.Engine.Writes;
 
 // The provider session of a Durable master, used in one turn at a time (_turn), and the admission state
 // its last commit installed (docs/design/operation-retry-protocol.md#one-durable-transition). A failed
-// transaction ends as docs/design/milestone-1-engine-contract.md, "How a failure of the store ends", says,
-// within one deadline for every attempt of the call (StoreRecovery). EngineDatabase releases the session
-// after the close barrier and the child senders.
+// transaction ends as docs/design/milestone-1-engine-contract.md, "How a failure of the store ends", says; no
+// attempt of the call starts after its one deadline (StoreRecovery). EngineDatabase releases the session after
+// the close barrier and the child senders.
 internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
     CancellationToken closing, long lastRootId, UnsavedChanges unsaved, Action? waitingForTurn)
 {
-    // Two clocks, one outside tests: time bounds each call to the session and a write's wait for the turn, and
-    // paces the rotation and the retirement of the generations; leadershipTime times the recovery wait, its
-    // pauses, the interval of the check of the leadership and its wait for the turn. So a test that moves time to
-    // expire operations does not run the check, and a test of a recovery steps through it without expiring
-    // operations.
+    // Two clocks, one outside tests: time also paces the rotation and the retirement of the generations,
+    // leadershipTime the check of the leadership. What each bound counts on, and how they combine, is in the engine
+    // contract, "How the bounds of one durable write combine".
     //
     // A turn covers a provider transaction and its local decision, so that a receipt cannot be read between
-    // a commit and its publication. No caller waits for a turn under the write lock. A waiter waits at most an
-    // attempt, the recovery wait after its failure and a last attempt started just before that wait ends, from the
-    // latest of its join, the handover and the holder's last progress (StoreTurn).
+    // a commit and its publication. No caller waits for a turn under the write lock.
     private readonly StoreTurn _turn = new(time, recoveryWait + timeout + timeout, waitingForTurn);
     private volatile AdmissionState _state = null!;
     private volatile bool _ended;
@@ -171,11 +167,19 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             switch (step)
             {
                 case StoreStepEnum.Send:
+                    // The deadline of the recovery bounds the start of a send and not the send, which a large group
+                    // may need longer for. Nothing of the group is in the store here (see Settle).
+                    if (recovery.Deadline.IsCancellationRequested)
+                    {
+                        throw new LatticeException(LatticeErrorEnum.Unavailable,
+                            "The storage recovery wait passed before the write could be sent again.");
+                    }
+
                     try
                     {
                         var committed = await AttemptAsync(
                             token => session.CommitAsync(expected, lastRoot, encoded, decisions, _turn.Progress.Report, token),
-                            recovery.Deadline).ConfigureAwait(false);
+                            CancellationToken.None).ConfigureAwait(false);
                         _state = state;
                         return committed;
                     }

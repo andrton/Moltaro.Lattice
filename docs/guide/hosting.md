@@ -137,11 +137,12 @@ name the values of a row, into the message itself.
 
 If the server cannot be reached, or the connection ends while a commit is under way, the
 writes wait and reads go on from what was already published. The master connects again,
-checks whether the commit arrived, and then completes each waiting write once. It waits at
-most `PersistenceRecoveryTimeout`, 30 seconds by default, counted from the first failure. A
-longer wait rides out longer outages, and callers wait longer before they learn of one. A
-write repeated with `repeatOf`, or forwarded by a child, waits for the server in the same way
-before it checks its operation ID.
+checks whether the commit arrived, and then completes each waiting write once. It waits for
+the server at most `PersistenceRecoveryTimeout`, 30 seconds by default, counted from the first
+failure; a large write it began to send again in that time may take longer, while PostgreSQL
+keeps taking it. A longer wait rides out longer outages, and callers wait longer before they
+learn of one. A write repeated with `repeatOf`, or forwarded by a child, waits for the server
+in the same way before it checks its operation ID.
 
 If the server is still unreachable when that wait ends, a write that may have committed gets
 `IndeterminateOutcome`, every other waiting write gets `Unavailable`, and the master becomes

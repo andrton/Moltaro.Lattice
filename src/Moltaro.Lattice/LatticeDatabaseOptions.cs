@@ -176,8 +176,14 @@ public sealed class LatticeDatabaseOptions
     /// again. When the store comes back in time, the waiting writes complete as usual, only later.
     /// </para>
     /// <para>
-    /// One deadline covers every attempt of one wait, and a failed attempt does not extend it.
-    /// When it passes, or when another master has taken the store, the master becomes
+    /// One deadline bounds one wait, and a failed attempt does not extend it: once it has passed the
+    /// master sends nothing more. A commit it began to send again before then goes on while the store
+    /// keeps taking it, as <see cref="PersistenceAttemptTimeout"/> says; one it had yet to send
+    /// reports <see cref="LatticeErrorEnum.Unavailable"/>, and the master stays Ready.
+    /// </para>
+    /// <para>
+    /// When the deadline passes before the store is back, or when another master has taken the
+    /// store, the master becomes
     /// <see cref="LatticeDatabaseStateEnum.Faulted"/>. A write whose commit may have reached the
     /// store reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>; check it with
     /// <see cref="ILatticeDatabase.GetOperationStatusAsync"/> after you reopen the database. Every
