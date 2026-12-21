@@ -234,6 +234,7 @@ without opening a separate investigation.
 - [S33FR · The write coordinator regrouped](sprints/s33fr.md)
 - [S33C · Documents and the release workflow after the review of 21 December 2026](sprints/s33c.md)
 - [S33S · No wait without an end at the store, at a peer or in a search](sprints/s33s.md)
+- [S33E · Every read ends under writes that never pause](sprints/s33e.md)
 - [S34B · A write's deadline decides its admission; re-armed timers; receive deadlines](sprints/s34b.md)
 - [S34L · The listener and the deadline of a handshake](sprints/s34l.md)
 - [S34 · Reconnect, reload and a restarted master](sprints/s34.md)
