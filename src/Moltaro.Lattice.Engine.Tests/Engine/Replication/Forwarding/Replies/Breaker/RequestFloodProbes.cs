@@ -1,0 +1,69 @@
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
+using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
+using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport;
+using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.ReplyNodes;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.Breaker;
+
+// StatusFloodTests for the other kinds of request: a peer floods the master with one kind and reads nothing. The
+// replies the master holds are those its budget charges, those in its buffer of frames to send and one it cannot
+// charge, and once the connection has ended nothing of them stays charged.
+public sealed class RequestFloodProbes
+{
+    private const int Flood = 128 * 1024;
+
+    // The shortest body of a reply: its kind, its position and Changed (ForwardPayload).
+    private const int ShortestReply = 1 + 8 + 8 + 1;
+
+    private const byte RefusedInsert = ForwardPayload.Insert;
+    private const byte Upsert = ForwardPayload.Upsert;
+    private const byte Batch = ForwardPayload.Batch;
+    private const byte Repeated = byte.MaxValue;
+
+    [Theory]
+    [InlineData(RefusedInsert)]
+    [InlineData(Upsert)]
+    [InlineData(Batch)]
+    [InlineData(Repeated)]
+    public async Task A_peer_that_floods_one_kind_of_request_and_reads_nothing_holds_the_master_to_its_budget_and_is_ended_at_SlowPeerTimeout(byte kind)
+    {
+        const int Room = 64 * 1024;
+        const long Bound = ((Room + Protocol.AppliedAndMaxFrame) / ShortestReply) + 1;
+        await using var nodes = await OpenAsync();
+        var peer = nodes.Peer;
+        var body = kind switch
+        {
+            RefusedInsert => ForwardPayload.Request(ForwardPayload.Insert, MarkedRoot.TypeId, ForwardPayload.KeyOf("code"), peer.Root),
+            Batch => ForwardPayload.BatchRequest([(ForwardPayload.Upsert, MarkedRoot.TypeId, ForwardPayload.KeyOf("code"), peer.Root)]),
+            _ => peer.UpsertOfCode(),
+        };
+        var first = PeerFlood.Fresh(peer, body, 1, peer.Peer.NextStreamSequence);
+        var taken = nodes.Accepted;
+        using var left = LoadRoom.Leave(nodes.Master, Room);
+        var full = nodes.Master.Budget.Charged;
+
+        var flood = PeerFlood.SendAsync(peer, Flood, (id, sequence) =>
+            kind == Repeated ? PeerFlood.Repeat(first, id, sequence) : PeerFlood.Fresh(peer, body, id, sequence));
+        await PeerFlood.SettledAsync(nodes, taken, Flood);
+        Assert.True(nodes.Held <= Bound, $"The master held {nodes.Held} replies of a peer that reads nothing; {Bound} fit.");
+
+        // A piece that waits gives its request up at half of SlowPeerTimeout, so the reading moves on by single requests.
+        for (var quarter = 0; quarter < 8 && !Ended(nodes); quarter++)
+        {
+            await Eventually.HoldsAsync(() => Ended(nodes) || Turns.Breaker.ConnectionProbe.AnyPauseGrows(nodes.Master),
+                "The reading of the master neither paused behind a send that waits nor ended.");
+            Assert.True(nodes.Held <= Bound, $"The master held {nodes.Held} replies of a peer that reads nothing; {Bound} fit.");
+            nodes.Advance(SlowPeerTimeout / 4);
+        }
+
+        await peer.Peer.EndedInOrderAsync().WaitAsync(TestWait.Bound);
+        await flood.WaitAsync(TestWait.Bound);
+        await Eventually.HoldsAsync(() => Turns.Breaker.ConnectionProbe.Count(nodes.Master) == 0, "The connection of the peer did not end.");
+        await Eventually.HoldsAsync(() => nodes.Master.Budget.Charged <= full + Room, "The master kept the charge of replies it never sent.");
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, nodes.Master.State);
+    }
+
+    private static bool Ended(ReplyNodes nodes) => Turns.Breaker.ConnectionProbe.Count(nodes.Master) == 0;
+}
