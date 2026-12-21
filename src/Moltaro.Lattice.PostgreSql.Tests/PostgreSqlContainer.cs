@@ -23,7 +23,8 @@ internal sealed class PostgreSqlContainer : IAsyncDisposable
 
     public string ConnectionString { get; private set; } = null!;
 
-    public static async Task<PostgreSqlContainer> StartAsync(bool ownNetwork = false)
+    // The image gives the version of the server: PostgreSQL 18 unless a test names another.
+    public static async Task<PostgreSqlContainer> StartAsync(bool ownNetwork = false, string image = "postgres:18")
     {
         var server = new PostgreSqlContainer(ownNetwork);
         try
@@ -44,7 +45,7 @@ internal sealed class PostgreSqlContainer : IAsyncDisposable
         string[] place = ownNetwork ? ["--network", server._name] : ["--publish", "127.0.0.1::5432"];
         await server.DockerAsync(["run", "--detach", "--name", server._name, .. place,
             "--env", "POSTGRES_PASSWORD", "--env", $"POSTGRES_DB={server._name}",
-            "--health-cmd", "pg_isready -h 127.0.0.1 -U postgres", "--health-interval", "1s", "postgres:18"]);
+            "--health-cmd", "pg_isready -h 127.0.0.1 -U postgres", "--health-interval", "1s", image]);
         try
         {
             await server.WaitForServerAsync();
