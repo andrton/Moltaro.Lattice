@@ -57,6 +57,23 @@ public sealed class RoleStoreTests
         Assert.Equal(0, CountClaims(app, roleId));
     }
 
+    // RoleManager saves the role after each change of a claim, so the store is called directly.
+    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    public async Task Claim_added_without_a_save_and_then_removed_is_not_stored()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        var roleId = await app.AddRoleAsync("Auditor");
+        await using var scope = app.NewScope();
+        var role = (await scope.Roles.FindByIdAsync(roleId))!;
+        var claims = (IRoleClaimStore<AppRole>)scope.RoleStore;
+
+        await claims.AddClaimAsync(role, Permission, CancellationToken.None);
+        await claims.RemoveClaimAsync(role, Permission, CancellationToken.None);
+
+        Assert.True((await scope.Roles.UpdateAsync(role)).Succeeded);
+        Assert.Equal(0, CountClaims(app, roleId));
+    }
+
     // RoleManager looks for the name before it calls the store. The store is called directly here, as
     // if the name had been taken after that look.
     [Fact(Skip = SkipReason.StoresNotImplemented)]
