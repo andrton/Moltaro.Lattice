@@ -1,0 +1,119 @@
+using System.Security.Claims;
+
+namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
+
+// Another unit of work saves the user between the read and the save of this one. Nothing of the
+// change that lost is stored, then or later.
+public sealed class LostRaceTests
+{
+    public static MatrixTheoryData<UserPartEnum, bool> Changes => UserParts.AddedAndRemoved;
+
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task Change_of_an_outdated_user_is_refused_and_never_stored(UserPartEnum part, bool removed)
+    {
+        await using var app = await IdentityApp.StartAsync();
+        await app.AddRoleAsync(UserParts.Role);
+        var userId = await app.AddUserAsync("ada");
+        if (removed)
+        {
+            await UserParts.StoreAsync(app, userId, part);
+        }
+
+        var before = UserParts.Count(app, userId, part);
+        Assert.Equal(removed ? 1 : 0, before);
+
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        await app.ChangeUserAsync(userId);
+
+        var result = removed
+            ? await UserParts.RemoveAsync(scope.Users, user, part)
+            : await UserParts.AddAsync(scope.Users, user, part);
+
+        Assert.Equal(nameof(IdentityErrorDescriber.ConcurrencyFailure), Assert.Single(result.Errors).Code);
+        Assert.Equal(before, UserParts.Count(app, userId, part));
+
+        // The object is still outdated. An application that insists takes over the current version,
+        // and even that save writes the user alone.
+        Assert.False((await scope.Users.UpdateAsync(user)).Succeeded);
+        user.ConcurrencyStamp = app.StoredStamp(userId);
+        Assert.True((await scope.Users.UpdateAsync(user)).Succeeded);
+        Assert.Equal(before, UserParts.Count(app, userId, part));
+    }
+
+    [Fact]
+    public async Task Claim_replaced_for_an_outdated_user_keeps_its_stored_value()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        var userId = await app.AddUserAsync("ada");
+        await UserParts.StoreAsync(app, userId, UserPartEnum.Claim);
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        await app.ChangeUserAsync(userId);
+
+        var result = await scope.Users.ReplaceClaimAsync(user, UserParts.Claim, new Claim("level", "4"));
+
+        Assert.Equal(nameof(IdentityErrorDescriber.ConcurrencyFailure), Assert.Single(result.Errors).Code);
+        Assert.Equal(["level=3"], await UserParts.StoredClaimsAsync(app, userId));
+
+        user.ConcurrencyStamp = app.StoredStamp(userId);
+        Assert.True((await scope.Users.UpdateAsync(user)).Succeeded);
+        Assert.Equal(["level=3"], await UserParts.StoredClaimsAsync(app, userId));
+    }
+
+    [Fact]
+    public async Task First_value_of_a_token_set_by_another_unit_of_work_stays()
+    {
+        var validator = new ControlledValidator();
+        await using var app = await IdentityApp.StartAsync(validator: validator);
+        var userId = await app.AddUserAsync("ada");
+
+        // The store is told of this token while the user has none.
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        await validator.RefuseAsync(() => scope.Users.SetAuthenticationTokenAsync(user, "github", "access_token", "late"));
+
+        await using var other = app.NewScope();
+        var otherCopy = (await other.Users.FindByIdAsync(userId))!;
+        Assert.True((await other.Users.SetAuthenticationTokenAsync(otherCopy, "github", "access_token", "first")).Succeeded);
+
+        var result = await scope.Users.UpdateAsync(user);
+
+        Assert.Equal(nameof(IdentityErrorDescriber.ConcurrencyFailure), Assert.Single(result.Errors).Code);
+        Assert.Equal("first", await StoredTokenAsync());
+
+        user.ConcurrencyStamp = app.StoredStamp(userId);
+        Assert.True((await scope.Users.UpdateAsync(user)).Succeeded);
+        Assert.Equal("first", await StoredTokenAsync());
+
+        async Task<string?> StoredTokenAsync()
+        {
+            await using var check = app.NewScope();
+            var stored = (await check.Users.FindByIdAsync(userId))!;
+            return await check.Users.GetAuthenticationTokenAsync(stored, "github", "access_token");
+        }
+    }
+
+    // The role or the login exists when this unit of work saves. What it lost is the user, and that is reported.
+    [Theory]
+    [InlineData(UserPartEnum.Role)]
+    [InlineData(UserPartEnum.Login)]
+    public async Task Same_change_made_by_another_unit_of_work_is_a_concurrency_failure(UserPartEnum part)
+    {
+        var validator = new ControlledValidator();
+        await using var app = await IdentityApp.StartAsync(validator: validator);
+        await app.AddRoleAsync(UserParts.Role);
+        var userId = await app.AddUserAsync("ada");
+
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        await validator.RefuseAsync(() => UserParts.AddAsync(scope.Users, user, part));
+        await UserParts.StoreAsync(app, userId, part);
+
+        var result = await scope.Users.UpdateAsync(user);
+
+        Assert.Equal(nameof(IdentityErrorDescriber.ConcurrencyFailure), Assert.Single(result.Errors).Code);
+        Assert.Equal(1, UserParts.Count(app, userId, part));
+    }
+}

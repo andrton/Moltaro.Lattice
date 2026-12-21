@@ -49,13 +49,16 @@ Works today:
 - A durable master in PostgreSQL that survives a restart, saves its base in the background,
   removes the journal the base covers and the kept write outcomes once they expire, and
   local status and a memory budget on every instance.
+- [Storage for ASP.NET Core Identity](docs/guide/hosting.md#aspnet-core-identity):
+  `UserManager`, `SignInManager` and `RoleManager` keep users and roles in a Lattice database.
 
 Not yet:
 
 - A master that cannot reach PostgreSQL within its recovery wait faults; you close and reopen it.
 - A child does not reconnect by itself; you open a new one.
 - There is no schema migration.
-- The ASP.NET Core Identity stores are a contract only.
+- The storage for ASP.NET Core Identity does not support passkeys and has been tested on a
+  `MemoryOnly` master only.
 
 > **The replication port has no authentication and no TLS.** Whoever reaches it can read the
 > whole database and write to it. Make it reachable only from the database's own nodes. The

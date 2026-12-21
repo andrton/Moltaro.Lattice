@@ -1,8 +1,8 @@
 # Epic 2: Storage for ASP.NET Core Identity
 
-**Status:** approved by the owner on 21 December 2026, no sprint started · runs beside
+**Status:** approved by the owner on 21 December 2026, S01 done · runs beside
 [Epic 1](../epic-1/README.md) by the [rules below](#beside-epic-1). The core delivers everything the
-stores need. The package is a contract, and its stores are not implemented.
+stores need. The user store and the role store work on a master, with everything but passkeys.
 
 ## Goal
 
@@ -50,18 +50,19 @@ depends on Entity Framework:
 
 ## What exists
 
-The contract of the package, in `src/Moltaro.Lattice.AspNet.Identity`:
+The package, in `src/Moltaro.Lattice.AspNet.Identity`, since [S01](sprints/s01.md):
 
 | Part | State |
 | --- | --- |
-| `identity.schema.json` | The default declaration: seven entity types. [S01](sprints/s01.md) changes it to the design below |
-| `LatticeIdentitySchema.CreateDescriptor<TUser, TRole>()` | Works: returns the default declaration bound to the application's classes |
-| `LatticeIdentitySchema.Validate<TUser, TRole>(schema)` | Works: refuses a schema that lacks an entity type, a field or an index, and lists everything it found |
-| `AddLatticeStores(key)` on the Identity builder | Works: the stores are registered and resolved, for the default database or the one registered under the key; the schema of that database is checked when a store is created |
-| `LatticeUserStore`, `LatticeRoleStore` | Declared on the base classes; every operation throws `NotSupportedException` |
-| Tests | 15 run and pass; 15 scenarios through `UserManager` and `RoleManager` are written and skipped |
-| Microsoft's specification tests | In the repository, as published for ASP.NET Core 10.0.15: 112 tests, connected to the Lattice stores by `LatticeSpecificationTests` and skipped |
-| Sample | Written; stops at the first store operation |
+| `identity.schema.json` | The default declaration of the [design below](#design): seven entity types, without the one of passkeys |
+| `LatticeIdentitySchema.CreateDescriptor<TUser, TRole>()` | Returns the default declaration bound to the application's classes |
+| `LatticeIdentitySchema.Validate<TUser, TRole>(schema)` | Refuses a schema the stores cannot work with, and lists everything it found |
+| `AddLatticeStores(key)` on the Identity builder | Registers the stores for the default database or the one registered under the key; the schema of that database is checked when a store is created |
+| `LatticeUserStore`, `LatticeRoleStore` | Work on a master. A child and a restart are tested in [S03](sprints/s03.md) |
+| Passkeys | Not supported; [S02](sprints/s02.md) |
+| Microsoft's specification tests | In the repository, as published for ASP.NET Core 10.0.15: 112 tests, of which 108 pass and the four of passkeys are skipped |
+| Sample | Runs to the end |
+| Package | Not packable; [S03](sprints/s03.md) |
 
 ### What a trial of the stores showed
 
@@ -131,12 +132,18 @@ change of what a user owns replaces the user, so a delete of the user that runs 
 wins as a whole, and one recovery code cannot be redeemed twice.
 
 - **A change is kept for the object it was made with,** the user or the role as the application passed
-  it, and is saved only with that object. So it is always checked against the version it was based on.
-  Another copy of the same user neither sees it nor writes it.
+  it, and is saved only with that object. Another copy of the same user neither sees it nor writes it.
+- **It is always checked against the version it was based on.** The store remembers the version the
+  object had at the first kept change. If the object holds another one at the save, because a second
+  store saved it or the application replaced it, the save is a concurrency error
+  ([Q105](../open-questions-answered.md)). An insert checks no version, so a user object for which a
+  stored record was removed is refused in the same way when it is created again.
 - **The user or the role is the first operation of the batch.** A lost race is then reported as such,
   whatever else the batch holds.
 - **A failed save drops the changes:** Identity reported the failure, so a later save does not write
-  them. The same holds when the outcome is unknown.
+  them. The same holds when the outcome is unknown or the save is cancelled.
+- **A change sees the changes kept before it** for the same object: a login that was added and never
+  saved can be removed again ([Q104](../open-questions-answered.md)).
 - **A change can stay kept.** `UserManager` may report a failure without calling `UpdateAsync`: a user
   validator refused, or `AddToRolesAsync` met a role the user already has. The store cannot see that,
   and the next successful save of the same object writes the change. The relational stores do the same.
@@ -237,7 +244,7 @@ sprint builds one result end to end: an application registers, signs in and admi
 
 | Sprint | Result | Track | Status |
 | --- | --- | --- | --- |
-| [S01](sprints/s01.md) | The user store and the role store work | Full | Not started |
+| [S01](sprints/s01.md) | The user store and the role store work | Full | Done, 21 December 2026 |
 | [S02](sprints/s02.md) | Passkeys; all of Microsoft's tests pass | Full | Not started |
 | [S03](sprints/s03.md) | Children, restart, measurement, guide and package | Full | Not started |
 
