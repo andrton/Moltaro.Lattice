@@ -27,7 +27,8 @@ public sealed class CancelledCallerTests(PostgreSqlDatabase database) : IClassFi
         await BlockedAsync(holder, leader.Pid);
 
         // While the token fires no new connection reaches the server, so that a cancel request the driver may send
-        // does not end the read on the server's side.
+        // does not end the read on the server's side. The claim is unchanged: the proxy never touches the open
+        // connection of the store, and the token alone must not end it.
         proxy.Refuse();
         await cancel.CancelAsync();
 
@@ -55,6 +56,8 @@ public sealed class CancelledCallerTests(PostgreSqlDatabase database) : IClassFi
         using var cancel = new CancellationTokenSource();
         var repeat = items.InsertAsync(Item(items, 1, 1), ids[0], cancel.Token).AsTask();
         await BlockedAsync(holder, leader.Pid);
+
+        // As in the test above, no new connection reaches the server while the token fires.
         proxy.Refuse();
         await cancel.CancelAsync();
         proxy.Restore();
