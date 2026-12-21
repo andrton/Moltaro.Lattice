@@ -202,4 +202,13 @@ in the meantime.
 | **Until answered** | Nothing changes. The close completes within the attempt timeout. |
 | **Decides** | The planner, at the architect's review at the end of stage 7. |
 
+### Q101. Should one child hold only a share of the replies the master owes?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by the study of [S33S](epic-1/sprints/s33s.md#study-and-decisions-of-step-1). |
+| **Question** | Since S33S a master charges the replies it owes a child to the instance budget and stops reading from that child while the budget is full. One child that sends requests and reads nothing can therefore hold the whole budget until its `SlowPeerTimeout`, 30 s by default; meanwhile a write on the master that needs memory is refused. Should each connection have a share of its own, beyond which only its receiver waits? |
+| **Taken** | No share per connection, as the brief designs it. The exposure lasts at most `SlowPeerTimeout`, and the replication port requires a trusted network. |
+| **Decides** | The owner, when he reads the record of S33S. |
+
 Answered entries are kept in the [answered questions](open-questions-answered.md).
