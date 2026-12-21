@@ -18,6 +18,20 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Found in S33C, 21 December 2026
+
+Found by the implementer and the reviewer of [S33C](epic-1/sprints/s33c.md), outside its brief.
+Paths are in `src/Moltaro.Lattice.Engine`, lines at `b5f31376`.
+
+- **B13, open.** Since S33F, part 5 no read and no enumeration of the contract is asynchronous,
+  yet comments still speak of the token of an asynchronous read or enumeration:
+  `Engine/Entities/EntityTable.cs` about lines 395 and 940, `Engine/Protection/ReadEpochs.cs`
+  about line 112, `Engine/Sets/SetOperations.cs` about line 134, and two sentences of
+  [exception X6](exceptions.md#x6-waits-inside-the-engine-that-have-no-timeout). Which callers
+  still pass a token to `ReadEpochs.Enter`, `EntityTable.TakeEntry` and `SetOperations.Next`
+  decides whether a parameter goes with its comment: the capture of a child's load still passes
+  one to `Enter`.
+
 ## Review of 21 December 2026
 
 From the [review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-2026). Paths are in
