@@ -62,6 +62,35 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         Assert.True(written.Changed);
     }
 
+    // A trigger refuses the first rows of the batch, as a full disk does, while the rest of it is still sent.
+    [PostgreSqlFact]
+    public async Task A_write_batch_the_store_refuses_early_in_a_transfer_of_three_attempt_timeouts_reports_Unavailable_and_the_master_stays_Ready()
+    {
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(proxy.ConnectionString, "slow_refused")));
+        var blobs = master.Set("Blob");
+        var batch = master.CreateWriteBatch();
+        for (var id = 1L; id <= Parts; id++)
+        {
+            batch.Insert(Blob(blobs, id, Transfer.ThreeTimeouts / Parts));
+        }
+
+        await ExecuteAsync("""
+            CREATE FUNCTION slow_refused.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
+            CREATE TRIGGER refuse BEFORE INSERT ON slow_refused.receipts FOR EACH ROW EXECUTE FUNCTION slow_refused.refuse()
+            """);
+        proxy.BytesPerSecond = Transfer.BytesPerSecond;
+        var refused = await Assert.ThrowsAsync<LatticeException>(() => batch.CommitAsync().AsTask().WaitAsync(TestWait.Bound));
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        Assert.Null(blobs.Get(1L));
+
+        proxy.BytesPerSecond = null;
+        await ExecuteAsync("DROP TRIGGER refuse ON slow_refused.receipts");
+        Assert.True((await blobs.InsertAsync(Blob(blobs, 1, 1)).AsTask().WaitAsync(TestWait.Bound)).Changed);
+    }
+
     [PostgreSqlFact]
     public async Task A_base_image_whose_transfer_takes_three_attempt_timeouts_is_saved()
     {
@@ -147,6 +176,14 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         var written = await batch.CommitAsync().AsTask().WaitAsync(SlowTransfer + TestWait.Bound);
 
         Assert.True(written.Changed);
+    }
+
+    private async Task ExecuteAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(database.ConnectionString);
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
     }
 
     private static LatticeDatabaseOptions Options(ILatticePersistenceProvider provider, TimeSpan? attempt = null) => new()

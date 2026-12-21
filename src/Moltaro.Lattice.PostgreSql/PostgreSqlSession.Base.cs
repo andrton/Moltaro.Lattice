@@ -128,7 +128,7 @@ internal sealed partial class PostgreSqlSession
             }
 
             // Statements of at most LargeBytes of images in the order of the roots, or one root alone.
-            var saved = 0L;
+            var largeProgress = Carried(roots.Span) > LargeBytes ? reportProgress : null;
             while (!roots.IsEmpty)
             {
                 var count = 1;
@@ -139,14 +139,13 @@ internal sealed partial class PostgreSqlSession
                     count++;
                 }
 
-                batch.BatchCommands.Add(Save(roots.Span[..count], reportProgress));
-                saved += bytes;
+                batch.BatchCommands.Add(Save(roots.Span[..count], largeProgress));
                 roots = roots[count..];
             }
 
             batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
-            await ExecuteMaintenanceAsync(batch, leader, "The save of the PostgreSQL base failed.",
-                saved > LargeBytes ? reportProgress : null, cancellationToken).ConfigureAwait(false);
+            await ExecuteMaintenanceAsync(batch, leader, "The save of the PostgreSQL base failed.", largeProgress, cancellationToken)
+                .ConfigureAwait(false);
         }
         finally
         {
@@ -157,7 +156,7 @@ internal sealed partial class PostgreSqlSession
     // One statement of a save. A later root of a key replaces an earlier one, in this statement as in a later one or a
     // later save. The stored key is the raw key with the byte 0 before it, or the byte 1 and the SHA-256 of a longer key.
     // It returns a row, so that a large save reports its progress (SendAsync).
-    private NpgsqlBatchCommand Save(ReadOnlySpan<LatticeSavedRoot> roots, Action reportProgress)
+    private NpgsqlBatchCommand Save(ReadOnlySpan<LatticeSavedRoot> roots, Action? reportProgress)
     {
         var source = roots.Length == 1
             ? "(VALUES ($1::integer, $2::bytea, $3::bigint, $4::bytea, 1::bigint))"
@@ -200,8 +199,20 @@ internal sealed partial class PostgreSqlSession
         save.Parameters.AddWithValue(types);
         save.Parameters.AddWithValue(keys);
         save.Parameters.AddWithValue(ids);
-        save.Parameters.AddWithValue(images);
+        save.Parameters.AddWithValue(Sent(images, reportProgress));
         return save;
+    }
+
+    // The bytes a save carries: its images.
+    private static long Carried(ReadOnlySpan<LatticeSavedRoot> roots)
+    {
+        var bytes = 0L;
+        foreach (var root in roots)
+        {
+            bytes += root.Image.Length;
+        }
+
+        return bytes;
     }
 
     private static ReadOnlyMemory<byte> Image(LatticeSavedRoot root) =>

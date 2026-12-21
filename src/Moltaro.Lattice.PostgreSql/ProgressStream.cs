@@ -1,6 +1,6 @@
 namespace Moltaro.Lattice.PostgreSql;
 
-// A large value that reports progress each time Npgsql reads more of it to send. Npgsql takes the length of a seekable
+// A value that reports progress each time Npgsql reads more of it to send. Npgsql takes the length of a seekable
 // stream and copies it to the connection a buffer at a time, so a read follows the bytes the connection took.
 internal sealed class ProgressStream(ReadOnlyMemory<byte> value, Action reportProgress) : Stream
 {

@@ -2041,8 +2041,8 @@ write.
   write with `Unavailable`, and the master stays Ready.
 - One deadline, `PersistenceRecoveryTimeout` from the first failure of the transaction,
   covers every attempt; each attempt ends once `PersistenceAttemptTimeout` passes without
-  progress, which the provider reports for each statement of a large commit or save that the
-  store completed and each stretch of a large value it sent. When the
+  progress, which the provider reports for each stretch of a large commit or save it sent
+  and each statement of it that the store completed. When the
   deadline passes, or another master has taken the store, the writes of a group that may
   have committed end with `IndeterminateOutcome`, every other waiting write with
   `Unavailable`, and the master becomes Faulted. The application settles an
@@ -2083,8 +2083,10 @@ shares its barrier with the check of the leadership, and behind each barrier a `
 comes first, which PostgreSQL refuses outside a transaction block and which makes it skip the
 statement up to the next barrier. The lock is the one the check already holds on the
 leadership table. Tried on PostgreSQL 14 and 18: as the first statement behind the barrier it
-is refused on both; as the second it passes on 18. A single value of more than
-2 MiB goes as a stream that reports progress as the driver sends it. An ordinary group is
+is refused on both; as the second it passes on 18. The payload of such a group or save goes as
+streams that report progress as the driver sends them. So a group that the store refused keeps
+its attempt while the driver sends the rest of it, which nothing can stop, and is still
+reported as refused on a slow link. An ordinary group is
 sent as before, with one synchronization at its end.
 
 Npgsql ends a cancelled call by sending a cancel request to the server on a new connection, inside

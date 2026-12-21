@@ -26,9 +26,9 @@ internal sealed partial class PostgreSqlSession(
     private const int FragmentBytes = 64 * 1024;
     private const int GroupBytes = RowsPerStatement * FragmentBytes;
 
-    // A group or a save that carries more is large: it reports its progress, a statement at a time (SendAsync), and a
-    // value larger than this goes as a stream that reports the bytes it sends (Sent). The payload of one statement, so
-    // that no statement carries more without a report, and an ordinary group still goes out with one Sync.
+    // A group or a save that carries more is large: it reports its progress, of the bytes it sends (Sent) and of each
+    // statement that completed (SendAsync). The payload of one statement, so that an ordinary group still goes out
+    // with one Sync.
     private const int LargeBytes = GroupBytes;
 
     // The counters of the control row as this session last saw them committed: the sequence, the last root ID and
@@ -85,7 +85,7 @@ internal sealed partial class PostgreSqlSession(
         batch.BatchCommands.Add(control);
 
         var remaining = successes;
-        var large = Carried(decisions.Span) > LargeBytes;
+        var largeProgress = Carried(decisions.Span) > LargeBytes ? reportProgress : null;
         while (!decisions.IsEmpty)
         {
             var count = 1;
@@ -98,15 +98,15 @@ internal sealed partial class PostgreSqlSession(
             }
 
             var group = decisions.Span[..count];
-            var ids = InsertReceipts(batch, group, ref remaining, reportProgress);
-            InsertJournal(batch, ids, group, cancellationToken);
+            var ids = InsertReceipts(batch, group, ref remaining, largeProgress);
+            InsertJournal(batch, ids, group, largeProgress, cancellationToken);
             decisions = decisions[count..];
         }
 
         batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
         var committed = expectedSequence + (uint)successes;
         var target = (committed, lastRootId, _stored.Commits + 1);
-        await ExecuteAsync(batch, control, target, large ? reportProgress : null, cancellationToken).ConfigureAwait(false);
+        await ExecuteAsync(batch, control, target, largeProgress, cancellationToken).ConfigureAwait(false);
         _stored = target;
         _sent = null;
         _committedOnce = true;
@@ -154,7 +154,7 @@ internal sealed partial class PostgreSqlSession(
     // A success takes its position from the new high-water mark of the control row,
     // in the engine's order. A duplicate ID violates the primary key and fails the group.
     private string[] InsertReceipts(NpgsqlBatch batch, ReadOnlySpan<LatticePersistenceDecision> group, ref int remaining,
-        Action reportProgress)
+        Action? reportProgress)
     {
         var count = group.Length;
         var ids = new string[count];
@@ -206,7 +206,7 @@ internal sealed partial class PostgreSqlSession(
             insert.Parameters.AddWithValue(admitted);
             insert.Parameters.AddWithValue(expires);
             insert.Parameters.AddWithValue(offsets);
-            insert.Parameters.AddWithValue(outcomes);
+            insert.Parameters.AddWithValue(Sent(outcomes, reportProgress));
             insert.Parameters.AddWithValue(generations);
         }
 
@@ -215,7 +215,7 @@ internal sealed partial class PostgreSqlSession(
     }
 
     private void InsertJournal(NpgsqlBatch batch, string[] ids,
-        ReadOnlySpan<LatticePersistenceDecision> group, CancellationToken token)
+        ReadOnlySpan<LatticePersistenceDecision> group, Action? reportProgress, CancellationToken token)
     {
         var operations = new List<string>(group.Length);
         var ordinals = new List<long>(group.Length);
@@ -280,7 +280,7 @@ internal sealed partial class PostgreSqlSession(
             insert.Parameters.AddWithValue(operations);
             insert.Parameters.AddWithValue(ordinals);
             insert.Parameters.AddWithValue(lengths);
-            insert.Parameters.AddWithValue(fragments);
+            insert.Parameters.AddWithValue(Sent(fragments, reportProgress));
             batch.BatchCommands.Add(insert);
         }
     }
@@ -359,7 +359,8 @@ internal sealed partial class PostgreSqlSession(
     // Sends a batch, whose first command is BEGIN, in one round trip. With reportProgress each statement ends with an
     // error barrier, so that the server answers it once it completed; the reader stops at each statement that returns
     // rows, as every statement that carries data does, and reports progress. After a statement that failed the others
-    // fail as an aborted transaction, which the caller ends (Rejection).
+    // fail as an aborted transaction, which the caller ends (Rejection). Npgsql reads those failures without a word to
+    // the caller and cannot stop sending; the streams of the payload go on reporting meanwhile (Sent).
     private async ValueTask SendAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
     {
         if (reportProgress is null)
@@ -402,9 +403,26 @@ internal sealed partial class PostgreSqlSession(
         _ => null,
     };
 
-    // A value larger than the payload of a statement goes as a stream that reports progress as it is sent.
-    private static object Sent(ReadOnlyMemory<byte> value, Action reportProgress) =>
-        value.Length > LargeBytes ? new ProgressStream(value, reportProgress) : value;
+    // The payload of a large group or save goes as streams that report progress as they are sent, also once the store
+    // has refused a statement before them.
+    private static object Sent(ReadOnlyMemory<byte> value, Action? reportProgress) =>
+        reportProgress is null ? value : new ProgressStream(value, reportProgress);
+
+    private static object Sent(IReadOnlyList<ReadOnlyMemory<byte>> values, Action? reportProgress)
+    {
+        if (reportProgress is null)
+        {
+            return values;
+        }
+
+        var streams = new Stream[values.Count];
+        for (var index = 0; index < streams.Length; index++)
+        {
+            streams[index] = new ProgressStream(values[index], reportProgress);
+        }
+
+        return streams;
+    }
 
     private static LatticeException Unavailable(string message, Exception? error = null) =>
         new(LatticeErrorEnum.Unavailable, message, error);

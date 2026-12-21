@@ -142,7 +142,7 @@ the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
 - Writes are one statement per batch of at most 2 MiB of images: `INSERT … SELECT FROM
   unnest(…) ON CONFLICT … DO UPDATE` with binary array parameters, a larger image alone in a
   statement of its own. A batch of more is a large save: it reports its progress at each
-  statement and each stretch of a large image sent, as a large commit does
+  stretch it sent and each statement that completed, as a large commit does
   ([milestone-1-engine-contract.md](milestone-1-engine-contract.md), "How a failure of the store
   ends"). COPY into a temporary table is not built; it
   would be taken only if measured faster. **[O]** Deletes are by stored root ID, which an
