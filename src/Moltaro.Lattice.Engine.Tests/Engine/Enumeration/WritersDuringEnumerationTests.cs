@@ -115,9 +115,15 @@ public sealed class WritersDuringEnumerationTests
             });
 
             await steps.DisposeAsync();
-            database.DrainRetired();
 
-            var counters = database.Counters;
+            // Under one lock of the writes: between two, the background maintenance can move a block and
+            // retire the old one, which the drain then has not seen.
+            var counters = default(EngineCounters);
+            database.WithOwnershipAudit(() =>
+            {
+                database.DrainRetired();
+                counters = database.Counters;
+            });
 
             Assert.Equal(0, counters.Arena.RetiredBytes);
             Assert.Equal(0, counters.RetiredIndexBytes);

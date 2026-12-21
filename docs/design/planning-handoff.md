@@ -44,7 +44,7 @@ values are engineering baselines to verify, not claims of measured optimality. E
 discussion wording is read through the current register and later accepted decisions.
 
 **Identity adapts to Lattice, not the reverse.** The owner has explicitly confirmed this
-boundary, and the [Identity work document](../work/epic-2-identity-storage.md) was
+boundary, and the [Identity work document](../work/epic-2/README.md) was
 updated to it on 14 November 2026. No consumer document is permission to remove declared
 indexes, Unique indexes, collection support or atomic multi-type WriteBatch from the
 accepted engine scope. Do not redesign that package in the core plan.
