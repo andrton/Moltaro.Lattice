@@ -4,6 +4,14 @@ The entries of the [open questions](open-questions.md) that have been answered, 
 unchanged on 18 December 2026. Each says who answered it and where its rule now lives. How an
 entry is written and answered is in [how the register is used](open-questions.md#how-it-is-used).
 
+### Q99. Does a frozen child keep its advisory locks?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by [the review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-2026). |
+| **Question** | A master reads a child's stream with no deadline, an idle child sends nothing, and no socket has a keepalive. A child whose host dies keeps its grants until TCP gives up, about 15 minutes on Linux. A child whose process is frozen (a suspended VM, a debugger) keeps its grants without end, because its kernel keeps acknowledging. [S34](epic-1/sprints/s34.md) gives the master a deadline on a child's stream and the child a liveness frame. The question is whether a frozen child, which sends no liveness frame, loses its grants. If it does, a grant becomes a lease, and a caller that holds a lock across a pause longer than the deadline can lose it while it still works. |
+| **Answered** | By the owner on 21 December 2026: yes, as the detection of a lost connection, not as a lease the application renews. A child whose stream is silent beyond the liveness deadline is lost, and its grants end as they do on any loss; the application learns it through the loss token of the handle. [S34](epic-1/sprints/s34.md) builds it and amends the [advisory locks](../decisions/advisory-locks.md) decision, which says "There is no lease expiry", with that rule. |
+
 ### Q94. A forwarded write within its deadline refused as expired
 
 | | |
