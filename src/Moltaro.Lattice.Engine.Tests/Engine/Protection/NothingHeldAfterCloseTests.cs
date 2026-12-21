@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Text;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -52,6 +53,37 @@ public sealed class NothingHeldAfterCloseTests
         var parts = WriteAndReference(database);
 
         await database.CloseAsync();
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        var held = parts.Where(part => part.Reference.IsAlive).Select(part => part.Name).ToList();
+
+        Assert.True(held.Count == 0, $"The closed instance still holds {string.Join("; ", held)}.");
+        GC.KeepAlive(database);
+    }
+
+    // A Durable master also has a store, a checkpoint and its own work on them, and after a fault the release of the
+    // store, which the close waits for.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Closed_Durable_instance_that_is_kept_alive_holds_none_of_its_parts_also_after_a_fault(bool faulted)
+    {
+        var provider = new ControlledProvider();
+        var database = EngineDatabase.Create(provider.Options(TextSchema.Utf8), new EngineTestInputs());
+        await database.OpenAsync().AsTask().WaitAsync(Bound);
+        var parts = WriteAndReference(database);
+        if (faulted)
+        {
+            provider.Committing = _ => throw new LatticeException(LatticeErrorEnum.LeadershipLost, "The session ended.");
+            provider.Confirming = _ => Task.FromResult(false);
+            await Assert.ThrowsAsync<LatticeException>(() => database.Set<TextSchema.Depot>().InsertAsync(Depot(1)).AsTask().WaitAsync(Bound));
+            Assert.Equal(LatticeDatabaseStateEnum.Faulted, database.State);
+        }
+
+        await database.CloseAsync().AsTask().WaitAsync(Bound);
 
         GC.Collect();
         GC.WaitForPendingFinalizers();

@@ -841,6 +841,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _checkpointing = null;
             _checkpoint = null;
             _watching = null;
+            _store = null;
+            _releasing = null;
         }
 
         _budget.Close();
