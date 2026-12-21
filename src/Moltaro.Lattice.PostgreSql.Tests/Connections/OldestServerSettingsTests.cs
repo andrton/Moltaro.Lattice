@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Connections;
 // others as the provider asks for it.
 public sealed class OldestServerSettingsTests
 {
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task On_PostgreSQL_14_a_store_opens_and_its_connection_has_every_pinned_and_TCP_setting_that_the_server_has()
     {
         await using var server = await PostgreSqlContainer.StartAsync(image: "postgres:14");

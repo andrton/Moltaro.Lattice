@@ -96,9 +96,10 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         try
         {
             // On failure dropping this unpooled connection rolls back the transaction
-            // and releases the session lock without another round trip after the deadline.
-            connection = await PostgreSqlSession.ConnectAsync(
-                _connectionString, $"BEGIN; {PostgreSqlSession.Settings}", cancellationToken).ConfigureAwait(false);
+            // and releases the session lock without another round trip after the deadline. The transaction names
+            // its modes, since it starts before the settings that pin the defaults of a role (SessionSettings).
+            connection = await PostgreSqlSession.ConnectAsync(_connectionString,
+                $"BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE; {PostgreSqlSession.Settings}", cancellationToken).ConfigureAwait(false);
             var session = await AcquireAsync(connection, initialCatalog, Check, cancellationToken).ConfigureAwait(false);
             await using var commit = new NpgsqlCommand("COMMIT", connection);
             await commit.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

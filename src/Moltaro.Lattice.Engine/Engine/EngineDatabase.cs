@@ -793,18 +793,29 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             failure ??= exception;
         }
 
-        if (_persistenceSession is { } session)
+        ILatticePersistenceSession? session;
+        Task? releasing;
+        lock (_stateLock)
         {
+            session = _persistenceSession;
             _persistenceSession = null;
-            try
+            releasing = _releasing;
+        }
+
+        try
+        {
+            if (releasing is not null)
             {
-                using var deadline = new CancellationTokenSource(_options.OpenTimeout, _testInputs?.DeliveryTime ?? TimeProvider.System);
-                await session.CloseAsync(deadline.Token).ConfigureAwait(false);
+                await releasing.ConfigureAwait(false);
             }
-            catch (Exception exception)
+            else if (session is not null)
             {
-                failure ??= exception;
+                await CloseSessionAsync(session).ConfigureAwait(false);
             }
+        }
+        catch (Exception exception)
+        {
+            failure ??= exception;
         }
 
         // Nothing uses the parts any more: every member reaches them only once it has found the state
@@ -1189,7 +1200,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // on a master by the write coordinator and on a child by ReceivedChanges. Writes, reads and State saw
     // the mark at once; State shows Closed over it. Here, inside the barrier of the close, the switch of
     // the tests runs on a master (a child offers it under the lock of the writes,
-    // Entities.ChangePublisher.OfferFaultSwitch), and the waits for a position are woken. The writes in
+    // Entities.ChangePublisher.OfferFaultSwitch), a Durable master begins to release its store
+    // (ReleaseAfterFault), and the waits for a position are woken. The writes in
     // progress end as the write coordinator says, and a close works. A MemoryOnly instance that faulted has
     // lost its data.
     private void Fault()
@@ -1202,6 +1214,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         if (_options.Role == LatticeRoleEnum.Master)
         {
             parts.Publisher.OfferFaultSwitch();
+            lock (_stateLock)
+            {
+                ReleaseAfterFault();
+            }
         }
 
         parts.Clock.WakeAll();

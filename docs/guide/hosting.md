@@ -41,7 +41,7 @@ opens omit the Lattice schema or supply the same saved definition.
 | Error on open | Meaning and what to do |
 | --- | --- |
 | `InvalidSchema` | The supplied Lattice schema differs from the stored one. |
-| `InvalidConfiguration` | The message says which of these it is. An option breaks its rule, such as a missing `DatabaseName`: correct the option. The store does not exist and no Lattice schema was supplied: supply the schema to create the store, or correct the schema name of the provider. The store was created under another `DatabaseName`: correct the schema name of the provider or `DatabaseName`, as above. The master cannot listen at its `ListenUri`: choose an address this machine can listen at; the message gives the reason the system reports. |
+| `InvalidConfiguration` | The message says which of these it is. An option breaks its rule, such as a missing `DatabaseName`: correct the option. The store does not exist and no Lattice schema was supplied: supply the schema to create the store, or correct the schema name of the provider. The store was created under another `DatabaseName`: correct the schema name of the provider or `DatabaseName`, as above. The master cannot listen at its `ListenUri`: choose an address this machine can listen at; the message gives the reason the system reports. The connection string sets a server setting the provider relies on: remove it, as "What the provider sets on its sessions" below says. |
 | `Unavailable` | The PostgreSQL schema exists but is incomplete, another master holds the store, or the server could not be reached or refused the connection. The message says which; for a connection that failed, the driver's reason is in `InnerException`. Check the selected database and schema. Never drop a schema to work around an open error. |
 
 An open refused for its name or its schema changes nothing in the store.
@@ -65,8 +65,29 @@ certificate authority the machine does not trust, name that authority's certific
 that session ends while the master lives, the master takes the lock again on a new session
 unless another master took the store meanwhile. Stop the old master before starting its
 replacement. Use a direct connection: a proxy that pools connections per transaction cannot
-keep the lock. After a crash, the server's detection of dead connections decides how soon it
-releases leadership.
+keep the lock. When the master's machine stops, or its network path drops without closing,
+the server ends the session by the settings below and releases leadership.
+
+**What the provider sets on its sessions.** Each session asks the server to notice a client
+that went away: `tcp_keepalives_idle` 5 seconds, `tcp_keepalives_interval` 2 seconds,
+`tcp_keepalives_count` 3 and `tcp_user_timeout` 10 seconds. A path that drops then ends the
+session in about 11 seconds, well within the default `PersistenceRecoveryTimeout` of 30
+seconds: the master takes its store back, or another master opens it. A value you give in the
+connection string, such as `Options=-c tcp_keepalives_idle=60`, is kept. A longer value
+keeps the store locked longer after its master vanished, and a value beyond
+`PersistenceRecoveryTimeout` makes a master whose path dropped fault instead of taking its
+store back. A PostgreSQL server that runs on Windows has no `tcp_user_timeout` and no count of
+probes; there the session ends after the probes Windows itself sends.
+
+The provider also sets what its own reasoning assumes, whatever a role or a database sets:
+`default_transaction_isolation` to `read committed`, `default_transaction_read_only` to `off`,
+and `idle_session_timeout`, `idle_in_transaction_session_timeout`, `statement_timeout` and,
+on PostgreSQL 17 and later, `transaction_timeout` to `0`. The master bounds its own calls by
+`PersistenceAttemptTimeout`, and a server timeout would end the session that holds
+leadership. If the connection string sets one of these to another value, such as
+`Options=-c statement_timeout=5000`, the open fails with `InvalidConfiguration`, and the
+message names the setting: remove it from the connection string. A role's or a database's
+value is overridden on the provider's sessions only.
 
 **Opening takes time.** Before it serves requests, the master loads its saved base, replays the
 journal written after it and builds the indexes. `OpenTimeout`, 30 seconds by default,
@@ -117,7 +138,9 @@ before it checks its operation ID.
 
 If the server is still unreachable when that wait ends, a write that may have committed gets
 `IndeterminateOutcome`, every other waiting write gets `Unavailable`, and the master becomes
-Faulted. Close it and reopen the same store once the server is back. Look the operation ID of
+Faulted. Close it and reopen the same store once the server is back. A faulted master lets its
+store go as soon as the call to PostgreSQL in progress ends, without waiting to be closed, so
+that a replacement can open the store at once. Look the operation ID of
 an `IndeterminateOutcome` up after reopening instead of submitting a new write, which could
 apply the change twice ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)).
 

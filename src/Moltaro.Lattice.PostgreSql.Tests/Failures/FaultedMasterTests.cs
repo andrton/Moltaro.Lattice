@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 // waiting to be closed: another master can take the store at once.
 public sealed class FaultedMasterTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task A_faulted_master_releases_its_store_before_it_is_closed_and_another_master_opens_it()
     {
         // Far above the bound of the wait for the release, so that no recovery and no attempt ends within it; the

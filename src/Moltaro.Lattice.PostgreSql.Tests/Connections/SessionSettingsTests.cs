@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Connections;
 // never replaced in silence: a TCP setting keeps it, and a pinned setting that it contradicts is refused at open.
 public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task Every_connection_of_a_store_has_the_pinned_settings_and_the_TCP_defaults()
     {
         await (await LatticeDatabase.OpenAsync(Options(database.ConnectionString, "shown"))).DisposeAsync();
@@ -73,7 +73,7 @@ public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFi
         { "transaction_timeout", "60000" },
     };
 
-    [PostgreSqlTheory(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlTheory]
     [MemberData(nameof(Conflicts))]
     public async Task A_pinned_setting_that_the_connection_string_contradicts_is_refused_at_open_with_InvalidConfiguration(string name, string value)
     {
@@ -117,7 +117,7 @@ public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFi
         Assert.True((await items.InsertAsync(Item(items, 1, 1))).Changed);
     }
 
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task A_role_whose_defaults_differ_from_the_pinned_settings_changes_nothing()
     {
         var role = $"lattice_{Guid.NewGuid():N}";

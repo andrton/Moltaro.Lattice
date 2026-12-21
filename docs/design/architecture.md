@@ -371,7 +371,8 @@ for that store. While held, another master is refused. Each acquisition
 advances a store-local leadership number. Each transaction that changes the store checks this number. The
 master checks its session every `LeadershipCheckInterval` (five seconds by default). A master whose
 session ended takes the store back while the number is still its own; otherwise it faults and has to be
-reopened. MemoryOnly
+reopened. A faulted master closes its session as soon as the turn of the store in progress ends, so that a
+replacement can open the store at once. MemoryOnly
 masters each own an independent database.
 The replication port is
 protected by the deployment, not by the engine: it must be reachable only from the

@@ -12,7 +12,7 @@ public sealed class NetworkCutTests
 {
     private static readonly TimeSpan Recovery = TimeSpan.FromSeconds(30);
 
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task A_store_whose_network_drops_without_closing_is_free_within_the_recovery_timeout_and_another_master_opens_it()
     {
         if (!OperatingSystem.IsLinux())

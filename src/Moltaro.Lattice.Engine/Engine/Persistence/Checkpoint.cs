@@ -46,6 +46,8 @@ internal sealed class Checkpoint
 
     private readonly SemaphoreSlim _running = new(1, 1);
 
+    // Cancelled after a fault: the checkpoint in progress ends at its next step (StopAsync).
+    private readonly CancellationTokenSource _stop = new();
 
     // Whether a checkpoint failed after the close began; the close then saves nothing more.
     private bool _failedAtClose;
@@ -121,7 +123,7 @@ internal sealed class Checkpoint
 
             try
             {
-                await RunAsync(closing, CancellationToken.None).ConfigureAwait(false);
+                await RunAsync(closing, _stop.Token).ConfigureAwait(false);
                 retry = TimeSpan.Zero;
                 _failures = 0;
             }
@@ -156,6 +158,15 @@ internal sealed class Checkpoint
         {
             // As a failed checkpoint of the worker: the base stays where it was.
         }
+    }
+
+    // After a fault: ends the checkpoint in progress and returns once it has ended. None starts after the fault
+    // (CheckpointAsync), so the checkpoint calls the session no more.
+    public async Task StopAsync()
+    {
+        await _stop.CancelAsync().ConfigureAwait(false);
+        await _running.WaitAsync().ConfigureAwait(false);
+        _running.Release();
     }
 
     // For the tests of the engine and the worker: one checkpoint (see the class), on its schedule until hurry is

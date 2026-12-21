@@ -497,8 +497,9 @@ internal sealed partial class PostgreSqlSession(
         return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2), reader.GetInt64(3));
     }
 
-    // A connection whose first command, setup, holds Settings, in one round trip. Npgsql can wait for an
-    // encryption negotiation reply until its own connection timeout and refuses Close while connecting: a
+    // A connection whose first command, setup, holds Settings, followed by SessionSettings, in one round trip; a
+    // pinned setting that the connection string contradicts is refused with InvalidConfiguration. Npgsql can wait
+    // for an encryption negotiation reply until its own connection timeout and refuses Close while connecting: a
     // connection whose negotiation is cut short has run no SQL and is disposed once the negotiation ends.
     internal static async ValueTask<NpgsqlConnection> ConnectAsync(string connectionString, string setup,
         CancellationToken cancellationToken)
@@ -510,8 +511,15 @@ internal sealed partial class PostgreSqlSession(
             negotiation = opened.OpenAsync(cancellationToken);
             await negotiation.WaitAsync(cancellationToken).ConfigureAwait(false);
             negotiation = null;
-            await using var command = new NpgsqlCommand(setup, opened);
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = new NpgsqlCommand($"{setup}; {SessionSettings.Apply}", opened);
+            await using (var conflicts = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (await conflicts.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    throw SessionSettings.Refusal(conflicts.GetString(0), conflicts.GetString(1), conflicts.GetString(2));
+                }
+            }
+
             return opened;
         }
         catch

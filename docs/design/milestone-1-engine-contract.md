@@ -1944,7 +1944,11 @@ open. While that session lives, the open of any other master on the same store f
 once with an error that names the reason. It does not wait, and nothing is taken over
 from the master that holds the store. PostgreSQL releases the lock when the session
 ends, so a master that closed, or whose process died, frees the store without any action
-of the engine.
+of the engine. A master that faulted closes its session as soon as the turn of the store in
+progress and the checkpoint in progress end, without waiting to be closed. The provider
+asks the server to end a session whose client went silent within about 11 seconds, by
+TCP keepalives and `tcp_user_timeout`, and pins the server settings its reasoning
+assumes ([hosting](../guide/hosting.md)).
 
 An open refused for the stored catalog changes nothing (decided by the owner on
 19 December 2026). Once the provider holds the store exclusively it reads the catalog

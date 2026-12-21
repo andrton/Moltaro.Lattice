@@ -80,6 +80,15 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     }
 
     public void Leave() => _turn.Release();
+
+    // After a fault: once the turn in progress has ended, ends the store, so that no turn sends anything to the
+    // session any more.
+    public async Task EndAsync()
+    {
+        await _turn.WaitAsync().ConfigureAwait(false);
+        _ended = true;
+        _turn.Release();
+    }
     public CancellationTokenSource Deadline() => new(timeout, time);
     public bool TimedOut(long start) => time.GetElapsedTime(start) >= timeout;
 
