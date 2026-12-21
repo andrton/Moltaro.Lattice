@@ -270,6 +270,12 @@ a node that reconnects ([S34](../epic-1/sprints/s34.md)), and a change of the sc
 store ([S37](../epic-1/sprints/s37.md)). Until S37, an application that adds a property to its user
 class cannot keep its durable store.
 
+## Decisions of the owner
+
+**The coordinator pushes and merges closed sprints.** On 21 December 2026 the owner gave the standing
+permission of [branches and releases](../branches.md#who-does-what) for this whole epic, on the terms
+of decision O14 of [Epic 1](../epic-1/decisions.md). It covers the pull request of this plan as well.
+
 ## Decisions of the planner
 
 Taken on 21 December 2026 with this plan. The owner approved them with it on the same day.
