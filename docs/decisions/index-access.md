@@ -17,14 +17,14 @@ The engine knows which physical index to use; it does not parse OQL or optimize 
 arbitrary predicate. Both typed objects and dynamic records use the same contract.
 
 The public contract declares this access as `ILatticeIndex`, `IndexKey`, `IndexBound` and
-`LatticeFindOptions`, and the engine implements the search behind it. The calls below show the shape:
+`LatticeFindOptions`, and the engine implements the search behind it. The calls below show the shape.
+The owner had them brought in line with the amendment of 18 December 2026 below on
+21 December 2026:
 
 ```csharp
-await users.Index("ByEmail").FindAsync(
-    IndexKey.Equal(email), readOptions);
+users.Index("ByEmail").Find(IndexKey.Equal(email));
 
-await settings.Index("BySectionAndName").FindAsync(
-    IndexKey.Equal("mail", "sender"), readOptions);
+settings.Index("BySectionAndName").Find(IndexKey.Equal("mail", "sender"));
 ```
 
 **Amended on 18 December 2026:** there is no session object; see

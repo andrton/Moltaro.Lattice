@@ -4,6 +4,14 @@ The entries of the [open questions](open-questions.md) that have been answered, 
 unchanged on 18 December 2026. Each says who answered it and where its rule now lives. How an
 entry is written and answered is in [how the register is used](open-questions.md#how-it-is-used).
 
+### Q100. Does a durable store keep the .NET class of an entity type?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by [the review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-2026). |
+| **Question** | The saved schema holds each entity type's `ClrType` (`SchemaBinaryFormat`), and a master opens a store only with a schema equal to the saved one, byte for byte (`DurableCatalog`). An application that moves `MyApp.User` to another namespace cannot open its store with the new schema. Without the schema, it loads the old name, and `Set<User>()` fails. Until the offline migration of [S37](epic-1/sprints/s37.md) exists, the same holds for a new field or index. The Identity package writes the application's user class into `ClrType`, so moving that class locks the user store. |
+| **Answered** | By the owner on 21 December 2026: the store keeps no class. A class name is not an identifier: a class may move between namespaces or be renamed. What identifies an entity type and its fields is the numeric identity the schema declares for each, and the class is bound to its entity type when the instance opens, from the schema the application supplies. The layouts still have to be equal. [S37](epic-1/sprints/s37.md) makes the change. |
+
 ### Q99. Does a frozen child keep its advisory locks?
 
 | | |
