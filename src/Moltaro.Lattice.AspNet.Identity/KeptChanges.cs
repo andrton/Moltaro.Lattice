@@ -4,12 +4,29 @@ using Moltaro.Lattice.Access;
 namespace Moltaro.Lattice.AspNet.Identity;
 
 // The changes of what one user or role owns, kept until that object is saved and written with it in
-// one batch. The version of the object protects them: when another copy was saved since this one was
-// read, the whole batch is refused.
+// one batch. The version of the object protects them: every other save of what it owns gives it a new
+// one, and then the batch is refused. A login needs that most. It is the only record whose key does
+// not name its owner, so a change based on an older version could reach a login of somebody else.
 internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, string ownerIndex)
 {
     // A batch takes one operation per entity, so the last change of a record is the one kept.
     private readonly Dictionary<(string EntityName, object Key), KeptChange> _changes = [];
+
+    // The version the owner had when the first of the changes was made. A save at another one is refused.
+    public string? OwnerVersion { get; private set; }
+
+    // Whether a stored record was removed, also when it was added again. The owner was stored then.
+    public bool RemovedStored { get; private set; }
+
+    // Before a lookup or a change. The version is taken over only while nothing is kept.
+    public void StartAt(string? ownerVersion)
+    {
+        if (_changes.Count == 0)
+        {
+            OwnerVersion = ownerVersion;
+            RemovedStored = false;
+        }
+    }
 
     // The record as the changes kept so far leave it.
     public LatticeRecord? Get(string entityName, object key)
@@ -38,7 +55,7 @@ internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, 
     public void Add(LatticeRecord record, IdentityError whenTaken) =>
         _changes[IdOf(record)] = new KeptChange(record, WhenTaken: whenTaken);
 
-    // Stores a record that nobody but the owner can have, over the stored one if there is one.
+    // Stores a record of the owner, over the stored one if there is one. It does not ask whose that is.
     public void Put(LatticeRecord record) => _changes[IdOf(record)] = new KeptChange(record);
 
     // Cancels a kept removal: the record is still stored and is returned. Null when none is kept.
@@ -63,6 +80,7 @@ internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, 
         if (stored is not null && Equals(stored[ownerField], record[ownerField]))
         {
             _changes[id] = new KeptChange(stored, IsRemoval: true);
+            RemovedStored = true;
         }
     }
 

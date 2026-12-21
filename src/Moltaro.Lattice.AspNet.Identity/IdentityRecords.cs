@@ -100,12 +100,6 @@ internal static class IdentityRecords
 
     // --- Records and the classes of Identity ---
 
-    public static IdentityUserRole<string> ToUserRole(LatticeRecord record) => new()
-    {
-        UserId = record.Get<string>(UserId)!,
-        RoleId = record.Get<string>(RoleId)!,
-    };
-
     public static IdentityUserLogin<string> ToUserLogin(LatticeRecord record) => new()
     {
         LoginProvider = record.Get<string>(LoginProvider)!,

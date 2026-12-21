@@ -35,6 +35,25 @@ public sealed class DatabaseErrorTests
         Assert.Equal("ByTenant", exception.IndexName);
     }
 
+    // The refusal is one of the membership, and is still not the error for a role the user has.
+    [Fact]
+    public async Task Unique_index_of_the_application_on_memberships_is_named_and_is_no_duplicate_of_Identity()
+    {
+        await using var app = await IdentityApp.StartAsync(
+            schema: AppSchema.CompileWith(tables => tables.Table("IdentityUserRole").Named("Indexes", "ByUser")["Unique"] = true));
+        await app.AddRoleAsync("Auditor");
+        await app.AddRoleAsync("Reviewer");
+        var userId = await app.AddUserAsync("ada");
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        Assert.True((await scope.Users.AddToRoleAsync(user, "Auditor")).Succeeded);
+
+        var exception = await Assert.ThrowsAsync<LatticeException>(() => scope.Users.AddToRoleAsync(user, "Reviewer"));
+
+        Assert.Equal(LatticeErrorEnum.UniqueConstraintViolation, exception.Error);
+        Assert.Equal("ByUser", exception.IndexName);
+    }
+
     [Fact]
     public async Task Role_created_with_an_id_that_exists_is_a_duplicate_key()
     {

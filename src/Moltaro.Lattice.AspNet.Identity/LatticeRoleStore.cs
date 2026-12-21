@@ -17,7 +17,7 @@ internal sealed class LatticeRoleStore<TRole>
         : base(describer)
     {
         Database = database;
-        _kept = new KeptChangesByObject<TRole>(database, IdentityRecords.RoleId, IdentityRecords.ByRole);
+        _kept = new KeptChangesByObject<TRole>(database, IdentityRecords.RoleId, IdentityRecords.ByRole, role => role.ConcurrencyStamp);
     }
 
     public ILatticeDatabase Database { get; }
@@ -48,6 +48,11 @@ internal sealed class LatticeRoleStore<TRole>
         ArgumentNullException.ThrowIfNull(role);
         var changes = _kept.Take(role);
         ThrowIfEnded(cancellationToken);
+
+        if (changes.OwnerVersion != role.ConcurrencyStamp)
+        {
+            return IdentityResult.Failed(ErrorDescriber.ConcurrencyFailure());
+        }
 
         using var batch = Database.CreateWriteBatch();
         batch.Replace(role);

@@ -20,7 +20,7 @@ internal sealed class LatticeUserStore<TUser, TRole>
         : base(describer)
     {
         Database = database;
-        _kept = new KeptChangesByObject<TUser>(database, IdentityRecords.UserId, IdentityRecords.ByUser);
+        _kept = new KeptChangesByObject<TUser>(database, IdentityRecords.UserId, IdentityRecords.ByUser, user => user.ConcurrencyStamp);
     }
 
     public ILatticeDatabase Database { get; }
@@ -37,11 +37,18 @@ internal sealed class LatticeUserStore<TUser, TRole>
 
     // --- The user itself ---
 
+    // The insert checks no version. An object whose stored records were changed belonged to a user that
+    // was deleted since, and a login it had may be somebody else's.
     public override async Task<IdentityResult> CreateAsync(TUser user, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(user);
         var changes = _kept.Take(user);
         ThrowIfEnded(cancellationToken);
+
+        if (changes.RemovedStored)
+        {
+            return IdentityResult.Failed(ErrorDescriber.ConcurrencyFailure());
+        }
 
         using var batch = Database.CreateWriteBatch();
         batch.Insert(user);
@@ -53,6 +60,11 @@ internal sealed class LatticeUserStore<TUser, TRole>
         ArgumentNullException.ThrowIfNull(user);
         var changes = _kept.Take(user);
         ThrowIfEnded(cancellationToken);
+
+        if (changes.OwnerVersion != user.ConcurrencyStamp)
+        {
+            return IdentityResult.Failed(ErrorDescriber.ConcurrencyFailure());
+        }
 
         using var batch = Database.CreateWriteBatch();
         batch.Replace(user);
@@ -180,13 +192,9 @@ internal sealed class LatticeUserStore<TUser, TRole>
         return Task.FromResult(matches.SingleOrDefault());
     }
 
-    // Not given the user object, so it reads the database alone. Nothing here or in the base calls it.
-    protected override Task<IdentityUserRole<string>?> FindUserRoleAsync(string userId, string roleId, CancellationToken cancellationToken)
-    {
-        ThrowIfEnded(cancellationToken);
-        var membership = Database.Set(IdentityRecords.UserRole).Get(IdentityRecords.UserRoleKey(userId, roleId));
-        return Task.FromResult(membership is null ? null : IdentityRecords.ToUserRole(membership));
-    }
+    // The base never calls it, and it is not given the user object whose changes it would have to see.
+    protected override Task<IdentityUserRole<string>?> FindUserRoleAsync(string userId, string roleId, CancellationToken cancellationToken) =>
+        throw new UnreachableException();
 
     private async Task<LatticeRecord?> FindUserRoleAsync(TUser user, string normalizedRoleName, CancellationToken cancellationToken)
     {
@@ -327,11 +335,9 @@ internal sealed class LatticeUserStore<TUser, TRole>
         return Task.FromResult(login is null ? null : IdentityRecords.ToUserLogin(login));
     }
 
-    protected override async Task<IdentityUserLogin<string>?> FindUserLoginAsync(string userId, string loginProvider, string providerKey, CancellationToken cancellationToken)
-    {
-        var login = await FindUserLoginAsync(loginProvider, providerKey, cancellationToken).ConfigureAwait(false);
-        return login?.UserId == userId ? login : null;
-    }
+    // The base never calls it, and it is not given the user object whose changes it would have to see.
+    protected override Task<IdentityUserLogin<string>?> FindUserLoginAsync(string userId, string loginProvider, string providerKey, CancellationToken cancellationToken) =>
+        throw new UnreachableException();
 
     // --- Named values of a user: tokens, the authenticator key, recovery codes ---
 
