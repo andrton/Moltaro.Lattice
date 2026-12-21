@@ -384,12 +384,19 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// </para>
     /// <para>
     /// By the time <see cref="State"/> reports <see cref="LatticeDatabaseStateEnum.Closed"/>,
-    /// the instance has stopped admitting new reads and writes. New calls that encounter
-    /// the closed database report <see cref="ObjectDisposedException"/>. For an uncancelled
-    /// asynchronous read, write or wait for a position with valid arguments, the returned task
-    /// reports that failure.
-    /// This includes steps of an asynchronous enumeration, reads through earlier sets or indexes,
-    /// writes through earlier sets, and submissions of updates or batches prepared earlier.
+    /// the instance has stopped admitting new reads and writes. A read that races the close
+    /// returns the whole entity or throws <see cref="ObjectDisposedException"/>, and the close
+    /// waits for the reads in progress to end.
+    /// </para>
+    /// <para>
+    /// After the close a read throws <see cref="ObjectDisposedException"/>, also through a set or
+    /// an index obtained earlier, and so does every step of an enumeration or a search, one begun
+    /// before the close included: a pass never ends as if it had returned everything. So do
+    /// <see cref="Set{TEntity}"/>, <see cref="CreateWriteBatch"/>, starting an update and adding
+    /// to a batch. An uncancelled asynchronous call with valid arguments reports
+    /// <see cref="ObjectDisposedException"/> through its returned task, also a write through a
+    /// set obtained earlier and the submission of an update or a batch prepared earlier.
+    /// <see cref="State"/> and <see cref="GetLocalStatus"/> still answer.
     /// </para>
     /// <para>
     /// A wait for a position interrupted by close ends in <see cref="LatticeErrorEnum.Unavailable"/>.
