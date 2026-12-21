@@ -27,7 +27,7 @@ before S25Q. The other findings went to the documents that own their code:
 
 | Finding | Where |
 | --- | --- |
-| A child that goes silent keeps its advisory locks: the master reads its stream with no deadline | S34, after the owner's answer to [Q99](../open-questions.md) |
+| A child that goes silent keeps its advisory locks: the master reads its stream with no deadline | S34; the owner answered [Q99](../open-questions-answered.md): a frozen child loses its grants |
 | A durable store compares the saved schema byte for byte, the .NET class name included | [Q100](../open-questions.md), for the owner |
 | Q91, a base row replaced with every count kept | Placed in [S36](sprints/s36.md) |
 | Q95, a handshake in a reading at rest | Placed in [S34T](sprints/s34t.md) |
