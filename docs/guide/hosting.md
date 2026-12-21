@@ -262,10 +262,43 @@ later: `LatticeDatabase.Create(options)`, then `await database.OpenAsync()`.
 
 ## ASP.NET Core Identity
 
-*Contract only; the stores are not implemented yet.* `Moltaro.Lattice.AspNet.Identity` keeps
-the users and roles of an ASP.NET Core Identity application in a Lattice database: call
-`AddLatticeStores()` where the Entity Framework stores would be registered. The schema stays
-with the application. `LatticeIdentitySchema` provides a default declaration that you use as
-it is, or extend for your own user class and entity types. If a schema lacks or changes a
-required field, index or entity type, `LatticeIdentitySchema.Validate` throws
-`LatticeException` with `InvalidSchema` and lists the differences.
+`Moltaro.Lattice.AspNet.Identity` keeps the users and roles of an ASP.NET Core Identity
+application in a Lattice database. Call `AddLatticeStores()` where the Entity Framework stores
+would be registered. `UserManager`, `SignInManager` and `RoleManager` work as before.
+
+```csharp
+builder.Services.AddLattice(new LatticeDatabaseOptions
+{
+    DatabaseName = "identity",
+    PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+    Schema = LatticeSchema.Compile(LatticeIdentitySchema.CreateDescriptor<IdentityUser, IdentityRole>()),
+});
+builder.Services
+    .AddIdentityCore<IdentityUser>()
+    .AddRoles<IdentityRole>()
+    .AddLatticeStores();
+```
+
+`MemoryOnly` loses the users when the master closes; keep real ones in
+[PostgreSQL](#keeping-data-in-postgresql). For a database registered under a key, pass the key:
+`AddLatticeStores("identity")`.
+
+**The schema stays with the application.** `LatticeIdentitySchema.CreateDescriptor` returns a
+default declaration. Use it as it is, or save it as your schema file and add the properties of
+your own user class and your own entity types. If the schema lacks or changes something the
+stores need, `LatticeIdentitySchema.Validate` throws `LatticeException` with `InvalidSchema` and
+lists every difference. The stores make the same check when they are created.
+
+**When a save fails.** A user is saved together with the roles, claims, logins and tokens that
+were changed for it: all of it is stored, or nothing.
+
+- `ConcurrencyFailure` in the `IdentityResult`: another request saved the same user first. Read
+  the user again and repeat the change on the new copy.
+- A failure that Identity has no error for is thrown as a `LatticeException`. After
+  `IndeterminateOutcome` or `SynchronizationTimeout` the user may have been stored: look it up
+  before you register it again ([when the reply is lost](writes-and-outcomes.md#when-the-reply-is-lost)).
+
+**Not yet:** passkeys are not supported, and the stores have been tested on a master only. The
+package is not published; reference its project. The
+[Identity sample](../../src/Moltaro.Lattice.Samples/Hosting/IdentitySample.cs) registers a user,
+checks a password, and adds a role and an external login.
