@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Admission;
 // confirmation of the leadership connects it again, and is what the test counts as a reconnect.
 public sealed class CancelledRotationTests
 {
-    [Fact(Skip = NotBuiltYet.Reason)]
+    [Fact]
     public async Task A_write_without_an_ID_cancelled_while_the_due_rotation_commits_leaves_the_connection_of_the_store_and_the_next_write_commits_on_it()
     {
         var provider = new ControlledProvider();

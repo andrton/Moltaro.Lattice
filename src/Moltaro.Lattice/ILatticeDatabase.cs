@@ -47,7 +47,10 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <c>repeatOf</c>.
     /// </remarks>
     /// <param name="id">The ID assigned to the write.</param>
-    /// <param name="cancellationToken">Cancels only the lookup.</param>
+    /// <param name="cancellationToken">
+    /// Ends your wait at once. A read the master has already sent to its store still runs to its
+    /// end there, within its own deadline, so that the master keeps its connection.
+    /// </param>
     /// <exception cref="ArgumentException">The ID is invalid. Thrown by the call.</exception>
     /// <exception cref="LatticeException">
     /// The returned task reports <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID

@@ -521,9 +521,9 @@ internal sealed partial class WriteCoordinator
             : ValueTask.FromResult(Generation);
 
     private ValueTask<long> ConfirmTimeAsync(DurableStore store, long observed, CancellationToken cancellationToken) =>
-        InTurnAsync(store, async token =>
+        InTurnAsync(store, async () =>
         {
-            await store.AdvanceAsync(observed, token).ConfigureAwait(false);
+            await store.AdvanceAsync(observed).ConfigureAwait(false);
             return store.Generation;
         }, cancellationToken);
 
@@ -572,16 +572,16 @@ internal sealed partial class WriteCoordinator
     public async Task<int> RetireReceiptsAsync(CancellationToken cancellationToken)
     {
         var store = _store!;
-        await InTurnAsync(store, async token =>
+        await InTurnAsync(store, async () =>
         {
-            await store.MarkRetiredAsync(token).ConfigureAwait(false);
+            await store.MarkRetiredAsync().ConfigureAwait(false);
             return 0;
         }, cancellationToken).ConfigureAwait(false);
 
         var removed = 0;
         while (true)
         {
-            var count = await InTurnAsync(store, token => store.RemoveRetiredAsync(ReceiptsPerRemoval, token), cancellationToken)
+            var count = await InTurnAsync(store, () => store.RemoveRetiredAsync(ReceiptsPerRemoval), cancellationToken)
                 .ConfigureAwait(false);
             removed += count;
             if (count < ReceiptsPerRemoval)
@@ -591,23 +591,31 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // Runs work in a turn of the store. The turn may be held through a recovery of the store, which a write waits
-    // for; a failure that ended the store faults the master.
-    private async ValueTask<T> InTurnAsync<T>(DurableStore store, Func<CancellationToken, ValueTask<T>> work,
-        CancellationToken cancellationToken)
+    // Runs work in a turn of the store. The token ends the wait for the turn and the caller's wait for the work, never
+    // the work, which its attempts bound: a token that fires during a call ends the connection that holds the store.
+    private async ValueTask<T> InTurnAsync<T>(DurableStore store, Func<ValueTask<T>> work, CancellationToken cancellationToken)
     {
-        using var deadline = store.TurnDeadline();
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken);
-        var hold = default(Hold);
-        try
+        using (var deadline = store.TurnDeadline())
+        using (var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken))
         {
-            await store.EnterAsync(linked.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new LatticeException(LatticeErrorEnum.Unavailable, "Waiting for the turn of the store timed out.");
+            try
+            {
+                await store.EnterAsync(linked.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new LatticeException(LatticeErrorEnum.Unavailable, "Waiting for the turn of the store timed out.");
+            }
         }
 
+        return await RunInTurnAsync(store, work).WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // Under the turn, which it leaves once the work has ended. The turn may be held through a recovery of the store,
+    // which a write waits for; a failure that ended the store faults the master.
+    private async Task<T> RunInTurnAsync<T>(DurableStore store, Func<ValueTask<T>> work)
+    {
+        var hold = default(Hold);
         try
         {
             if (_lifecycle.Read().IsFaulted)
@@ -615,7 +623,7 @@ internal sealed partial class WriteCoordinator
                 throw InstanceLifecycle.FaultedRefusal();
             }
 
-            return await work(cancellationToken).ConfigureAwait(false);
+            return await work().ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -676,6 +684,8 @@ internal sealed partial class WriteCoordinator
         return LookupReceiptAsync(_store, id, cancellationToken);
     }
 
+    // A status request has one deadline, PersistenceAttemptTimeout, from its start to its answer, an expiry it
+    // commits included. The deadline and the caller's token end the waits, never a call to the session (InTurnAsync).
     private async ValueTask<LatticeOperationStatus> LookupReceiptAsync(DurableStore store, LatticeOperationId id,
         CancellationToken cancellationToken)
     {
@@ -683,78 +693,46 @@ internal sealed partial class WriteCoordinator
         var started = _operationTime.GetTimestamp();
         using var deadline = store.Deadline();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken);
-        var hold = default(Hold);
         try
         {
             await store.EnterAsync(linked.Token).ConfigureAwait(false);
-            try
-            {
-                _lifecycle.Read().ThrowIfNotReady();
-                if (Elapsed())
-                {
-                    return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
-                }
-
-                var receipt = await store.FindAsync(id, linked.Token).ConfigureAwait(false);
-                if (Elapsed())
-                {
-                    return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
-                }
-
-                var state = store.Candidate();
-                var expired = state.Expired(id, receipt);
-                if (expired)
-                {
-                    try
-                    {
-                        // A status request has one deadline, including any
-                        // transition needed to establish expiry.
-                        await store.AdvanceAsync(state.Floor, deadline.Token).ConfigureAwait(false);
-                    }
-                    catch when (store.Ended)
-                    {
-                        lock (_writes)
-                        {
-                            FaultStore(ref hold);
-                        }
-
-                        throw;
-                    }
-                }
-
-                if (Elapsed())
-                {
-                    return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
-                }
-
-                if (expired)
-                {
-                    return new LatticeOperationStatus(LatticeOperationStateEnum.Expired);
-                }
-
-                if (receipt is not { } value)
-                {
-                    return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
-                }
-
-                return DurableOutcome.Decode(value).Status();
-            }
-            finally
-            {
-                store.Leave();
-                CarryOutDecisions(ref hold);
-            }
+            var status = await RunInTurnAsync(store, () => ReadStatusAsync(store, id, started)).WaitAsync(linked.Token)
+                .ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return store.TimedOut(started) ? new LatticeOperationStatus(LatticeOperationStateEnum.Unknown) : status;
         }
         catch (Exception error) when (error is OperationCanceledException or LatticeException or IOException)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
         }
+    }
 
-        bool Elapsed()
+    // Under the turn, for a status request that started at the time given: Unknown once its deadline has passed by the
+    // clock, whose timer may not have run yet.
+    private async ValueTask<LatticeOperationStatus> ReadStatusAsync(DurableStore store, LatticeOperationId id, long started)
+    {
+        _lifecycle.Read().ThrowIfNotReady();
+        if (store.TimedOut(started))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            return deadline.IsCancellationRequested || store.TimedOut(started);
+            return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
         }
+
+        var receipt = await store.FindAsync(id).ConfigureAwait(false);
+        var state = store.Candidate();
+        if (store.TimedOut(started))
+        {
+            return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
+        }
+
+        if (state.Expired(id, receipt))
+        {
+            await store.AdvanceAsync(state.Floor).ConfigureAwait(false);
+            return new LatticeOperationStatus(LatticeOperationStateEnum.Expired);
+        }
+
+        return receipt is { } value
+            ? DurableOutcome.Decode(value).Status()
+            : new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
     }
 }

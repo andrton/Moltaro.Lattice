@@ -14,7 +14,7 @@ public sealed class CancelledCallerTests(PostgreSqlDatabase database) : IClassFi
     // Far above the time a read is held, so that only the caller's token can end its wait before the release.
     private static readonly TimeSpan Patience = TimeSpan.FromHours(1);
 
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task A_status_request_cancelled_in_flight_leaves_the_connection_of_the_store_and_the_next_write_commits_on_it()
     {
         var ids = new List<LatticeOperationId>();
@@ -45,7 +45,7 @@ public sealed class CancelledCallerTests(PostgreSqlDatabase database) : IClassFi
         Assert.Equal(leader, await database.LeadershipBackendAsync("cancelled_status"));
     }
 
-    [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
+    [PostgreSqlFact]
     public async Task A_repeat_cancelled_while_it_reads_its_receipt_leaves_the_connection_of_the_store_and_the_next_write_commits_on_it()
     {
         var ids = new List<LatticeOperationId>();

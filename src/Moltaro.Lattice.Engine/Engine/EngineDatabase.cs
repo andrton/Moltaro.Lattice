@@ -649,6 +649,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         Task? checkpointing;
         Persistence.Checkpoint? checkpoint;
         Task? watching;
+        DurableStore? store;
 
         lock (_stateLock)
         {
@@ -658,6 +659,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             checkpointing = _checkpointing;
             checkpoint = _checkpoint;
             watching = _watching;
+            store = _store;
         }
 
         try
@@ -688,10 +690,16 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             failure ??= exception;
         }
 
-        // So does the master's own work on the store, which calls the session under its turn.
+        // So does the master's own work on the store, which calls the session under its turn, and a call in a turn
+        // whose caller stopped waiting (WriteCoordinator.InTurnAsync).
         if (watching is not null)
         {
             await watching.ConfigureAwait(false);
+        }
+
+        if (store is not null)
+        {
+            await store.EndAsync().ConfigureAwait(false);
         }
 
         try

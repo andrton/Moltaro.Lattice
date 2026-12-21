@@ -1994,7 +1994,9 @@ write.
   go on from what is published, and nothing is published while an outcome is unknown. A
   write cancelled or expired before its group was handed to the store is withdrawn and
   never runs later; once its group is with the store, a write waits for the outcome of
-  the group even when its caller cancels it.
+  the group even when its caller cancels it. No caller's token reaches a call to the
+  store, since a token that fires during a call ends the connection that holds the
+  leadership: the caller stops waiting, and the call ends within its own attempt.
 - The receipt lookup of a retry or of a write forwarded by a child waits the same way when
   the connection that holds the leadership has ended: the master takes the leadership
   back within the same deadline and reads again. A lookup the store refused ends the
