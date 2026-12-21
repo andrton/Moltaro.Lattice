@@ -89,6 +89,34 @@ public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFi
         Assert.Equal(LatticeErrorEnum.InvalidConfiguration, refusal.Error);
     }
 
+    // Each pinned setting at its pinned value, a space escaped as the server reads the options.
+    public static TheoryData<string, string> Agreements => new()
+    {
+        { "default_transaction_isolation", @"read\ committed" },
+        { "default_transaction_read_only", "off" },
+        { "idle_session_timeout", "0" },
+        { "idle_in_transaction_session_timeout", "0" },
+        { "statement_timeout", "0" },
+        { "transaction_timeout", "0" },
+    };
+
+    [PostgreSqlTheory]
+    [MemberData(nameof(Agreements))]
+    public async Task A_pinned_setting_that_the_connection_string_sets_to_its_pinned_value_opens_the_store(string name, string value)
+    {
+        if (name == "transaction_timeout" && !await SeenSettings.HasTransactionTimeoutAsync(database.ConnectionString))
+        {
+            Assert.Skip("The server has no transaction_timeout: it exists from PostgreSQL 17 on.");
+        }
+
+        var connection = new NpgsqlConnectionStringBuilder(database.ConnectionString) { Options = $"-c {name}={value}" }.ConnectionString;
+
+        await using var master = await LatticeDatabase.OpenAsync(Options(connection, $"agreed_{name}"));
+        var items = master.Set("Item");
+
+        Assert.True((await items.InsertAsync(Item(items, 1, 1))).Changed);
+    }
+
     [PostgreSqlFact(Skip = NotBuiltYet.Reason)]
     public async Task A_role_whose_defaults_differ_from_the_pinned_settings_changes_nothing()
     {
