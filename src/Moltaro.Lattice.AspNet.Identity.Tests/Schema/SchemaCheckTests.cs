@@ -14,9 +14,10 @@ public sealed class SchemaCheckTests
             tables.Table("IdentityUserRole")["PrimaryKey"] = new JsonArray(2, 1);
             tables.Table("IdentityUserLogin")["PrimaryKey"] = new JsonArray(1);
 
-            // No version, and another field as the version.
+            // No version, another field as the version, and a version in place of a stored value.
             tables.Table("User").AsObject().Remove("Version");
             tables.Table("Role")["Version"] = "Name";
+            tables.Table("IdentityUserToken")["Version"] = "Value";
 
             tables.Table("IdentityUserClaim").Named("Fields", "ClaimType")["Comparison"] = "OrdinalIgnoreCase";
             tables.Table("IdentityUserToken")["Fields"]!.AsArray().Add(Field(5, "CreatedAt", "DateTimeOffset", nullable: false));
@@ -32,6 +33,7 @@ public sealed class SchemaCheckTests
         Assert.Contains("the primary key of 'IdentityUserLogin' must be (LoginProvider, ProviderKey)", exception.Message);
         Assert.Contains("the version of 'User' must be 'ConcurrencyStamp'", exception.Message);
         Assert.Contains("the version of 'Role' must be 'ConcurrencyStamp'", exception.Message);
+        Assert.Contains("the version of 'IdentityUserToken' must not be 'Value'", exception.Message);
         Assert.Contains("field 'IdentityUserClaim.ClaimType' must have the comparison Ordinal", exception.Message);
         Assert.Contains("field 'IdentityUserToken.CreatedAt' must be nullable", exception.Message);
         Assert.Contains("index 'IdentityRoleClaim.ByRole' on (RoleId) is missing", exception.Message);
@@ -49,6 +51,10 @@ public sealed class SchemaCheckTests
             // The stores leave this one empty. The application's class fills the other.
             tables.Table("IdentityUserToken")["Fields"]!.AsArray().Add(Field(5, "CreatedAt", "DateTimeOffset", nullable: true));
             tables.Table("User")["Fields"]!.AsArray().Add(Field(18, "SignInCount", "Int32", nullable: false));
+
+            // The database fills this one.
+            tables.Table("IdentityUserLogin")["Fields"]!.AsArray().Add(Field(5, "Stamp", "String", nullable: true));
+            tables.Table("IdentityUserLogin")["Version"] = "Stamp";
         });
 
         LatticeIdentitySchema.Validate<AppUser, AppRole>(schema);

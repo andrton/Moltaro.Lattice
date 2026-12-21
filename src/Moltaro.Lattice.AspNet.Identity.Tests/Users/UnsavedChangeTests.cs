@@ -92,6 +92,22 @@ public sealed class UnsavedChangeTests
         Assert.Equal(["level=4"], await UserParts.StoredClaimsAsync(app, userId));
     }
 
+    [Fact(Skip = SkipReason.StoresNotImplemented)]
+    public async Task Claim_removed_without_a_save_and_then_replaced_leaves_neither_value()
+    {
+        var validator = new ControlledValidator();
+        await using var app = await IdentityApp.StartAsync(validator: validator);
+        var userId = await app.AddUserAsync("ada");
+        await UserParts.StoreAsync(app, userId, UserPartEnum.Claim);
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        await validator.RefuseAsync(() => scope.Users.RemoveClaimAsync(user, UserParts.Claim));
+
+        Assert.True((await scope.Users.ReplaceClaimAsync(user, UserParts.Claim, new Claim("level", "4"))).Succeeded);
+
+        Assert.Empty(await UserParts.StoredClaimsAsync(app, userId));
+    }
+
     [Theory(Skip = SkipReason.StoresNotImplemented)]
     [InlineData(UnsavedChangeEnum.RefusedByAValidator)]
     [InlineData(UnsavedChangeEnum.StoppedAtAnotherRole)]

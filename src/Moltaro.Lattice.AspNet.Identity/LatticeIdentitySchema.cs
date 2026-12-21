@@ -45,7 +45,8 @@ namespace Moltaro.Lattice.AspNet.Identity;
 /// types of its own next to these. The string encoding of the schema, the string storage of a
 /// field and the identities. A field added to an entity type other than the user and the role has
 /// to be nullable, because the stores do not know it and leave it empty. Such an entity type may
-/// also name a class, or an added field as its version.
+/// also name a class, or an added field as its version; a field of the default declaration may
+/// not be that version, because the database would replace the value the stores write.
 /// <see cref="Validate{TUser, TRole}"/> says what has to stay as the default declares it.
 /// </para>
 /// </remarks>
@@ -103,9 +104,9 @@ public static class LatticeIdentitySchema
     /// primary key, with its fields in the same order; every field, with the same type,
     /// nullability and string comparison; every index, on the same fields, and unique where the
     /// default is. The version of the user and of the role is <c>ConcurrencyStamp</c>. A field
-    /// that the application added to an entity type without a class is nullable. The check does
-    /// not bind the classes: a property without a field is found by the database when the class
-    /// is first used.
+    /// that the application added to another entity type is nullable, and only such a field is the
+    /// version there. The check does not bind the classes: a property without a field is found by
+    /// the database when the class is first used.
     /// </remarks>
     /// <typeparam name="TUser">The application's user class.</typeparam>
     /// <typeparam name="TRole">The application's role class.</typeparam>
@@ -177,6 +178,12 @@ public static class LatticeIdentitySchema
         if (required.Version is { } version && actual.Version?.Name != version.Name)
         {
             problems.Add($"the version of '{actual.Name}' must be '{version.Name}'");
+        }
+
+        // The database puts the version in place of the value of its field, a token for example.
+        if (required.Version is null && actual.Version is { } added && required.TryGetField(added.Name, out _))
+        {
+            problems.Add($"the version of '{actual.Name}' must not be '{added.Name}', which the stores write");
         }
 
         CompareFields(required, actual, problems);
