@@ -22,30 +22,41 @@ public sealed class NetworkCutTests
 
         await using var server = await PostgreSqlContainer.StartAsync(ownNetwork: true);
         var first = await LatticeDatabase.OpenAsync(Options(Bounded(server.ConnectionString), "cut", Recovery));
+        var cut = false;
         try
         {
             var items = first.Set("Item");
             await items.InsertAsync(Item(items, 1, 1));
 
             await server.CutNetworkAsync();
-            var cut = Stopwatch.StartNew();
+            cut = true;
+            var since = Stopwatch.StartNew();
             while (await server.QueryAsync(PostgreSqlDatabase.StoreLockHeldOf("cut")) == "t")
             {
-                Assert.True(cut.Elapsed < Recovery, $"The server kept the session of the cut master for {cut.Elapsed.TotalSeconds:F0} s.");
+                Assert.True(since.Elapsed < Recovery, $"The server kept the session of the cut master for {since.Elapsed.TotalSeconds:F0} s.");
                 await Task.Delay(500);
             }
 
             await server.RestoreNetworkAsync();
+            cut = false;
             await using var second = await LatticeDatabase.OpenAsync(Options(Bounded(server.ConnectionString), "cut", Recovery));
             Assert.Equal(1, second.Set("Item").Get(Key(1))!.Get<int>("Quantity"));
         }
         finally
         {
-            await first.DisposeAsync();
+            // A failure while the network is cut leaves it cut: it is restored first, so that the close is not a wait
+            // on a dead path. What the cut master's close reports is not this test's claim, and never takes the place
+            // of its failure.
+            if (cut)
+            {
+                await Record.ExceptionAsync(server.RestoreNetworkAsync);
+            }
+
+            await Record.ExceptionAsync(() => first.DisposeAsync().AsTask());
         }
     }
 
-    // A master on the cut server waits for no connection and no command longer than a few seconds.
+    // A master on the cut server waits for no connection longer than a few seconds.
     private static string Bounded(string connectionString) =>
-        new NpgsqlConnectionStringBuilder(connectionString) { Timeout = 5, CommandTimeout = 5 }.ConnectionString;
+        new NpgsqlConnectionStringBuilder(connectionString) { Timeout = 5 }.ConnectionString;
 }
