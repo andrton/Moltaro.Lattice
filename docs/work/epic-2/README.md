@@ -132,8 +132,11 @@ change of what a user owns replaces the user, so a delete of the user that runs 
 wins as a whole, and one recovery code cannot be redeemed twice.
 
 - **A change is kept for the object it was made with,** the user or the role as the application passed
-  it, and is saved only with that object. So it is always checked against the version it was based on.
-  Another copy of the same user neither sees it nor writes it.
+  it, and is saved only with that object. Another copy of the same user neither sees it nor writes it.
+- **It is always checked against the version it was based on.** The store remembers the version the
+  object had at the first kept change. If the object holds another one at the save, because a second
+  store saved it or the application replaced it, the save is a concurrency error
+  ([Q105](../open-questions-answered.md)).
 - **The user or the role is the first operation of the batch.** A lost race is then reported as such,
   whatever else the batch holds.
 - **A failed save drops the changes:** Identity reported the failure, so a later save does not write
