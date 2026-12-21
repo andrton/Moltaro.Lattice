@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -27,6 +28,12 @@ internal sealed class LoopbackLink : IAsyncDisposable
     // 4 MiB by default: there a write of the tests of 8 MiB is about twice what the two buffers can take,
     // so it still cannot fit, but by that margin and not by far.
     public const int ReceiveBuffer = 64 * 1024;
+
+    // How many frames of at least frameBytes each a master cannot all hand to a peer that reads nothing, so that one
+    // of its sends waits. On Linux, twice what the two buffers can take: the largest send buffer of tcp_wmem, read
+    // from the machine because it may be raised there, and ReceiveBuffer. Elsewhere, the count given (measured on Windows).
+    public static int FramesBeyondTheBuffers(int frameBytes, int elsewhere) =>
+        OperatingSystem.IsLinux() ? (int)(2 * (LargestSendBuffer() + ReceiveBuffer) / frameBytes) + 1 : elsewhere;
 
     // Guards the list of the sockets, which the copies, Cut and DisposeAsync reach from their threads.
     private readonly Lock _lock = new();
@@ -166,6 +173,10 @@ internal sealed class LoopbackLink : IAsyncDisposable
 
         socket.Dispose();
     }
+
+    // The third value of tcp_wmem: the size up to which Linux grows the send buffer of a connection.
+    private static long LargestSendBuffer() =>
+        long.Parse(File.ReadAllText("/proc/sys/net/ipv4/tcp_wmem").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[2], CultureInfo.InvariantCulture);
 
     private static bool EndsTheLink(Exception exception) =>
         exception is OperationCanceledException or SocketException or ObjectDisposedException;

@@ -1,5 +1,8 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
+using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.Replication.Forwarding;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.ReplyNodes;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.Breaker;
@@ -9,8 +12,12 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.Bre
 // clocks move only in one of these two states, so the count is known at each step.
 public sealed class BurstReaderProbes
 {
-    // More replies than the sockets hold (Replication.Peer), so that each burst begins with a send that waits.
-    private static readonly int PerBurst = OperatingSystem.IsLinux() ? 64 * 1024 : 8 * 1024;
+    // The shortest body of a reply to a status request: its kind, the operation ID and the state (ForwardEncoding.WriteStatus).
+    private const int ShortestStatusReply = 1 + ForwardEncoding.IdLength + 1;
+
+    // Replies beyond what the sockets take (LoopbackLink.FramesBeyondTheBuffers), so that each burst begins with a send that waits.
+    private static readonly int PerBurst =
+        LoopbackLink.FramesBeyondTheBuffers(WireFrame.HeaderSize + ShortestStatusReply + Protocol.CheckSize, 8 * 1024);
 
     private static readonly TimeSpan Eighth = SlowPeerTimeout / 8;
 

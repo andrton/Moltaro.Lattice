@@ -12,10 +12,13 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.Bre
 // charge, and once the connection has ended nothing of them stays charged.
 public sealed class RequestFloodProbes
 {
-    private const int Flood = 128 * 1024;
-
     // The shortest body of a reply: its kind, its position and Changed (ForwardPayload).
     private const int ShortestReply = 1 + 8 + 8 + 1;
+
+    // Replies beyond what the sockets take, so that a send of the master waits; a reply is at least a frame of the
+    // shortest body.
+    private static readonly int Flood =
+        LoopbackLink.FramesBeyondTheBuffers(WireFrame.HeaderSize + ShortestReply + Protocol.CheckSize, 128 * 1024);
 
     private const byte RefusedInsert = ForwardPayload.Insert;
     private const byte Upsert = ForwardPayload.Upsert;

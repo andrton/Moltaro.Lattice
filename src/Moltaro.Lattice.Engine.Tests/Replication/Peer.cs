@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -102,15 +103,9 @@ internal sealed class Peer : IDisposable
 
         while (true)
         {
-            while (WireFrame.TryTake([.. _received], out var frame))
+            if (TakeFrames(frames, last))
             {
-                _received.RemoveRange(0, frame.Bytes.Length);
-                frames.Add(frame);
-
-                if (last(frame))
-                {
-                    return frames;
-                }
+                return frames;
             }
 
             var read = await _socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None).AsTask().WaitAsync(Bound);
@@ -130,15 +125,9 @@ internal sealed class Peer : IDisposable
 
         while (true)
         {
-            while (WireFrame.TryTake([.. _received], out var frame))
+            if (TakeFrames(frames, last))
             {
-                _received.RemoveRange(0, frame.Bytes.Length);
-                frames.Add(frame);
-
-                if (last(frame))
-                {
-                    return (frames, false);
-                }
+                return (frames, false);
             }
 
             int read;
@@ -252,4 +241,23 @@ internal sealed class Peer : IDisposable
     }
 
     public void Dispose() => _socket.Dispose();
+
+    // Moves the whole frames received into frames, up to and with the first one the condition holds for, and says
+    // whether that one came. One pass over what was received, however many frames it holds.
+    private bool TakeFrames(List<WireFrame> frames, Func<WireFrame, bool> last)
+    {
+        var received = CollectionsMarshal.AsSpan(_received);
+        var taken = 0;
+        var found = false;
+
+        while (!found && WireFrame.TryTake(received[taken..], out var frame))
+        {
+            taken += frame.Bytes.Length;
+            frames.Add(frame);
+            found = last(frame);
+        }
+
+        _received.RemoveRange(0, taken);
+        return found;
+    }
 }
