@@ -1,6 +1,6 @@
 # Epic 2: Storage for ASP.NET Core Identity
 
-**Status:** planned, waiting for the owner's approval · 21 December 2026 · runs beside
+**Status:** approved by the owner on 21 December 2026, no sprint started · runs beside
 [Epic 1](../epic-1/README.md) by the [rules below](#beside-epic-1). The core delivers everything the
 stores need. The package is a contract, and its stores are not implemented.
 
@@ -258,7 +258,7 @@ reviewer work at high, by the [table of roles](../process.md#models-and-effort-b
 - **The workstation.** The coordinator runs the build, the format check, the tests of the package and
   the samples there. It leaves the full suite to the four jobs of CI, so that it does not load a machine
   on which Epic 1 tests or measures. This departs from [step 3 of a sprint](../process.md#a-sprint-on-the-full-track),
-  for this epic only; the owner approves it with this plan.
+  for this epic only; the owner approved it with this plan.
 - **The rented ARM64 machine** is used once, in S03, in a queue agreed with the coordinator of
   Epic 1. It never runs beside a queue of Epic 1.
 
@@ -272,7 +272,7 @@ class cannot keep its durable store.
 
 ## Decisions of the planner
 
-Taken on 21 December 2026 with this plan. The owner approves them with it.
+Taken on 21 December 2026 with this plan. The owner approved them with it on the same day.
 
 1. **When a pending change is written:** with the user, in one batch, as
    [the design](#design) says.
