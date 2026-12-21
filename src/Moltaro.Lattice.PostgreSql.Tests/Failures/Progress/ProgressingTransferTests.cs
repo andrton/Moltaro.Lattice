@@ -79,7 +79,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     public async Task An_attempt_ends_within_the_attempt_timeout_of_its_last_progress_once_the_store_stops_receiving()
     {
         await using var proxy = new StallingProxy(database.ConnectionString);
-        var watched = new WatchedProvider(new LatticePostgreSqlProvider(proxy.ConnectionString, "stopped_store"), PostgreSqlSession.GroupBytes);
+        var watched = new WatchedProvider(new LatticePostgreSqlProvider(proxy.ConnectionString, "stopped_store"), Transfer.LargeGroupBytes);
         await using var master = await LatticeDatabase.OpenAsync(Options(watched));
         var blobs = master.Set("Blob");
 

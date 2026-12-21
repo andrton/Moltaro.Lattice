@@ -5,11 +5,6 @@
     <PackageTags>database;in-memory;postgresql</PackageTags>
   </PropertyGroup>
   <ItemGroup>
-    <!-- The tests of the provider read the size above which a group is large; see exception X3 in
-         docs/work/exceptions.md. -->
-    <InternalsVisibleTo Include="Moltaro.Lattice.PostgreSql.Tests" />
-  </ItemGroup>
-  <ItemGroup>
     <PackageReference Include="Npgsql" />
     <ProjectReference Include="..\Moltaro.Lattice\Moltaro.Lattice.csproj" />
   </ItemGroup>
