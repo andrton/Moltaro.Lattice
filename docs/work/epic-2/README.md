@@ -140,8 +140,8 @@ wins as a whole, and one recovery code cannot be redeemed twice.
 - **A change can stay kept.** `UserManager` may report a failure without calling `UpdateAsync`: a user
   validator refused, or `AddToRolesAsync` met a role the user already has. The store cannot see that,
   and the next successful save of the same object writes the change. The relational stores do the same.
-  The lookups of a token and of a membership by key see the kept change, so the application can
-  withdraw it. The guide says so.
+  The lookups of a token and of a membership by key see the kept change, as there. The guide gives the
+  one way that drops a change of any kind: read the user again and go on with the new copy.
 
 **Concurrency.** The schema declares `ConcurrencyStamp` as the
 [version](../../guide/schema.md#versions) of users and roles. The master compares it as it executes
