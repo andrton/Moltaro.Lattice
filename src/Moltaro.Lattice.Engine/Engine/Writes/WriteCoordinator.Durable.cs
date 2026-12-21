@@ -258,11 +258,31 @@ internal sealed partial class WriteCoordinator
             var hold = default(Hold);
             try
             {
-                using (var deadline = store.TurnDeadline())
+                await store.EnterAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (LatticeException)
+            {
+                // The turn was not had in time: the writes that wait for it are refused and the master goes on, unless
+                // the store has ended. A write that a refusal makes ready starts the next run.
+                lock (_writes)
                 {
-                    await store.EnterAsync(deadline.Token).ConfigureAwait(false);
+                    _running = false;
+                    if (store.Ended)
+                    {
+                        FaultStore(ref hold);
+                    }
+                    else
+                    {
+                        RefuseWaitingForTurn(ref hold);
+                    }
                 }
 
+                CarryOutDecisions(ref hold);
+                return;
+            }
+
+            try
+            {
                 try
                 {
                     bool commit;
@@ -363,7 +383,31 @@ internal sealed partial class WriteCoordinator
         StartReadyAndCommit(ref hold);
     }
 
-    private void RejectAdmissions(ref Hold hold)
+    // Under the lock: the turn of the store was not had in time, and the store has not ended. What waits for the
+    // publishing thread is refused, as a write withdrawn before its dispatch: nothing of it was sent.
+    private void RefuseWaitingForTurn(ref Hold hold)
+    {
+        RejectAdmissions(StoreTurn.TimedOut, ref hold);
+        RejectPrepared(StoreTurn.TimedOut, giveBack: true, ref hold);
+        StartReadyAndCommit(ref hold);
+    }
+
+    // Under the lock: the prepared writes, which no group has taken, are refused; what they reserved is given back
+    // unless the state of the retirement is uncertain.
+    private void RejectPrepared(Func<Exception> refusal, bool giveBack, ref Hold hold)
+    {
+        while (_prepared.TakeFirst() is { } prepared)
+        {
+            if (giveBack)
+            {
+                GiveBack(prepared.Prepared!);
+            }
+
+            DecideFailure(prepared, refusal(), ref hold);
+        }
+    }
+
+    private void RejectAdmissions(Func<Exception> refusal, ref Hold hold)
     {
         if (_store?.Admissions is not { HasWaiting: true } admissions)
         {
@@ -372,7 +416,7 @@ internal sealed partial class WriteCoordinator
 
         foreach (var attempt in admissions.TakeWaiting())
         {
-            DecideFailure(attempt.Write, InstanceLifecycle.FaultedRefusal(), ref hold);
+            DecideFailure(attempt.Write, refusal(), ref hold);
         }
     }
 
@@ -592,21 +636,11 @@ internal sealed partial class WriteCoordinator
     }
 
     // Runs work in a turn of the store. The token ends the wait for the turn and the caller's wait for the work, never
-    // the work, which its attempts bound: a token that fires during a call ends the connection that holds the store.
+    // the work, which its attempts bound: a token that fires during a call ends the connection that holds the store. A
+    // turn not had in time gives Unavailable (StoreTurn).
     private async ValueTask<T> InTurnAsync<T>(DurableStore store, Func<ValueTask<T>> work, CancellationToken cancellationToken)
     {
-        using (var deadline = store.TurnDeadline())
-        using (var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken))
-        {
-            try
-            {
-                await store.EnterAsync(linked.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw new LatticeException(LatticeErrorEnum.Unavailable, "Waiting for the turn of the store timed out.");
-            }
-        }
+        await store.EnterAsync(cancellationToken).ConfigureAwait(false);
 
         return await RunInTurnAsync(store, work).WaitAsync(cancellationToken).ConfigureAwait(false);
     }

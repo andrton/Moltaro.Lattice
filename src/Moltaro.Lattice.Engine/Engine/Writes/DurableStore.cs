@@ -20,14 +20,12 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     // operations.
     //
     // A turn covers a provider transaction and its local decision, so that a receipt cannot be read between
-    // a commit and its publication. No caller waits for a turn under the write lock.
-    private readonly SemaphoreSlim _turn = new(1, 1);
+    // a commit and its publication. No caller waits for a turn under the write lock. A waiter waits at most an
+    // attempt, the recovery wait after its failure and a last attempt started just before that wait ends, from the
+    // latest of its join, the handover and the holder's last progress (StoreTurn).
+    private readonly StoreTurn _turn = new(time, recoveryWait + timeout + timeout, waitingForTurn);
     private volatile AdmissionState _state = null!;
     private volatile bool _ended;
-
-    // The progress of the calls under the turn, on the clock of the operations: each attempt ends once
-    // PersistenceAttemptTimeout passes without it (AttemptDeadline).
-    private readonly AttemptProgress _progress = new(time);
 
     // Under the turn: the last generation whose receipts are known removed. Kept apart from the journal and the
     // admission state, and 0 at open, so that a retirement after an open removes what a crash left behind.
@@ -62,7 +60,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         try
         {
             await session.CommitAsync(head.Sequence, head.LastRootId, initial.Encode(),
-                ReadOnlyMemory<LatticePersistenceDecision>.Empty, _progress.Report, cancellationToken).ConfigureAwait(false);
+                ReadOnlyMemory<LatticePersistenceDecision>.Empty, _turn.Progress.Report, cancellationToken).ConfigureAwait(false);
         }
         catch (LatticeException error) when (error.Error == LatticeErrorEnum.LeadershipLost)
         {
@@ -73,30 +71,22 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         _state = initial;
     }
 
-    public Task EnterAsync(CancellationToken cancellationToken)
-    {
-        waitingForTurn?.Invoke();
-        return _turn.WaitAsync(cancellationToken);
-    }
+    // Fails with Unavailable once the bound of the turn passes (StoreTurn); the token ends the wait.
+    public Task EnterAsync(CancellationToken cancellationToken) => _turn.EnterAsync(time, cancellationToken);
 
-    public void Leave() => _turn.Release();
+    public void Leave() => _turn.Leave();
 
     // After a fault or at the close: once the turn in progress has ended, ends the store, so that no turn sends anything
     // to the session any more.
     public async Task EndAsync()
     {
-        await _turn.WaitAsync().ConfigureAwait(false);
+        await _turn.EnterAsync(clock: null, CancellationToken.None).ConfigureAwait(false);
         _ended = true;
-        _turn.Release();
+        _turn.Leave();
     }
+
     public CancellationTokenSource Deadline() => new(timeout, time);
     public bool TimedOut(long start) => time.GetElapsedTime(start) >= timeout;
-
-    // How long a turn can be held: an attempt, the recovery wait after its failure, and a last attempt
-    // started just before that wait ends.
-    public CancellationTokenSource TurnDeadline() => new(TurnBound, time);
-
-    private TimeSpan TurnBound => recoveryWait + timeout + timeout;
 
     // The confirmed state decides what may be reported as expired. A candidate
     // that refuses more must be committed first.
@@ -184,7 +174,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
                     try
                     {
                         var committed = await AttemptAsync(
-                            token => session.CommitAsync(expected, lastRoot, encoded, decisions, _progress.Report, token),
+                            token => session.CommitAsync(expected, lastRoot, encoded, decisions, _turn.Progress.Report, token),
                             recovery.Deadline).ConfigureAwait(false);
                         _state = state;
                         return committed;
@@ -234,11 +224,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     // the leadership back; throws when it did not within the recovery wait or the turn was not had in time.
     public async ValueTask CheckLeadershipAsync()
     {
-        using (var deadline = new CancellationTokenSource(TurnBound, leadershipTime))
-        using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, closing))
-        {
-            await EnterAsync(waiting.Token).ConfigureAwait(false);
-        }
+        await _turn.EnterAsync(leadershipTime, closing).ConfigureAwait(false);
 
         try
         {
@@ -334,8 +320,10 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     // store.
     private async ValueTask<T> AttemptAsync<T>(Func<CancellationToken, ValueTask<T>> call, CancellationToken bound)
     {
-        using var attempt = new AttemptDeadline(timeout, _progress, bound);
-        return await call(attempt.Token).ConfigureAwait(false);
+        using var attempt = new AttemptDeadline(timeout, _turn.Progress, bound);
+        var result = await call(attempt.Token).ConfigureAwait(false);
+        _turn.Progress.Report();
+        return result;
     }
 
     private void ThrowIfEnded()

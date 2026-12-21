@@ -1997,6 +1997,18 @@ write.
   the group even when its caller cancels it. No caller's token reaches a call to the
   store, since a token that fires during a call ends the connection that holds the
   leadership: the caller stops waiting, and the call ends within its own attempt.
+- One call to the store runs at a time, in a turn handed on in the order the callers came
+  (`Writes.StoreTurn`). A caller waits for the turn at most an attempt, the recovery wait
+  and a last attempt, `PersistenceRecoveryTimeout` and twice `PersistenceAttemptTimeout`,
+  counted from the latest of when it came, when the turn last changed hands and the last
+  progress of the call that holds it. So a write behind a large group that makes progress
+  waits for it, and one behind a call that makes none does not wait for ever. When that
+  bound passes and the store has not ended, every write prepared and not dispatched, and
+  every one that waits for its lookup, ends with `Unavailable`, as nothing of it was sent,
+  and the master stays Ready; a write behind it in the order of its entity takes its place
+  and waits with a bound of its own. A status request answers `Unknown` within its own
+  deadline; the check of the leadership tries again at its next interval. The master faults
+  only when the store has ended.
 - The receipt lookup of a retry or of a write forwarded by a child waits the same way when
   the connection that holds the leadership has ended: the master takes the leadership
   back within the same deadline and reads again. A lookup the store refused ends the

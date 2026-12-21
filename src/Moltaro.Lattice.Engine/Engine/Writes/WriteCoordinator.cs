@@ -1272,17 +1272,8 @@ internal sealed partial class WriteCoordinator
     // storage to the final disposal of the arena instead of walking it to give it back.
     private void RejectUndispatched(ref Hold hold)
     {
-        RejectAdmissions(ref hold);
-        var abandon = _lifecycle.Read().RetirementUncertain;
-        while (_prepared.TakeFirst() is { } prepared)
-        {
-            if (!abandon)
-            {
-                GiveBack(prepared.Prepared!);
-            }
-
-            DecideFailure(prepared, InstanceLifecycle.FaultedRefusal(), ref hold);
-        }
+        RejectAdmissions(InstanceLifecycle.FaultedRefusal, ref hold);
+        RejectPrepared(InstanceLifecycle.FaultedRefusal, giveBack: !_lifecycle.Read().RetirementUncertain, ref hold);
 
         _memory.RejectWaitingForPreparedWrites(ref hold);
 
