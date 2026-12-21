@@ -16,6 +16,7 @@ the write coordinator and the journal regrouped after [the review](decisions.md#
 exists. Next, in the order the owner approved after [the review of 21 December
 2026](decisions.md#the-review-of-21-december-2026): [S33S](sprints/s33s.md),
 [S34B](sprints/s34b.md), [S34L](sprints/s34l.md), [S34](sprints/s34.md) and [S34T](sprints/s34t.md).
+Between S33S and S34B the planner placed [S33E](sprints/s33e.md) on 21 December 2026, from [Q102](../open-questions.md).
 
 ## Goal
 
@@ -129,7 +130,7 @@ S01 ground
                                              └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
                                                  └─ S29 fast start, one durable transaction, saved base, recovery under failure
                                                      └─ S33 bounded delivery ── S34A advisory locks ── S33R ── S33D ── S33F review fixes, receipt cleanup, simpler contract ── S33G encoding refusals ── S33H database name ── S33FL load failures ── S33FR
-                                                         └─ S33C documents, release workflow ── S33S waits with an end ── S34B deadlines ── S34L listener ── S34 reconnect ── S34T test causes ── S25Q several values and indexes ── S35 cluster
+                                                         └─ S33C documents, release workflow ── S33S waits with an end ── S33E reads that end ── S34B deadlines ── S34L listener ── S34 reconnect ── S34T test causes ── S25Q several values and indexes ── S35 cluster
                                                              └─ S36 restore ── S37 offline migration
                                                                  └─ S39 ── S40 ── S41 ── S42
 ```
@@ -247,6 +248,7 @@ Why this order:
 | [S33FR](sprints/s33fr.md) | The write coordinator's files regrouped ([B1](../refactoring-archive.md#after-s33-and-s34a)), the journal in a sub-folder ([B7](../refactoring-archive.md#review-of-18-december-2026)), MemoryOnly's own counter removed; one timer rounding ([B10](../refactoring.md#after-the-last-review-round-of-s33f)) moved to S34 | Refactoring | Done on 20 December 2026. [Record](sprints/s33fr.md#record) |
 | [S33C](sprints/s33c.md) | Documents and the release workflow after the review of 21 December 2026 | Light | Done on 21 December 2026. [Record](sprints/s33c.md#record); a ruleset, the environment `release` and its binding on nuget.org wait for the owner |
 | [S33S](sprints/s33s.md) | No wait without an end at the store, at a peer or in a search | Full, critical | Not started |
+| [S33E](sprints/s33e.md) | Every read ends under writes that never pause ([Q102](../open-questions.md)) | Full, critical | Not started. Placed by the planner on 21 December 2026 |
 | [S34B](sprints/s34b.md) | A write's deadline decides its admission ([Q94](../open-questions-answered.md)); re-armed timers; receive deadlines | Full, critical | Not started |
 | [S34L](sprints/s34l.md) | The listener and the deadline of a handshake | Full | Not started |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | Not started. The owner answered its questions and approved its Acceptance on 21 December 2026 |
