@@ -99,6 +99,7 @@ public sealed class ReceiveDeadlineTests
     {
         var time = new ControlledTime();
         var reads = 0;
+        var afterPrefix = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allocator = new CountingNativeAllocator();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
         var original = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
@@ -129,6 +130,13 @@ public sealed class ReceiveDeadlineTests
                 Interlocked.Increment(ref reads);
                 return ValueTask.CompletedTask;
             },
+            BeforeChildSocketRead = () =>
+            {
+                if (Volatile.Read(ref reads) > 0)
+                {
+                    afterPrefix.TrySetResult();
+                }
+            },
         });
         await AwaitReceiveAsync(time);
         var firstWait = time.ArmCount;
@@ -141,7 +149,7 @@ public sealed class ReceiveDeadlineTests
         if (stall == "partial frame")
         {
             // The prefix starts the wait again: the first deadline passes without a loss.
-            await Eventually.HoldsAsync(() => Volatile.Read(ref reads) > 0, "The child did not receive the prefix.");
+            await afterPrefix.Task.WaitAsync(Bound);
             time.Advance(DefaultTimeout / 2);
             time.DeliverDueTimers();
         }
