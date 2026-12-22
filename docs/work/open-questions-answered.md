@@ -4,6 +4,15 @@ The entries of the [open questions](open-questions.md) that have been answered, 
 unchanged on 18 December 2026. Each says who answered it and where its rule now lives. How an
 entry is written and answered is in [how the register is used](open-questions.md#how-it-is-used).
 
+### Q101. Should one child hold only a share of the replies the master owes?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by the study of [S33S](epic-1/sprints/s33s.md#study-and-decisions-of-step-1). |
+| **Question** | Since S33S a master charges the replies it owes a child to the instance budget and stops reading from that child while the budget is full. One child that sends requests and reads nothing can therefore hold the whole budget for about its `SlowPeerTimeout`, 30 s by default; meanwhile a write on the master that needs memory is refused. Should each connection have a share of its own, beyond which only its receiver waits? |
+| **Taken** | No share per connection, as the brief designs it. The bound ends a peer once the time its reading pauses while the master's sends wait, less the time when that is not so, reaches `SlowPeerTimeout`. So the exposure lasts about `SlowPeerTimeout` for a peer that reads nothing or a trickle, and longer for one that reads in part. A peer for which both hold less than half of the time is never ended by this bound; the budget alone limits it. The replication port requires a trusted network. |
+| **Answered** | By the owner on 22 December 2026: no share per connection, as taken. The ending of a peer at `SlowPeerTimeout` and the budget are enough, and the database adds no limit beyond a real resource; the replication port requires a trusted network. A child that stalls in the middle of a request is a separate case, which [S34](epic-1/sprints/s34.md) takes up. The rule is stated in the [engine contract](../design/milestone-1-engine-contract.md), "A pause of the reading". |
+
 ### Q105. May an application put the current version into an outdated user that has a kept change?
 
 | | |
