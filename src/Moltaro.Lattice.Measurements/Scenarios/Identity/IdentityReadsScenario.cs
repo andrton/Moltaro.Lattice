@@ -7,21 +7,13 @@ using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
 using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.TestSupport.Options;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Identity;
 
-// The reads of the stores of ASP.NET Core Identity on the engine, with one caller. The stores are
-// obtained as an application obtains them, from a service provider with AddIdentityCore, AddRoles and
-// AddLatticeStores over a MemoryOnly master with the default declaration, and are called through the
-// store interfaces of Identity. The users are loaded through the store: each user with its login and
-// its membership, kept for the user object and written with it in one batch by CreateAsync.
-//
-// Each lookup is timed as ReadSeries says. Its managed bytes are those the calling thread allocates
-// over a pass of its own, divided by its calls; every call has to complete on that thread, so a task
-// that is not completed when the call returns ends the run. A filter over Users reads every user, so
-// it has a short series of its own. The bytes of the engine are its own counters after a drain.
+// The reads of the Identity stores on the engine, with one caller, at 100,000 users: four lookups through
+// the store interfaces, a filter over Users, and the bytes the engine keeps per user. The managed bytes of
+// a call are those of the calling thread, so every call has to complete on that thread or the run ends.
 internal static class IdentityReadsScenario
 {
     public const string Name = "identity-reads";
@@ -31,10 +23,13 @@ internal static class IdentityReadsScenario
     // The roles, of which each user has one, drawn with RoleSeed.
     private static readonly string[] Roles = ["Administrator", "Editor", "Author", "Reviewer", "Reader"];
 
-    // The ids and stamps of the users, their roles, and the users the reads ask for.
+    // The ids and security stamps of the users, the role of each, the ids of the roles, and the users the
+    // reads ask for.
     private const ulong UserSeed = 31;
 
     private const ulong RoleSeed = 37;
+
+    private const ulong RoleIdSeed = 43;
 
     private const ulong KeySeed = 41;
 
@@ -70,11 +65,19 @@ internal static class IdentityReadsScenario
         var store = scope.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>();
         var roleStore = scope.ServiceProvider.GetRequiredService<IRoleStore<IdentityRole>>();
 
+        var roleIds = new FixtureRandom(RoleIdSeed);
+
         foreach (var role in Roles)
         {
-            Succeeded(roleStore.CreateAsync(new IdentityRole(role) { NormalizedName = role.ToUpperInvariant() }, CancellationToken.None), role);
+            var created = new IdentityRole(role) { Id = NewGuid(roleIds), NormalizedName = role.ToUpperInvariant() };
+
+            Succeeded(roleStore.CreateAsync(created, CancellationToken.None), role);
         }
 
+        // What the engine and the process hold before the users, so that the figures are those of the users.
+        database.DrainRetired();
+
+        var countersBefore = database.Counters;
         var heapBefore = GC.GetTotalMemory(forceFullCollection: true);
         var loading = Stopwatch.StartNew();
 
@@ -82,7 +85,7 @@ internal static class IdentityReadsScenario
         loading.Stop();
         database.DrainRetired();
 
-        var counters = database.Counters;
+        var countersAfter = database.Counters;
         var heapHeld = GC.GetTotalMemory(forceFullCollection: true) - heapBefore;
 
         // The users the reads ask for, the same draws for every lookup.
@@ -112,11 +115,11 @@ internal static class IdentityReadsScenario
 
         return
         [
-            $"Data: {ReadSeries.Number(Users)} users, each with a user name, an e-mail, one external login and one of {Roles.Length} roles ({string.Join(", ", Roles)}), nothing else; ids, security stamps and concurrency stamps drawn as GUIDs with seed {UserSeed}, roles drawn with seed {RoleSeed}",
+            $"Data: {ReadSeries.Number(Users)} users, each with a user name, an e-mail, one external login and one of {Roles.Length} roles ({string.Join(", ", Roles)}), nothing else; ids and security stamps drawn as GUIDs with seed {UserSeed}, concurrency stamps assigned by the database on insert; the role of each user drawn with seed {RoleSeed}, the ids of the roles drawn as GUIDs with seed {RoleIdSeed}",
             $"Database: the engine, MemoryOnly, the default declaration of LatticeIdentitySchema for IdentityUser and IdentityRole; the stores from AddIdentityCore, AddRoles and AddLatticeStores, called through the store interfaces in one scope",
             $"Load: {ReadSeries.Number(Users)} users through the store, each with its login and its membership in one batch of CreateAsync, in {ReadSeries.Seconds(loading.Elapsed)} s",
             "",
-            .. EngineBytes(counters, heapHeld),
+            .. EngineBytes(countersBefore, countersAfter, heapHeld),
             "",
             ReadSeries.Described($"users drawn from 1 to {ReadSeries.Number(Users)} with seed {KeySeed}"),
             $"Managed bytes: those GC.GetAllocatedBytesForCurrentThread counts over {ReadSeries.Number(CountedCalls)} further calls of the first draws, divided by the calls; every call completed on the calling thread, or the run ends",
@@ -150,7 +153,7 @@ internal static class IdentityReadsScenario
         }
     }
 
-    // The user of an index, with the next three GUIDs of the generator as its id and its stamps, and the
+    // The user of an index, with the next two GUIDs of the generator as its id and its security stamp, and the
     // name and e-mail normalized as UserManager normalizes them by default.
     private static IdentityUser NewUser(int index, FixtureRandom random)
     {
@@ -161,7 +164,6 @@ internal static class IdentityReadsScenario
         {
             Id = NewGuid(random),
             SecurityStamp = NewGuid(random),
-            ConcurrencyStamp = NewGuid(random),
             UserName = name,
             NormalizedUserName = name.ToUpperInvariant(),
             Email = email,
@@ -186,16 +188,18 @@ internal static class IdentityReadsScenario
     // A numeric key of eight digits, as a provider gives one.
     private static string ProviderKey(int index) => (10_000_000 + index).ToString(CultureInfo.InvariantCulture);
 
-    // The arena after a drain, the primary index and the root entries, per user; and the managed heap the
-    // load left, after full collections.
-    private static IEnumerable<string> EngineBytes(EngineCounters counters, long heapHeld)
+    // What the engine gained by the load of the users, drained before and after, per user; and apart, the
+    // managed heap the process gained, after full collections.
+    private static IEnumerable<string> EngineBytes(EngineCounters before, EngineCounters after, long heapHeld)
     {
-        var arena = counters.Arena;
+        var live = after.Arena.LiveBytes - before.Arena.LiveBytes;
+        var slack = after.Arena.ClassSlackBytes - before.Arena.ClassSlackBytes;
 
-        yield return $"Engine bytes per user, after the load and a drain: the counters of the whole database divided by the {ReadSeries.Number(Users)} users, so each user with its login, its membership and their entries in the indexes of the declaration, and the {Roles.Length} roles beside them";
-        yield return $"  arena: live {PerUser(arena.LiveBytes)}, class slack {PerUser(arena.ClassSlackBytes)}, retained {PerUser(arena.LiveBytes + arena.ClassSlackBytes)} bytes per user; capacity {ReadSeries.Number((long)arena.Segments * new ArenaOptions().SegmentSize)} bytes in {arena.Segments} segments";
-        yield return $"  primary index: {PerUser(counters.PrimaryIndexBytes)} bytes per user (the counter PrimaryIndexBytes, the tables of every entity type); root entries: {ReadSeries.Number(counters.RootEntries)}";
-        yield return $"  managed heap held: {PerUser(heapHeld)} bytes per user, GC.GetTotalMemory after full collections before the first user and after the last, with the service provider, the scope and the roles there before; it includes what the engine keeps in managed memory, which may be some of the counters above, so the figures are not added";
+        yield return $"Engine bytes per user: the counters of the engine after the load of the users less those after the roles were created, each taken after a drain, divided by the {ReadSeries.Number(Users)} users, so each user with its login, its membership and their entries in the indexes of the declaration";
+        yield return $"  arena: live {PerUser(live)}, class slack {PerUser(slack)}, retained {PerUser(live + slack)} bytes per user; {ReadSeries.Number(after.RootEntries - before.RootEntries)} root entries added";
+        yield return $"  primary index: {PerUser(after.PrimaryIndexBytes - before.PrimaryIndexBytes)} bytes per user (the counter PrimaryIndexBytes, the tables of every entity type)";
+        yield return "";
+        yield return $"Managed heap of the process per user: {PerUser(heapHeld)} bytes, GC.GetTotalMemory after full collections after the roles were created and after the load, divided by the users; the stores, the scope and the engine together, not a figure of the engine";
     }
 
     // The time of one call over a series, and its managed bytes over a pass of its own.
@@ -233,6 +237,7 @@ internal static class IdentityReadsScenario
     }
 
     // A filter over Users by the e-mail, a field without an index: it matches one user and reads every user.
+    // ToList runs on the calling thread.
     private static string Filter(IQueryableUserStore<IdentityUser> store, int[] draws)
     {
         var times = new List<TimeSpan>();
@@ -241,7 +246,7 @@ internal static class IdentityReadsScenario
         for (var call = 0; call < FilterWarmUp + FilterCalls; call++)
         {
             var email = Email(draws[call]);
-            var before = GC.GetTotalAllocatedBytes(precise: true);
+            var before = GC.GetAllocatedBytesForCurrentThread();
             var started = Stopwatch.GetTimestamp();
             var matches = store.Users.Where(user => user.Email == email).ToList();
             var time = Stopwatch.GetElapsedTime(started);
@@ -254,15 +259,15 @@ internal static class IdentityReadsScenario
             if (call >= FilterWarmUp)
             {
                 times.Add(time);
-                allocated += GC.GetTotalAllocatedBytes(precise: true) - before;
+                allocated += GC.GetAllocatedBytesForCurrentThread() - before;
             }
         }
 
         times.Sort();
 
-        return $"Users.Where(user => user.Email == email).ToList(), by the e-mail of a user drawn as above, which no index holds: "
+        return $"The query Users.Where(user => user.Email == email).ToList() through the IQueryable of the store, the expression built and compiled on every call, by the e-mail of a user drawn as above, which no index holds: "
             + $"{FilterCalls} calls after {FilterWarmUp}, each timed alone; min {Milliseconds(times[0])} ms, median {Milliseconds(times[FilterCalls / 2])} ms, max {Milliseconds(times[^1])} ms; "
-            + $"managed {ReadSeries.Number(allocated / FilterCalls)} bytes per call, GC.GetTotalAllocatedBytes(precise: true) of every thread, with nothing else running";
+            + $"managed {ReadSeries.Number(allocated / FilterCalls)} bytes per call, counted by GC.GetAllocatedBytesForCurrentThread";
     }
 
     // A lookup that found nothing, or a task the call did not complete on the calling thread, ends the run.
