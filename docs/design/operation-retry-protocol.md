@@ -56,17 +56,25 @@ Rebuild a submitted update or batch for replay. Command results belong
 to that submission. Preserve their original changed bits.
 
 The master issues a generation every 60 seconds. A new ID may first
-enter in its generation or the next, covering refresh in flight.
-The generation closes for new work at the second boundary. An ID of a
-closed generation without a receipt can still be admitted once until the
-retention window, counted from the start of its generation, ends: every
-receipt of that generation expires no earlier, so until then an absent
-receipt proves that the ID never committed. The rule is checked against the saved
-nondecreasing clock floor, and a refusal saves its floor first, so a clock set back
-cannot admit the ID again. An admitted request carries
-its own deadline from first admission. A window change closes earlier
-generations for new work. After expiry a dispatched attempt may finish,
-but a repeat cannot start effects. Keep evidence through generation
+enter in its generation or the next, covering refresh in flight; the
+generation closes for new work at the second boundary. An ID without a
+receipt is still admitted until the retention window of its generation,
+counted from the start of that generation, ends: every receipt of that
+generation expires no earlier, so until then an absent receipt proves
+that the ID never committed. The rule is the same on a MemoryOnly and a
+Durable master and for a write through a child. It is checked against
+the saved nondecreasing clock floor, and a refusal saves its floor
+first, so a clock set back cannot admit the ID again. From its admission
+until its outcome an ID has one attempt: a repeat joins it, and its
+status is `Pending` on a MemoryOnly master and `Unknown` on a Durable
+one, however long it waits. Its receipt expires the retention window of
+its generation after its admission. A write through a child is admitted
+within its deadline while the child's `SlowPeerTimeout`, the master's and
+two generations together stay within the master's `OperationRetention`;
+a write that reaches the master after the window of its generation is
+refused as expired and never executed. A window change closes earlier
+generations for new work; each generation keeps the window it began
+with. Keep evidence through generation
 close and settlement even for a shorter retention window. Use a
 nondecreasing UTC floor for expiry and elapsed time for wait deadlines.
 
@@ -125,20 +133,23 @@ The [decision of 14 December 2026](../decisions/checkpoint-and-journal.md#one-ro
 replaced the earlier separate admission transaction.
 
 1. Validate token/history, structural input and capacity. Under operation coordination
-   the ID becomes one active attempt in the master's memory. A retry or a forwarded
+   the ID becomes one active attempt in the master's memory. A write made on the master
+   takes its new ID only once it has its place, and `OperationSubmitting` runs after the
+   attempt is registered and before the write can start; a write refused before its place
+   has no ID. A retry or a forwarded
    request first looks up its receipt and replays a Committed or Rejected one without
    executing. Otherwise the ID must still be admissible: its generation is open, or the
    retention window from the start of its generation has not ended. Nothing is
    written yet.
 2. Prepare the accepted mutation, reserve publication capacity and recheck current
    existence/revision conditions through the ordered writer. Prepared operations form
-   a commit group. At the handoff recheck cancellation and that the admission state the
-   group will commit still admits each ID; persist a newer clock floor first
-   when only that newer time refuses an ID.
+   a commit group. At the handoff recheck cancellation. An admitted attempt never expires
+   before its outcome: the admission state the group commits keeps the range of its
+   generation while it is active.
 3. In one PostgreSQL transaction, sent with its COMMIT in one round trip: check
    leadership and the committed position, replace the admission state, insert one
    receipt per operation and append the journal entry of each success. The receipt
-   holds the fingerprint, `FirstAdmitted`, `Expires = FirstAdmitted + configured window`
+   holds the fingerprint, `FirstAdmitted`, `Expires = FirstAdmitted + the window its generation began with`
    and the terminal state. A success is Committed with its result and position, even
    a no-op. A definitive semantic refusal is Rejected with its error, without a data
    effect or a position. The same admission state extends each generation's maximum
@@ -237,8 +248,9 @@ the window from the start of the generation ends, so a write that never committe
 keeps the whole window; retained unexpired operations remain resolvable. New
 configuration applies to new generations; it cannot shorten old receipts.
 
-Check the generation of every operation against the admission state of its group
-before starting that transaction. A transaction dispatched before a deadline may
+The admission state a group commits keeps the range of the generation of every active
+attempt, so an attempt admitted within its window commits its receipt however long it
+waited. A transaction dispatched before a deadline may
 finish afterward within engine failure deadlines. Cleanup must wait for it, and its
 original caller may receive the actual result. Expiry cannot cancel a possibly
 committed transaction. A repeat that finds a receipt never starts effects: it replays

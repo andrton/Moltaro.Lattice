@@ -18,6 +18,13 @@ namespace Moltaro.Lattice.Engine.Writes;
 // docs/design/write-path.md, "The refusal").
 internal sealed class OperationReceipts
 {
+    // The generations First and later of one retention, until the next range: generation g starts Period after g - 1,
+    // and keeps the retention it began with (AdmissionState keeps the same for a Durable master).
+    private readonly record struct Range(long First, long Start, long Retention)
+    {
+        public long StartOf(long generation) => Start + ((generation - First) * WriteCoordinator.GenerationDuration.Ticks);
+    }
+
     private const int PageSize = 128;
     private readonly Lock _writes;
     private readonly InstanceLifecycle _lifecycle;
@@ -39,7 +46,9 @@ internal sealed class OperationReceipts
     private long _generation = 1;
     private long _firstGeneration = 1;
     private long _generationStart;
-    private TimeSpan _retention;
+
+    // The ranges of the generations whose window has not ended, oldest first; the last is the current one.
+    private readonly List<Range> _ranges = [];
 
     public OperationReceipts(Lock writes, InstanceLifecycle lifecycle, MemoryBudget budget, ulong history,
         TimeProvider time, LatticeDatabaseOptions options)
@@ -50,8 +59,8 @@ internal sealed class OperationReceipts
         _history = history;
         _time = time;
         _timeout = options.OperationAdmissionTimeout;
-        _retention = options.OperationRetention;
         _generationStart = _floor = time.GetUtcNow().UtcTicks;
+        _ranges.Add(new Range(1, _generationStart, options.OperationRetention.Ticks));
         _pages = budget.Allocate<OperationReceipt[]>(1);
         _buckets = budget.Allocate<int>(PageSize);
         AddPage();
@@ -118,7 +127,7 @@ internal sealed class OperationReceipts
         Volatile.Write(ref _generation, _generation + 1);
         _firstGeneration = _generation;
         Volatile.Write(ref _generationStart, _floor);
-        _retention = retention;
+        _ranges.Add(new Range(_generation, _floor, retention.Ticks));
         Wake();
     }
 
@@ -137,6 +146,40 @@ internal sealed class OperationReceipts
 
     private bool Open(long generation) => generation >= _firstGeneration && generation <= _generation;
 
+    // The range of a generation this master has issued and whose window has not ended; -1 otherwise.
+    private int RangeOf(long generation)
+    {
+        if (generation <= _generation)
+        {
+            for (var index = _ranges.Count - 1; index >= 0; index--)
+            {
+                if (generation >= _ranges[index].First)
+                {
+                    return index;
+                }
+            }
+        }
+
+        return -1;
+    }
+
+    // Whether an ID of the generation without a receipt may start: its generation is open, or the window it began with,
+    // counted from its start, has not ended. Every receipt of it expires no earlier, so until then an absent receipt
+    // proves that the ID never executed (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
+    private bool Accepts(long generation, int range) =>
+        range >= 0 && (generation >= _firstGeneration || _floor < _ranges[range].StartOf(generation) + _ranges[range].Retention);
+
+    private bool Accepts(long generation) => Accepts(generation, RangeOf(generation));
+
+    // Under Writes: the ranges whose every generation is past its window go, the current one stays.
+    private void DropEndedRanges()
+    {
+        while (_ranges.Count > 1 && _floor >= _ranges[0].StartOf(_ranges[1].First - 1) + _ranges[0].Retention)
+        {
+            _ranges.RemoveAt(0);
+        }
+    }
+
     public LatticeOperationStatus Status(LatticeOperationId id)
     {
         OperationAnswer answer;
@@ -147,11 +190,12 @@ internal sealed class OperationReceipts
             var slot = Find(id);
             if (slot == 0)
             {
-                return new LatticeOperationStatus(Open(id.Generation) ? LatticeOperationStateEnum.Unknown : LatticeOperationStateEnum.Expired);
+                return new LatticeOperationStatus(Accepts(id.Generation) ? LatticeOperationStateEnum.Unknown : LatticeOperationStateEnum.Expired);
             }
 
+            // An active attempt never expires before its outcome.
             ref var receipt = ref Receipt(slot);
-            if (receipt.Expires <= _floor)
+            if (!receipt.Active && receipt.Expires <= _floor)
             {
                 return new LatticeOperationStatus(LatticeOperationStateEnum.Expired);
             }
@@ -176,11 +220,11 @@ internal sealed class OperationReceipts
             var slot = Find(id);
             if (slot == 0)
             {
-                return !Open(id.Generation);
+                return !Accepts(id.Generation);
             }
 
             ref var receipt = ref Receipt(slot);
-            return _floor >= receipt.Expires || (!receipt.Active && (receipt.Sequence != 0 || receipt.Error != default));
+            return !receipt.Active && (_floor >= receipt.Expires || receipt.Sequence != 0 || receipt.Error != default);
         }
     }
 
@@ -193,7 +237,7 @@ internal sealed class OperationReceipts
         lock (_writes)
         {
             AdvanceTime();
-            if (id.IsValid && (Find(id) != 0 || !Open(id.Generation)))
+            if (id.IsValid && (Find(id) != 0 || !Accepts(id.Generation)))
             {
                 return new ValueTask<bool>(false);
             }
@@ -240,7 +284,7 @@ internal sealed class OperationReceipts
                     }
 
                     AdvanceTime();
-                    if (id.IsValid && (Find(id) != 0 || !Open(id.Generation)))
+                    if (id.IsValid && (Find(id) != 0 || !Accepts(id.Generation)))
                     {
                         return false;
                     }
@@ -334,8 +378,9 @@ internal sealed class OperationReceipts
         var fingerprint = new LatticeFingerprint(operation.Fingerprint);
         if (slot != 0)
         {
+            // An active attempt never expires before its outcome: a matching repeat joins it.
             ref var existing = ref Receipt(slot);
-            if (_floor >= existing.Expires)
+            if (_floor >= existing.Expires && (!existing.Active || existing.Fingerprint != fingerprint))
             {
                 throw Expired(id);
             }
@@ -363,17 +408,19 @@ internal sealed class OperationReceipts
             return null;
         }
 
-        if (!Open(id.Generation))
+        var range = RangeOf(id.Generation);
+        if (!Accepts(id.Generation, range))
         {
             throw Expired(id);
         }
 
+        // The receipt expires the window of its generation after its admission.
         updates = new UpdateBitmap(submission.CommandCount(), null);
         var receipt = new OperationReceipt
         {
             Value = id.Value,
             Generation = id.Generation,
-            Expires = _floor + _retention.Ticks,
+            Expires = _floor + _ranges[range].Retention,
             Fingerprint = fingerprint,
             Active = true,
             Updates = updates,
@@ -510,12 +557,6 @@ internal sealed class OperationReceipts
         "This operation ID is no longer valid for execution. Reconcile the original outcome.")
     { OperationId = id };
 
-    public bool IsExpired(LatticeOperationId id)
-    {
-        AdvanceTime();
-        return Receipt(Find(id)).Expires <= _floor;
-    }
-
     // A write that ends without its place leaves no receipt, as a write refused before admission.
     public void Complete(PendingWrite write)
     {
@@ -584,6 +625,7 @@ internal sealed class OperationReceipts
     public void Maintain()
     {
         AdvanceTime();
+        DropEndedRanges();
         Retire();
         Wake();
     }

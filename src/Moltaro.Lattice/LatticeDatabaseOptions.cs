@@ -336,6 +336,12 @@ public sealed class LatticeDatabaseOptions
     /// to resume replication.
     /// </para>
     /// <para>
+    /// Keep the child's value, the master's and two minutes together within the master's
+    /// <see cref="OperationRetention"/>: three minutes against fifteen with the defaults. Beyond it, a
+    /// write through a child can reach the master after the window of its ID has ended; it is then
+    /// refused with <see cref="LatticeErrorEnum.OperationExpired"/> and never executed.
+    /// </para>
+    /// <para>
     /// <see cref="Validate"/> rejects a value outside the range from one tick through
     /// one day with <see cref="LatticeErrorEnum.InvalidConfiguration"/> on either role.
     /// </para>
@@ -441,12 +447,23 @@ public sealed class LatticeDatabaseOptions
     /// starting at first admission. The default is 15 minutes. Repeats never extend it.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// A new ID is admitted until this window, counted from the start of the minute in which the
+    /// master issued it, has ended, also when its write reaches the master late. A write that has been admitted is never
+    /// refused as expired before its outcome, however long it waits. A write through a child is
+    /// admitted within its deadlines while the child's <see cref="SlowPeerTimeout"/>, the master's
+    /// and two minutes together stay within this window; beyond it, a write that reaches the master
+    /// after the window of its ID is refused with <see cref="LatticeErrorEnum.OperationExpired"/>
+    /// and never executed.
+    /// </para>
+    /// <para>
     /// Extend this window when a caller needs more time to recover a lost reply. A longer
     /// window keeps more receipts in the master's <see cref="MemoryLimit"/> in MemoryOnly
     /// mode. Closing that master ends recovery. Durable receipts survive reopening with
     /// their original expiry, even if the configured window changes. Only the master's
     /// setting governs retention.
     /// <see cref="Validate"/> accepts one tick through one day on either role.
+    /// </para>
     /// </remarks>
     public TimeSpan OperationRetention { get; init; } = TimeSpan.FromMinutes(15);
 
@@ -466,14 +483,16 @@ public sealed class LatticeDatabaseOptions
     public TimeSpan OperationAdmissionTimeout { get; init; } = TimeSpan.FromMinutes(20);
 
     /// <summary>
-    /// Optional callback to save the operation ID before submission. Every write has an ID
-    /// even when this callback is omitted.
+    /// Optional callback to save the operation ID of a new write before the write can execute.
     /// </summary>
     /// <remarks>
     /// Runs once on the calling node for each new write or whole batch, outside engine
-    /// locks. Explicit repeats reuse the saved ID without invoking this callback.
-    /// Concurrent calls may overlap. If it throws, the write fails through its returned
-    /// task before submission. To recover after a caller restart, store the ID with
+    /// locks, before the write can execute. A write that first waits for room to start, on a
+    /// Durable master or a delete when memory is full, gets its ID and runs the callback once it
+    /// has that room. A write refused before then has no ID, never runs the callback and never
+    /// executes, so a caller that saved no ID resubmits it safely as a new write. Explicit repeats
+    /// reuse the saved ID without invoking this callback. Concurrent calls may overlap. If it
+    /// throws, the write fails through its returned task and never executes. To recover after a caller restart, store the ID with
     /// the request it belongs to before returning. Lookup needs only the ID. Repeating
     /// a write also needs the original inputs.
     /// </remarks>

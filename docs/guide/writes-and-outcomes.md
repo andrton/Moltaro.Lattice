@@ -225,7 +225,10 @@ If the calling process might stop before it receives a reply, set `OperationSubm
 save `id.ToString()` outside the process before each write is submitted, and recover it with
 `LatticeOperationId.Parse`. The callback runs once per new write, outside engine locks, and
 concurrent writes can overlap, so keep a record per request. If it throws, that write fails
-before submission. The ID is enough for a lookup; to repeat, save the original inputs too.
+and never executes. A write that first waits for room to start gets its ID, and runs the
+callback, once it has that room; one refused before then, with `Unavailable`, has no ID and
+never executed, so submit it again as a new write. The ID is enough for a lookup; to repeat,
+save the original inputs too.
 
 ### How long outcomes are kept
 
@@ -259,6 +262,9 @@ only while it waits in the queue.
 - An answer confirmed in time stands, including an early refusal of a large request.
 - A status lookup through a child has the same deadline; when it is missed the answer is
   `Unknown`. Ask again on the master or a connected child.
+- Keep the child's `SlowPeerTimeout`, the master's and two minutes within the master's
+  `OperationRetention`: three minutes against fifteen by default. Beyond that, a write that
+  reaches the master late can be refused with `OperationExpired`; it was never executed.
 
 After a confirmed commit the child waits separately for local application, up to
 `SynchronizationTimeout`. If that wait fails, or the child closes, faults or loses its

@@ -17,6 +17,13 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
     private readonly CancellationTokenSource _stopping = new();
     private DurableAttempt? _delete;
 
+    // The oldest generation of an active attempt, long.MaxValue when none is; written under the write lock and read by the
+    // turn of the store, which keeps the range of that generation (AdmissionState.Advance). An attempt is added before
+    // any turn that admits it, so the turn reads a value that includes it.
+    private long _pinned = long.MaxValue;
+
+    public long Pinned => Volatile.Read(ref _pinned);
+
     public DurableAttempt? Find(LatticeOperationId id)
     {
         foreach (var attempt in _active)
@@ -33,6 +40,7 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
     public void Add(DurableAttempt attempt, bool reserved)
     {
         _active.Add(attempt);
+        Volatile.Write(ref _pinned, Math.Min(_pinned, attempt.Identity.Id.Generation));
         if (attempt.Lookup)
         {
             _lookups.Add(attempt);
@@ -118,6 +126,11 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
 
         _active.Remove(attempt);
         _lookups.Remove(attempt);
+        if (attempt.Identity.Id.Generation == _pinned)
+        {
+            Volatile.Write(ref _pinned, OldestGeneration());
+        }
+
         Leave();
         attempt.Complete(time);
 
@@ -130,4 +143,15 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
     }
 
     public void Stop() => _stopping.Cancel();
+
+    private long OldestGeneration()
+    {
+        var oldest = long.MaxValue;
+        foreach (var attempt in _active)
+        {
+            oldest = Math.Min(oldest, attempt.Identity.Id.Generation);
+        }
+
+        return oldest;
+    }
 }

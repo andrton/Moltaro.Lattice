@@ -40,14 +40,7 @@ internal sealed partial class WriteCoordinator
         var reserved = false;
         try
         {
-            if (_store is { } store)
-            {
-                if (!id.IsValid && store.RotationDue)
-                {
-                    return AdmitAfterRotationAsync(submission, started, scope, cancellationToken);
-                }
-            }
-            else if (submission.IsDelete)
+            if (_store is null && submission.IsDelete)
             {
                 var room = _receipts!.ReserveDeleteAsync(id, started, submission.Forwarded?.Deadline, cancellationToken);
                 if (!room.IsCompletedSuccessfully)
@@ -84,39 +77,32 @@ internal sealed partial class WriteCoordinator
         return await result.ConfigureAwait(false);
     }
 
-    // The write takes a new ID when it has none; whether it repeats one decides on a Durable master whether its
-    // admission looks for a receipt (StartAdmission).
+    // The write takes a new ID when it has none, on a Durable master once it has its slot (AdmitDurableAsync); whether it
+    // repeats one decides on a Durable master whether its admission looks for a receipt (StartAdmission).
     private ValueTask<LatticeWriteResult> Identify(in WriteSubmission submission, LatticeOperationId id,
         long started, bool reserved, LatticeOperationId repeatOf, CloseBarrier.Scope scope, CancellationToken cancellationToken)
     {
         try
         {
-            if (!id.IsValid)
-            {
-                var fresh = new LatticeOperationId(_clock.History, Generation, Guid.NewGuid());
-                if (_capture is not null)
-                {
-                    // The observer owns no database lock or close barrier. It
-                    // can veto the call or even close the database itself.
-                    scope.Dispose();
-                    scope = default;
-                    _capture(fresh);
-                    scope = _barrier.Enter();
-                }
-
-                // A veto may throw an exception from an earlier operation.
-                // Only failures after the observer returns belong to this ID.
-                id = fresh;
-            }
-
             if (_store is { } store)
             {
-                if (id.History != _clock.History)
+                if (id.IsValid && id.History != _clock.History)
                 {
                     throw PositionClock.OtherHistory();
                 }
 
                 return AdmitDurableAsync(store, submission, id, started, repeatOf, scope, false, false, cancellationToken);
+            }
+
+            if (!id.IsValid)
+            {
+                var fresh = new LatticeOperationId(_clock.History, Generation, Guid.NewGuid());
+                if (_capture is not null)
+                {
+                    Capture(fresh, ref scope);
+                }
+
+                id = fresh;
             }
 
             var operation = Identity(submission, id);
@@ -137,6 +123,17 @@ internal sealed partial class WriteCoordinator
 
             return RefuseBeforeAdmission(submission.Forwarded, scope, id, failure);
         }
+    }
+
+    // Runs OperationSubmitting with a new ID before its write can execute, outside the lock and the barrier of the close:
+    // the observer can veto the call or even close the database itself. A veto may throw an exception of an earlier
+    // operation, so a failure here does not carry the new ID.
+    private void Capture(LatticeOperationId fresh, ref CloseBarrier.Scope scope)
+    {
+        scope.Dispose();
+        scope = default;
+        _capture!(fresh);
+        scope = _barrier.Enter();
     }
 
     private OperationIdentity Identity(in WriteSubmission submission, LatticeOperationId id) =>

@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -70,5 +71,36 @@ public sealed class OperationSubmittingTests
         }
 
         Assert.False(seen.Value.Executed, "The write had executed when its OperationSubmitting ran.");
+    }
+
+    // A repeat of the new ID that the callback makes before it returns is the same write: it joins the write, which is
+    // executed once and gives both calls its result.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_repeat_made_while_OperationSubmitting_runs_joins_the_write_which_is_executed_once(bool durable)
+    {
+        var provider = new ControlledProvider();
+        var time = new ControlledTime();
+        EngineDatabase? node = null;
+        Task<LatticeWriteResult>? repeat = null;
+
+        void Submitting(LatticeOperationId id) =>
+            repeat ??= node!.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Key, 8), id).AsTask();
+
+        await using var master = durable
+            ? await DurableMaster.OpenAsync(provider, time, Submitting)
+            : await OperationMaster.OpenAsync(time, Submitting);
+        node = master;
+
+        var result = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Key, 8)).AsTask().WaitAsync(Bound);
+
+        Assert.Equal(result, await repeat!.WaitAsync(Bound));
+        Assert.Equal(result.Position, master.Position);
+        if (durable)
+        {
+            Assert.Single(provider.Journal, entry => entry.OperationId == result.OperationId);
+            Assert.DoesNotContain(result.OperationId, provider.Lookups);
+        }
     }
 }

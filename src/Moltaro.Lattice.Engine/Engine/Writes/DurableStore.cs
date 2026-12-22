@@ -93,10 +93,9 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     public CancellationTokenSource Deadline() => new(timeout, time);
     public bool TimedOut(long start) => time.GetElapsedTime(start) >= timeout;
 
-    // The confirmed state decides what may be reported as expired. A candidate
-    // that refuses more must be committed first.
-    public bool Accepts(long generation) => _state.Accepts(generation);
-    public AdmissionState Candidate() => _state.Advance(Now, _state.Retention);
+    // The state at the time now, which keeps the range of the generation of every active attempt. A candidate that
+    // refuses more must be committed before an expiry is reported (AdvanceAsync).
+    public AdmissionState Candidate() => _state.Advance(Now, _state.Retention, Admissions.Pinned);
 
     // Before reporting an expiry, persist the evidence for that decision.
     // A restart after a UTC correction must not make the ID usable again.
@@ -107,7 +106,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             return;
         }
 
-        var candidate = _state.Advance(floor, _state.Retention);
+        var candidate = _state.Advance(floor, _state.Retention, Admissions.Pinned);
         await CommitAsync(candidate, LastRootId, ReadOnlyMemory<LatticePersistenceDecision>.Empty).ConfigureAwait(false);
     }
 

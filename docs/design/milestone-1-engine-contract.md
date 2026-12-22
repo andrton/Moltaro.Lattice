@@ -2046,11 +2046,12 @@ write.
   is sent again without a lookup.
 - Meanwhile the writes of the group wait, and so do the writes queued behind it. Reads
   go on from what is published, and nothing is published while an outcome is unknown. A
-  write cancelled or expired before its group was handed to the store is withdrawn and
-  never runs later; once its group is with the store, a write waits for the outcome of
-  the group even when its caller cancels it. No caller's token reaches a call to the
-  store, since a token that fires during a call ends the connection that holds the
-  leadership: the caller stops waiting, and the call ends within its own attempt.
+  write cancelled before its group was handed to the store is withdrawn and never runs
+  later, and an admitted write does not expire before its outcome; once its group is with
+  the store, a write waits for the outcome of the group even when its caller cancels it.
+  No caller's token reaches a call to the store, since a token that fires during a call
+  ends the connection that holds the leadership: the caller stops waiting, and the call
+  ends within its own attempt.
 - One call to the store runs at a time, in a turn handed on in the order the callers came
   (`Writes.StoreTurn`). A write behind a large group that makes progress waits for it, and
   one behind a call that makes none does not wait for ever: the wait for the turn is long

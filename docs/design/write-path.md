@@ -71,19 +71,25 @@ A retry can join its active operation. An outstanding caller still retains its s
 A forwarded request that the master has already decoded still counts
 against the memory budget while waiting.
 
-A write with a fresh operation ID is prepared at once under the write
-lock. A retry or a forwarded request first looks up its receipt in a
-session turn and replays a stored result without executing. Either one
+A write made on the master takes its operation ID once it has its place of
+admission, in a generation the master has confirmed. Its attempt is registered then, so that
+a repeat of the ID joins it, and `OperationSubmitting` gives the ID before the write can
+start; the write is prepared under the write lock once the callback returns. A write
+refused while it waits for its place has no ID and never ran the callback, so a caller
+that saved no ID resubmits it safely as a new write. A retry or a forwarded request first
+looks up its receipt in a session turn and replays a stored result without executing. Either one
 reserves its estimate at its first try, and a refusal goes through the
 [resolution](#the-refusal), as on a MemoryOnly master. Only a single
 delete whose estimate does not fit when it arrives waits for the
-reserve for one delete in place of its place of admission. A group of
+reserve for one delete in place of its place of admission; a new delete takes its ID only
+after that wait. A group of
 prepared writes is then committed in one transaction: the admission
 state, a receipt for every operation, the journal entry of every
 success and the counters. There is no separate admission transaction;
 the receipt is the durable admission. The master never waits to fill a
-group. At the handoff it checks cancellation and that the ID of each
-operation is still admissible. It releases the lock before waiting
+group. At the handoff it checks cancellation; an admitted operation never
+expires before its outcome, since the admission state keeps the range of its
+generation while it is active. It releases the lock before waiting
 for PostgreSQL. A rejection gets a receipt without advancing the
 position. See the
 [retry protocol](operation-retry-protocol.md#one-durable-transition).

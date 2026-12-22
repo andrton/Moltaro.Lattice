@@ -94,7 +94,10 @@ internal sealed class AdmissionState
         return Read(head.AdmissionState.Span).Advance(now, retention);
     }
 
-    public AdmissionState Advance(long now, long retention)
+    // The state at the floor given: due generations rotate, and the generations at the front that no longer admit and
+    // whose window and promises have passed go, but from the pinned one on, the oldest generation of an attempt still
+    // active, so that its admission finds its range (Admit).
+    public AdmissionState Advance(long now, long retention, long pinned = long.MaxValue)
     {
         var floor = Math.Max(Floor, now);
         var current = _ranges[^1];
@@ -112,9 +115,13 @@ internal sealed class AdmissionState
         var ranges = new List<Range>();
         foreach (var range in _ranges)
         {
-            // The generations at the front that no longer admit and whose window and promises have passed go.
             var kept = floor - range.Start - Math.Max(range.Retention, range.Promise);
             var first = kept < 0 ? range.First : Math.Min(range.First + (kept / Period) + 1, firstOpen);
+            if (pinned >= range.First && pinned < first)
+            {
+                first = pinned;
+            }
+
             if (first <= range.Last)
             {
                 ranges.Add(range with { First = first, Start = range.StartOf(first) });

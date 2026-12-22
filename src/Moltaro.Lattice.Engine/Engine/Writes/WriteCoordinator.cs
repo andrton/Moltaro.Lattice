@@ -1039,22 +1039,20 @@ internal sealed partial class WriteCoordinator
     // taken into the group, whether or not the thread of the pool its cancellation went to has run (see
     // the class, "Cancellation"); the next write of its entity becomes ready, and StartReadyAndCommit
     // starts it. MemoryOnly hands the group to IPersistence in this hold. For Durable the group owns
-    // the writes during encoding and checks cancellation and expiry again just before handing the
-    // effects to the provider. From the first write taken the group holds prepared
-    // memory (_groupPending), so that a write withdrawn after it, whose end may make a refused write the
-    // one being resolved, does not find nothing prepared while the group holds it (HoldsPreparedMemory).
+    // the writes during encoding and checks cancellation again just before handing the effects to the
+    // provider; an admitted write never expires before its outcome. From the first write taken the
+    // group holds prepared memory (_groupPending), so that a write withdrawn after it, whose end may
+    // make a refused write the one being resolved, does not find nothing prepared while the group
+    // holds it (HoldsPreparedMemory).
     private bool FormGroup(ref Hold hold)
     {
         while (_prepared.First is { } write)
         {
-            if (write.Token.IsCancellationRequested || (_receipts?.IsExpired(write.OperationId) ?? false))
+            if (write.Token.IsCancellationRequested)
             {
                 _prepared.TakeFirst();
                 GiveBack(write.Prepared!);
-                Exception failure = write.Token.IsCancellationRequested
-                    ? new OperationCanceledException(write.Token)
-                    : OperationReceipts.Expired(write.OperationId);
-                DecideFailure(write, failure, ref hold);
+                DecideFailure(write, new OperationCanceledException(write.Token), ref hold);
 
                 continue;
             }

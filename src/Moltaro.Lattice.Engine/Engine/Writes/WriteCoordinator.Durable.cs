@@ -17,11 +17,30 @@ internal sealed partial class WriteCoordinator
     {
         var admissions = store.Admissions;
         var entered = waited || admissions.TryEnter();
+
+        // A write made here takes its new ID once it has its slot, in a generation this master has confirmed.
+        var minted = !id.IsValid;
+        if (minted)
+        {
+            if (!entered)
+            {
+                return WaitForCapacityAsync(store, submission, id, started, repeatOf, scope, false, cancellationToken);
+            }
+
+            if (store.RotationDue)
+            {
+                return AdmitAfterRotationAsync(store, submission, started, scope, reserved, cancellationToken);
+            }
+
+            id = new LatticeOperationId(_clock.History, Generation, Guid.NewGuid());
+        }
+
         var hold = default(Hold);
         PendingWrite? write = null;
         ValueTask<OperationAnswer>? duplicate = null;
         var join = false;
         var waitForDelete = false;
+        var submitting = false;
         try
         {
             // A retry can still join an active attempt when all slots are
@@ -46,21 +65,30 @@ internal sealed partial class WriteCoordinator
                 CheckDurableAdmission(waited, cancellationToken);
                 if (admissions.Find(id) is { } existing)
                 {
+                    // An attempt never expires before its outcome: a matching repeat joins it, a different request is
+                    // refused once the receipt of the attempt would have expired.
                     var now = store.Now;
-                    if (existing.Expires != 0 && existing.Expires <= now)
+                    join = existing.CanJoin(operation);
+                    if (!join && existing.Expires != 0 && existing.Expires <= now)
                     {
                         return RejectExpiredAsync(store, now, id, submission.Forwarded, scope, cancellationToken);
                     }
 
-                    join = existing.CanJoin(operation);
                     duplicate = existing.Join();
                 }
                 else if (entered)
                 {
-                    write = StartAdmission(store, submission, repeatOf, scope, operation, reserved, ref hold, cancellationToken);
-                    // Either the active attempt or the wait for the single
-                    // delete reserve now owns the slot.
+                    submitting = minted && _capture is not null;
+                    write = StartAdmission(store, submission, repeatOf, scope, operation, reserved, submitting, ref hold, cancellationToken);
+
+                    // Either the active attempt or the wait for the single delete reserve now owns the slot; a new ID
+                    // is minted again after that wait, since none was given.
                     waitForDelete = write is null;
+                    if (waitForDelete && minted)
+                    {
+                        id = default;
+                    }
+
                     entered = false;
                     reserved = false;
                 }
@@ -93,6 +121,42 @@ internal sealed partial class WriteCoordinator
         }
 
         CarryOutDecisions(ref hold);
+        return submitting ? Submit(store, write, scope) : WaitForOutcome(write, resolveHere: false);
+    }
+
+    // With a slot, once the attempt of a new ID is registered, so that a repeat of the ID joins it: OperationSubmitting
+    // gives the ID, and the write starts only after the callback returns (FinishAdmission).
+    private ValueTask<LatticeWriteResult> Submit(DurableStore store, PendingWrite write, CloseBarrier.Scope scope)
+    {
+        Exception? failure = null;
+        try
+        {
+            Capture(write.OperationId, ref scope);
+        }
+        catch (Exception error)
+        {
+            failure = error;
+        }
+
+        var hold = default(Hold);
+        lock (_writes)
+        {
+            var attempt = store.Admissions.Find(write.OperationId)!;
+            write.HoldScope(ref scope);
+            if (failure is null)
+            {
+                attempt.Submitting = false;
+            }
+            else
+            {
+                attempt.Failure = failure;
+            }
+
+            FinishAdmission(attempt, ref hold);
+            StartReadyAndCommit(ref hold);
+        }
+
+        CarryOutDecisions(ref hold);
         return WaitForOutcome(write, resolveHere: false);
     }
 
@@ -121,9 +185,10 @@ internal sealed partial class WriteCoordinator
     // Under Writes. A single delete whose estimate the budget refuses here waits for the separate delete
     // reserve instead. Any other write reserves its estimate at its first try, and a refusal goes to the
     // resolution, as on a MemoryOnly master (MemoryRefusal). A fresh ID has no receipt to read, so its write
-    // starts now; the commit of its group is its durable admission.
+    // starts now, or once its OperationSubmitting has run (Submit); the commit of its group is its durable admission.
     private PendingWrite? StartAdmission(DurableStore store, in WriteSubmission submission, LatticeOperationId repeatOf,
-        CloseBarrier.Scope scope, OperationIdentity operation, bool reserved, ref Hold hold, CancellationToken cancellationToken)
+        CloseBarrier.Scope scope, OperationIdentity operation, bool reserved, bool submitting, ref Hold hold,
+        CancellationToken cancellationToken)
     {
         // The record of the outcomes of the commands of an update is made with the estimate (TryReserveEstimate).
         var write = new PendingWrite(this);
@@ -134,9 +199,15 @@ internal sealed partial class WriteCoordinator
         }
 
         var lookup = submission.Forwarded is not null || repeatOf.IsValid;
-        write.HoldScope(ref scope);
-        store.Admissions.Add(new DurableAttempt(write, operation, lookup), reserved);
+        store.Admissions.Add(new DurableAttempt(write, operation, lookup) { Submitting = submitting }, reserved);
         _queued++;
+        if (submitting)
+        {
+            write.State = PendingWriteStateEnum.Admitting;
+            return write;
+        }
+
+        write.HoldScope(ref scope);
         if (lookup)
         {
             write.State = PendingWriteStateEnum.AwaitingAdmission;
@@ -683,24 +754,39 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // A write without an ID, so no repeat, whose new ID waits for the next generation.
-    private async ValueTask<LatticeWriteResult> AdmitAfterRotationAsync(WriteSubmission submission, long started,
-        CloseBarrier.Scope scope, CancellationToken cancellationToken)
+    // With a slot, for a write made here: its new ID waits for the due generation to rotate. A refusal carries no ID.
+    private async ValueTask<LatticeWriteResult> AdmitAfterRotationAsync(DurableStore store, WriteSubmission submission,
+        long started, CloseBarrier.Scope scope, bool reserved, CancellationToken cancellationToken)
     {
         try
         {
             await GenerationAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
         }
-        catch
+        catch (Exception failure)
         {
-            scope.Dispose();
-            throw;
+            if (reserved)
+            {
+                store.Admissions.ReleaseReservation();
+            }
+
+            store.Admissions.Leave();
+            return await RefuseBeforeAdmission(submission.Forwarded, scope, default, failure).ConfigureAwait(false);
         }
 
-        var result = Identify(submission, default, started, false, default, scope, cancellationToken);
+        ValueTask<LatticeWriteResult> outcome;
+        try
+        {
+            outcome = AdmitDurableAsync(store, submission, default, started, default, scope, true, reserved, cancellationToken);
+        }
+        catch (Exception failure)
+        {
+            // The admission gave back its slot and its reserve.
+            outcome = RefuseBeforeAdmission(submission.Forwarded, scope, default, failure);
+        }
+
         submission = default;
-        return await result.ConfigureAwait(false);
+        return await outcome.ConfigureAwait(false);
     }
 
     // For the receiver of a child, behind an uncharged reply: whether a forwarded request of the id is answered from

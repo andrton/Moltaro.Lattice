@@ -1507,7 +1507,11 @@ pressure. Receipt retention is independent of saved-base coalescing and journal 
 
 **Default accepted on 14 November 2026:** the safe-repeat/result-resolution window
 is **15 minutes from first admission by the master**, configurable for new operations.
-The master determines expiry; retries do not extend it. Same-history Durable restart
+The master determines expiry; retries do not extend it. A new operation ID is admitted
+while the retention window of the generation it was issued in has not ended, also when
+its request reaches the master late, and an admitted operation never expires before its
+outcome. A write that reaches the master after that window is refused as expired and
+never executed. Same-history Durable restart
 preserves promised validity, and configuration changes cannot shorten an already
 promised window. This is not a storage timeout. Pending work must still be settled
 safely before retirement. [Window rationale and sizing](../design/questions/operation-outcomes.md#accepted-safe-repeat-window)

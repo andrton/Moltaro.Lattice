@@ -16,6 +16,10 @@ internal sealed class DurableAttempt(PendingWrite write, OperationIdentity ident
     public Exception? Failure { get; set; }
     public long Expires { get; set; }
 
+    // True while OperationSubmitting of a new ID runs: its write has not started, and a failure of the callback, which
+    // may be one of an earlier operation, is no refusal of this ID.
+    public bool Submitting { get; set; }
+
     // A different request waits for this attempt to end and then reads the receipt,
     // which may belong to it if this attempt was the mismatched retry.
     public bool CanJoin(OperationIdentity other) => other.Fingerprint.AsSpan().SequenceEqual(identity.Fingerprint);
@@ -39,7 +43,7 @@ internal sealed class DurableAttempt(PendingWrite write, OperationIdentity ident
 
     public OperationAnswer Answer()
     {
-        if (write.Failure is LatticeException failure && LatticeOperationStatus.IsTerminalRejection(failure.Error))
+        if (!Submitting && write.Failure is LatticeException failure && LatticeOperationStatus.IsTerminalRejection(failure.Error))
         {
             return new OperationAnswer(default(LatticeWriteResult).WithOperation(identity.Id), default,
                 failure.Error, failure.OperationIndex, failure.IndexName);
@@ -50,7 +54,7 @@ internal sealed class DurableAttempt(PendingWrite write, OperationIdentity ident
 
     public void Complete(TimeProvider time)
     {
-        if (write.Failure is LatticeException refusal)
+        if (!Submitting && write.Failure is LatticeException refusal)
         {
             refusal.OperationId = identity.Id;
         }
