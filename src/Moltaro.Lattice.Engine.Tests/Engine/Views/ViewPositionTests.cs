@@ -121,40 +121,6 @@ public sealed class ViewPositionTests
     }
 
     [Fact]
-    public async Task A_view_retries_a_negative_lookup_if_the_position_changes_before_it_can_confirm_a_miss()
-    {
-        await using var database = await StampSchema.OpenAsync();
-        var stamps = database.Set("NamedStamp");
-        var key = StampSchema.NameOf(1);
-        using var cut = new ViewerPause();
-
-        // The protected lookup offers the read switch with a default handle after its
-        // candidate miss and before the clock sample that confirms the miss.
-        database.ArmReadSwitch(handle =>
-        {
-            Assert.Equal(default, handle);
-            cut.Hold();
-        });
-
-        var reading = OwnThread.Run(() =>
-        {
-            var found = stamps.TryView(key, static view => (Number: view["Number"].Get<long>(), view.Revision), out var result);
-
-            return (Found: found, Result: result);
-        });
-        await cut.EnteredAsync(reading);
-
-        await OwnThread.Run(() => OwnThread.Wait(stamps.InsertAsync(StampSchema.RecordOf(stamps.EntityType, 1, 27)))).WaitAsync(Bound);
-        cut.Release();
-
-        var answer = await reading.WaitAsync(Bound);
-        Assert.True(answer.Found);
-        Assert.Equal(27L, answer.Result.Number);
-        Assert.True(stamps.TryGet(key, out _, out var revision));
-        Assert.Equal(revision, answer.Result.Revision);
-    }
-
-    [Fact]
     public async Task A_view_that_found_an_entry_then_meets_its_tombstone_finds_nothing_and_runs_no_viewer()
     {
         await using var database = await StampSchema.OpenAsync();

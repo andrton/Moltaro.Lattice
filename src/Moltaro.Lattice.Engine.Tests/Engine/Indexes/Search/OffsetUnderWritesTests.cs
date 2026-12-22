@@ -34,7 +34,7 @@ public sealed class OffsetUnderWritesTests
     {
         var rounds = new ReadRounds();
 
-        await using var database = await OpenAsync(rounds);
+        await using var database = await rounds.OpenAsync(IndexSchema.Utf8);
         var uncounted = database.Set<IndexSchema.Uncounted>();
         var options = new LatticeFindOptions { Offset = matches + 1 };
         var search = fullKey
@@ -72,24 +72,6 @@ public sealed class OffsetUnderWritesTests
         Assert.Equal((0, false), answer);
         Assert.True(rounds.Readings - quiet <= RoundsAfterTheEnd,
             $"Under the writes the step walked {rounds.Readings - quiet} rounds after the round that exhausted its walk, at most {RoundsAfterTheEnd} expected.");
-    }
-
-    // A master whose reads take their timestamps from the rounds counted, under a time limit they never reach.
-    private static async Task<EngineDatabase> OpenAsync(ReadRounds rounds)
-    {
-        var database = EngineDatabase.Create(
-            new LatticeDatabaseOptions
-            {
-                DatabaseName = TestOptions.DatabaseName,
-                PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-                Schema = IndexSchema.Utf8,
-                ReadTimeLimit = TimeSpan.FromDays(1),
-            },
-            new EngineTestInputs { ReadTimestamps = rounds.Timestamps });
-
-        await database.OpenAsync();
-
-        return database;
     }
 
     // Matches of Counted at the key Number, between two entities of the keys beside it, and the search by the

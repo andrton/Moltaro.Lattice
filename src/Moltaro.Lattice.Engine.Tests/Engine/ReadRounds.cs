@@ -1,3 +1,5 @@
+using Moltaro.Lattice.Schema;
+
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
 // Counts the rounds of a read by the timestamps it takes for the time limit of a read
@@ -15,6 +17,25 @@ internal sealed class ReadRounds
 
     // The timestamps the read that Count runs has taken so far.
     public int Readings => Volatile.Read(ref _readings);
+
+    // A MemoryOnly master of the schema whose reads take their timestamps from these rounds, under a time limit
+    // they never reach; its primary indexes hash with the seed given, or with one of its own.
+    public async Task<EngineDatabase> OpenAsync(LatticeSchema schema, ulong? indexSeed = null)
+    {
+        var database = EngineDatabase.Create(
+            new LatticeDatabaseOptions
+            {
+                DatabaseName = TestOptions.DatabaseName,
+                PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+                Schema = schema,
+                ReadTimeLimit = TimeSpan.FromDays(1),
+            },
+            new EngineTestInputs { ReadTimestamps = Timestamps, IndexSeed = indexSeed });
+
+        await database.OpenAsync();
+
+        return database;
+    }
 
     // Runs the read on this thread and counts its timestamps from zero.
     public T Count<T>(Func<T> read)
