@@ -1,4 +1,3 @@
-using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Enumeration;
@@ -30,7 +29,7 @@ internal static class RecoveredPass
 
             for (var product = 1; product <= Recovered; product++)
             {
-                await items.InsertAsync(Item(items, product));
+                await items.InsertAsync(DurableSchema.Item(items, 1, product, product));
             }
         }
 
@@ -45,7 +44,9 @@ internal static class RecoveredPass
         {
             for (var count = 0; count < InsertsPerStep; count++)
             {
-                OwnThread.Wait(stored.InsertAsync(Item(stored, inserted++)));
+                var product = inserted++;
+
+                OwnThread.Wait(stored.InsertAsync(DurableSchema.Item(stored, 1, product, product)));
             }
         }));
 
@@ -56,11 +57,4 @@ internal static class RecoveredPass
             $"it returned {products.Count(product => product < FirstInserted)} of them and {products.Count(product => product >= FirstInserted)} inserted after it began.");
         Assert.Equal(Enumerable.Range(1, Recovered), products.Order());
     }
-
-    private static LatticeRecord Item(ILatticeSet items, int product) => new(items.EntityType)
-    {
-        ["Warehouse"] = 1,
-        ["Product"] = product,
-        ["Quantity"] = product,
-    };
 }

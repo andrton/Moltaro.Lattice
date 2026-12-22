@@ -9,8 +9,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Enumeration.Breaker;
 // past MostSteps the consumer stops taking steps, so that a pass that would not end does.
 public sealed class InsertingConsumerProbes
 {
-    private const ulong Seed = 0x9E3779B97F4A7C15;
-
     private const int Present = 100;
 
     // The keys the consumer inserts, above those present.
@@ -24,7 +22,7 @@ public sealed class InsertingConsumerProbes
     [InlineData(2)]
     public async Task A_pass_whose_consumer_inserts_new_entities_after_each_step_ends(int insertsPerStep)
     {
-        await using var database = await EngineMaster.OpenAsync(IndexSchema.Utf8, Seed);
+        await using var database = await EngineMaster.OpenAsync(IndexSchema.Utf8, IndexSeeds.Fixed);
         var uncounted = database.Set<IndexSchema.Uncounted>();
 
         for (var id = 1L; id <= Present; id++)
@@ -32,15 +30,7 @@ public sealed class InsertingConsumerProbes
             await uncounted.InsertAsync(new IndexSchema.Uncounted { Id = id, Number = 0 });
         }
 
-        var growths = 0;
-
-        void Grew()
-        {
-            growths++;
-            database.ArmGrowthSwitch(uncounted.EntityType, Grew);
-        }
-
-        database.ArmGrowthSwitch(uncounted.EntityType, Grew);
+        var growths = GrowthCount.From(database, uncounted.EntityType);
 
         var next = FirstInserted;
         var returned = new HashSet<long>();
@@ -67,7 +57,7 @@ public sealed class InsertingConsumerProbes
         }
 
         Assert.True(ended,
-            $"After {returned.Count} steps the pass had not ended: {next - FirstInserted} entities inserted, {returned.Count(id => id >= FirstInserted)} of them returned, {returned.Count(id => id <= Present)} of the {Present} present, {growths} growths of the index.");
+            $"After {returned.Count} steps the pass had not ended: {next - FirstInserted} entities inserted, {returned.Count(id => id >= FirstInserted)} of them returned, {returned.Count(id => id <= Present)} of the {Present} present, {growths()} growths of the index.");
         Assert.True(returned.IsSupersetOf(Enumerable.Range(1, Present).Select(id => (long)id)), "The pass missed an entity present throughout.");
     }
 }

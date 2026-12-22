@@ -18,8 +18,6 @@ public sealed class DurableMarkProbes
 
     private const int Group = 16;
 
-    public static TheoryData<string> Changes => ["a replace", "a field assignment", "a collection edit"];
-
     [Fact]
     public Task A_pass_of_a_master_reopened_from_its_base_beside_writers_that_never_pause_returns_each_stable_entity_once_and_no_later_insert() =>
         PassBesideDurableWriters.RunAsync(new ControlledProvider());
@@ -79,7 +77,10 @@ public sealed class DurableMarkProbes
         // One step for each entity present, and for each of the queued group, prepared before the pass began.
         var product = 0;
         var (returned, ended) = await OwnThread.Run(() => PassSteps.Take(pass, Present + Group + 1, _ =>
-            OwnThread.Wait(items.InsertAsync(Item(items, 4, ++product)))));
+        {
+            product++;
+            OwnThread.Wait(items.InsertAsync(DurableSchema.Item(items, 4, product, product)));
+        }));
 
         var keys = returned.Select(item => (Warehouse: item.Get<int>("Warehouse"), Product: item.Get<int>("Product"))).ToList();
 
@@ -149,7 +150,7 @@ public sealed class DurableMarkProbes
     // The store is reopened from its journal, which holds the inserts and one change of each entity; then each is
     // changed after every step of a pass, beside an insert of a new key after every step.
     [Theory]
-    [MemberData(nameof(Changes))]
+    [MemberData(nameof(KeptEntryChanges.Kinds), MemberType = typeof(KeptEntryChanges))]
     public async Task A_pass_of_a_master_reopened_from_its_journal_returns_once_each_entity_changed_after_every_step(string change)
     {
         var provider = new ControlledProvider();
@@ -162,7 +163,7 @@ public sealed class DurableMarkProbes
             foreach (var id in present)
             {
                 await creating.InsertAsync(UpdateSchema.Item(id));
-                await Change(creating, id, change, 0);
+                await KeptEntryChanges.Write(creating, id, change, 0);
             }
         }
 
@@ -178,7 +179,7 @@ public sealed class DurableMarkProbes
 
             foreach (var id in present)
             {
-                OwnThread.Wait(Change(items, id, change, version));
+                OwnThread.Wait(KeptEntryChanges.Write(items, id, change, version));
             }
         }));
 
@@ -193,35 +194,10 @@ public sealed class DurableMarkProbes
 
         for (var product = 1; product <= count; product++)
         {
-            batch.Insert(Item(items, warehouse, product));
+            batch.Insert(DurableSchema.Item(items, warehouse, product, product));
         }
 
         await batch.CommitAsync();
-    }
-
-    private static ValueTask<LatticeWriteResult> Change(ILatticeSet<UpdateItem> items, string id, string change, int version)
-    {
-        if (change == "a replace")
-        {
-            var item = UpdateSchema.Item(id);
-
-            item.Data = [(byte)version];
-
-            return items.ReplaceAsync(item);
-        }
-
-        var update = items.CreateUpdate(id);
-
-        if (change == "a field assignment")
-        {
-            update.Assign("Data", new[] { (byte)version });
-        }
-        else
-        {
-            update.ListAppend("Scores", version);
-        }
-
-        return update.CommitAsync();
     }
 
     private static UpdateItem Claimant(string id)
@@ -232,11 +208,4 @@ public sealed class DurableMarkProbes
 
         return item;
     }
-
-    private static LatticeRecord Item(ILatticeSet items, int warehouse, int product) => new(items.EntityType)
-    {
-        ["Warehouse"] = warehouse,
-        ["Product"] = product,
-        ["Quantity"] = product,
-    };
 }

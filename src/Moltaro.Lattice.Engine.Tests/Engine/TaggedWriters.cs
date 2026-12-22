@@ -24,6 +24,14 @@ internal sealed class TaggedWriters
     // The Number of a tagged insert is TagSpan times its writer plus one, plus its serial; below TagSpan, a replace.
     public const long TagSpan = 1_000_000_000;
 
+    // The Number of what a probe inserts beside the writers to grow the index, and its first key and most inserts,
+    // apart from every key of the writers.
+    public const long ConsumerNumber = -1;
+
+    public const long FirstConsumerKey = 900_000_000;
+
+    public const int MostConsumerInserts = 100_000;
+
     private const int MostInserts = 20_000;
 
     private const long FirstFresh = 10_000_000;
@@ -57,11 +65,7 @@ internal sealed class TaggedWriters
     public static IEnumerable<long> AbsentKeys =>
         Enumerable.Range(1, AbsentColliding).Select(id => FirstFresh - id).Concat(Colliding[^AbsentColliding..]);
 
-    public bool Finished => _running.IsCompleted;
-
     public Task Running => _running;
-
-    public static (int Writer, long Serial) TagOf(long number) => ((int)(number / TagSpan) - 1, number % TagSpan);
 
     public static async Task FillAsync(ILatticeSet<IndexSchema.Uncounted> uncounted)
     {
@@ -84,8 +88,24 @@ internal sealed class TaggedWriters
         return submitted;
     }
 
-    // The inserts noted up to the serials given, of every writer.
-    public static long InsertsUpTo(long[] submitted) => submitted.Sum();
+    // The steps a pass may take once the serials given are noted: one for each stable entity and each insert noted, and
+    // one more.
+    public static long MostSteps(long[] submitted) => Stable + submitted.Sum() + 1;
+
+    // A pass that took a step at most up to the cap returned each stable entity once, no key twice, and no insert begun
+    // after the serials noted as it began.
+    public static void AssertPass(List<IndexSchema.Uncounted> returned, long[] noted, long cap, bool ended)
+    {
+        var ids = returned.Select(entity => entity.Id).ToList();
+        var stable = StableKeys.ToHashSet();
+        var late = returned.Where(entity => !stable.Contains(entity.Id) && BegunAfter(entity.Number, noted)).ToList();
+
+        Assert.True(ended, $"The pass had not ended after {cap} steps, one for each stable entity and each insert noted before it began, and one more.");
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+        Assert.True(stable.IsSubsetOf(ids), $"The pass missed {stable.Count(id => !ids.Contains(id))} stable entities.");
+        Assert.True(late.Count == 0,
+            $"The pass returned {late.Count} entities inserted after it began, the first {late.FirstOrDefault()?.Id} with Number {late.FirstOrDefault()?.Number}.");
+    }
 
     public static TaggedWriters Start(ILatticeDatabase database, string kind, Func<bool> stopped)
     {
@@ -214,4 +234,19 @@ internal sealed class TaggedWriters
             OwnThread.Wait(uncounted.ReplaceAsync(new IndexSchema.Uncounted { Id = stable[number % stable.Length], Number = number }));
         }
     }
+
+    // Whether the insert of an entity of a writer or of a probe began after the serials noted.
+    private static bool BegunAfter(long number, long[] noted)
+    {
+        if (number == ConsumerNumber)
+        {
+            return true;
+        }
+
+        var (writer, serial) = TagOf(number);
+
+        return serial > noted[writer];
+    }
+
+    private static (int Writer, long Serial) TagOf(long number) => ((int)(number / TagSpan) - 1, number % TagSpan);
 }

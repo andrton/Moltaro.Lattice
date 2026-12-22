@@ -1,9 +1,6 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Tests.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
-using Moltaro.Lattice.Storage.Hashing;
 using Moltaro.Lattice.TestSupport.Enumeration;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
 using Moltaro.Lattice.TestSupport.Persistence;
@@ -30,10 +27,6 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
 
     public static TheoryData<int> InsertsPerStep => [2, 20];
 
-    // These guard against a skip by the stamp of the last change: a replace, a field assignment and a collection edit
-    // keep the root entry of an entity and its number.
-    public static TheoryData<string> Changes => ["a replace", "a field assignment", "a collection edit"];
-
     [Theory]
     [MemberData(nameof(InsertsPerStep))]
     public async Task Pass_beside_a_consumer_that_inserts_after_each_step_returns_exactly_the_entities_present_at_its_start_within_the_rounds_of_its_walks(int insertsPerStep)
@@ -43,22 +36,7 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
         await using var database = await rounds.OpenAsync(IndexSchema.Utf8, IndexSeeds.Fixed);
         var uncounted = database.Set<IndexSchema.Uncounted>();
         var present = await InsertAsync(uncounted, 1, Present);
-        var index = PrimaryIndexField.Of(database.Parts!.Tables.Stored((uint)uncounted.EntityType.Id));
-
-        // The words of each table the pass walks: the one of its start, measured when a growth replaces it, and each
-        // one a growth makes, measured when the next growth replaces it or at the end of the pass.
-        var table = index.TableAndVersion(out _);
-        var walked = new List<long>();
-
-        void CountGrowths() => database.ArmGrowthSwitch(uncounted.EntityType, () =>
-        {
-            walked.Add(WordsOf(table));
-            table = index.TableAndVersion(out _);
-            CountGrowths();
-        });
-
-        CountGrowths();
-
+        var walked = WalkedTables.From(database, uncounted.EntityType);
         var inserted = FirstInserted;
         using var pass = uncounted.Enumerate().GetEnumerator();
 
@@ -71,29 +49,13 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
         }));
 
         var ids = returned.Select(entity => entity.Id).ToList();
-        var growths = walked.Count;
+        var growths = walked.Growths;
 
         Assert.True(growths >= 1,
             $"The pass met no growth of the primary index, with {insertsPerStep} inserts after each step: at least one expected.");
         Assert.True(ended, NotEnded(ids, growths));
         Assert.Equal(present, ids.Order());
-
-        // The bound adds up the four ways a round ends, from these facts:
-        // - a step takes a reading as it starts, one as it ends and one in each round (ReadRounds);
-        // - a round ends with an entity, with the pass, for room or at WordsPerRound words (EntityTable.TryReadNext);
-        // - room is made for the first key and for a key past three quarters of the places (ReturnedKeys.PlacesFor);
-        // - the growth switch runs once the grown table is published, before the old is retired (PrimaryIndex.Grow).
-        // A growth starts a walk of the grown table, and a room round reads its word again.
-        walked.Add(WordsOf(table));
-
-        var steps = ids.Count + 1;
-        var rooms = RoomRoundsFor(ids.Count);
-        var bound = steps + rooms + walked.Sum(words => (int)((words + rooms) / EntityTable.WordsPerRound));
-        var taken = rounds.Readings - (2 * steps);
-
-        Assert.True(taken <= bound,
-            $"The pass took {taken} rounds: at most {bound} expected, {steps} steps, {rooms} rounds that made room, and the rounds " +
-            $"of {EntityTable.WordsPerRound} words of the {walked.Count} tables it walked, of {string.Join(", ", walked)} words.");
+        PassRoundBound.AssertHolds(rounds.Readings, ids.Count, walked.Words());
     }
 
     [Fact]
@@ -131,7 +93,7 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
     }
 
     [Theory]
-    [MemberData(nameof(Changes))]
+    [MemberData(nameof(KeptEntryChanges.Kinds), MemberType = typeof(KeptEntryChanges))]
     public async Task Pass_returns_once_each_entity_present_at_its_start_that_is_changed_after_every_step(string change)
     {
         await using var database = await EngineMaster.OpenAsync(UpdateSchema.Schema, IndexSeeds.Fixed);
@@ -152,7 +114,7 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
 
             foreach (var id in present)
             {
-                OwnThread.Wait(Change(items, id, change, version));
+                OwnThread.Wait(KeptEntryChanges.Write(items, id, change, version));
             }
         });
 
@@ -221,65 +183,8 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
         return ids;
     }
 
-    private static ValueTask<LatticeWriteResult> Change(ILatticeSet<UpdateItem> items, string id, string change, int version)
-    {
-        if (change == "a replace")
-        {
-            var item = UpdateSchema.Item(id);
-            item.Data = [(byte)version];
-
-            return items.ReplaceAsync(item);
-        }
-
-        var update = items.CreateUpdate(id);
-
-        if (change == "a field assignment")
-        {
-            update.Assign("Data", new[] { (byte)version });
-        }
-        else
-        {
-            update.ListAppend("Scores", version);
-        }
-
-        return update.CommitAsync();
-    }
-
     private static string NotEnded(List<long> ids, int growths) =>
         $"The pass had not ended after {MostSteps} steps, one for each of the {Present} entities present at its start and one more: " +
         $"it returned {ids.Count(id => id <= Present)} of them and {ids.Count(id => id >= FirstInserted)} inserted after it began, " +
         $"across {growths} growths of the primary index.";
-
-    // The rounds that stop for room while a pass returns its keys: one before the first key, and one before each key
-    // that would take more than three quarters of the places (ReturnedKeys.PlacesFor).
-    private static int RoomRoundsFor(int keys)
-    {
-        var rooms = 0;
-        var places = 0L;
-
-        for (var count = 1; count <= keys; count++)
-        {
-            var next = ReturnedKeys.PlacesFor(count, places);
-
-            if (next != places)
-            {
-                rooms++;
-                places = next;
-            }
-        }
-
-        return rooms;
-    }
-
-    // The words a walk of the table reads to its end: of its main buckets, then of the overflow buckets it gave out.
-    private static long WordsOf(IndexTable table)
-    {
-        var position = 0L;
-
-        while (table.TryFindNext(ref position, long.MaxValue, out _, out _))
-        {
-        }
-
-        return position;
-    }
 }

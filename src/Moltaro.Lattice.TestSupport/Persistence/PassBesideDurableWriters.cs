@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Positions;
 using Xunit;
 
 namespace Moltaro.Lattice.TestSupport.Persistence;
@@ -37,7 +38,7 @@ internal static class PassBesideDurableWriters
             {
                 for (var product = 1; product <= 2 * Stable; product++)
                 {
-                    batch.Insert(Item(items, 1, product, product));
+                    batch.Insert(DurableSchema.Item(items, 1, product, product));
                 }
 
                 await batch.CommitAsync();
@@ -47,8 +48,8 @@ internal static class PassBesideDurableWriters
             {
                 for (var product = 1; product <= Stable; product++)
                 {
-                    batch.Replace(Item(items, 1, product, -product));
-                    batch.Delete(Item(items, 1, Stable + product, 0));
+                    batch.Replace(DurableSchema.Item(items, 1, product, -product));
+                    batch.Delete(DurableSchema.Item(items, 1, Stable + product, 0));
                 }
 
                 await batch.CommitAsync();
@@ -65,7 +66,7 @@ internal static class PassBesideDurableWriters
 
         var taking = OwnThread.Run(() =>
         {
-            PublicationOrEnd(reopened, writing);
+            NextPosition.OrEnd(reopened, writing);
 
             using var pass = stored.Enumerate().GetEnumerator();
 
@@ -82,7 +83,7 @@ internal static class PassBesideDurableWriters
 
             while (returned.Count < most)
             {
-                PublicationOrEnd(reopened, writing);
+                NextPosition.OrEnd(reopened, writing);
 
                 if (!pass.MoveNext())
                 {
@@ -131,12 +132,12 @@ internal static class PassBesideDurableWriters
 
             for (var insert = 0; insert < Inserts; insert++)
             {
-                batch.Insert(Item(items, warehouse, ++product, 0));
+                batch.Insert(DurableSchema.Item(items, warehouse, ++product, 0));
             }
 
             for (var delete = 0; delete < Deletes && oldest <= product - Inserts; delete++)
             {
-                batch.Delete(Item(items, warehouse, oldest++, 0));
+                batch.Delete(DurableSchema.Item(items, warehouse, oldest++, 0));
             }
 
             Volatile.Write(ref submitted[writer], product);
@@ -148,23 +149,7 @@ internal static class PassBesideDurableWriters
     {
         for (var replace = 1; replace <= MostBatches * Writers && !stopped(); replace++)
         {
-            OwnThread.Wait(items.ReplaceAsync(Item(items, 1, 1 + (replace % Stable), replace)));
+            OwnThread.Wait(items.ReplaceAsync(DurableSchema.Item(items, 1, 1 + (replace % Stable), replace)));
         }
     }
-
-    // Waits until the master publishes once more, or the writers have stopped.
-    private static void PublicationOrEnd(ILatticeDatabase database, Task writing)
-    {
-        var seen = database.Position;
-
-        Assert.True(SpinWait.SpinUntil(() => !database.Position.Equals(seen) || writing.IsCompleted, TestWait.Bound),
-            "The writers did not publish.");
-    }
-
-    private static LatticeRecord Item(ILatticeSet items, int warehouse, int product, int quantity) => new(items.EntityType)
-    {
-        ["Warehouse"] = warehouse,
-        ["Product"] = product,
-        ["Quantity"] = quantity,
-    };
 }
