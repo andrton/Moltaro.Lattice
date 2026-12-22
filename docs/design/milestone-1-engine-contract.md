@@ -1146,7 +1146,9 @@ the master sends is not ended by it, a loading child included. Short pauses of a
 the stream just fills add up only once both hold for more than half of the time: the count then
 rises from one pause to the next and ends that child too. The cost: a child for which both hold
 less than half of the time is never ended by this bound, and only the budget limits what it
-holds.
+holds. No share of the budget is kept per connection: one child may hold the free budget until
+it is ended, and meanwhile a write of the master that needs memory is refused. The replication
+port requires a trusted network (Q101, answered by the owner on 22 December 2026).
 
 The tail of the children still applies:
 the Applied frames of the child are not read during the pause, and once the transactions that
