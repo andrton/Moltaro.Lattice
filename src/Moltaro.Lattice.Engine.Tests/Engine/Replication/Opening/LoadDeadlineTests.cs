@@ -103,7 +103,8 @@ public sealed class LoadDeadlineTests
         await ExpectEndedAsync(child, opening);
     }
 
-    // At 1,000 bytes a second, a frame of the largest body takes more than a minute, twice the default OpenTimeout.
+    // At 1,000 bytes a second, a frame of the largest body takes more than a minute, twice the default OpenTimeout. No
+    // deadline comes due while its bytes keep coming.
     [Fact]
     public async Task A_load_paced_at_a_thousand_bytes_a_second_over_several_full_frames_becomes_ready_under_the_default_OpenTimeout()
     {
@@ -121,7 +122,7 @@ public sealed class LoadDeadlineTests
         for (var sent = 0; sent < bytes.Length; sent += Portion)
         {
             time.Advance(TimeSpan.FromSeconds(1));
-            time.DeliverDueTimers();
+            Assert.Equal(0, time.DeliverDueTimers());
             Assert.False(opening.IsFaulted, $"The load ended after {sent} of {bytes.Length} bytes.");
             await load.SendAsync(bytes.AsMemory(sent, Math.Min(Portion, bytes.Length - sent)), opening);
         }
