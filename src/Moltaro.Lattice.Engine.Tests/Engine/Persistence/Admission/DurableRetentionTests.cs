@@ -13,13 +13,17 @@ public sealed class DurableRetentionTests
 
     private static readonly TimeSpan PastTheRetention = Retention + WriteCoordinator.GenerationDuration;
 
+    // The master's own work, the rotation and the retirement, comes due while the first commit is held and waits for
+    // the turn of the store, which passes in order: the retirement runs before the group of the queued write.
     [Fact]
     public async Task An_admitted_write_held_before_its_group_past_the_retention_is_unknown_while_held_and_then_executed_once()
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
         var ids = new List<LatticeOperationId>();
-        await using var master = await OpenAsync(provider, time, ids.Add, Retention, attempt: TimeSpan.FromHours(1));
+        var waitingForTurn = 0;
+        await using var master = await OpenAsync(provider, time, ids.Add, Retention, attempt: TimeSpan.FromHours(1),
+            waitingForTurn: () => Interlocked.Increment(ref waitingForTurn));
         using var held = new HeldEngineCallback();
         provider.Committing = _ => held.HoldAsync();
         var pieces = master.Set("Piece");
@@ -30,13 +34,19 @@ public sealed class DurableRetentionTests
         Assert.Equal(2, ids.Count);
 
         time.Advance(PastTheRetention);
+        time.DeliverDueTimers();
+        await Eventually.HoldsAsync(() => Volatile.Read(ref waitingForTurn) >= 2,
+            "The rotation and the retirement did not wait for the turn of the store.");
         Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(ids[1])).State);
+        var repeat = pieces.DeleteAsync(2L, ids[1]).AsTask();
         Assert.False(queued.IsCompleted);
+        Assert.False(repeat.IsCompleted, "The repeat did not join the write held before its group.");
         held.Release();
 
         Assert.Equal(ids[0], (await first.WaitAsync(Bound)).OperationId);
         var result = await queued.WaitAsync(Bound);
         Assert.Equal(ids[1], result.OperationId);
+        Assert.Equal(result, await repeat.WaitAsync(Bound));
         Assert.Single(provider.Journal, entry => entry.OperationId == ids[1]);
         Assert.Equal(2, provider.Journal.Count);
     }

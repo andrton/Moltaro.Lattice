@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Views;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.Engine.Writes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -165,5 +166,52 @@ public sealed class OperationPressureTests
         Assert.True(node.TryRunMaintenanceTurn());
         Assert.Equal(atCapacity, node.Position);
         Assert.Equal(0, node.Counters.QueuedWrites);
+    }
+
+    // The receipts fill the budget, so a delete waits for room. The generation of its unused ID closes before it is
+    // submitted or while it waits, within the window of that generation; the end of the hold and a maintenance turn,
+    // which wakes the waiter, free the room.
+    [Theory]
+    [InlineData("before the delete")]
+    [InlineData("while it waits")]
+    public async Task A_delete_with_an_unused_id_of_a_closed_generation_within_its_window_waits_for_room_and_is_executed_once(string closes)
+    {
+        var pastTheClose = 2 * WriteCoordinator.GenerationDuration;
+        var time = new ControlledTime();
+        await using var node = await OpenAsync(time);
+        var items = node.Set<PieceSchema.Piece>();
+        await items.InsertAsync(PieceSchema.Of(2, 8));
+        var first = (await items.DeleteAsync(0L)).OperationId;
+        var id = new LatticeOperationId(first.History, first.Generation, Guid.NewGuid());
+        using var holder = LeaveAbout(node, 0, out _);
+        using var cancel = new CancellationTokenSource();
+        var filler = await FillUntilWaitingAsync(items, cancel.Token);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => filler.WaitAsync(Bound));
+        var atCapacity = node.Position;
+
+        if (closes == "before the delete")
+        {
+            time.Advance(pastTheClose);
+        }
+
+        var delete = items.DeleteAsync(2L, id).AsTask();
+        if (closes == "while it waits")
+        {
+            Assert.False(delete.IsCompleted, "The delete did not wait for room.");
+            time.Advance(pastTheClose);
+            Assert.True(node.TryRunMaintenanceTurn());
+        }
+
+        Assert.False(delete.IsCompleted, "The delete did not wait for room.");
+        Assert.Equal(atCapacity, node.Position);
+        holder.Dispose();
+        Assert.True(node.TryRunMaintenanceTurn());
+        var result = await delete.WaitAsync(Bound);
+        Assert.Equal(id, result.OperationId);
+        Assert.True(result.Changed);
+        Assert.Null(items.Get(2L));
+        Assert.Equal(result, await items.DeleteAsync(2L, id).AsTask().WaitAsync(Bound));
+        Assert.Equal(result.Position, node.Position);
     }
 }
