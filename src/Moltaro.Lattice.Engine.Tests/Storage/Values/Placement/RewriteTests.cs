@@ -127,7 +127,7 @@ public sealed class RewriteTests
     public void Freeing_a_root_does_not_touch_the_table_of_root_entries()
     {
         using var item = TypedItem.OfType("Binary");
-        var table = new RootTable(new MemoryBudget(), pageLimit: null);
+        var table = new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: false);
         var handle = table.Add((uint)item.EntityType.Id);
         var other = table.Add((uint)item.EntityType.Id);
 

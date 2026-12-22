@@ -100,7 +100,7 @@ internal static class LargeWriteChildScenario
         var entityType = user.EntityType;
         var layout = RootLayout.Compile(entityType, schema);
         using var arena = new Arena(new ArenaOptions { MemoryLimit = 64L * 1024 * 1024 }, new MemoryBudget());
-        var roots = new RootTable(new MemoryBudget(), pageLimit: null);
+        var roots = new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: true);
         var lifecycle = ReadyLifecycle.Of(roots);
         var epochs = new ReadEpochs(lifecycle);
         var table = EntityTable.Open(entityType, schema, arena, roots, epochs, new RetiredMemory(epochs, arena, roots), new PositionClock(1, lifecycle), seed: 0);
@@ -185,7 +185,7 @@ internal static class LargeWriteChildScenario
         var entityType = schema.EntityTypes.Single();
         var layout = RootLayout.Compile(entityType, schema);
         using var arena = new Arena(new ArenaOptions { MemoryLimit = 256L * 1024 * 1024 }, new MemoryBudget());
-        var roots = new RootTable(new MemoryBudget(), pageLimit: null);
+        var roots = new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: true);
         var lifecycle = ReadyLifecycle.Of(roots);
         var epochs = new ReadEpochs(lifecycle);
         var retired = new RetiredMemory(epochs, arena, roots);

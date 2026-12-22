@@ -49,7 +49,7 @@ internal sealed class StandaloneKeys : IDisposable
         Assert.True(schema.TryGetEntityType(keyType, out var entityType));
 
         var owner = new object();
-        var roots = new RootTable(new MemoryBudget(), pageLimit: null);
+        var roots = new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: false);
         var lifecycle = ReadyLifecycle.Of(owner);
         var epochs = new ReadEpochs(lifecycle);
 

@@ -29,7 +29,7 @@ public sealed class LevelBoundAllocationTests
 
         using (var arena = new Arena(new ArenaOptions { MemoryLimit = RootArena.DefaultMemoryLimit, ReservedSegments = 2 }, new MemoryBudget()))
         {
-            var retired = new RetiredMemory(new ReadEpochs(ReadyLifecycle.Of(new object())), arena, new RootTable(new MemoryBudget(), pageLimit: null));
+            var retired = new RetiredMemory(new ReadEpochs(ReadyLifecycle.Of(new object())), arena, new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: false));
             var warm = SecondaryIndex.Open(definition, layout, arena, retired);
 
             Assert.True(warm.Tree.TryReserve(inserts: 1_500, removes: 0));

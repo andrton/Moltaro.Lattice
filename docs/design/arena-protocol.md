@@ -640,14 +640,19 @@ has been returned. Every returned entity is one written state, by the stamp of i
 replace, a field assignment and a collection edit keep the entry and its number, so the
 entity is still returned; a delete and an insert of its key make a lifetime with a new number.
 
-An entity inserted after the pass began is never returned, so the pass takes at most one step
-for each entity present when it began and each insert of a write prepared and not yet
-published then, whatever the rate of inserts and deletes. Its rounds are at most its steps,
-its rounds that make room, and a round for every 256 words it reads: the words of each table
-it walks, the one of its start and one after each growth, and the word each round that made
-room reads again. A growth restarts the walk from the start of the new table, which costs
-words, never steps, and doubles the table, so a pass meets at most 26 growths. A replace
-changes no entry of the index at all.
+An entity whose insert was called after the pass began is never returned, so the pass takes at
+most one step for each entity present when it began and each insert of a write prepared and
+not yet published then, whatever the rate of inserts and deletes. Those writes are few: on a
+MemoryOnly master the writes of the one hold of the writes lock in progress, which prepares
+and publishes them (`MemoryOnlyPersistence.CommitAsync`, `StartReadyAndCommit`), on a child
+the transaction it is applying, and on a Durable master the group being published. A reopened
+Durable master sets the mark from the last ID of its store before it is Ready.
+
+Its rounds are at most its steps, its rounds that make room, and a round for every 256 words
+it reads: the words of each table it walks, the one of its start and one after each growth,
+and the word each round that made room reads again. A growth restarts the walk from the start
+of the new table, which costs words, never steps, and doubles the table, so a pass meets at
+most 26 growths. A replace changes no entry of the index at all.
 
 The set of returned keys owns a composite key in primary-key order.
 It remembers fixed fields and the length and UTF-16 code units of

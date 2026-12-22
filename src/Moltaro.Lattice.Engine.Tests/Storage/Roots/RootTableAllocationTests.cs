@@ -38,7 +38,7 @@ public sealed class RootTableAllocationTests
     // released slots, and releases them all. Returns every call with what it allocated.
     private static List<Call> Run()
     {
-        var table = new RootTable(new MemoryBudget(), pageLimit: null);
+        var table = new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: false);
         var handles = new RootHandle[Lifetimes];
         var calls = new List<Call>(4 * Lifetimes);
 

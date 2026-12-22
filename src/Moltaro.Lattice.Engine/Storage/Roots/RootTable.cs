@@ -47,9 +47,9 @@ internal sealed class RootTable
     // The most pages this table holds: MostPages, or fewer for a test of the address limit.
     private readonly int _pageLimit;
 
-    // Whether Add numbers each lifetime it gives out: on a MemoryOnly master and a child. On a Durable master
-    // the journal numbers its lifetimes instead (Engine.Writes.DurableStore.LastRootId).
-    private readonly bool _numbers;
+    // Whether Add numbers each lifetime it gives out from a count of the table: on a MemoryOnly master and a
+    // child. On a Durable master the journal numbers its lifetimes instead (Engine.Writes.DurableStore.LastRootId).
+    private readonly bool _countsLifetimes;
 
     // The highest number given to a lifetime (LastNumber).
     private long _lastNumber;
@@ -73,11 +73,11 @@ internal sealed class RootTable
 
     // The table of a database, which charges its budget; a test of the address limit bounds its
     // pages.
-    public RootTable(MemoryBudget budget, int? pageLimit, bool numbers = false)
+    public RootTable(MemoryBudget budget, int? pageLimit, bool countsLifetimes)
     {
         _budget = budget;
         _pageLimit = pageLimit ?? MostPages;
-        _numbers = numbers;
+        _countsLifetimes = countsLifetimes;
         ArgumentOutOfRangeException.ThrowIfLessThan(_pageLimit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(_pageLimit, MostPages);
     }
@@ -91,7 +91,7 @@ internal sealed class RootTable
     // Takes a free slot for a new lifetime of a root of the entity type typeId and returns its
     // handle, which carries the slot's next generation. When no slot is free, the table adds a
     // page; adding a page copies no existing entry. The entry gets the generation and typeId, the
-    // next number when the table numbers its lifetimes, every other field zero, and the state Prepared:
+    // next number when the table counts its lifetimes, every other field zero, and the state Prepared:
     // it belongs to a write that has not published it yet. BudgetRefusedException, RootSlots, when the
     // table would need more pages than it may hold, and Memory when the budget cannot hold the page.
     public RootHandle Add(uint typeId)
@@ -124,7 +124,7 @@ internal sealed class RootTable
         entry.Root = default;
         entry.LastMutationSequence = 0;
         entry.KeyDescriptor = default;
-        entry.StoredRootId = _numbers ? NextNumber() : 0;
+        entry.StoredRootId = _countsLifetimes ? NextNumber() : 0;
         entry.Generation = generation;
         entry.TypeId = typeId;
         entry.Member = 0;
@@ -210,7 +210,7 @@ internal sealed class RootTable
     public int SlotExtent => _nextUnusedSlot;
 
     // The mark a pass takes at its start without a lock (Engine.Entities.EntityPass): no lifetime published so far
-    // is numbered above it. Add raises it when the table numbers its lifetimes; otherwise the journal of a Durable
+    // is numbered above it. Add raises it when the table counts its lifetimes; otherwise the journal of a Durable
     // master sets it to the last ID it gave before it publishes what it numbered. It never falls.
     public long LastNumber
     {

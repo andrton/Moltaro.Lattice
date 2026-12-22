@@ -30,7 +30,7 @@ public sealed class TableFieldOrderTests
         var schema = KeySchema.Of("Utf8", "Ordinal", "Int64");
         Assert.True(schema.TryGetEntityType("Int64", out var entityType));
         var owner = new object();
-        var roots = new RootTable(new MemoryBudget(), pageLimit: null);
+        var roots = new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: false);
         var lifecycle = ReadyLifecycle.Of(owner);
         var epochs = new ReadEpochs(lifecycle);
         using var arena = new Arena(new ArenaOptions { MemoryLimit = new ArenaOptions().SegmentSize }, new MemoryBudget());
