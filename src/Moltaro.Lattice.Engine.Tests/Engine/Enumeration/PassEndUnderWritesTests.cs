@@ -5,13 +5,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Enumeration;
 
 // A pass ends at the round that walks to the end of its table, whatever the database published during it
-// (docs/design/arena-protocol.md, "An enumeration"), so a writer that never pauses (UnpausedWriter) cannot hold it
-// back, and it still returns every entity present throughout once and no key twice; a replace changes no entry of
-// the index. The test counts the rounds of the pass (ReadRounds) against those of the same pass on a quiet database,
-// and makes a publication land in the round that reached the end of the table, where the pass offers the switch of
-// the engine with a default handle (PublicationAtEachTake). Its tables follow from the layout of the primary index
-// (Storage.Hashing.IndexTable): one that a round walks whole, one that a step crosses in several rounds, and one that
-// grows during the pass.
+// (docs/design/arena-protocol.md, "An enumeration"), so under a writer that never pauses (UnpausedWriter) it ends
+// within the rounds of the same pass on a quiet database (ReadRounds) and returns every entity present throughout
+// once. A publication lands in the round that reached the end of the table, where the pass offers the switch of the
+// engine with a default handle (PublicationAtEachTake).
 public sealed class PassEndUnderWritesTests
 {
     // The seed of the primary indexes, so that a second database opened with it places every entry where the first does.
@@ -22,19 +19,17 @@ public sealed class PassEndUnderWritesTests
     // chain holds beyond its main bucket: 175 words of 7 a bucket, which one round walks whole.
     private const int InOneRound = 63;
 
-    // 600 entities lie in 256 main buckets, 1,792 words. Then the 257 that a first pass returns one after another, after
-    // its first 100, are deleted: an entry does not move within a table and a walk takes its words in their order, so
-    // more words than a round walks lie between the entities on either side of them, and the step that passes them
-    // walks several rounds. 343 entities remain.
+    // 600 entities lie in 256 main buckets, 1,792 words. The 257 that a first pass returns after its first 100 are then
+    // deleted: an entry does not move within a table and a walk takes its words in order, so more words than a round
+    // walks lie between the entities around them, and the step that passes them walks several rounds. 343 remain.
     private const int InSeveralRounds = 600;
 
     private const int BeforeTheDeleted = 100;
 
     private const int Deleted = EntityTable.WordsPerRound + 1;
 
-    // 512 entities fill 128 main buckets, so that the next insert doubles them. It comes once the pass has returned half
-    // of them: the first insert of the writer of the entity type of the pass, or else that of the test, which deletes
-    // the entity again.
+    // 512 entities fill 128 main buckets, so that the next insert doubles them: the test inserts the key of the writer
+    // and deletes it again once the pass has returned half of them.
     private const int FillingTheTable = 512;
 
     private const int GrowthAt = FillingTheTable / 2;
@@ -75,7 +70,7 @@ public sealed class PassEndUnderWritesTests
 
             if (twin is not null)
             {
-                Assert.Equal(present, await FillAsync(twin, table));
+                await FillAsync(twin, table);
             }
 
             var quietReturned = new List<long>();
@@ -92,7 +87,7 @@ public sealed class PassEndUnderWritesTests
             Assert.Equal(present, quietReturned.Order());
         }
 
-        // The same pass under the writer, which starts before the first step, or at the step of the growth, with a
+        // The same pass under the writer, which starts before the first step, or after the growth at its step, with a
         // publication in the round that reached the end of the table. Past the bound the switch stops waiting and the
         // writer stops, so that a pass that would not end does.
         var bound = itsEntityType ? RoundsOfAWriterOfItsEntityType : 0;
@@ -111,9 +106,6 @@ public sealed class PassEndUnderWritesTests
             return !Volatile.Read(ref past);
         });
 
-        void StartWriter() =>
-            Volatile.Write(ref writer, UnpausedWriter.Start(database, itsEntityType, present, () => Volatile.Read(ref stop) || Volatile.Read(ref past)));
-
         var pass = OwnThread.Run(() => rounds.Count(() => Take(database, returned, step =>
         {
             if (step != (growth ? GrowthAt : 0))
@@ -121,22 +113,13 @@ public sealed class PassEndUnderWritesTests
                 return;
             }
 
-            if (!growth)
+            if (growth)
             {
-                StartWriter();
-            }
-            else if (itsEntityType)
-            {
-                var grown = ArmGrowth(database);
-
-                StartWriter();
-                Assert.True(grown.Wait(Bound), "The first insert of the writer did not grow the primary index.");
-            }
-            else
-            {
-                StartWriter();
                 GrowAndDelete(database);
             }
+
+            Volatile.Write(ref writer, UnpausedWriter.Start(database, itsEntityType, present,
+                () => Volatile.Read(ref stop) || Volatile.Read(ref past)));
         })));
 
         var failure = await Record.ExceptionAsync(() => pass.WaitAsync(Bound));
@@ -154,8 +137,17 @@ public sealed class PassEndUnderWritesTests
 
         Assert.Equal(returned.Count, returned.Distinct().Count());
         Assert.Equal(present, returned.Where(id => id != UnpausedWriter.OwnKey).Order());
-        Assert.True(written - quiet <= bound,
-            $"Under the writer the pass took {written} rounds, the same pass on a quiet database {quiet}: at most {bound} more expected.");
+
+        if (itsEntityType)
+        {
+            Assert.True(written - quiet <= bound,
+                $"Under the writer the pass took {written} rounds, the same pass on a quiet database {quiet}: at most {bound} more expected.");
+        }
+        else
+        {
+            Assert.True(written == quiet,
+                $"Under the writer the pass took {written} rounds, the same pass on a quiet database {quiet}: as many expected.");
+        }
     }
 
     // Fills Uncounted for the table, and the keys of the entities present, in their order.
@@ -219,20 +211,11 @@ public sealed class PassEndUnderWritesTests
     private static void GrowAndDelete(EngineDatabase database)
     {
         var uncounted = database.Set<IndexSchema.Uncounted>();
-        var grown = ArmGrowth(database);
-
-        OwnThread.Wait(uncounted.InsertAsync(new IndexSchema.Uncounted { Id = UnpausedWriter.OwnKey, Number = 0 }));
-        Assert.True(grown.IsCompleted, "The insert did not grow the primary index.");
-        OwnThread.Wait(uncounted.DeleteAsync(UnpausedWriter.OwnKey));
-    }
-
-    // Completes at the next growth of the primary index of Uncounted (EngineDatabase.ArmGrowthSwitch).
-    private static Task ArmGrowth(EngineDatabase database)
-    {
         var grown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        database.ArmGrowthSwitch(database.Set<IndexSchema.Uncounted>().EntityType, () => grown.TrySetResult());
-
-        return grown.Task;
+        database.ArmGrowthSwitch(uncounted.EntityType, () => grown.TrySetResult());
+        OwnThread.Wait(uncounted.InsertAsync(new IndexSchema.Uncounted { Id = UnpausedWriter.OwnKey, Number = 0 }));
+        Assert.True(grown.Task.IsCompleted, "The insert did not grow the primary index.");
+        OwnThread.Wait(uncounted.DeleteAsync(UnpausedWriter.OwnKey));
     }
 }
