@@ -35,7 +35,8 @@ public sealed class LockTimeoutBoundaryTests
         var timeout = Task.Run(silence.DeliverDueTimers);
         using (frozen)
         {
-            await frozen.ReachedAsync(timeout);
+            // The timer only cancels the receive; the reader decides once that receive has ended, on another thread.
+            await frozen.ReachedAsync(child.FollowingTask!);
             var status = child.GetLocalStatus();
             Assert.Equal(LatticeConnectionStateEnum.Disconnected, status.Connection);
             Assert.Equal(LatticeStatusReasonEnum.MasterTimeout, status.Reason);
