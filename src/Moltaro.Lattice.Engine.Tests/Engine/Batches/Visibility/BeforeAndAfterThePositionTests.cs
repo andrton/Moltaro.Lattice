@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.Engine.Tests.Engine.Batches.BatchSchema;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -50,7 +49,6 @@ public sealed class BeforeAndAfterThePositionTests
 
         await held.ReachedAsync();
 
-        var enumeration = OwnThread.Run(() => items.Enumerate().ToList());
         var byKey = new List<Task<Item?>>();
 
         foreach (var id in Replaced.Concat(Inserted).Concat(Deleted))
@@ -63,6 +61,9 @@ public sealed class BeforeAndAfterThePositionTests
         var firstOfNewTag = await StartAsync(reader, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions { Limit = 1 }));
         var newGroup = await StartAsync(reader, () => items.Index("ByGroup").Find(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions()));
         var doomed = await StartAsync(reader, () => items.Index("ByTag").Find(IndexKey.Equal("doomed"), new LatticeFindOptions()));
+
+        // After the reads that take the read switch, since an enumeration offers it at the end of its table.
+        var enumeration = OwnThread.Run(() => items.Enumerate().ToList());
 
         // The item that is no member, while the publication is held.
         Assert.Equal(("old", 1L), StateOf(items.Get(Other)));
@@ -99,25 +100,12 @@ public sealed class BeforeAndAfterThePositionTests
     }
 
     // Starts the read on a thread of its own and returns once it has taken its first root inside the engine,
-    // or ended: the read switch tells the first. A default handle is no root: the enumeration offers one at
-    // the end of its table, and the switch then arms itself again for the read it waits for.
+    // or ended: the read switch tells the first.
     private static async Task<Task<T>> StartAsync<T>(EngineDatabase database, Func<T> read)
     {
         var inside = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        void Inside(RootHandle handle)
-        {
-            if (handle.Equals(default(RootHandle)))
-            {
-                database.ArmReadSwitch(Inside);
-
-                return;
-            }
-
-            inside.TrySetResult();
-        }
-
-        database.ArmReadSwitch(Inside);
+        database.ArmReadSwitch(_ => inside.TrySetResult());
 
         var started = OwnThread.Run(read);
 
