@@ -231,7 +231,7 @@ another key type.
 
 - `DuplicateUserName` in the `IdentityResult`: the name is taken. For e-mail addresses,
   `RequireUniqueEmail` alone can miss two registrations at the same moment: declare the index
-  `ByNormalizedEmail` unique in your schema as well. Without that index two users can have one
+  `ByNormalizedEmail` unique in your schema as well. Without a unique index two users can have one
   address, and `FindByEmailAsync` then throws `InvalidOperationException` instead of choosing one
   of them, because the caller may be about to reset a password.
 - `LoginAlreadyAssociated`: the external login belongs to another user.

@@ -81,7 +81,8 @@ refusal becomes `DuplicateEmail`.
 `UserManager` first tells the store of a change, for example with `AddToRoleAsync`, and then calls
 `UpdateAsync`. If the store wrote the membership at once and the user then lost a race, Identity would
 report a failure while the membership stayed. So the store keeps the change and writes it in one
-batch with the user in `UpdateAsync`, `CreateAsync` or `DeleteAsync`. The batch also closes races:
+batch with the user in `UpdateAsync` or `CreateAsync`; `DeleteAsync` drops them and writes the removal
+of everything the user owns instead. The batch also closes races:
 every change of what a user owns replaces the user, so a delete of the user that runs beside it fails
 or wins as a whole, and one recovery code cannot be redeemed twice. The role store keeps the claims
 of a role in the same way. `KeptChanges` holds the changes of one object, and `KeptChangesByObject`
@@ -105,11 +106,12 @@ deletes or takes over what is now the login of the other user. A login and a pas
 most, because their keys do not name their owner. An object without kept changes is saved with the
 version it holds.
 
-**An insert of a user checks `BasedOnStored`.** An insert checks no version. `BasedOnStored` says that
-a stored record of the owner was changed or removed since nothing was kept. An object with such
-changes belonged to a user that was stored; if that user was deleted and the object is created again,
-a login or a passkey the changes rest on may be somebody else's now. `CreateAsync` of the user store
-refuses it as a concurrency failure. Changes that only add records do not set it.
+**An insert of a user checks `BasedOnStored`.** An insert checks no version. `BasedOnStored` says that,
+since nothing was kept, a stored login or passkey of the owner was changed (`KeptChanges.Change`) or a
+stored record of the owner was removed (`KeptChanges.Remove`). A token or a claim written over a stored
+one goes through `Put` and does not set it. An object with such changes belonged to a user that was
+stored; if that user was deleted and the object is created again, a login or a passkey the changes
+rest on may be somebody else's now. `CreateAsync` of the user store refuses it as a concurrency failure.
 
 **The role store needs no such check.** A role keeps only its claims. An added claim has a new `Guid`
 as its key, made by the store, and a removed one is a claim found under the role's id, whose key is
