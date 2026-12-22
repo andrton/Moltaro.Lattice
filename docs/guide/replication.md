@@ -82,12 +82,13 @@ when capacity returns.
 ## When the stream goes quiet
 
 An idle master sends a small heartbeat every 10 seconds. A child waits up to
-`MasterSilenceTimeout`, 30 seconds by default, for each complete frame. When the wait
-expires, the child stays `Ready` and reports `Disconnected` with the reason `MasterTimeout`;
-this can also happen when the child was too busy to process frames in time.
+`MasterSilenceTimeout`, 30 seconds by default, for the next byte from its master. When no byte
+arrives for that long, the child stays `Ready` and reports `Disconnected` with the reason
+`MasterTimeout`. Bytes that have arrived count, even when the child is too busy to read them in
+time.
 
-Shorten the timeout to detect a stalled stream sooner, or lengthen it for busy nodes; a short
-one can disconnect a healthy child. The heartbeat interval is a third of it. Values from three
+Shorten the timeout to detect a stalled stream sooner, or lengthen it for a slow network or a busy
+master; a short one can disconnect a healthy child. The heartbeat interval is a third of it. Values from three
 milliseconds to one day are accepted.
 
 ## When a child falls behind or disconnects
@@ -162,7 +163,7 @@ new object: check on demand or on a timer, not in a busy loop.
 | --- | --- |
 | `Connected` with `Memory` or `RootSlots` | The child waits for space to receive or apply a change. Check its budget and let long reads finish; it resumes when space returns. |
 | `Ready` and `Disconnected` | `MasterClosed` is an orderly end of the stream, `ConnectionLost` a transport loss, `Unknown` no more specific cause. Check write outcomes and replace the child. |
-| `MasterTimeout` | The child could not receive a complete frame in time. Check the connection and the load on both nodes. |
+| `MasterTimeout` | The child read no byte from its master in time. Check the connection and the load on both nodes. |
 | `WriteTimeout` | A forwarded write or lookup timed out after the sender took it, and the child disconnected. Check outstanding writes on a connected node. |
 | `Faulted` | The instance cannot serve further data operations. Resolve outstanding write outcomes and close it. |
 

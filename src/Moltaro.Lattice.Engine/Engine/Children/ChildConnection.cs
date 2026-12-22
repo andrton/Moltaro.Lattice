@@ -751,7 +751,7 @@ internal sealed class ChildConnection
         while (true)
         {
             requests.EndPauseOnceRead();
-            var frame = await _connection.ReceiveAsync(timeout: null, cancellationToken).ConfigureAwait(false);
+            var frame = await _connection.ReceiveAsync(reading: null, cancellationToken).ConfigureAwait(false);
 
             switch (frame.Kind)
             {

@@ -310,12 +310,12 @@ persists, the master can disconnect the child. The child keeps its last applied
 state for local reads. To resume replication, open a new child. Automatic
 reconnection and reload are planned.
 
-After opening, a child waits up to `MasterSilenceTimeout` for each
-complete frame from its master. The default is 30 seconds. An idle
+After opening, a child waits up to `MasterSilenceTimeout` for the next
+byte from its master. The default is 30 seconds. An idle
 master sends a heartbeat every 10 seconds by default. A heartbeat says
 nothing about freshness and needs no acknowledgement. A child that
-cannot obtain a frame in time reports `Disconnected` with `MasterTimeout`.
-This can happen even when data awaits a busy receiver. The
+reads no byte for that time reports `Disconnected` with `MasterTimeout`.
+Bytes that wait for a busy receiver count as arrived. The
 [receive deadline](milestone-1-engine-contract.md#following-the-master)
 excludes time spent applying changes or waiting for local space.
 

@@ -51,9 +51,7 @@ internal sealed class Follower
 
     private readonly TransactionAssembler _assembler;
 
-    private readonly TimeSpan _openTimeout;
     private readonly TimeSpan _silenceTimeout;
-    private readonly Action<bool> _received;
 
     // For the tests of the engine: the link to the master, the changes being applied and the assembler of
     // transactions.
@@ -105,9 +103,7 @@ internal sealed class Follower
         _changes = changes;
         _assembler = new TransactionAssembler(budget.Limit, budget);
         budget.KeepIdle(_assembler.ReturnIdlePieces);
-        _openTimeout = options.OpenTimeout;
         _silenceTimeout = options.MasterSilenceTimeout;
-        _received = pending.Received;
         _budget = budget;
         _inputs = inputs;
     }
@@ -132,12 +128,13 @@ internal sealed class Follower
 
         _applied = end.CaptureStart;
         _forwarder.Generation = end.Generation;
+        await using var reading = _link.OpenReading(cancellationToken);
 
         try
         {
             while (_applied < end.Readiness)
             {
-                if (!await ApplyNextAsync(_openTimeout, acknowledges: false, cancellationToken).ConfigureAwait(false))
+                if (!await ApplyNextAsync(reading, acknowledges: false, cancellationToken).ConfigureAwait(false))
                 {
                     throw new LatticeException(LatticeErrorEnum.Unavailable, "The master closed before this child had applied the transactions up to its readiness position.");
                 }
@@ -169,6 +166,8 @@ internal sealed class Follower
     {
         // The end of either side of the connection ends the other: the sender cancels it when it ends.
         using var ending = CancellationTokenSource.CreateLinkedTokenSource(closing);
+        await using var reading = new ReadProgress(_inputs?.SilenceTime ?? TimeProvider.System, _silenceTimeout, ending.Token,
+            _inputs?.BeforeChildSocketRead, _inputs?.BeforeChildReceiveCompletion, _inputs?.BeforeChildReceiveDecision);
         _inputs?.BeforeChildFollowing?.Invoke();
         var sending = _sender.RunAsync(ending);
 
@@ -180,7 +179,7 @@ internal sealed class Follower
 
             while (following)
             {
-                following = await ApplyNextAsync(timeout: null, acknowledges: true, ending.Token).ConfigureAwait(false);
+                following = await ApplyNextAsync(reading, acknowledges: true, ending.Token).ConfigureAwait(false);
             }
 
             _pending.Closed();
@@ -250,7 +249,7 @@ internal sealed class Follower
     // than the transactions whose last frames one fill of the buffer holds (Replication.FrameConnection). An
     // Applied sent only at the end of a transaction would wait as long as each transaction ended with a whole
     // frame of the next one already received, which a stream of transactions of several frames can keep up.
-    private async Task<bool> ApplyNextAsync(TimeSpan? timeout, bool acknowledges, CancellationToken cancellationToken)
+    private async Task<bool> ApplyNextAsync(ReadProgress reading, bool acknowledges, CancellationToken cancellationToken)
     {
         ulong sequence = 0;
         uint effectCount = 0;
@@ -261,15 +260,22 @@ internal sealed class Follower
         {
             // A buffered frame needs no socket operation to observe cancellation.
             cancellationToken.ThrowIfCancellationRequested();
-            var waiting = acknowledges && !_link.Connection.HoldsFrame;
-            if (waiting)
+            if (acknowledges && !_link.Connection.HoldsFrame)
             {
                 Acknowledge();
-                _pending.BeginReceive(_silenceTimeout);
             }
 
-            var frame = await _link.Connection.ReceiveAsync(timeout, waiting ? _received : null,
-                waiting ? _inputs?.BeforeChildReceiveCompletion : null, _inputs?.BeforeChildSocketRead, cancellationToken).ConfigureAwait(false);
+            ReceivedFrame frame;
+            try
+            {
+                frame = await _link.Connection.ReceiveAsync(reading, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException) when (acknowledges)
+            {
+                // No byte was read from the master for MasterSilenceTimeout.
+                _pending.ExpireReceive();
+                throw;
+            }
 
             if (frame.Kind == FrameKindEnum.Generation)
             {

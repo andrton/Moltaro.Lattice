@@ -625,8 +625,8 @@ secret and no TLS of its own. The handshake also checks the database name
 database, and a child loads only from a master of its own name. The name keeps a child
 from loading another database through a wrong address; it is not a secret and is no
 protection against a peer that lies. A child's open has a finite, configurable timeout for
-each wait: when the master cannot be reached, or nothing arrives from it, for that
-time, the open fails with Unavailable and the instance closes; a load that keeps
+each wait: when the master cannot be reached, or no byte arrives from it while the child
+waits, for that time, the open fails with Unavailable and the instance closes; a load that keeps
 arriving is not ended by it, and the cancellation of the open call bounds the whole open
 (decided after the study of S10, 17 November 2026).
 One connection multiplexes replication, write forwarding, advisory locks, status
@@ -1507,26 +1507,30 @@ A `Closed` before Ready fails the open.
 applied, until no suspension is left. The lock that guards the suspensions is taken alone,
 for a few instructions.
 
-**Waiting.** Before Ready, OpenTimeout bounds receipt of each frame.
+**Waiting.** Before Ready, OpenTimeout bounds each wait of the load and of the catch-up for the
+next byte, on the clock of the open; the open fails saying that no byte was read for it.
 Before its HelloReply a child accepts the frame `Waiting`, empty, with no flags and
 no correlation id: no turn to load has come yet, and its OpenTimeout starts again. After one,
 an open that times out says that no turn freed, names `ConcurrentChildLoadLimit` and points
 to the replication guide. A `Waiting` after the HelloReply is a malformed frame.
-After Ready, `MasterSilenceTimeout` bounds one wait for the next complete
-frame. A whole buffered frame needs no wait. A partial frame gets one
-monotonic interval across all socket reads. Each complete valid frame,
-including a fragment of a transaction or reply, allows another interval.
+After Ready, `MasterSilenceTimeout` bounds each wait for the next byte.
+A whole buffered frame needs no wait. Time counts only while the child
+waits for bytes (Replication.ReadProgress), and each byte read starts the
+interval again, a part of a frame too.
 The wait ends before local application, suspension or a pause for capacity.
 No receive traffic extends the separate deadline for a forwarded write.
 
-The timer and the completion of a socket read both check elapsed time
-under the pending request lock. A stale notification checks the current
-wait. Expiry is inclusive, even when the timer runs late. If a read
-reveals a malformed frame, expiry at that read takes precedence over
-the protocol error. Neither outcome confirms a forwarded write.
-A delayed continuation can lose the connection with bytes already waiting.
-The first decision of expiry stops sender take and socket admission
-and freezes delivery evidence before publishing `MasterTimeout`.
+The timer reads the clock: a stale or early notification arms it again for
+what is left of the current wait. At the timeout it cancels the posted
+receive, and the reader decides when that receive ends: bytes it returned,
+or bytes waiting in the system, are an arrival and the child reads on;
+otherwise the master is lost. Expiry is inclusive. A starved child thus runs
+past its deadline by the delay of its own continuation, and only while bytes
+keep arriving. Bytes read at the deadline are an arrival, so a malformed
+frame ends the link for its own reason; neither outcome confirms a
+forwarded write. The reader's decision of expiry stops sender take and socket
+admission under the pending request lock and freezes delivery evidence
+before publishing `MasterTimeout`.
 Already admitted sends can still arrive. The sender checks its own
 deadline and does not poll the receive clock. Call completion and
 cancellation of I/O run outside the lock. The first loss reason survives

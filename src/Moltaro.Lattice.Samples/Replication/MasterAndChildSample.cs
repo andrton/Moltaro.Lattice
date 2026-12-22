@@ -112,7 +112,7 @@ internal static class MasterAndChildSample
         Console.WriteLine($"The child is {local.State} and {local.Connection} ({local.Reason}).");
         if (local.Reason == LatticeStatusReasonEnum.MasterTimeout)
         {
-            Console.WriteLine("The child timed out waiting for a complete frame. A busy child can miss data already sent.");
+            Console.WriteLine("The child read no byte from its master within its MasterSilenceTimeout.");
         }
 
         if (local.State != LatticeDatabaseStateEnum.Ready)

@@ -111,10 +111,11 @@ public sealed class LatticeDatabaseOptions
     /// fails the open with <see cref="LatticeErrorEnum.Unavailable"/>. Normal shutdown
     /// gives the session a fresh budget of the same length.
     /// A child has this long while opening to reach the master and be accepted
-    /// by it, and afterwards for the next part of the database to arrive. A load that keeps
-    /// arriving is not ended by this timeout, however long it takes; the cancellation token of the
-    /// open call bounds the whole open. A part is a frame of at most 64 KiB and a header of 32
-    /// bytes; it has to arrive whole within the timeout. 30 seconds by default; finite and positive. A master gives
+    /// by it, and afterwards, while it loads, to receive the next byte of the database: the load ends
+    /// when the child waits this long and no byte arrives. A load that keeps arriving is not ended by
+    /// this timeout, however slowly or long it arrives; the cancellation token of the open call bounds
+    /// the whole open. Time the child spends on what it has received does not count, and bytes that
+    /// have arrived count even when the child is too busy to read them in time. 30 seconds by default; finite and positive. A master gives
     /// a node that connects to it the same time to introduce itself, and disconnects one that
     /// does not. A child that waits for a turn to load starts this time again each time a turn
     /// frees (<see cref="ConcurrentChildLoadLimit"/>).
@@ -122,8 +123,8 @@ public sealed class LatticeDatabaseOptions
     /// <remarks>
     /// <para>
     /// While the master cannot be reached, the child keeps trying until the time is up, so a child
-    /// may be started before its master. When the master cannot be reached, or nothing arrives
-    /// from it, for this time, the open fails with <see cref="LatticeErrorEnum.Unavailable"/> and
+    /// may be started before its master. When the master cannot be reached, or no byte arrives
+    /// from it while the child waits, for this time, the open fails with <see cref="LatticeErrorEnum.Unavailable"/> and
     /// the instance is closed. A failure that another attempt cannot mend ends the open at once
     /// with <see cref="LatticeErrorEnum.Unavailable"/>, without waiting for the time: the master
     /// refuses the child, what the master sent is not valid, or the <see cref="MemoryLimit"/> of
@@ -380,21 +381,21 @@ public sealed class LatticeDatabaseOptions
     public int ConcurrentChildLoadLimit { get; init; } = 10;
 
     /// <summary>
-    /// How long a ready child waits for the next complete frame from its master.
+    /// How long a ready child waits for the next byte from its master.
     /// The default is 30 seconds. Only the child uses this setting.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The master sends a heartbeat when idle for one third of this interval,
-    /// rounded down to whole milliseconds. Each complete frame allows a fresh wait.
-    /// Partial bytes do not extend a wait. Time spent applying changes or waiting
-    /// for local memory does not count. Opening uses <see cref="OpenTimeout"/>.
+    /// rounded down to whole milliseconds. Each byte that arrives starts the wait again, a part
+    /// of a frame too; bytes that have arrived and wait to be read count, also when the child is too
+    /// busy to read them in time. Time spent applying changes or waiting for local memory does not count. Opening uses <see cref="OpenTimeout"/>.
     /// A heartbeat does not extend a write's <see cref="SlowPeerTimeout"/> or a
     /// wait under <see cref="SynchronizationTimeout"/>.
     /// </para>
     /// <para>
     /// A shorter interval detects a stalled stream sooner but can disconnect a
-    /// healthy child if it is too busy to process incoming data in time. Scheduling
+    /// child whose master or network pauses for longer than it. Scheduling
     /// can delay detection. At expiry
     /// the child disconnects with <see cref="LatticeStatusReasonEnum.MasterTimeout"/>.
     /// Local reads remain available at the last applied position and can be stale.

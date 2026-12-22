@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 
 // The open timeout of a child bounds a wait, not the load (the documentation of
 // LatticeDatabaseOptions.OpenTimeout): how long a child waits to reach its master and be accepted by it,
-// and afterwards for the next part of the database to arrive.
+// and afterwards, while it loads, for the next byte of the database.
 // - A child whose master cannot be reached keeps trying and fails with Unavailable when OpenTimeout
 //   passes, and not before; it is closed and holds nothing (the allocator of the test counts its native
 //   memory, CountingNativeAllocator).

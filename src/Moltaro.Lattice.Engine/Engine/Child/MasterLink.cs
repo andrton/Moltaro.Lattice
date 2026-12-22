@@ -28,13 +28,14 @@ namespace Moltaro.Lattice.Engine.Child;
 // cannot load from (Replication.HelloCheck) end the open at once; so does a master of another database name, with
 // InvalidConfiguration and both names.
 //
-// The load (ReceiveSchemaAsync, ReceiveRootsAsync). Every receive waits for the next frame at most
-// OpenTimeout: a load that keeps arriving is not ended by the timeout, however long it takes. The
+// The load (ReceiveSchemaAsync, ReceiveRootsAsync), and the catch-up after it (OpenReading). Each waits for the next
+// byte at most OpenTimeout on the clock of the open, counted only while the child waits for bytes
+// (Replication.ReadProgress): a load that keeps arriving is not ended by the timeout, however slowly it comes. The
 // schema, and then the roots, each placed as soon as it is whole (RootPlacement); then LoadEnd.
 //
 // The waits, and how each ends: a connect and the reply to the Hello, at the end of the time left to
 // reach the master and be accepted by it; a pause between two attempts (Replication.RetryPause), at its
-// length or the end of that time, whichever comes first; a receive of the load, after OpenTimeout; a
+// length or the end of that time, whichever comes first; a receive of the load, once no byte was read for OpenTimeout; a
 // send, when the master has taken the bytes — the Hello and an Applied are small and the master reads
 // them. The token of the open ends each of them, and the close of the child is in that token. The waits
 // of the stream after the load are the follower's.
@@ -47,14 +48,17 @@ internal sealed class MasterLink : IDisposable
     internal FrameConnection Connection => _connection;
 
     private readonly TimeSpan _openTimeout;
+    private readonly TimeProvider _time;
     private readonly MemoryBudget _budget;
     private readonly Action? _beforeRead;
 
-    private MasterLink(FrameConnection connection, HelloBody master, TimeSpan openTimeout, MemoryBudget budget, Action? beforeRead)
+    private MasterLink(FrameConnection connection, HelloBody master, TimeSpan openTimeout, TimeProvider time, MemoryBudget budget,
+        Action? beforeRead)
     {
         _connection = connection;
         Master = master;
         _openTimeout = openTimeout;
+        _time = time;
         _budget = budget;
         _beforeRead = beforeRead;
     }
@@ -119,7 +123,7 @@ internal sealed class MasterLink : IDisposable
 
                     var master = MasterOf(reply, hello, masterUri);
 
-                    return new MasterLink(connection, master, openTimeout, budget, beforeRead);
+                    return new MasterLink(connection, master, openTimeout, time, budget, beforeRead);
                 }
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -158,16 +162,22 @@ internal sealed class MasterLink : IDisposable
         }
     }
 
+    // The reading of the open, for one step of it: the next byte from the master within OpenTimeout, on the clock of
+    // the open (see the class).
+    public ReadProgress OpenReading(CancellationToken cancellationToken) =>
+        new(_time, _openTimeout, cancellationToken, _beforeRead);
+
     // Receives the first part of the load: the schema of the master and the count of roots of each of
     // its entity types (Replication.Load.SchemaTransfer). Schema bytes beyond the memory the child may
     // take for its database cannot be held: Unavailable with the reason.
     public async Task<(LatticeSchema Schema, long[] Counts)> ReceiveSchemaAsync(long memoryLimit, CancellationToken cancellationToken)
     {
+        await using var reading = OpenReading(cancellationToken);
         using var bytes = new TransferBuffer(_budget);
 
         while (true)
         {
-            var frame = await _connection.ReceiveAsync(_openTimeout, null, null, _beforeRead, cancellationToken).ConfigureAwait(false);
+            var frame = await _connection.ReceiveAsync(reading, cancellationToken).ConfigureAwait(false);
 
             if (frame.Kind != FrameKindEnum.Schema)
             {
@@ -193,6 +203,7 @@ internal sealed class MasterLink : IDisposable
     // database cannot be held: Unavailable with the reason.
     public async Task<LoadEndBody> ReceiveRootsAsync(RootPlacement placement, long memoryLimit, CancellationToken cancellationToken)
     {
+        await using var reading = OpenReading(cancellationToken);
         using var assembler = new RootAssembler(memoryLimit, _budget);
         var completed = new List<ReadOnlySequence<byte>>();
 
@@ -200,7 +211,7 @@ internal sealed class MasterLink : IDisposable
         {
             while (true)
             {
-                var frame = await _connection.ReceiveAsync(_openTimeout, null, null, _beforeRead, cancellationToken).ConfigureAwait(false);
+                var frame = await _connection.ReceiveAsync(reading, cancellationToken).ConfigureAwait(false);
 
                 switch (frame.Kind)
                 {
@@ -310,7 +321,7 @@ internal sealed class MasterLink : IDisposable
 
         try
         {
-            return await connection.ReceiveAsync(timeout: null, waits.Token).ConfigureAwait(false);
+            return await connection.ReceiveAsync(reading: null, waits.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
