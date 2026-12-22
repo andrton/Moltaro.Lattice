@@ -2,20 +2,35 @@
 
 An ASP.NET Core application that signs its users in usually keeps them in a relational database
 through Entity Framework. `Moltaro.Lattice.AspNet.Identity` keeps them in a Lattice database instead.
-`UserManager`, `SignInManager` and `RoleManager` work as before; only the registration of the stores
-differs: `AddLatticeStores()` where the application would call `AddEntityFrameworkStores`.
+`UserManager`, `SignInManager` and `RoleManager` work as before, except for what
+[one user, one copy](#one-user-one-copy) describes. Only the registration of the stores differs:
+`AddLatticeStores()` where the application would call `AddEntityFrameworkStores`.
 
 This page goes from an empty project to a signed-in user, then says what to change before real
 users depend on it.
 
 ## From an empty project to a signed-in user
 
-You need the .NET 10 SDK or a later one. Create a web application and add two packages: the stores,
-and the registration of the database in dependency injection.
+You need the .NET 10 SDK or a later one. Create a web application:
 
 ```bash
 dotnet new web -o Accounts
 cd Accounts
+```
+
+Then add two parts of Lattice: the stores, and the registration of the database in dependency
+injection. No version of Lattice is published on nuget.org before its first release. Until then,
+clone the Lattice repository next to your project and reference its two projects:
+
+```bash
+git clone <address of the Lattice repository> ../Moltaro.Lattice
+dotnet add reference ../Moltaro.Lattice/src/Moltaro.Lattice.AspNet.Identity
+dotnet add reference ../Moltaro.Lattice/src/Moltaro.Lattice.DependencyInjection
+```
+
+After the first release, add the packages instead:
+
+```bash
 dotnet add package Moltaro.Lattice.AspNet.Identity --prerelease
 dotnet add package Moltaro.Lattice.DependencyInjection --prerelease
 ```
@@ -59,8 +74,8 @@ app.MapGet("/me", (ClaimsPrincipal user) => $"Signed in as {user.Identity!.Name}
 app.Run();
 ```
 
-Start it with `dotnet run` and note the address it prints, such as `http://localhost:5000`. In a
-second terminal, register a user, sign in with a cookie and ask who you are:
+Start it with `dotnet run --urls http://localhost:5000`. In a second terminal with a bash-like
+shell, such as Git Bash on Windows, register a user, sign in with a cookie and ask who you are:
 
 ```bash
 curl -i http://localhost:5000/register -H "Content-Type: application/json" \
@@ -81,15 +96,32 @@ breaks its rule, and the message names it.
 
 - The users and roles live in memory and are gone when the application stops. To keep them, see
   [keeping the users](#keeping-the-users).
-- A user is saved together with its roles, claims, logins, tokens and passkeys: all of it is
-  stored, or nothing.
+- A save of a user writes it together with the roles, claims, logins, tokens and passkeys that
+  were changed for it: all of it is stored, or nothing.
 - A user name is unique: when two requests register the same name at the same moment, one of them
   gets `DuplicateUserName`. The database keeps it unique, not a look before the save.
 - A lookup by id, name, e-mail, login or passkey goes through a key or an index of the database.
 
-For a database registered under a key, pass the key: `AddLatticeStores("identity")`. An application
-that registers its own sign-in pages uses `AddIdentityCore<IdentityUser>()`, `AddSignInManager()` and
-the cookies of `AddIdentityCookies()` in place of `AddIdentityApiEndpoints`; the stores are the same.
+For a database registered under a key, pass the key: `AddLatticeStores("identity")`.
+
+### Your own sign-in pages
+
+An application with sign-in pages of its own, such as Razor Pages, registers Identity without its
+endpoints. `AddDefaultTokenProviders` gives the tokens of a password reset and of an e-mail
+confirmation, and `AddIdentityCookies` the cookie that signs the user in. The stores are the same:
+
+```csharp
+builder.Services
+    .AddIdentityCore<IdentityUser>()
+    .AddRoles<IdentityRole>()
+    .AddSignInManager()
+    .AddDefaultTokenProviders()
+    .AddLatticeStores();
+builder.Services
+    .AddAuthentication(IdentityConstants.ApplicationScheme)
+    .AddIdentityCookies();
+builder.Services.AddAuthorization();
+```
 
 ### Creating the first roles
 
@@ -109,9 +141,36 @@ await app.WaitForShutdownAsync();
 
 ## Keeping the users
 
-A master that keeps its data in PostgreSQL keeps the users across restarts. Add the package
-`Moltaro.Lattice.PostgreSql` and `using Moltaro.Lattice.PostgreSql;`, and give the master a provider in
-place of `MemoryOnly`. The [hosting guide](hosting.md#keeping-data-in-postgresql) says what the server
+The database that `AddLattice` opens is a master: the node of the database that executes its
+writes. A master that keeps its data in PostgreSQL keeps the users across restarts. It needs two
+changes: the schema in a file of your own, and a storage provider.
+
+**The schema in a file.** With MemoryOnly the default declaration is enough as it is: the database
+is new at every start, so it can take the declaration of whichever version of the package you use.
+A store in PostgreSQL keeps the schema it was created with and refuses to open with another one
+(`InvalidSchema`). A later version of the package may change its default declaration, so the store
+needs the declaration it was created with, kept by you. Write the descriptor, the JSON text of the
+declaration, to a file of your project once: put this line right after the `using` lines of
+`Program.cs`, run the application once from the project folder, and remove the line.
+
+```csharp
+File.WriteAllText("identity.schema.json", LatticeIdentitySchema.CreateDescriptor<IdentityUser, IdentityRole>());
+```
+
+Then compile that file at every start, in place of the descriptor of the package. A web project
+publishes the file with the application, as it does `appsettings.json`:
+
+```csharp
+var descriptor = File.ReadAllText(Path.Combine(builder.Environment.ContentRootPath, "identity.schema.json"));
+var schema = LatticeSchema.Compile(descriptor);
+LatticeIdentitySchema.Validate<IdentityUser, IdentityRole>(schema);
+```
+
+**The provider.** Add `Moltaro.Lattice.PostgreSql`: before the first release with
+`dotnet add reference ../Moltaro.Lattice/src/Moltaro.Lattice.PostgreSql`, after it as a package.
+Add `using Moltaro.Lattice.PostgreSql;`, put the connection string under `ConnectionStrings:Identity`
+in the configuration, for example in `appsettings.json`, and give the master the provider in place
+of `MemoryOnly`. The [hosting guide](hosting.md#keeping-data-in-postgresql) says what the server
 needs and what each open error means.
 
 ```csharp
@@ -124,39 +183,38 @@ builder.Services.AddLattice(new LatticeDatabaseOptions
 });
 ```
 
-Before you rely on it, know three limits:
+Before you rely on it, know two limits:
 
 - **The schema of a durable store cannot change yet.** A new property of your user class needs a
   new field, and the tool that migrates a store to a changed schema does not exist yet. Until it
-  does, a user class that gains a stored property cannot be used with the store it had before. Decide the
-  fields of your user class before the first real user.
-- **Keep your schema in a file.** The store opens only with the schema it was created with, and
-  refuses another one with `InvalidSchema`. Save the text of `CreateDescriptor` as your schema file
-  once and compile that file, so that a later version of the package cannot change the schema under
-  the store.
+  does, a user class that gains a stored property cannot be used with the store it had before.
+  Decide the fields of your user class before the first real user.
 - **`ProtectPersonalData` is not supported.** The stores do not encrypt personal data. With
   `options.Stores.ProtectPersonalData = true`, `UserManager` throws `InvalidOperationException` when
-  it is created, so nothing is stored unprotected by mistake.
+  it is created, so nothing is stored unprotected by mistake. With `MapIdentityApi` that is the
+  first request that uses it: the application starts, and that request fails.
 
 ## Where the secrets travel
 
 Password hashes, security stamps, authenticator keys and recovery codes are ordinary stored data. The
-master holds them, its PostgreSQL store holds them, and every child holds a full copy in memory. A
-child loads and follows them over the
-[replication port](replication.md#security-of-the-replication-port), which has no authentication and
-no encryption: whoever reaches that port can read every user.
+master holds them, its PostgreSQL store holds them, and every child, a read replica on another
+server, holds a full copy in memory. Children load and follow the data over the replication port,
+which a master opens when its `ListenUri` is set. That port has no authentication and no
+encryption ([security of the replication port](replication.md#security-of-the-replication-port)).
+Whoever reaches it can read every user, and can also write: set a new password hash or add a role,
+and so take an account over.
 
-Keep the Identity data on a master alone, in a database of its own, or run children only on a network
-that you trust as much as the database itself.
+Keep the Identity data in a database of its own whose master has no `ListenUri`, so that it opens
+no port, or open the port only on a network that you trust as much as the database itself.
 
 ## Your own schema
 
-`CreateDescriptor` returns a default declaration: eight entity types, for users, roles, their claims,
-memberships, logins, tokens and passkeys. Use it as it is, or save it as your schema file and add
-your own fields and entity types. Then call `LatticeIdentitySchema.Validate` right after you compile
-it: if the schema lacks or changes something the stores need, it throws `LatticeException` with
-`InvalidSchema` and lists every difference. Without that call the stores find the same mistake at
-the first request that uses them.
+`CreateDescriptor` returns the descriptor of the default declaration: eight entity types, for users,
+roles, their claims, memberships, logins, tokens and passkeys. Use it as it is, or write it to a file
+as [keeping the users](#keeping-the-users) shows and add your own fields and entity types there. Call
+`LatticeIdentitySchema.Validate` right after you compile it: if the schema lacks or changes something
+the stores need, it throws `LatticeException` with `InvalidSchema` and lists every difference.
+Without that call the stores find the same mistake at the first request that uses them.
 
 Each settable property that your user class adds needs a [field](schema.md#the-descriptor) or the
 mark `[LatticeNotStored]`. `Validate` does not check this: the first use of the class fails with
@@ -176,7 +234,7 @@ mark `[LatticeNotStored]`. `Validate` does not check this: the first use of the 
 
 **When you do not know whether the user was stored.** After `IndeterminateOutcome`, the save may have
 happened. After `SynchronizationTimeout` on a child, the master stored it and the child has not
-applied it yet: wait for its `CommittedPosition` before you read
+applied it yet: wait for `LatticeException.CommittedPosition` before you read
 ([writes through a child](writes-and-outcomes.md#writes-through-a-child)). In both cases look the user
 up, for example with `FindByNameAsync`, before you register it again.
 
@@ -201,18 +259,21 @@ read gives a new object. Some code you are used to behaves differently.
 ## Listing users and roles
 
 `UserManager.Users` and `RoleManager.Roles` read every user or every role, each time they are
-enumerated, whatever the filter: no index serves them. On a rented ARM64 machine with 16 cores, with one
-caller and 100,000 users, `Users.Where(user => user.Email == email).ToList()` took about half a second
-(a median of 513 ms) and allocated about 108 MB of managed memory for each call. On the same machine a
-lookup through the store by id, by name or by login took 5 to 7 microseconds and allocated 1.0 to 1.5 KB.
+enumerated, whatever the filter: no index serves them. On an ARM64 machine with 16 cores, with one
+caller and 100,000 users, `Users.Where(user => user.Email == email).ToList()` took about half a
+second (a median of 513 ms) and allocated about 108 MB of managed memory for each call. On the same
+machine a lookup through the store by id, by name or by login took 5 to 7 microseconds and allocated
+1.0 to 1.5 KB.
 
-So do not search users through `Users` in a request. Use the lookups of `UserManager`, which go through
-the key and the indexes of the declaration: by id, name, e-mail, login or passkey. To search by a field of your own,
-declare an index on it in [your own schema](#your-own-schema) and find the users through that index
-([finding by index](reading.md#finding-by-index)). Keep `Users` for administration pages and tools.
+So do not search users through `Users` in a request. Use the lookups of `UserManager`, which go
+through the key and the indexes of the declaration: by id, name, e-mail, login or passkey. To search
+by a field of your own, declare an index on it in [your own schema](#your-own-schema) and find the
+users through that index ([finding by index](reading.md#finding-by-index)). Keep `Users` for
+administration pages and tools.
 
-`Users` and `Roles` are ordinary `IQueryable` sequences: use `ToList`, `Count` and `FirstOrDefault`. The
-asynchronous operators of Entity Framework, such as `ToListAsync`, do not apply to them.
+`Users` and `Roles` are ordinary `IQueryable` sequences: use `ToList`, `Count` and `FirstOrDefault`.
+The asynchronous operators of Entity Framework, such as `ToListAsync`, do not apply to them: with
+Entity Framework referenced they compile, and throw when they run.
 
 With a read limit set on the database (`ReadMemoryLimit` or `ReadTimeLimit`), a listing that goes
 beyond it ends in `LatticeException` with `ReadLimitExceeded`. So can the delete of a user or a role
@@ -222,9 +283,21 @@ a delete then deletes nothing.
 ## Several application servers
 
 Each server of the application can hold a child of the Identity database, after you have read
-[where the secrets travel](#where-the-secrets-travel). The master listens at its `ListenUri`
-([master and children](replication.md)). A child registers like the master, with its role and the
-address of the master; its schema comes from the master:
+[where the secrets travel](#where-the-secrets-travel). The master opens the replication port at its
+`ListenUri`, on the network interface that the host name resolves to:
+
+```csharp
+builder.Services.AddLattice(new LatticeDatabaseOptions
+{
+    DatabaseName = "identity",
+    PersistenceProvider = new LatticePostgreSqlProvider(
+        builder.Configuration.GetConnectionString("Identity")!, "identity"),
+    Schema = schema,
+    ListenUri = new Uri("lattice://identity-master:7400"),
+});
+```
+
+Each other server opens a child with the address of the master. Its schema comes from the master:
 
 ```csharp
 builder.Services.AddLattice(new LatticeDatabaseOptions
@@ -242,8 +315,9 @@ may not be found there. So carry the position of the database from each response
 request, and wait for it before Identity runs, as
 [reading your own writes](reading.md#reading-your-own-writes) says. This middleware does it with a
 cookie that Data Protection seals, so that a client cannot change it. Put it, with the two calls that
-follow it, before `app.MapIdentityApi<IdentityUser>()`, and add `using Microsoft.AspNetCore.DataProtection;`
-and `using System.Security.Cryptography;` at the top. Without the two calls, `WebApplication` runs
+follow it, before `app.MapIdentityApi<IdentityUser>()`, put the function `TryUnseal` at the end of
+`Program.cs`, and add `using Microsoft.AspNetCore.DataProtection;` and
+`using System.Security.Cryptography;` at the top. Without the two calls, `WebApplication` runs
 authentication before the middleware, and the check of the sign-in cookie can read the user before
 this server has waited for it:
 
@@ -257,18 +331,10 @@ app.Use(async (context, next) =>
 
     if (context.Request.Cookies.TryGetValue(PositionCookie, out var sealedPosition))
     {
-        string? text = null;
-        try
+        // Refused: the cookie was changed, or sealed with keys this server does not have.
+        if (!TryUnseal(protector, sealedPosition, out var position))
         {
-            text = protector.Unprotect(sealedPosition);
-        }
-        catch (CryptographicException)
-        {
-        }
-
-        // A position that was changed or is not one is refused, not ignored.
-        if (!LatticePosition.TryParse(text, out var position))
-        {
+            context.Response.Cookies.Delete(PositionCookie);
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             return;
         }
@@ -279,16 +345,21 @@ app.Use(async (context, next) =>
         }
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.SynchronizationTimeout)
         {
-            // This server is behind: the client may try again.
+            // Not served: this server is behind. The cookie stays, so that a retry waits again.
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return;
         }
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.HistoryMismatch)
         {
-            // The database was replaced since that position, and what was written then is not in it.
+            // Not served: the database was replaced since that position, and what was saved then is
+            // not in it. The cookie goes, so that a retry is served from the database as it is now.
+            context.Response.Cookies.Delete(PositionCookie);
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
         }
     }
 
+    // Served: the response carries the position this server has when the response starts.
     context.Response.OnStarting(() =>
     {
         var cookie = new CookieOptions { HttpOnly = true, SameSite = SameSiteMode.Lax, Secure = context.Request.IsHttps };
@@ -304,13 +375,48 @@ app.UseAuthentication();
 app.UseAuthorization();
 ```
 
+```csharp
+// The position sealed in the cookie, or false when the cookie was changed or its keys are not here.
+static bool TryUnseal(IDataProtector protector, string sealedPosition, out LatticePosition position)
+{
+    string? text;
+    try
+    {
+        text = protector.Unprotect(sealedPosition);
+    }
+    catch (CryptographicException)
+    {
+        text = null;
+    }
+
+    return LatticePosition.TryParse(text, out position);
+}
+```
+
+A request is served, or it is refused in one of three ways:
+
+- **`400`, and the cookie is deleted.** The cookie was changed, or it was sealed with keys of Data
+  Protection that this server does not have: the keys changed, or the servers do not share them. The
+  browser sends its next request without the cookie, so the user is not locked out, but that request
+  does not wait for the user's last save.
+- **`503`, and the cookie stays.** This server has not reached the position within the
+  `SynchronizationTimeout` of its child, 10 seconds by default. A retry waits again.
+- **`503`, and the cookie is deleted.** The position belongs to a database that was replaced since,
+  for example a MemoryOnly master that restarted, and what was saved then is not in it. The next
+  request is served from the database as it is now.
+
 The servers must share the keys of Data Protection, as they already must for the cookies of Identity.
-The wait is bounded by the `SynchronizationTimeout` of the child, 10 seconds by default.
 
 When the browser sends two requests at once, the response that arrives last sets the cookie, and it
 may carry the older position. The next request then waits only for that one and may not see what the
 other request saved. A page whose next step depends on its save should not send other requests at
 the same time.
+
+**When a child loses its master.** A child does not reconnect by itself
+([when a child falls behind or disconnects](replication.md#when-a-child-falls-behind-or-disconnects)).
+It still answers reads, but registrations and every other save on that server fail, and a request
+whose cookie carries a position the child has not reached waits and gets `503`. Restart the process
+of that server: it opens a new child, which loads the current data.
 
 The [Identity sample](../../src/Moltaro.Lattice.Samples/Hosting/IdentitySample.cs) registers a user,
 checks a password, and adds a role, an external login and a passkey.
