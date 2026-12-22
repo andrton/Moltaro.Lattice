@@ -93,6 +93,8 @@ internal static class DurableOpening
         Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
     }
 
-    private static Task<ILatticeDatabase> OpenAsync(ILatticePersistenceProvider provider, LatticeSchema? schema = null) =>
+    // The master the shared scenarios of a Durable master open: with a schema it creates the store, without one it
+    // opens the store as it is, with the default timeout of an open.
+    public static Task<ILatticeDatabase> OpenAsync(ILatticePersistenceProvider provider, LatticeSchema? schema = null) =>
         LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = provider, Schema = schema }).AsTask();
 }

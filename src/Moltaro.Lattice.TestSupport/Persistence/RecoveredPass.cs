@@ -1,8 +1,6 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Enumeration;
-using Moltaro.Lattice.TestSupport.Options;
 using Xunit;
 
 namespace Moltaro.Lattice.TestSupport.Persistence;
@@ -21,7 +19,7 @@ internal static class RecoveredPass
 
     public static async Task BesideInsertsAsync(ILatticePersistenceProvider provider)
     {
-        await using (var created = await OpenAsync(provider, DurableSchema.Compile()))
+        await using (var created = await DurableOpening.OpenAsync(provider, DurableSchema.Compile()))
         {
             var items = created.Set("Item");
 
@@ -31,7 +29,7 @@ internal static class RecoveredPass
             }
         }
 
-        await using var reopened = await OpenAsync(provider, schema: null);
+        await using var reopened = await DurableOpening.OpenAsync(provider);
         var stored = reopened.Set("Item");
         var inserted = FirstInserted;
         using var pass = stored.Enumerate().GetEnumerator();
@@ -60,7 +58,4 @@ internal static class RecoveredPass
         ["Product"] = product,
         ["Quantity"] = product,
     };
-
-    private static Task<ILatticeDatabase> OpenAsync(ILatticePersistenceProvider provider, LatticeSchema? schema) =>
-        LatticeDatabase.OpenAsync(new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, PersistenceProvider = provider, Schema = schema }).AsTask();
 }
