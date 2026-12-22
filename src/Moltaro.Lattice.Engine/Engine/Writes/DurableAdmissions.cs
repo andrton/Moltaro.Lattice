@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Positions;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Writes;
@@ -70,15 +71,13 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
         var left = deadline?.Left(time) ?? TimeSpan.MaxValue;
         var forwarded = left <= remaining;
 
-        // The deadline is rounded as ForwardedDeadline.Arm rounds it.
-        if (forwarded)
-        {
-            remaining = PositionClock.TimerDelay(left);
-        }
+        // The wait is rounded as ForwardedDeadline.Arm rounds it. Armed once, it reads no clock when it ends, so on the
+        // system clock it may end up to a millisecond early.
+        var wait = PeerDeadline.TimerDelay(forwarded ? left : remaining);
 
-        if (remaining > TimeSpan.Zero)
+        if (wait > TimeSpan.Zero)
         {
-            using var elapsed = new CancellationTokenSource(remaining, time);
+            using var elapsed = new CancellationTokenSource(wait, time);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken, elapsed.Token, _stopping.Token);
             try

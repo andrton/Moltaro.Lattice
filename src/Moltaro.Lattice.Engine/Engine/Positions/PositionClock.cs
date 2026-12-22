@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Positions;
 
@@ -84,12 +85,6 @@ internal sealed class PositionClock
     // other conditions before it throws.
     public static LatticeException OtherHistory() =>
         new(LatticeErrorEnum.HistoryMismatch, "The required position belongs to another database history than this database.");
-
-    // The delay of a timer for a remaining time. Timers count whole milliseconds and truncate a fraction,
-    // so it is rounded up: a timer never ends a wait early, and a positive fraction never becomes a loop
-    // of zero waits.
-    public static TimeSpan TimerDelay(TimeSpan remaining) =>
-        TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
 
     // Under the lock of the writes: publishes the coherent sequence and records first reach for the
     // targets it covers, taking the gate only when a target may be covered (see the class). Wake notifies
@@ -326,7 +321,7 @@ internal sealed class PositionClock
 
                 try
                 {
-                    await target.Signal.Task.WaitAsync(TimerDelay(remaining), _time, cancellationToken).ConfigureAwait(false);
+                    await target.Signal.Task.WaitAsync(PeerDeadline.TimerDelay(remaining), _time, cancellationToken).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {

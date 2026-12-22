@@ -89,7 +89,7 @@ internal sealed class ReadingPause(TimeProvider time, TimeSpan interval, Action 
     }
 
     // Under the lock, right after Count.
-    private void Arm() => _timer!.Change(_count < interval ? interval - _count : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+    private void Arm() => _timer!.Change(PeerDeadline.TimerDelay(interval - _count), Timeout.InfiniteTimeSpan);
 
     private void Expire()
     {

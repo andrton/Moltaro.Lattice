@@ -437,13 +437,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         _scheduled = pending.FirstSequence;
         Volatile.Write(ref _oldest, pending.Oldest);
         // Releasing a large prefix must not extend the next claim's lifetime.
-        var remaining = PeerTimeout - Time.GetElapsedTime(pending.Oldest);
-        if (remaining < TimeSpan.Zero)
-        {
-            remaining = TimeSpan.Zero;
-        }
-
-        _expiry!.Change(remaining, Timeout.InfiniteTimeSpan);
+        _expiry!.Change(PeerDeadline.TimerDelay(PeerTimeout - Time.GetElapsedTime(pending.Oldest)), Timeout.InfiniteTimeSpan);
     }
 
     private void Expire()

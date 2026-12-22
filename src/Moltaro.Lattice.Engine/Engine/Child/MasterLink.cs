@@ -92,7 +92,8 @@ internal sealed class MasterLink : IDisposable
 
             try
             {
-                using (var timeLeft = new CancellationTokenSource(remaining, time))
+                // A deadline that ends early is read again by the next round.
+                using (var timeLeft = new CancellationTokenSource(PeerDeadline.TimerDelay(remaining), time))
                 using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeLeft.Token))
                 {
                     await socket.ConnectAsync(endPoint, deadline.Token).ConfigureAwait(false);
@@ -150,7 +151,7 @@ internal sealed class MasterLink : IDisposable
             if (left > TimeSpan.Zero)
             {
                 var next = pause.Next();
-                var delay = PositionClock.TimerDelay(next < left ? next : left);
+                var delay = PeerDeadline.TimerDelay(next < left ? next : left);
 
                 await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
             }
@@ -303,7 +304,8 @@ internal sealed class MasterLink : IDisposable
             throw new TimeoutException("The open timeout passed before the master replied.");
         }
 
-        using var deadline = new CancellationTokenSource(timeout, time);
+        // Armed once, the deadline reads no clock when it ends, so on the system clock it may end up to a millisecond early.
+        using var deadline = new CancellationTokenSource(PeerDeadline.TimerDelay(timeout), time);
         using var waits = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
 
         try

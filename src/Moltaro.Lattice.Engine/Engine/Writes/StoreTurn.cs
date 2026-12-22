@@ -1,3 +1,5 @@
+using Moltaro.Lattice.Replication;
+
 namespace Moltaro.Lattice.Engine.Writes;
 
 // The turn of the store: one holder at a time, the waiters served in the order they joined. A bounded waiter is refused
@@ -51,7 +53,7 @@ internal sealed class StoreTurn
                 waiter.Joined = clock.GetTimestamp();
                 using (ExecutionContext.SuppressFlow())
                 {
-                    waiter.Timer = clock.CreateTimer(static state => ((Waiter)state!).Expire(), waiter, _bound,
+                    waiter.Timer = clock.CreateTimer(static state => ((Waiter)state!).Expire(), waiter, PeerDeadline.TimerDelay(_bound),
                         Timeout.InfiniteTimeSpan);
                 }
             }
@@ -131,7 +133,7 @@ internal sealed class StoreTurn
                 var left = turn._bound - (joined < holder ? joined : holder);
                 if (left > TimeSpan.Zero)
                 {
-                    Timer!.Change(left, Timeout.InfiniteTimeSpan);
+                    Timer!.Change(PeerDeadline.TimerDelay(left), Timeout.InfiniteTimeSpan);
                     return;
                 }
 

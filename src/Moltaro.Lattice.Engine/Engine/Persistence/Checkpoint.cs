@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Engine.Writes.Journaling;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Persistence;
@@ -113,7 +114,7 @@ internal sealed class Checkpoint
 
                 if (retry > TimeSpan.Zero)
                 {
-                    await Task.Delay(PositionClock.TimerDelay(retry), unsaved.Time, closing).ConfigureAwait(false);
+                    await Task.Delay(PeerDeadline.TimerDelay(retry), unsaved.Time, closing).ConfigureAwait(false);
                 }
                 else if (due != TimeSpan.Zero)
                 {
@@ -199,7 +200,7 @@ internal sealed class Checkpoint
             return;
         }
 
-        using var timer = new CancellationTokenSource(delay, unsaved.Time);
+        using var timer = new CancellationTokenSource(PeerDeadline.TimerDelay(delay), unsaved.Time);
         using var either = CancellationTokenSource.CreateLinkedTokenSource(closing, timer.Token);
         try
         {

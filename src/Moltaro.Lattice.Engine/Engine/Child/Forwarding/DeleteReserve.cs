@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
@@ -28,7 +29,8 @@ internal sealed class DeleteReserve(MemoryBudget budget, TimeSpan timeout, TimeP
             throw NotTaken();
         }
 
-        using var deadline = new CancellationTokenSource(left, time);
+        // Armed once, the deadline reads no clock when it ends, so on the system clock it may end up to a millisecond early.
+        using var deadline = new CancellationTokenSource(PeerDeadline.TimerDelay(left), time);
         using var ends = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token, _stopping.Token);
 
         try

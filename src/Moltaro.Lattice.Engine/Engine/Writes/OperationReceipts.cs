@@ -4,6 +4,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -285,7 +286,7 @@ internal sealed class OperationReceipts
 
                 try
                 {
-                    await signal.WaitAsync(PositionClock.TimerDelay(remaining), _time, token).ConfigureAwait(false);
+                    await signal.WaitAsync(PeerDeadline.TimerDelay(remaining), _time, token).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {
@@ -469,7 +470,7 @@ internal sealed class OperationReceipts
 
                     try
                     {
-                        await joined.WaitAsync(PositionClock.TimerDelay(remaining), time, token).ConfigureAwait(false);
+                        await joined.WaitAsync(PeerDeadline.TimerDelay(remaining), time, token).ConfigureAwait(false);
                     }
                     catch (TimeoutException)
                     {

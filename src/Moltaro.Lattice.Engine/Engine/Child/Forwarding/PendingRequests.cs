@@ -201,14 +201,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         return false;
     }
 
-    // System timers truncate sub-millisecond delays to zero. An early
-    // callback must not requeue itself immediately until time catches up.
-    // Only the notification is rounded, never the deadline.
-    private void ArmReceive(TimeSpan remaining)
-    {
-        var delay = remaining < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : remaining;
-        _receiveTimer!.Change(delay, Timeout.InfiniteTimeSpan);
-    }
+    private void ArmReceive(TimeSpan remaining) => _receiveTimer!.Change(PeerDeadline.TimerDelay(remaining), Timeout.InfiniteTimeSpan);
 
     public bool TryQueue(ForwardedCall call, CancellationToken token)
     {
@@ -698,8 +691,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         if (head is not null)
         {
             var start = _waited is { } waited && waited.QueuedAt < head.QueuedAt ? waited.QueuedAt : head.QueuedAt;
-            var remaining = interval - _time.GetElapsedTime(start);
-            due = remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+            due = PeerDeadline.TimerDelay(interval - _time.GetElapsedTime(start));
         }
 
         _timer!.Change(due, Timeout.InfiniteTimeSpan);
@@ -714,8 +706,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         var due = Timeout.InfiniteTimeSpan;
         if (_partStarted is { } started && (_first is null || _first.QueuedAt > started))
         {
-            var remaining = interval - _time.GetElapsedTime(started);
-            due = remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+            due = PeerDeadline.TimerDelay(interval - _time.GetElapsedTime(started));
             _sendTimer ??= PeerDeadline.CreateTimer(_time, static state => ((PendingRequests)state!).ExpireSend(), this);
         }
 

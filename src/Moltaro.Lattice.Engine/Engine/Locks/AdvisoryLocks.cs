@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Storage.Budgeting;
 
@@ -288,7 +289,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
                 break;
             }
 
-            await settlement.WaitAsync(PositionClock.TimerDelay(remaining), time)
+            await settlement.WaitAsync(PeerDeadline.TimerDelay(remaining), time)
                 .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 

@@ -1,3 +1,5 @@
+using Moltaro.Lattice.Replication;
+
 namespace Moltaro.Lattice.Engine.Writes;
 
 // The deadline of one attempt on the store: its token ends once the timeout passes on the clock of the progress without
@@ -24,7 +26,7 @@ internal sealed class AttemptDeadline : IDisposable
         _ended = new SessionCancellation(bound);
         using (ExecutionContext.SuppressFlow())
         {
-            _timer = progress.Time.CreateTimer(static state => ((AttemptDeadline)state!).Expire(), this, timeout,
+            _timer = progress.Time.CreateTimer(static state => ((AttemptDeadline)state!).Expire(), this, PeerDeadline.TimerDelay(timeout),
                 Timeout.InfiniteTimeSpan);
         }
     }
@@ -56,7 +58,7 @@ internal sealed class AttemptDeadline : IDisposable
             var left = _timeout - _progress.Time.GetElapsedTime(Math.Max(_started, _progress.Last));
             if (left > TimeSpan.Zero)
             {
-                _timer.Change(left, Timeout.InfiniteTimeSpan);
+                _timer.Change(PeerDeadline.TimerDelay(left), Timeout.InfiniteTimeSpan);
                 return;
             }
         }
