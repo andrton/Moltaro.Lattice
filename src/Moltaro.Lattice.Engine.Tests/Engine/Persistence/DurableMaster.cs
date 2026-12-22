@@ -95,7 +95,7 @@ internal static class DurableMaster
     {
         var failure = await Assert.ThrowsAsync<LatticeException>(() => write.WaitAsync(Bound));
         Assert.Equal(code, failure.Error);
-        Assert.Equal(id, failure.OperationId);
+        Assert.Equal(id.IsValid ? id : null, failure.OperationId);
         return failure;
     }
 
