@@ -27,7 +27,6 @@ public sealed class StatusFloodTests
         // The charge of a reply is at least its body.
         var replyBody = await nodes.ReplyBodyAsync(1);
         using var left = LoadRoom.Leave(nodes.Master, room);
-        var full = nodes.Master.Budget.Charged;
         var bound = ((room + Protocol.AppliedAndMaxFrame) / replyBody) + 1;
 
         var flood = nodes.FloodAsync(2, Flood);
@@ -52,7 +51,8 @@ public sealed class StatusFloodTests
         await nodes.Peer.Peer.EndedInOrderAsync();
         await flood.WaitAsync(TestWait.Bound);
 
-        await Eventually.HoldsAsync(() => nodes.Master.Budget.Charged <= full, "The master kept the charge of replies it never sent.");
+        left.Dispose();
+        await nodes.BackToUnconnectedAsync();
         Assert.Equal(LatticeDatabaseStateEnum.Ready, nodes.Master.State);
     }
 }

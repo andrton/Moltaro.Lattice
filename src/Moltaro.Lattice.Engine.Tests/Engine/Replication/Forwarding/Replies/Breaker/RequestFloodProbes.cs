@@ -1,8 +1,6 @@
-using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
-using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.ReplyNodes;
@@ -46,7 +44,6 @@ public sealed class RequestFloodProbes
         };
         var first = PeerFlood.Fresh(peer, body, 1, peer.Peer.NextStreamSequence);
         var taken = nodes.Accepted;
-        var ring = RetiredRingBytes(nodes.Master.InspectHeld());
         using var left = LoadRoom.Leave(nodes.Master, Room);
 
         var flood = PeerFlood.SendAsync(peer, Flood, (id, sequence) =>
@@ -67,33 +64,9 @@ public sealed class RequestFloodProbes
         await flood.WaitAsync(TestWait.Bound);
         await Eventually.HoldsAsync(() => Ended(nodes), "The connection of the peer did not end.");
         left.Dispose();
-        await BackToUnconnectedAsync(nodes, ring);
+        await nodes.BackToUnconnectedAsync();
         Assert.Equal(LatticeDatabaseStateEnum.Ready, nodes.Master.State);
     }
 
     private static bool Ended(ReplyNodes nodes) => Turns.Breaker.ConnectionProbe.Count(nodes.Master) == 0;
-
-    // Once the connection has ended, the master charges what it did before the peer connected, beside the growth of the
-    // ring of what is retired, which keeps the length of its peak while it is empty (Engine.Protection.RetiredMemory).
-    // The clocks move past OperationRetention and maintenance retires the outcomes of the flood: that states that they
-    // go, where counting them in from the table of outcomes would accept whatever it holds.
-    private static Task BackToUnconnectedAsync(ReplyNodes nodes, long ringBefore)
-    {
-        nodes.Advance(OperationRetention + (2 * WriteCoordinator.GenerationDuration));
-        HeldMemory held = default;
-
-        // A turn retires at most a page of outcomes (OperationReceipts).
-        return Eventually.HoldsAsync(
-            () =>
-            {
-                nodes.Master.TryRunMaintenanceTurn();
-                held = nodes.Master.InspectHeld();
-                return held.Charged == nodes.Unconnected + RetiredRingBytes(held) - ringBefore;
-            },
-            () => $"The master charged {held.Charged} bytes once the connection had ended and the outcomes of the flood were retired, where it "
-                + $"charged {nodes.Unconnected} before the peer connected and the ring of what is retired grew by {RetiredRingBytes(held) - ringBefore}.");
-    }
-
-    private static long RetiredRingBytes(HeldMemory held) =>
-        held.Arrays.Where(array => array.Owner == "RetiredQueue").Sum(HeldInventory.ArrayBytes);
 }

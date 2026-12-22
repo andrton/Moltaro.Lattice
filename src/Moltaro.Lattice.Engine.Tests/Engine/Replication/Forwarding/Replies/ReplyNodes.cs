@@ -7,6 +7,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
+using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -40,8 +41,11 @@ internal sealed class ReplyNodes : IAsyncDisposable
 
     private readonly SentReplies _sent;
 
+    // The bytes of the ring of what the master retired, read with Unconnected.
+    private readonly long _unconnectedRing;
+
     private ReplyNodes(EngineDatabase master, LoadedPeer peer, ControlledTime operations, ControlledTime delivery, StrongBox<int> accepted,
-        SentReplies sent, long unconnected)
+        SentReplies sent, HeldMemory unconnected)
     {
         Master = master;
         Peer = peer;
@@ -49,7 +53,8 @@ internal sealed class ReplyNodes : IAsyncDisposable
         Delivery = delivery;
         _accepted = accepted;
         _sent = sent;
-        Unconnected = unconnected;
+        Unconnected = unconnected.Charged;
+        _unconnectedRing = RetiredRingBytes(unconnected);
     }
 
     public EngineDatabase Master { get; }
@@ -121,7 +126,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
         try
         {
             var handshake = await Handshake.RecordSettledAsync(master);
-            var unconnected = master.Budget.Charged;
+            var unconnected = master.InspectHeld();
             var peer = await LoadedPeer.ConnectAsync(master, handshake, PeerReceiveBuffer);
             return new ReplyNodes(master, peer, operations, delivery, accepted, sent, unconnected);
         }
@@ -164,6 +169,28 @@ internal sealed class ReplyNodes : IAsyncDisposable
     {
         Operations.DeliverDueTimers();
         Delivery.DeliverDueTimers();
+    }
+
+    // Once the connection of the peer has ended and the room a test filled is given back, the master charges what it did
+    // before the peer connected, beside the growth of the ring of what is retired, which keeps the length of its peak
+    // while it is empty (Engine.Protection.RetiredMemory). The clocks move past OperationRetention and maintenance
+    // retires the outcomes of the requests: that states that they go, where counting them in would accept whatever the
+    // table of outcomes holds.
+    public Task BackToUnconnectedAsync()
+    {
+        Advance(OperationRetention + (2 * WriteCoordinator.GenerationDuration));
+        HeldMemory held = default;
+
+        // A turn retires at most a page of outcomes (OperationReceipts).
+        return Eventually.HoldsAsync(
+            () =>
+            {
+                Master.TryRunMaintenanceTurn();
+                held = Master.InspectHeld();
+                return held.Charged == Unconnected + RetiredRingBytes(held) - _unconnectedRing;
+            },
+            () => $"The master charged {held.Charged} bytes once the connection had ended and the outcomes of the requests were retired, where it "
+                + $"charged {Unconnected} before the peer connected and the ring of what is retired grew by {RetiredRingBytes(held) - _unconnectedRing}.");
     }
 
     // Sends the status requests of the ids from the first, in one send.
@@ -213,6 +240,9 @@ internal sealed class ReplyNodes : IAsyncDisposable
         Peer.Dispose();
         await Master.DisposeAsync();
     }
+
+    private static long RetiredRingBytes(HeldMemory held) =>
+        held.Arrays.Where(array => array.Owner == "RetiredQueue").Sum(HeldInventory.ArrayBytes);
 
     // The third value of the setting of Linux, its largest size, read from the machine because it may be raised there.
     private static int Largest(string setting) =>
