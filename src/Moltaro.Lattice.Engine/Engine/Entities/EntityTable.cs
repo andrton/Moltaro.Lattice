@@ -328,31 +328,13 @@ internal sealed class EntityTable
 
         try
         {
-            var found = TryFindSlot(key, hash, out var slot);
-
-            // The switch of the tests comes after each lookup that missed.
-            if (!found)
+            // One lookup, as a read by key: a miss is the answer (arena-protocol.md, "What a read sees"). The
+            // switch of the tests comes after the lookup that missed.
+            if (!TryFindSlot(key, hash, out var slot))
             {
                 _epochs.OfferReadSwitch(default);
-            }
-
-            // A view confirms a miss against a write published while it looked (arena-protocol.md, "What a read
-            // sees"); a read by key does not need to.
-            while (!found)
-            {
-                var before = _clock.Sequence;
-                found = TryFindSlot(key, hash, out slot);
-                if (found)
-                {
-                    break;
-                }
-
-                _epochs.OfferReadSwitch(default);
-                if (_clock.Sequence == before)
-                {
-                    result = default;
-                    return false;
-                }
+                result = default;
+                return false;
             }
 
             ref var entry = ref _roots.EntryOfSlot(slot);
@@ -422,7 +404,6 @@ internal sealed class EntityTable
                 {
                     pass.CheckRound(started, cancellationToken);
 
-                    var before = _clock.Sequence;
                     var table = _index.TableAndVersion(out var current);
 
                     // Step 1 of a round (arena-protocol.md, "An enumeration"): a grown table is walked
@@ -470,17 +451,14 @@ internal sealed class EntityTable
                         return true;
                     }
 
-                    // The end of the table, when the round neither stopped at its bound nor for room, at a sequence
-                    // unchanged since the round began (arena-protocol.md, "An enumeration"). The switch of the
-                    // tests comes before the round decides.
+                    // Step 4 of a round (arena-protocol.md, "An enumeration"): a round that walked to the end of
+                    // the table, stopped neither at its bound nor for room, ends the pass, whatever was published.
+                    // The switch of the tests comes before it ends.
                     if (room is null && position < stop)
                     {
                         _epochs.OfferReadSwitch(default);
 
-                        if (_clock.Sequence == before)
-                        {
-                            return false;
-                        }
+                        return false;
                     }
                 }
                 finally

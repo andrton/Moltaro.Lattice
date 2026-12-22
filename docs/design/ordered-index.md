@@ -883,8 +883,9 @@ protection.
    An entry not present throughout, one inserted, deleted or moved by a write during the
    search, carries no such promise: it may be met or not, as a separate read may find it or
    not. The same argument holds for any walk that stands only on entries it met and ends at a
-   round that walks to the end; an enumeration, and a view's confirmation of a miss, still
-   end at a round in which nothing is published ([Q102](../work/open-questions.md)).
+   round that walks to the end: an enumeration ends so as well ([the arena
+   protocol](arena-protocol.md), "An enumeration"), and a view's lookup is one walk of one
+   chain.
 8. **A take that waited.** A take that waited for the position of a publication finds its
    entity in the state the publication left, and the step goes on from there. The entries
    it passed before were seen before the position, a member of the same publication among

@@ -343,7 +343,7 @@ reads that could see it have left. A read cannot follow an old entry to a recrea
 A close waits for reads in progress before freeing memory. An owned copy is taken in one
 step inside the epoch. Application code that builds an owned result runs after the
 read leaves. A read that meets an unpublished stamp waits for that publication in memory.
-A read by key looks its key up once, and a view confirms a miss ("What a read sees"). The publishing thread
+A read by key and a view each look their key up once ("What a read sees"). The publishing thread
 looks at the readers when the items retired since its last look reach the number of slots
 or their bytes reach one segment, and whenever memory is short, a drain is asked for or
 the database closes; an array a structure handed over to wait for the reads counts as an
@@ -422,8 +422,8 @@ table and takes one stamped root. A generated view binds its field paths once
 for the actual schema before entering the epoch. Both sets run the synchronous
 viewer inside the epoch and read every field from that root. A hit samples the root, its member revision and the answer's
 sequence together; a version field of the view answers from that revision, since no
-version is stored. A raced delete answers at its tombstone's stamp. A stable miss
-answers at the sequence that remained unchanged across the lookup. The callback can
+version is stored. A raced delete answers at its tombstone's stamp. A miss answers
+after one lookup. The callback can
 borrow only read-only parts of the stored bytes. A scalar split across chunks is gathered by value from its parts.
 `GetString` decodes the parts in the schema encoding into an owned string.
 
@@ -584,13 +584,8 @@ the database has published. Once a node has reached a position, a read that begi
 finds every entity inserted up to it with one lookup, in its state at that position or a
 later one; an absent key is absent at that position or later.
 
-A view does one thing more. When its lookup misses, it loads the sequence of the database,
-looks again, and answers that the key is absent only when the sequence is unchanged after
-that lookup; otherwise it looks again. So a view whose lookup a write crossed finds an
-entity that write inserted. A read by key does not need this: the guarantee above holds
-with one lookup. The view keeps the confirmation because the engine's tests of views state
-it; no other guarantee rests on it. It costs only a miss: a second lookup and two loads of
-the sequence.
+A view looks its key up once, as a read by key does, and a miss is its answer: the
+guarantee above holds with one lookup.
 
 ### An enumeration
 
@@ -621,19 +616,25 @@ of work, however many entries a step has to pass, as after a growth. A round:
    outside the protection. Room made for an entry that then turns out deleted is counted all
    the same: the limit counts the capacity the pass holds, and the pass holds it whether or
    not that key is remembered.
-4. At the end of the table the pass ends, when the sequence of the database read as the round
-   began is unchanged after the walk; otherwise, and when the round walked its words without
-   finding an entity, the next round goes on from the position.
+4. A round that walks to the end of the table, having stopped neither at its bound nor for
+   room, ends the pass, whatever the database published meanwhile. A round that walked its
+   words without finding an entity and without reaching the end leaves the next round to go
+   on from the position.
 
 The pass counts the time of every step, its rounds and what lies between them included, and
 fails the round that would exceed a limit.
 
-Every entity that nobody changes during the pass is returned once: its entry is in the index
-throughout the pass, an entry does not move within a table, so a walk of a table meets it at
-its word, and a walk of a grown table from its start meets it too; the key it stores is the
-same in every root of its lifetime, so it is skipped only once it has been returned. Every
-returned entity is one written state, by the stamp of its entry. An insert, a replace, a
-delete or a growth never ends the pass, and a replace changes no entry of the index at all.
+Every entity that nobody changes during the pass is returned once, and the pass ends without
+waiting for a round in which nothing is published. A round meets every entry present
+throughout it at the words it reads, since an entry does not move within a table. Where the
+pass stands moves only past words some round read in the table of its version, so the entry
+of such an entity lies at or after that place until a round meets it, and the round that
+walks to the end of the table meets it at the latest. A growth restarts the walk from the
+start of the new table, at most once for each growth, and each growth doubles the table. The
+key an entry stores is the same in every root of its lifetime, so it is skipped only once it
+has been returned. Every returned entity is one written state, by the stamp of its entry. An
+insert, a replace, a delete or a growth never ends the pass nor keeps it from ending, and a
+replace changes no entry of the index at all.
 
 The set of returned keys owns a composite key in primary-key order.
 It remembers fixed fields and the length and UTF-16 code units of

@@ -50,7 +50,7 @@ public sealed class PassEndUnderWritesTests
         { true, "a growth" },
     };
 
-    [Theory(Skip = WithoutAQuietRound.Pending)]
+    [Theory]
     [MemberData(nameof(Passes))]
     public async Task Pass_under_a_writer_that_never_pauses_ends_within_the_rounds_of_the_same_pass_on_a_quiet_database_and_returns_every_entity_present_throughout_once(bool itsEntityType, string table)
     {

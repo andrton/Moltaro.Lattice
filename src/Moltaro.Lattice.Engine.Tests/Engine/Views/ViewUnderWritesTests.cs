@@ -18,7 +18,7 @@ public sealed class ViewUnderWritesTests
     // The offers of a view that misses: one, after its one lookup.
     private const int OffersOfAMiss = 1;
 
-    [Theory(Skip = WithoutAQuietRound.Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task View_under_a_writer_that_never_pauses_misses_a_key_absent_throughout_after_one_lookup_and_finds_a_key_present_throughout(bool itsEntityType)
