@@ -369,8 +369,8 @@ internal sealed partial class EngineDatabase
     // finds its root in the index, or the next root a step of a search through a secondary index takes,
     // runs the action, once, on its own thread and inside the protection of reads, after it has found the
     // root and before it reads it, with the handle of the root entry it found. A read that found no root
-    // offers it with a default handle before it decides to end: a view whose lookup missed, and a round of
-    // an enumeration whose walk reached the end of its table without an entity.
+    // offers it with a default handle before it decides: a view after each lookup that missed, and a round
+    // of an enumeration whose walk reached the end of its table without an entity.
     // A step that makes room outside the protection takes the same root again in its next round.
     // A test waits inside the
     // action, with a bounded wait, to keep that read inside the protection while the test writes, drains,

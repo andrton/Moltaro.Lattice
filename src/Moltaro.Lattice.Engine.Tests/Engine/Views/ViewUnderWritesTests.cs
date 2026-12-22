@@ -5,8 +5,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Views;
 
 // A view looks its key up once, as a read by key does, and a miss is its answer (docs/design/arena-protocol.md, "What
-// a read sees"), so a writer that never pauses (UnpausedWriter) cannot hold it back. Once its lookup missed, a view
-// offers the switch of the engine with a default handle: the test makes a publication land there
+// a read sees"), so a writer that never pauses (UnpausedWriter) cannot hold it back. After each lookup that missed, a
+// view offers the switch of the engine with a default handle: the test makes a publication land there
 // (PublicationAtEachTake) and counts those offers. A view of a key present throughout, which a writer of its entity
 // type replaces, finds it, with a publication landing between its lookup and its take of the root.
 public sealed class ViewUnderWritesTests
@@ -61,6 +61,6 @@ public sealed class ViewUnderWritesTests
         Assert.True(present, "The view reported a key present throughout absent.");
         Assert.False(absent);
         Assert.True(misses == OffersOfAMiss,
-            $"Once its lookup missed, the view offered the switch {misses} times, {OffersOfAMiss} expected: it looked its key up again.");
+            $"The view offered the switch with a default handle {misses} times, {OffersOfAMiss} expected: it looked its key up more than once.");
     }
 }

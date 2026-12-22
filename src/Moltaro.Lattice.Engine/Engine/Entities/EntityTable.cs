@@ -330,6 +330,12 @@ internal sealed class EntityTable
         {
             var found = TryFindSlot(key, hash, out var slot);
 
+            // The switch of the tests comes after each lookup that missed.
+            if (!found)
+            {
+                _epochs.OfferReadSwitch(default);
+            }
+
             // A view confirms a miss against a write published while it looked (arena-protocol.md, "What a read
             // sees"); a read by key does not need to.
             while (!found)
@@ -341,7 +347,6 @@ internal sealed class EntityTable
                     break;
                 }
 
-                // For the tests: a candidate miss is confirmed only by the next clock sample.
                 _epochs.OfferReadSwitch(default);
                 if (_clock.Sequence == before)
                 {
