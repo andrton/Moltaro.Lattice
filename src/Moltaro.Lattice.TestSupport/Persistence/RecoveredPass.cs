@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Enumeration;
 using Xunit;
@@ -7,7 +8,8 @@ namespace Moltaro.Lattice.TestSupport.Persistence;
 
 // A pass of a Durable master reopened from its store, the same for every provider: recovery keeps the number of each
 // lifetime, and the master numbers what it inserts after them, so a pass beside inserts returns exactly the recovered
-// entities, each once, and none it inserts. The inserts grow the primary index during the pass.
+// entities, each once, and none it inserts. The inserts grow the primary index during the pass. The store is created
+// by the open given, or by the shared one, whose close saves the base.
 internal static class RecoveredPass
 {
     private const int Recovered = 100;
@@ -17,9 +19,12 @@ internal static class RecoveredPass
     // The first product the writer beside the pass inserts, above every product recovered.
     private const int FirstInserted = 10_000;
 
-    public static async Task BesideInsertsAsync(ILatticePersistenceProvider provider)
+    public static async Task BesideInsertsAsync(
+        ILatticePersistenceProvider provider, Func<LatticeSchema, Task<ILatticeDatabase>>? create = null)
     {
-        await using (var created = await DurableOpening.OpenAsync(provider, DurableSchema.Compile()))
+        create ??= schema => DurableOpening.OpenAsync(provider, schema);
+
+        await using (var created = await create(DurableSchema.Compile()))
         {
             var items = created.Set("Item");
 

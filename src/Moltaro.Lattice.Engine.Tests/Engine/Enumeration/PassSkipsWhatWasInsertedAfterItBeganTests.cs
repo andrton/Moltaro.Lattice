@@ -198,6 +198,18 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
     public Task Pass_of_a_Durable_master_reopened_from_its_store_beside_inserts_returns_exactly_the_recovered_entities() =>
         RecoveredPass.BesideInsertsAsync(new ControlledProvider());
 
+    // The store is created by a master whose close saves no base, so the reopen replays every entity from the journal:
+    // the reopen read no image of the base, as the provider counts them at each open (ControlledProvider).
+    [Fact(Skip = InsertedAfterTheStart.Returned)]
+    public async Task Pass_of_a_Durable_master_reopened_from_its_journal_beside_inserts_returns_exactly_the_replayed_entities()
+    {
+        var provider = new ControlledProvider();
+
+        await RecoveredPass.BesideInsertsAsync(provider, async schema => await provider.OpenJournalOnlyAsync(schema));
+
+        Assert.Equal(0, provider.BaseImagesRead);
+    }
+
     private static async Task<List<long>> InsertAsync(ILatticeSet<IndexSchema.Uncounted> uncounted, long first, int count)
     {
         var ids = new List<long>();
