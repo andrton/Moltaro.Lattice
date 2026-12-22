@@ -6,7 +6,7 @@ delivered over several sprints.
 | Epic | Result | Status |
 | --- | --- | --- |
 | [1. Core](epic-1/README.md) | The database engine behind the existing public contract, as the first production milestone | Planned from the accepted [engine design](../design/planning-handoff.md): 42 sprints with briefs. The owner answered its questions on 14 November 2026, and those of the first independent review; the owner answered those of the later reviews as well, and seven independent reviews followed; the last found nothing that blocks. The owner approved the plan by merging it. In progress: the epic document has the status of every sprint |
-| [2. Storage for ASP.NET Core Identity](epic-2/README.md) | A package that keeps the users and roles of a standard ASP.NET Core Identity application in a Lattice database | Approved by the owner on 21 December 2026 in three sprints. S01 and S02 are done: the stores work on a master, passkeys included |
+| [2. Storage for ASP.NET Core Identity](epic-2/README.md) | A package that keeps the users and roles of a standard ASP.NET Core Identity application in a Lattice database | Approved by the owner on 21 December 2026 in three sprints, all done: the stores work on a master, through a child and after a restart, passkeys included, and the package has a guide. The architect's review and the close of the epic remain |
 | [3. After the first milestone](epic-3-after-the-first-milestone.md) | Change subscription, the lookup of referring entities, and what the first milestone left out | Outline; opened 18 November 2026. Comes after Epic 2 |
 
 The [refactoring backlog](refactoring.md) holds what the architect's review and the
