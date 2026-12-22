@@ -86,7 +86,7 @@ public sealed class KeptVersionTests
 
     // The same for a passkey that was changed, not removed: the change was based on a passkey of the
     // user, and the credential id can have another owner when the object is created again.
-    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Fact]
     public async Task Passkey_of_a_deleted_user_stays_with_its_new_user_when_the_object_is_created_again()
     {
         var validator = new ControlledValidator();

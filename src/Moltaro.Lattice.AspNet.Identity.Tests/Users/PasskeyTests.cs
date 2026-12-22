@@ -15,7 +15,7 @@ public sealed class PasskeyTests
         { 16, 42, ["usb", "nfc"], "Phone" },
     };
 
-    [Theory(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Theory]
     [MemberData(nameof(Forms))]
     public async Task Passkey_read_back_equals_the_one_stored(int credentialIdLength, uint signCount, string[]? transports, string? name)
     {
@@ -34,7 +34,7 @@ public sealed class PasskeyTests
         Assert.NotNull(app.Database.Set(Passkeys.EntityName).Get(Base64Url.EncodeToString(passkey.CredentialId)));
     }
 
-    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Fact]
     public async Task Credential_id_finds_its_user_and_an_unknown_one_finds_nobody()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -46,7 +46,7 @@ public sealed class PasskeyTests
         Assert.Null(await scope.Users.FindByPasskeyIdAsync(Passkeys.CredentialId(16, seed: 2)));
     }
 
-    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Fact]
     public async Task Passkey_of_another_user_is_not_found_for_this_one()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -61,7 +61,7 @@ public sealed class PasskeyTests
     // Identity has no error for this case. The relational store finds a passkey by its credential id
     // alone and updates it whoever owns it. A text key longer than 64 bytes takes another form in the
     // index (docs/decisions/index-structures.md), so the longest credential id is a case of its own.
-    [Theory(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Theory]
     [InlineData(16)]
     [InlineData(1_023)]
     public async Task Credential_id_of_another_user_stays_with_its_owner_and_the_save_is_a_duplicate_key(int credentialIdLength)
@@ -91,7 +91,7 @@ public sealed class PasskeyTests
 
     // The second add finds the first one, kept for the same object, and changes it. It stays an add
     // of a new passkey: an update of the stored one would write over the passkey of another user.
-    [Theory(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Theory]
     [InlineData(16)]
     [InlineData(1_023)]
     public async Task Credential_id_of_another_user_changed_again_before_the_save_stays_with_its_owner(int credentialIdLength)
@@ -117,7 +117,7 @@ public sealed class PasskeyTests
 
     // The other order: the passkey was free when it was kept as new, and another user took it before
     // the save. Changed again, it is still an add, and the save is refused.
-    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Fact]
     public async Task Passkey_kept_as_new_and_changed_again_is_not_written_over_one_another_user_stored_meanwhile()
     {
         var validator = new ControlledValidator();
@@ -139,7 +139,7 @@ public sealed class PasskeyTests
         Assert.Equal(0, Passkeys.Count(app, adaId));
     }
 
-    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Fact]
     public async Task Credential_id_of_another_user_is_not_removed()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -158,7 +158,7 @@ public sealed class PasskeyTests
 
     // A passkey is kept with its user object until that object is saved. The lookup by credential id
     // for that object sees it; the list of the user and the search without a user read the database.
-    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Fact]
     public async Task Passkey_a_validator_refused_is_found_for_its_object_and_stored_by_the_next_save()
     {
         var validator = new ControlledValidator();
@@ -180,7 +180,7 @@ public sealed class PasskeyTests
     }
 
     // The removal sees the add kept before it, and takes it back.
-    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Fact]
     public async Task Passkey_added_without_a_save_and_then_removed_is_not_stored()
     {
         var validator = new ControlledValidator();
@@ -199,7 +199,7 @@ public sealed class PasskeyTests
     }
 
     // As if the removal had not happened: the stored passkey is updated by the rule of an update.
-    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Fact]
     public async Task Passkey_removed_and_added_again_before_the_save_is_updated_as_stored()
     {
         var validator = new ControlledValidator();

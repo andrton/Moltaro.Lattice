@@ -51,7 +51,7 @@ public sealed class SchemaCheckTests
     }
 
     // A schema that passes the check must not fail when the store writes the list.
-    [Theory(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Theory]
     [InlineData("""{ "Type": "Int32" }""")]
     [InlineData("""{ "Type": "String", "Nullable": true }""")]
     [InlineData("""{ "Type": "String", "Comparison": "OrdinalIgnoreCase" }""")]

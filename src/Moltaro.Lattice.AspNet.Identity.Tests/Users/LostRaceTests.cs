@@ -42,7 +42,7 @@ public sealed class LostRaceTests
         Assert.Equal(before, UserParts.Count(app, userId, part));
     }
 
-    [Theory(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Theory]
     [InlineData("added")]
     [InlineData("renamed")]
     [InlineData("removed")]

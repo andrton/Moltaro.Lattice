@@ -5,8 +5,8 @@ namespace Moltaro.Lattice.AspNet.Identity;
 
 // The changes of what one user or role owns, kept until that object is saved and written with it in
 // one batch. The version of the object protects them: every other save of what it owns gives it a new
-// one, and then the batch is refused. A login needs that most. It is the only record whose key does
-// not name its owner, so a change based on an older version could reach a login of somebody else.
+// one, and then the batch is refused. A login and a passkey need that most. Their keys do not name
+// their owner, so a change based on an older version could reach a record of somebody else.
 internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, string ownerIndex)
 {
     // A batch takes one operation per entity, so the last change of a record is the one kept.
@@ -15,9 +15,10 @@ internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, 
     // The version the owner had when the first of the changes was made. A save at another one is refused.
     public string? OwnerVersion { get; private set; }
 
-    // Whether a stored record was removed since nothing was kept, even if it was added again later.
-    // The owner was stored then. Once nothing is kept, the next StartAt clears it.
-    public bool RemovedStored { get; private set; }
+    // Whether a stored record of the owner was changed or removed since nothing was kept, even if it was
+    // added again later. The changes rest on the owner as it was stored then, which an insert of the
+    // owner does not check. Once nothing is kept, the next StartAt clears it.
+    public bool BasedOnStored { get; private set; }
 
     // Before a lookup or a change. The version is taken over only while nothing is kept.
     public void StartAt(string? ownerVersion)
@@ -25,7 +26,7 @@ internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, 
         if (_changes.Count == 0)
         {
             OwnerVersion = ownerVersion;
-            RemovedStored = false;
+            BasedOnStored = false;
         }
     }
 
@@ -52,12 +53,28 @@ internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, 
         return [.. untouched, .. kept];
     }
 
-    // Adds a record whose key must be free, or the save reports the error. Ask Restore first.
-    public void Add(LatticeRecord record, IdentityError whenTaken) =>
-        _changes[IdOf(record)] = new KeptChange(record, WhenTaken: whenTaken);
+    // Adds a record whose key must be free. A taken key is refused with whenTaken, or without an
+    // Identity error as the database reported it. Ask Restore first.
+    public void Add(LatticeRecord record, IdentityError? whenTaken) =>
+        _changes[IdOf(record)] = new KeptChange(record, IsNew: true, WhenTaken: whenTaken);
 
     // Stores a record of the owner, over the stored one if there is one. It does not ask whose that is.
     public void Put(LatticeRecord record) => _changes[IdOf(record)] = new KeptChange(record);
+
+    // Changes a record of the owner that Get or Restore returned. One kept as new stays new, so it never
+    // turns into a write over a record somebody else stored meanwhile. A stored one is written over.
+    public void Change(LatticeRecord record)
+    {
+        var id = IdOf(record);
+        if (_changes.TryGetValue(id, out var kept))
+        {
+            _changes[id] = kept with { Record = record };
+            return;
+        }
+
+        _changes[id] = new KeptChange(record);
+        BasedOnStored = true;
+    }
 
     // Cancels a kept removal: the record is still stored and is returned. Null when none is kept.
     public LatticeRecord? Restore(string entityName, object key)
@@ -81,7 +98,7 @@ internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, 
         if (stored is not null && Equals(stored[ownerField], record[ownerField]))
         {
             _changes[id] = new KeptChange(stored, IsRemoval: true);
-            RemovedStored = true;
+            BasedOnStored = true;
         }
     }
 

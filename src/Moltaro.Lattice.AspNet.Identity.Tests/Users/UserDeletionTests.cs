@@ -36,7 +36,7 @@ public sealed class UserDeletionTests
         Assert.Equal([1, 0, 0, 1], EveryPart.Select(part => UserParts.Count(app, graceId, part)));
     }
 
-    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [Fact]
     public async Task Deleting_a_user_removes_its_passkeys_and_leaves_those_of_others()
     {
         await using var app = await IdentityApp.StartAsync();

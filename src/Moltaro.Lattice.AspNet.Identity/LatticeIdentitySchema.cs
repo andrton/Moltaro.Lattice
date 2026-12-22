@@ -209,6 +209,11 @@ public static class LatticeIdentitySchema
             {
                 problems.Add($"field '{actual.Name}.{field.Name}' must have the comparison {field.Declaration.Comparison}");
             }
+            else if (field.Declaration.Element is { } element && !IsSame(element, found.Declaration.Element!))
+            {
+                var nullable = element.IsNullable ? "nullable " : "";
+                problems.Add($"field '{actual.Name}.{field.Name}' must be a list of {nullable}{element.Type} with the comparison {element.Comparison}");
+            }
         }
 
         // The application's own class fills the fields it adds to the user and the role. The
@@ -226,6 +231,10 @@ public static class LatticeIdentitySchema
             }
         }
     }
+
+    // An element of a list is compared as a field is.
+    private static bool IsSame(LatticeValueDeclaration required, LatticeValueDeclaration actual) =>
+        actual.Type == required.Type && actual.IsNullable == required.IsNullable && actual.Comparison == required.Comparison;
 
     private static void CompareIndexes(LatticeEntityType required, LatticeEntityType actual, List<string> problems)
     {
