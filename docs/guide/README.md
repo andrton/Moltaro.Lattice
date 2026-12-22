@@ -12,6 +12,7 @@ pages add what you need once the first program runs.
 | [Named advisory locks](advisory-locks.md) | Callers on different nodes need to coordinate an edit across reads and writes |
 | [Master and children](replication.md) | You run read replicas: naming the database, securing the port, a child that falls behind or disconnects, local status |
 | [Hosting a database](hosting.md) | You keep data in PostgreSQL, size the memory budget, close a database, register it with dependency injection |
+| [ASP.NET Core Identity](identity.md) | You keep the users and roles of an ASP.NET Core application in Lattice: from an empty project to a signed-in user, durable users, several servers |
 
 The [samples](../../src/Moltaro.Lattice.Samples/README.md) run every feature in order, from
 simple to complex. The XML documentation of each public member states its exact behavior and
