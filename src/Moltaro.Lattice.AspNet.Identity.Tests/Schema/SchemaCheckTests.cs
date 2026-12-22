@@ -50,6 +50,19 @@ public sealed class SchemaCheckTests
         Assert.Contains("entity type 'IdentityUserPasskey' is missing", exception.Message);
     }
 
+    // A schema that passes the check must not fail when the store writes the list.
+    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    public void List_with_another_element_type_is_refused()
+    {
+        var schema = AppSchema.CompileWith(tables =>
+            tables.Table("IdentityUserPasskey").Named("Fields", "Transports")["Element"] = new JsonObject { ["Type"] = "Int32" });
+
+        var exception = Assert.Throws<LatticeException>(() => LatticeIdentitySchema.Validate<AppUser, AppRole>(schema));
+
+        Assert.Equal(LatticeErrorEnum.InvalidSchema, exception.Error);
+        Assert.Contains("field 'IdentityUserPasskey.Transports'", exception.Message);
+    }
+
     [Fact]
     public void Application_chooses_identities_and_string_storage_and_adds_fields()
     {

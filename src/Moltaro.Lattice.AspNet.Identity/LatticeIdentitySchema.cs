@@ -104,7 +104,8 @@ public static class LatticeIdentitySchema
     /// A schema that passes declares, for each entity type of the default declaration: the same
     /// primary key, with its fields in the same order; every field, with the same type,
     /// nullability and string comparison; every index, on the same fields, and unique where the
-    /// default is. The version of the user and of the role is <c>ConcurrencyStamp</c>. A field
+    /// default is. The element of a list is compared as a field is. The version of the user and of
+    /// the role is <c>ConcurrencyStamp</c>. A field
     /// that the application added to another entity type is nullable, and only such a field is the
     /// version there. The check does not bind the classes: a property without a field is found by
     /// the database when the class is first used.

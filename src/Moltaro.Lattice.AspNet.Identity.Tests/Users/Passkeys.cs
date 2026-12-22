@@ -32,6 +32,24 @@ internal static class Passkeys
             Name = name,
         };
 
+    // What an update of a stored passkey leaves: the name, the sign count and the flags of verification
+    // and backup from the change, every other field as it was stored.
+    public static UserPasskeyInfo Updated(UserPasskeyInfo stored, UserPasskeyInfo change) =>
+        new(
+            stored.CredentialId,
+            stored.PublicKey,
+            stored.CreatedAt,
+            change.SignCount,
+            stored.Transports,
+            change.IsUserVerified,
+            stored.IsBackupEligible,
+            change.IsBackedUp,
+            stored.AttestationObject,
+            stored.ClientDataJson)
+        {
+            Name = change.Name,
+        };
+
     // Adds a passkey to a stored user in a unit of work of its own.
     public static async Task StoreAsync(IdentityApp app, string userId, UserPasskeyInfo passkey)
     {

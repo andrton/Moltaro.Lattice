@@ -42,21 +42,7 @@ public sealed class PasskeyTests
         var changed = Passkeys.New(credentialId, seed: 2, signCount: 8, transports: ["ble"], name: "Work laptop");
         await Passkeys.StoreAsync(app, userId, changed);
 
-        var expected = new UserPasskeyInfo(
-            credentialId,
-            original.PublicKey,
-            original.CreatedAt,
-            changed.SignCount,
-            original.Transports,
-            changed.IsUserVerified,
-            original.IsBackupEligible,
-            changed.IsBackedUp,
-            original.AttestationObject,
-            original.ClientDataJson)
-        {
-            Name = changed.Name,
-        };
-        Passkeys.AssertEqual(expected, await Passkeys.StoredAsync(app, userId, credentialId));
+        Passkeys.AssertEqual(Passkeys.Updated(original, changed), await Passkeys.StoredAsync(app, userId, credentialId));
         Assert.Equal(1, Passkeys.Count(app, userId));
     }
 
@@ -151,20 +137,24 @@ public sealed class PasskeyTests
         Passkeys.AssertEqual(passkey, await Passkeys.StoredAsync(app, userId, passkey.CredentialId));
     }
 
+    // As if the removal had not happened: the stored passkey is updated by the rule of an update.
     [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
-    public async Task Passkey_removed_and_added_again_before_the_save_stays_stored()
+    public async Task Passkey_removed_and_added_again_before_the_save_is_updated_as_stored()
     {
         var validator = new ControlledValidator();
         await using var app = await IdentityApp.StartAsync(validator: validator);
         var userId = await app.AddUserAsync("ada");
-        var passkey = Passkeys.New(Passkeys.CredentialId(16));
-        await Passkeys.StoreAsync(app, userId, passkey);
+        var credentialId = Passkeys.CredentialId(16);
+        var original = Passkeys.New(credentialId, seed: 1, signCount: 7, transports: ["usb", "nfc"], name: "Laptop");
+        await Passkeys.StoreAsync(app, userId, original);
         await using var scope = app.NewScope();
         var user = (await scope.Users.FindByIdAsync(userId))!;
 
-        await validator.RefuseAsync(() => scope.Users.RemovePasskeyAsync(user, passkey.CredentialId));
-        Assert.True((await scope.Users.AddOrUpdatePasskeyAsync(user, passkey)).Succeeded);
+        await validator.RefuseAsync(() => scope.Users.RemovePasskeyAsync(user, credentialId));
+        var changed = Passkeys.New(credentialId, seed: 2, signCount: 8, transports: ["ble"], name: "Work laptop");
+        Assert.True((await scope.Users.AddOrUpdatePasskeyAsync(user, changed)).Succeeded);
 
-        Passkeys.AssertEqual(passkey, await Passkeys.StoredAsync(app, userId, passkey.CredentialId));
+        Passkeys.AssertEqual(Passkeys.Updated(original, changed), await Passkeys.StoredAsync(app, userId, credentialId));
+        Assert.Equal(1, Passkeys.Count(app, userId));
     }
 }
