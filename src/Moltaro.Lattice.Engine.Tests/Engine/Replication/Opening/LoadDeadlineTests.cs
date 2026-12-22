@@ -68,12 +68,11 @@ public sealed class LoadDeadlineTests
             DeliveryTime = time,
             BeforeChildSocketRead = () =>
             {
+                load.ObserveRead();
                 if (Volatile.Read(ref child)?.State == LatticeDatabaseStateEnum.CatchingUp)
                 {
                     catchingUp.TrySetResult();
                 }
-
-                load.ObserveRead();
             },
         });
         await using var closing = child;

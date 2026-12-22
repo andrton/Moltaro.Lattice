@@ -16,7 +16,7 @@ public sealed class ReceiveDeadlineTests
     [Theory]
     [InlineData(-1)]
     [InlineData(0)]
-    public async Task Each_short_read_of_one_frame_starts_the_wait_again_so_a_frame_slower_than_the_timeout_is_applied(int ticks)
+    public async Task Each_short_read_of_one_frame_starts_the_wait_again_so_a_frame_as_slow_as_the_timeout_is_applied(int ticks)
     {
         var time = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs

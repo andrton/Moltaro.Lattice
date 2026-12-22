@@ -14,7 +14,8 @@ public sealed class DurableRetentionTests
     private static readonly TimeSpan PastTheRetention = Retention + WriteCoordinator.GenerationDuration;
 
     // The master's own work, the rotation and the retirement, comes due while the first commit is held and waits for
-    // the turn of the store, which passes in order: the retirement runs before the group of the queued write.
+    // the turn of the store, which passes in order: the retirement runs before the group of the queued write. The check
+    // of the leadership is on a clock of its own that does not move, so only those two wait for the turn.
     [Fact]
     public async Task An_admitted_write_held_before_its_group_past_the_retention_is_unknown_while_held_and_then_executed_once()
     {
@@ -23,7 +24,7 @@ public sealed class DurableRetentionTests
         var ids = new List<LatticeOperationId>();
         var waitingForTurn = 0;
         await using var master = await OpenAsync(provider, time, ids.Add, Retention, attempt: TimeSpan.FromHours(1),
-            waitingForTurn: () => Interlocked.Increment(ref waitingForTurn));
+            leadership: new ControlledTime(), waitingForTurn: () => Interlocked.Increment(ref waitingForTurn));
         using var held = new HeldEngineCallback();
         provider.Committing = _ => held.HoldAsync();
         var pieces = master.Set("Piece");
@@ -35,7 +36,7 @@ public sealed class DurableRetentionTests
 
         time.Advance(PastTheRetention);
         time.DeliverDueTimers();
-        await Eventually.HoldsAsync(() => Volatile.Read(ref waitingForTurn) >= 2,
+        await Eventually.HoldsAsync(() => Volatile.Read(ref waitingForTurn) == 2,
             "The rotation and the retirement did not wait for the turn of the store.");
         Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(ids[1])).State);
         var repeat = pieces.DeleteAsync(2L, ids[1]).AsTask();
