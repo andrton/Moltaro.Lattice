@@ -51,11 +51,14 @@ public sealed class SchemaCheckTests
     }
 
     // A schema that passes the check must not fail when the store writes the list.
-    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
-    public void List_with_another_element_type_is_refused()
+    [Theory(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [InlineData("""{ "Type": "Int32" }""")]
+    [InlineData("""{ "Type": "String", "Nullable": true }""")]
+    [InlineData("""{ "Type": "String", "Comparison": "OrdinalIgnoreCase" }""")]
+    public void List_whose_element_is_declared_otherwise_is_refused(string element)
     {
         var schema = AppSchema.CompileWith(tables =>
-            tables.Table("IdentityUserPasskey").Named("Fields", "Transports")["Element"] = new JsonObject { ["Type"] = "Int32" });
+            tables.Table("IdentityUserPasskey").Named("Fields", "Transports")["Element"] = JsonNode.Parse(element));
 
         var exception = Assert.Throws<LatticeException>(() => LatticeIdentitySchema.Validate<AppUser, AppRole>(schema));
 

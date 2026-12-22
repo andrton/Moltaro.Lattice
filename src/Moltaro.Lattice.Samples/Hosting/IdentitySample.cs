@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Samples.Hosting;
 // ASP.NET Core Identity with its users and roles in a Lattice database. The application
 // keeps using UserManager and RoleManager; only the registration of the stores differs.
 // The sample registers a user, gives it a role, an external login and a passkey, and finds
-// it by each.
+// it by its name, its login and its passkey.
 internal static class IdentitySample
 {
     public static async Task RunAsync()

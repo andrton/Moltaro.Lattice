@@ -10,7 +10,8 @@ internal static class Passkeys
     public static byte[] CredentialId(int length, byte seed = 1) =>
         [.. Enumerable.Range(0, length).Select(position => (byte)(seed + position))];
 
-    // A passkey whose every field differs from that of another passkey with another seed.
+    // A passkey whose public key, creation time, flags, attestation object and client data differ from
+    // those of a passkey with another seed. The other fields are the parameters.
     public static UserPasskeyInfo New(
         byte[] credentialId,
         byte seed = 1,
@@ -74,7 +75,6 @@ internal static class Passkeys
         Assert.Equal(expected.CredentialId, actual.CredentialId);
         Assert.Equal(expected.PublicKey, actual.PublicKey);
         Assert.Equal(expected.Name, actual.Name);
-        Assert.Equal(expected.CreatedAt, actual.CreatedAt);
         Assert.Equal(expected.SignCount, actual.SignCount);
         Assert.Equal(expected.IsUserVerified, actual.IsUserVerified);
         Assert.Equal(expected.IsBackupEligible, actual.IsBackupEligible);
@@ -82,8 +82,12 @@ internal static class Passkeys
         Assert.Equal(expected.AttestationObject, actual.AttestationObject);
         Assert.Equal(expected.ClientDataJson, actual.ClientDataJson);
 
-        // No transports and an empty list are two different answers of the browser.
-        Assert.Equal(expected.Transports is null, actual.Transports is null);
-        Assert.Equal(expected.Transports ?? [], actual.Transports ?? []);
+        // The same instant, read in UTC: the database keeps a DateTimeOffset as UTC ticks and returns it
+        // with offset zero (docs/decisions/schema-and-types.md).
+        Assert.Equal(expected.CreatedAt, actual.CreatedAt);
+        Assert.Equal(TimeSpan.Zero, actual.CreatedAt.Offset);
+
+        // Null and an empty list are two different answers of the browser.
+        Assert.Equal(expected.Transports, actual.Transports);
     }
 }

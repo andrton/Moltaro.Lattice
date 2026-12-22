@@ -84,6 +84,36 @@ public sealed class KeptVersionTests
         Assert.Equal(1, UserParts.Count(app, graceId, UserPartEnum.Login));
     }
 
+    // The same for a passkey that was changed, not removed: the change was based on a passkey of the
+    // user, and the credential id can have another owner when the object is created again.
+    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    public async Task Passkey_of_a_deleted_user_stays_with_its_new_user_when_the_object_is_created_again()
+    {
+        var validator = new ControlledValidator();
+        await using var app = await IdentityApp.StartAsync(validator: validator);
+        var adaId = await app.AddUserAsync("ada");
+        var graceId = await app.AddUserAsync("grace");
+        var credentialId = Passkeys.CredentialId(16);
+        await Passkeys.StoreAsync(app, adaId, Passkeys.New(credentialId, seed: 1));
+        await using var first = app.NewScope();
+        await using var second = app.NewScope();
+        var ada = (await first.Users.FindByIdAsync(adaId))!;
+        await validator.RefuseAsync(() => first.Users.AddOrUpdatePasskeyAsync(ada, Passkeys.New(credentialId, seed: 1, name: "Renamed")));
+        Assert.True((await second.Users.DeleteAsync(ada)).Succeeded);
+        var graces = Passkeys.New(credentialId, seed: 2, signCount: 3, transports: ["ble"], name: "Grace's");
+        await Passkeys.StoreAsync(app, graceId, graces);
+
+        var result = await first.UserStore.CreateAsync(ada, CancellationToken.None);
+
+        Assert.Equal(nameof(IdentityErrorDescriber.ConcurrencyFailure), Assert.Single(result.Errors).Code);
+        Assert.Null(app.Database.Set<AppUser>().Get(adaId));
+
+        // The changes are gone with the refusal, and the user can be created without them.
+        Assert.True((await first.UserStore.CreateAsync(ada, CancellationToken.None)).Succeeded);
+        Assert.Equal(0, Passkeys.Count(app, adaId));
+        Passkeys.AssertEqual(graces, await Passkeys.StoredAsync(app, graceId, credentialId));
+    }
+
     [Fact]
     public async Task Change_after_a_lookup_or_a_change_that_was_taken_back_is_made_at_the_version_of_its_own_time()
     {

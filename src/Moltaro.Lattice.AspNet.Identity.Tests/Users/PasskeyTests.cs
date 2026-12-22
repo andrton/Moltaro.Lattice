@@ -1,11 +1,13 @@
+using System.Buffers.Text;
+
 namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
 
 // A passkey is stored, read, changed and removed with its user through UserManager, as a login is.
 // Its credential id belongs to one user: another user can neither take it over nor remove it.
 public sealed class PasskeyTests
 {
-    // A sign count at both of its ends, no transports, none and two, a name and none, and a credential id
-    // of 1 byte and of 1,023, the longest that WebAuthn allows.
+    // A sign count at both of its ends, null transports, an empty list and two, a name and none, and a
+    // credential id of 1 byte and of 1,023, the longest that WebAuthn allows.
     public static TheoryData<int, uint, string[]?, string?> Forms => new()
     {
         { 1, 0, null, null },
@@ -27,23 +29,9 @@ public sealed class PasskeyTests
         var user = (await scope.Users.FindByIdAsync(userId))!;
         Passkeys.AssertEqual(passkey, await scope.Users.GetPasskeyAsync(user, passkey.CredentialId));
         Passkeys.AssertEqual(passkey, Assert.Single(await scope.Users.GetPasskeysAsync(user)));
-    }
 
-    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
-    public async Task Update_changes_the_name_the_sign_count_and_two_flags_and_keeps_every_other_field()
-    {
-        await using var app = await IdentityApp.StartAsync();
-        var userId = await app.AddUserAsync("ada");
-        var credentialId = Passkeys.CredentialId(16);
-        var original = Passkeys.New(credentialId, seed: 1, signCount: 7, transports: ["usb", "nfc"], name: "Laptop");
-        await Passkeys.StoreAsync(app, userId, original);
-
-        // The same credential id with every other field changed, in a later unit of work.
-        var changed = Passkeys.New(credentialId, seed: 2, signCount: 8, transports: ["ble"], name: "Work laptop");
-        await Passkeys.StoreAsync(app, userId, changed);
-
-        Passkeys.AssertEqual(Passkeys.Updated(original, changed), await Passkeys.StoredAsync(app, userId, credentialId));
-        Assert.Equal(1, Passkeys.Count(app, userId));
+        // The key is the credential id as Base64Url text.
+        Assert.NotNull(app.Database.Set(Passkeys.EntityName).Get(Base64Url.EncodeToString(passkey.CredentialId)));
     }
 
     [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
@@ -70,14 +58,17 @@ public sealed class PasskeyTests
         Assert.Null(await Passkeys.StoredAsync(app, graceId, credentialId));
     }
 
-    // Identity has no error for this case, and the relational store would give the passkey to the second user.
-    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
-    public async Task Credential_id_of_another_user_stays_with_its_owner_and_the_save_is_a_duplicate_key()
+    // Identity has no error for this case. The relational store finds a passkey by its credential id
+    // alone and updates it whoever owns it. A text key longer than 64 bytes takes another form in the index.
+    [Theory(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [InlineData(16)]
+    [InlineData(1_023)]
+    public async Task Credential_id_of_another_user_stays_with_its_owner_and_the_save_is_a_duplicate_key(int credentialIdLength)
     {
         await using var app = await IdentityApp.StartAsync();
         var adaId = await app.AddUserAsync("ada");
         var graceId = await app.AddUserAsync("grace");
-        var credentialId = Passkeys.CredentialId(16);
+        var credentialId = Passkeys.CredentialId(credentialIdLength);
         var adas = Passkeys.New(credentialId, seed: 1);
         await Passkeys.StoreAsync(app, adaId, adas);
         await using var scope = app.NewScope();
@@ -95,6 +86,32 @@ public sealed class PasskeyTests
         Assert.True((await scope.Users.UpdateAsync(grace)).Succeeded);
         Assert.Equal(0, Passkeys.Count(app, graceId));
         Passkeys.AssertEqual(adas, await Passkeys.StoredAsync(app, adaId, credentialId));
+    }
+
+    // The second add finds the first one, kept for the same object, and changes it. It stays an add
+    // of a new passkey: an update of the stored one would write over the passkey of another user.
+    [Theory(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    [InlineData(16)]
+    [InlineData(1_023)]
+    public async Task Credential_id_of_another_user_changed_again_before_the_save_stays_with_its_owner(int credentialIdLength)
+    {
+        var validator = new ControlledValidator();
+        await using var app = await IdentityApp.StartAsync(validator: validator);
+        var adaId = await app.AddUserAsync("ada");
+        var graceId = await app.AddUserAsync("grace");
+        var credentialId = Passkeys.CredentialId(credentialIdLength);
+        var adas = Passkeys.New(credentialId, seed: 1);
+        await Passkeys.StoreAsync(app, adaId, adas);
+        await using var scope = app.NewScope();
+        var grace = (await scope.Users.FindByIdAsync(graceId))!;
+        await validator.RefuseAsync(() => scope.Users.AddOrUpdatePasskeyAsync(grace, Passkeys.New(credentialId, seed: 2, name: "Grace's")));
+
+        var exception = await Assert.ThrowsAsync<LatticeException>(
+            () => scope.Users.AddOrUpdatePasskeyAsync(grace, Passkeys.New(credentialId, seed: 2, signCount: 8, name: "Renamed")));
+
+        Assert.Equal(LatticeErrorEnum.DuplicateKey, exception.Error);
+        Passkeys.AssertEqual(adas, await Passkeys.StoredAsync(app, adaId, credentialId));
+        Assert.Equal(0, Passkeys.Count(app, graceId));
     }
 
     [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
@@ -135,6 +152,25 @@ public sealed class PasskeyTests
 
         Assert.True((await scope.Users.UpdateAsync(user)).Succeeded);
         Passkeys.AssertEqual(passkey, await Passkeys.StoredAsync(app, userId, passkey.CredentialId));
+    }
+
+    // The removal sees the add kept before it, and takes it back.
+    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    public async Task Passkey_added_without_a_save_and_then_removed_is_not_stored()
+    {
+        var validator = new ControlledValidator();
+        await using var app = await IdentityApp.StartAsync(validator: validator);
+        var userId = await app.AddUserAsync("ada");
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        var passkey = Passkeys.New(Passkeys.CredentialId(16));
+        await validator.RefuseAsync(() => scope.Users.AddOrUpdatePasskeyAsync(user, passkey));
+
+        Assert.True((await scope.Users.RemovePasskeyAsync(user, passkey.CredentialId)).Succeeded);
+        Assert.Equal(0, Passkeys.Count(app, userId));
+
+        Assert.True((await scope.Users.UpdateAsync(user)).Succeeded);
+        Assert.Equal(0, Passkeys.Count(app, userId));
     }
 
     // As if the removal had not happened: the stored passkey is updated by the rule of an update.
