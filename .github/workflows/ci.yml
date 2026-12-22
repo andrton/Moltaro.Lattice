@@ -55,7 +55,7 @@ jobs:
         with:
           global-json-file: src/global.json
       - run: dotnet build --configuration Release
-      - name: Run PostgreSQL scenarios and reopen the sample catalog
+      - name: Run PostgreSQL scenarios and the Identity tests, and reopen the sample catalog
         shell: bash
         run: |
           set -euo pipefail
