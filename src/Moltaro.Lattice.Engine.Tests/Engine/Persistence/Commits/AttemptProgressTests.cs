@@ -44,10 +44,11 @@ public sealed class AttemptProgressTests
         time.DeliverDueTimers();
         Assert.False(token.IsCancellationRequested, "The attempt ended before PersistenceAttemptTimeout from its last progress.");
 
-        time.Advance(TimeSpan.FromTicks(1));
+        // A notification with less than a millisecond left arms again for a millisecond (PeerDeadline.TimerDelay).
+        time.Advance(TimeSpan.FromMilliseconds(1));
         time.DeliverDueTimers();
         await Eventually.HoldsAsync(() => token.IsCancellationRequested,
-            "The attempt did not end at PersistenceAttemptTimeout from its last progress.");
+            "The attempt did not end within a millisecond after PersistenceAttemptTimeout from its last progress.");
 
         // What the write reports once its attempt has ended is not this test's claim.
         await Record.ExceptionAsync(() => write.WaitAsync(Bound));
