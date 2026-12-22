@@ -175,7 +175,7 @@ internal sealed partial class WriteCoordinator
         LatticeOperationId id, long started, CloseBarrier.Scope scope, CancellationToken cancellationToken)
     {
         var forwarded = submission.Forwarded;
-        OperationAnswer answer;
+        var answer = default(OperationAnswer);
         try
         {
             // A direct single write has no input reservation while joining.
@@ -202,7 +202,10 @@ internal sealed partial class WriteCoordinator
         }
         catch (Exception failure)
         {
-            return await RefuseBeforeAdmission(forwarded, scope, id, failure).ConfigureAwait(false);
+            // The failure the joined attempt ended with is its caller's too, and is given as it is: the attempt put its ID on
+            // it, unless it is the application's own exception from OperationSubmitting, left as it is (DurableAttempt.Complete).
+            var stamp = ReferenceEquals(failure, answer.Transient) ? default : id;
+            return await RefuseBeforeAdmission(forwarded, scope, stamp, failure).ConfigureAwait(false);
         }
 
         if (forwarded is not null)

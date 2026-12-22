@@ -103,4 +103,56 @@ public sealed class OperationSubmittingTests
             Assert.DoesNotContain(result.OperationId, provider.Lookups);
         }
     }
+
+    // The callback rethrows the refusal of an earlier write, which carries that write's ID, after it has made a repeat of
+    // the new ID. The write fails with that exception unchanged, the ID it carries included: on a durable master the
+    // repeat joins the write and fails with it too, on a MemoryOnly master it executes.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_callback_that_rethrows_the_refusal_of_an_earlier_write_fails_the_write_with_it_and_its_ID_unchanged(bool durable)
+    {
+        var provider = new ControlledProvider();
+        var time = new ControlledTime();
+        EngineDatabase? node = null;
+        LatticeException? earlier = null;
+        Task<LatticeWriteResult>? repeat = null;
+
+        void Submitting(LatticeOperationId id)
+        {
+            if (earlier is null)
+            {
+                return;
+            }
+
+            repeat = node!.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(Key + 1, 8), id).AsTask();
+            throw earlier;
+        }
+
+        await using var master = durable
+            ? await DurableMaster.OpenAsync(provider, time, Submitting)
+            : await OperationMaster.OpenAsync(time, Submitting);
+        node = master;
+        var pieces = master.Set<PieceSchema.Piece>();
+        await pieces.InsertAsync(PieceSchema.Of(Key, 8)).AsTask().WaitAsync(Bound);
+        var refused = await Assert.ThrowsAsync<LatticeException>(() =>
+            pieces.InsertAsync(PieceSchema.Of(Key, 8)).AsTask().WaitAsync(Bound));
+        var earlierId = refused.OperationId;
+        Assert.NotNull(earlierId);
+        earlier = refused;
+
+        var failure = await Assert.ThrowsAsync<LatticeException>(() =>
+            pieces.InsertAsync(PieceSchema.Of(Key + 1, 8)).AsTask().WaitAsync(Bound));
+        if (durable)
+        {
+            Assert.Same(earlier, await Assert.ThrowsAsync<LatticeException>(() => repeat!.WaitAsync(Bound)));
+        }
+        else
+        {
+            await repeat!.WaitAsync(Bound);
+        }
+
+        Assert.Same(earlier, failure);
+        Assert.Equal(earlierId, failure.OperationId);
+    }
 }
