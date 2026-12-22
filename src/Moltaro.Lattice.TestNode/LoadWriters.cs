@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Options;
 using Moltaro.Lattice.TestSupport.Persistence;
 
@@ -18,7 +19,7 @@ internal static class LoadWriters
             DatabaseName = TestOptions.DatabaseName,
             Schema = DurableSchema.Compile(),
             PersistenceProvider = new Moltaro.Lattice.PostgreSql.LatticePostgreSqlProvider(
-                Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES")!, store),
+                PostgreSqlLane.ConnectionString!, store),
             CheckpointJournalBytes = 4096,
         });
         var items = master.Set("Item");

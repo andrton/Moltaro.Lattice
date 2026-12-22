@@ -1,5 +1,6 @@
 using Moltaro.Lattice.AspNet.Identity.Tests.Users;
 using Moltaro.Lattice.PostgreSql;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Npgsql;
 
 namespace Moltaro.Lattice.AspNet.Identity.Tests.Restart;
@@ -17,7 +18,7 @@ public sealed class RestartTests
     public async Task User_signs_in_with_what_it_had_after_the_master_was_opened_again()
     {
         var schemaName = $"identity_{Guid.NewGuid():N}";
-        var provider = new LatticePostgreSqlProvider(PostgreSqlFactAttribute.ConnectionString!, schemaName);
+        var provider = new LatticePostgreSqlProvider(PostgreSqlLane.ConnectionString!, schemaName);
         var passkey = Passkeys.New(Passkeys.CredentialId(16));
         try
         {
@@ -59,7 +60,7 @@ public sealed class RestartTests
 
     private static async Task DropAsync(string schemaName)
     {
-        await using var connection = new NpgsqlConnection(PostgreSqlFactAttribute.ConnectionString);
+        await using var connection = new NpgsqlConnection(PostgreSqlLane.ConnectionString);
         await connection.OpenAsync();
         await using var drop = new NpgsqlCommand($"DROP SCHEMA IF EXISTS {schemaName} CASCADE", connection);
         await drop.ExecuteNonQueryAsync();
