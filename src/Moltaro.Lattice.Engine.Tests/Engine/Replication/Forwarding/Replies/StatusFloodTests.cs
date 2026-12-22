@@ -35,13 +35,14 @@ public sealed class StatusFloodTests
         Assert.True(nodes.Held <= bound,
             $"The master held {nodes.Held} replies of a peer that reads nothing; its budget, its buffer of frames and one more hold {bound}.");
 
-        // The trickle: a receive buffer of the peer at each quarter of SlowPeerTimeout.
+        // The trickle: at each quarter of SlowPeerTimeout the peer reads until the send that waits goes on, however large
+        // the buffers of the system are.
         for (var quarter = 1; quarter < 4; quarter++)
         {
             await nodes.SendWaitsAsync();
             nodes.Advance(SlowPeerTimeout / 4);
-            var bytes = 0L;
-            await nodes.Peer.Peer.ReceiveUntilAsync(frame => (bytes += frame.Bytes.Length) >= LoopbackLink.ReceiveBuffer);
+            var sends = nodes.Sends;
+            await nodes.Peer.Peer.ReceiveUntilAsync(_ => nodes.Sends > sends);
             Assert.True(nodes.Held <= bound,
                 $"The master held {nodes.Held} replies of a peer that reads a trickle; its budget, its buffer of frames and one more hold {bound}.");
         }
