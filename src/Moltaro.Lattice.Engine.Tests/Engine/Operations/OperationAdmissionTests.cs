@@ -85,7 +85,7 @@ public sealed class OperationAdmissionTests
     }
 
     [Fact]
-    public async Task An_expired_dispatch_finishes_but_neither_a_repeat_nor_a_prepared_write_can_start_effects()
+    public async Task A_dispatch_held_past_the_retention_is_joined_by_a_repeat_and_a_prepared_write_behind_it_is_executed_once()
     {
         var time = new ControlledTime();
         var storage = new HeldPersistence();
@@ -100,16 +100,20 @@ public sealed class OperationAdmissionTests
             Assert.Equal(2, node.Counters.QueuedWrites);
             time.Advance(TimeSpan.FromMinutes(15));
             Assert.True(node.TryRunMaintenanceTurn());
-            await ExpectExpiredAsync(node, ids[0], 1L);
+            Assert.Equal(LatticeOperationStateEnum.Pending, (await node.GetOperationStatusAsync(ids[0])).State);
+            Assert.Equal(LatticeOperationStateEnum.Pending, (await node.GetOperationStatusAsync(ids[1])).State);
+            var repeat = items.DeleteAsync(1L, ids[0]).AsTask();
             Assert.False(original.IsCompleted);
+            Assert.False(repeat.IsCompleted);
             storage.ReleaseAll();
             var result = await original.WaitAsync(Bound);
             Assert.Equal(ids[0], result.OperationId);
             Assert.False(result.Changed);
-            var failure = await Assert.ThrowsAsync<LatticeException>(() => prepared.WaitAsync(Bound));
-            Assert.Equal(LatticeErrorEnum.OperationExpired, failure.Error);
-            Assert.Equal(result.Position, node.Position);
-            Assert.Equal(1, Assert.Single(storage.Commits).Count);
+            Assert.Equal(result, await repeat.WaitAsync(Bound));
+            var executed = await prepared.WaitAsync(Bound);
+            Assert.Equal(ids[1], executed.OperationId);
+            Assert.Equal(executed.Position, node.Position);
+            Assert.Equal([1, 1], storage.Commits.Select(commit => commit.Count));
             Assert.True(node.TryRunMaintenanceTurn());
             await ExpectExpiredAsync(node, ids[0], 1L);
             await ExpectExpiredAsync(node, ids[1], 2L);

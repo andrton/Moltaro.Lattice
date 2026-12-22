@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
@@ -41,29 +42,43 @@ public sealed class OperationRetentionTests
         }
 
         node.ChangeOperationRetention(TimeSpan.FromSeconds(1));
+        var admitted = new List<LatticeWriteResult>();
         foreach (var id in unused)
         {
-            await ExpectExpiredAsync(node, id, 1L);
+            var result = await items.DeleteAsync(1L, id);
+            Assert.Equal(id, result.OperationId);
+            admitted.Add(result);
         }
 
         time.Advance(TimeSpan.FromSeconds(1));
         Assert.Equal(first, await items.DeleteAsync(1L, first.OperationId));
         Assert.Equal(second, await items.DeleteAsync(1L, second.OperationId));
+
+        time.Advance(TimeSpan.FromMinutes(15) - TimeSpan.FromSeconds(1) - TimeSpan.FromTicks(1));
+        foreach (var result in admitted)
+        {
+            Assert.Equal(result, await items.DeleteAsync(1L, result.OperationId));
+        }
+
+        time.Advance(TimeSpan.FromTicks(1));
+        foreach (var result in admitted)
+        {
+            await ExpectExpiredAsync(node, result.OperationId, 1L);
+        }
     }
 
     [Theory]
     [InlineData(-1)]
     [InlineData(0)]
-    [InlineData(1)]
-    public async Task A_new_id_can_be_admitted_until_the_close_of_its_generation(int ticks)
+    public async Task A_new_id_of_a_closed_generation_is_admitted_until_the_end_of_its_window_and_refused_at_it(int ticks)
     {
         var time = new ControlledTime();
         await using var node = await OperationMaster.OpenAsync(time);
         var items = node.Set("Piece");
-        var original = await items.DeleteAsync(1L);
-        var id = original.OperationId;
+        var id = (await items.DeleteAsync(1L)).OperationId;
         var unused = new LatticeOperationId(id.History, id.Generation, Guid.NewGuid());
-        time.Advance(TimeSpan.FromMinutes(2) + TimeSpan.FromTicks(ticks));
+        time.Advance(TimeSpan.FromMinutes(15) + TimeSpan.FromTicks(ticks));
+        Assert.NotEqual(id.Generation, (await items.DeleteAsync(3L)).OperationId.Generation);
         if (ticks < 0)
         {
             Assert.Equal(LatticeOperationStateEnum.Unknown, (await node.GetOperationStatusAsync(unused)).State);
@@ -73,9 +88,6 @@ public sealed class OperationRetentionTests
         {
             await ExpectExpiredAsync(node, unused, 2L);
         }
-
-        Assert.Equal(original, await items.DeleteAsync(1L, id));
-        Assert.NotEqual(id.Generation, (await items.DeleteAsync(3L)).OperationId.Generation);
     }
 
     [Fact]
