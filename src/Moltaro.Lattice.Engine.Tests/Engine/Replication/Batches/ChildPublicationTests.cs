@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.Engine.Tests.Engine.Batches.BatchSchema;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -164,12 +165,25 @@ public sealed class ChildPublicationTests
     }
 
     // Starts the read on a thread of its own and returns once it has taken its first root inside the engine,
-    // or ended: the read switch tells the first.
+    // or ended: the read switch tells the first. A default handle is no root: an enumeration offers one at
+    // the end of its table, and the switch then arms itself again for the read it waits for.
     private static async Task<Task<T>> StartAsync<T>(EngineDatabase database, Func<T> read)
     {
         var inside = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        database.ArmReadSwitch(_ => inside.TrySetResult());
+        void Inside(RootHandle handle)
+        {
+            if (handle.Equals(default(RootHandle)))
+            {
+                database.ArmReadSwitch(Inside);
+
+                return;
+            }
+
+            inside.TrySetResult();
+        }
+
+        database.ArmReadSwitch(Inside);
 
         var started = OwnThread.Run(read);
 
