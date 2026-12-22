@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using Moltaro.Lattice.Engine.Children;
 using Moltaro.Lattice.Engine.Delivery;
@@ -9,10 +10,15 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.Bre
 
 // The wait of a flood probe on the master of ReplyNodes, and what the master showed during it, for the message of a
 // wait that fails: the requests taken and the pauses of its reading, at every look, and at the last look what its one
-// connection owes, read from the internals of the engine (ConnectionProbe). It asserts nothing of the master.
+// connection owes and where the stream of the peer stood, read from the internals of the engine (ConnectionProbe), and on
+// Linux what TCP of the system counted meanwhile. It asserts nothing of the master.
 internal sealed class FloodWatch(ReplyNodes nodes, int taken)
 {
     private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
+
+    // The counters of TCP that tell of lost segments and of its memory (SystemTcp).
+    private static readonly string[] TcpCountersShown =
+        ["RetransSegs", "TCPTimeouts", "TCPMemoryPressures", "PruneCalled", "RcvPruned", "TCPRcvQDrop", "TCPBacklogDrop", "TCPZeroWindowDrop", "TCPAbortOnMemory"];
 
     private readonly Stopwatch _watched = Stopwatch.StartNew();
 
@@ -45,6 +51,9 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
     private TimeSpan _budgetWaitedFor;
 
     private TimeSpan _lastProgress;
+
+    // On Linux, the counters of TCP of the whole system when the watch began; null elsewhere.
+    private readonly Dictionary<string, long>? _tcpAtStart = TcpCounters();
 
     // Fails with the message and what the master showed after TestWait.Bound without progress: no request taken, no pause
     // begun or ended. Settling takes tens of seconds even on an idle machine, since at a nearly full budget the reading
@@ -133,6 +142,7 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
             lines.Add($"At the last look it owed {Owed(connection)}; {ConnectionProbe.Frames(connection).PendingBytes} bytes of frames waited to be sent; "
                 + $"the count of the pause was {Seconds(CountOf(pause))} of SlowPeerTimeout, {Seconds(ReplyNodes.SlowPeerTimeout)}, and {(pause.Grows ? "grew" : "did not grow")}; "
                 + $"a piece {(PieceWaits(connection) ? "waited" : "did not wait")} in the line of memory, and the budget charged {budget.Charged} bytes of {budget.Limit}.");
+            lines.Add(Stream(connection));
         }
         else
         {
@@ -140,7 +150,68 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
         }
 
         lines.Add($"The receive buffer of the peer's socket is {nodes.Peer.Peer.ReceiveBufferSize} bytes; {LoopbackLink.ReceiveBuffer} were set.");
+        if (_tcpAtStart is not null)
+        {
+            lines.Add(SystemTcp(_tcpAtStart));
+        }
+
         return string.Join(" ", lines);
+    }
+
+    // Where the stream of the peer stood: the frames the peer handed its socket in sends that completed, those the
+    // master received, and the bytes that had arrived at the master and were not taken.
+    private string Stream(ChildConnection connection)
+    {
+        var frames = ConnectionProbe.Frames(connection);
+        var received = (ulong)typeof(FrameConnection).GetField("_expected", Private)!.GetValue(frames)! - 1;
+        var unread = frames.ArrivedBytes - frames.TakenBytes;
+
+        return $"The peer had handed its socket {nodes.Peer.Peer.NextStreamSequence - 1} frames of its stream in sends that completed, the master had received "
+            + $"{received}, and {unread} bytes had arrived at the master and were not taken, {(frames.HoldsFrame ? "a whole frame" : "no whole frame")} among them.";
+    }
+
+    // What TCP of the whole system counted during the wait that tells of lost segments and of its memory: the counters
+    // that changed, and the memory it held at the end against tcp_mem, in pages.
+    private static string SystemTcp(Dictionary<string, long> atStart)
+    {
+        var now = TcpCounters()!;
+        var changed = TcpCountersShown
+            .Where(name => now.ContainsKey(name) && now[name] != atStart[name])
+            .Select(name => $"{name} +{now[name] - atStart[name]}");
+        var memory = File.ReadAllLines("/proc/net/sockstat").Single(line => line.StartsWith("TCP:", StringComparison.Ordinal));
+
+        return $"During the wait TCP of the system counted {string.Join(", ", changed.DefaultIfEmpty("none of " + string.Join(", ", TcpCountersShown)))}; "
+            + $"at the end, {memory}, and tcp_mem is {File.ReadAllText("/proc/sys/net/ipv4/tcp_mem").Trim()}.";
+    }
+
+    // On Linux, the counters of Tcp in /proc/net/snmp and of TcpExt in /proc/net/netstat by name, each file a line of
+    // names followed by a line of values; null elsewhere.
+    private static Dictionary<string, long>? TcpCounters()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return null;
+        }
+
+        var counters = new Dictionary<string, long>();
+        foreach (var file in new[] { "/proc/net/snmp", "/proc/net/netstat" })
+        {
+            var lines = File.ReadAllLines(file);
+            for (var index = 0; index + 1 < lines.Length; index += 2)
+            {
+                var names = lines[index].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                var values = lines[index + 1].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (names.Length > 1 && names[0] is "Tcp:" or "TcpExt:")
+                {
+                    for (var place = 1; place < names.Length; place++)
+                    {
+                        counters[names[place]] = long.Parse(values[place], CultureInfo.InvariantCulture);
+                    }
+                }
+            }
+        }
+
+        return counters;
     }
 
     private ChildConnection? Connection() => ConnectionProbe.Connections(nodes.Master).SingleOrDefault();
