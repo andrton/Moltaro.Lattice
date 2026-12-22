@@ -1,8 +1,8 @@
 # Epic 2: Storage for ASP.NET Core Identity
 
-**Status:** approved by the owner on 21 December 2026, S01 done · runs beside
+**Status:** approved by the owner on 21 December 2026, S01 and S02 done · runs beside
 [Epic 1](../epic-1/README.md) by the [rules below](#beside-epic-1). The core delivers everything the
-stores need. The user store and the role store work on a master, with everything but passkeys.
+stores need. The user store and the role store work on a master, passkeys included.
 
 ## Goal
 
@@ -50,17 +50,17 @@ depends on Entity Framework:
 
 ## What exists
 
-The package, in `src/Moltaro.Lattice.AspNet.Identity`, since [S01](sprints/s01.md):
+The package, in `src/Moltaro.Lattice.AspNet.Identity`, since [S01](sprints/s01.md) and [S02](sprints/s02.md):
 
 | Part | State |
 | --- | --- |
-| `identity.schema.json` | The default declaration of the [design below](#design): seven entity types, without the one of passkeys |
+| `identity.schema.json` | The default declaration of the [design below](#design): eight entity types |
 | `LatticeIdentitySchema.CreateDescriptor<TUser, TRole>()` | Returns the default declaration bound to the application's classes |
 | `LatticeIdentitySchema.Validate<TUser, TRole>(schema)` | Refuses a schema the stores cannot work with, and lists everything it found |
 | `AddLatticeStores(key)` on the Identity builder | Registers the stores for the default database or the one registered under the key; the schema of that database is checked when a store is created |
 | `LatticeUserStore`, `LatticeRoleStore` | Work on a master. A child and a restart are tested in [S03](sprints/s03.md) |
-| Passkeys | Not supported; [S02](sprints/s02.md) |
-| Microsoft's specification tests | In the repository, as published for ASP.NET Core 10.0.15: 112 tests, of which 108 pass and the four of passkeys are skipped |
+| Passkeys | Added, renamed, used and removed through `UserManager`; a credential id of another user stays with it, and the save is `DuplicateKey` |
+| Microsoft's specification tests | In the repository, as published for ASP.NET Core 10.0.15: 112 tests, all of which pass |
 | Sample | Runs to the end |
 | Package | Not packable; [S03](sprints/s03.md) |
 
@@ -245,7 +245,7 @@ sprint builds one result end to end: an application registers, signs in and admi
 | Sprint | Result | Track | Status |
 | --- | --- | --- | --- |
 | [S01](sprints/s01.md) | The user store and the role store work | Full | Done, 21 December 2026 |
-| [S02](sprints/s02.md) | Passkeys; all of Microsoft's tests pass | Full | Not started |
+| [S02](sprints/s02.md) | Passkeys; all of Microsoft's tests pass | Full | Done, 22 December 2026 |
 | [S03](sprints/s03.md) | Children, restart, measurement, guide and package | Full | Not started |
 
 The three sprints are one stage. The [architect's review](../process.md#the-architects-review) of the

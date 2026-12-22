@@ -350,10 +350,10 @@ later: `LatticeDatabase.Create(options)`, then `await database.OpenAsync()`.
 application in a Lattice database. Call `AddLatticeStores()` where the Entity Framework stores
 would be registered. `UserManager`, `SignInManager` and `RoleManager` work as before.
 
-> **Do not keep real users in it yet.** The package is not published, passkeys are not
-> supported, and the stores have been tested only on a `MemoryOnly` master, which loses the
-> users when it closes. A store in [PostgreSQL](#keeping-data-in-postgresql) cannot change its
-> schema: you could not add a property to your user class later, and passkeys will need a new store.
+> **Do not keep real users in it yet.** The package is not published, and the stores have been
+> tested only on a `MemoryOnly` master, which loses the users when it closes. A store in
+> [PostgreSQL](#keeping-data-in-postgresql) cannot change its schema: you could not add a property
+> to your user class later.
 
 Reference the projects `Moltaro.Lattice.AspNet.Identity` and
 `Moltaro.Lattice.DependencyInjection`. Besides the directives
@@ -412,17 +412,19 @@ Each settable property that your user class adds needs a [field](schema.md#the-d
 the mark `[LatticeNotStored]`. `Validate` does not check this: the first use of the class fails
 with `BindingFailed` and names the property.
 
-**When a save fails.** A user is saved together with the roles, claims, logins and tokens that
-were changed for it: all of it is stored, or nothing.
+**When a save fails.** A user is saved together with the roles, claims, logins, tokens and passkeys
+that were changed for it: all of it is stored, or nothing.
 
 - `DuplicateUserName` in the `IdentityResult`: the name is taken, also when two requests register
   it at the same moment. For e-mail addresses, `RequireUniqueEmail` alone can miss that: declare
   the index `ByNormalizedEmail` unique as well.
 - `ConcurrencyFailure`: another request saved the same user first. Read the user again and repeat
   the change on the new copy. If the user is no longer there, it was deleted.
-- A failure that Identity has no error for is thrown as a `LatticeException`. After
+- A passkey whose credential id another user has is thrown as a `LatticeException` with
+  `DuplicateKey`, because Identity has no error for it. The passkey stays with that user.
+- Any other failure that Identity has no error for is thrown as a `LatticeException` too. After
   `IndeterminateOutcome` or `SynchronizationTimeout` the user may have been stored: look it up
   before you register it again ([when the reply is lost](writes-and-outcomes.md#when-the-reply-is-lost)).
 
 The [Identity sample](../../src/Moltaro.Lattice.Samples/Hosting/IdentitySample.cs) registers a
-user, checks a password, and adds a role and an external login.
+user, checks a password, and adds a role, an external login and a passkey.

@@ -57,8 +57,7 @@ Not yet:
 - A master that cannot reach PostgreSQL within its recovery wait faults; you close and reopen it.
 - A child does not reconnect by itself; you open a new one.
 - There is no schema migration.
-- The storage for ASP.NET Core Identity does not support passkeys and has been tested on a
-  `MemoryOnly` master only.
+- The storage for ASP.NET Core Identity has been tested on a `MemoryOnly` master only.
 
 > **The replication port has no authentication and no TLS.** Whoever reaches it can read the
 > whole database and write to it. Make it reachable only from the database's own nodes. The
