@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests;
 // by asking for a test context, and that is where the four tests of passkeys are skipped.
 public sealed class LatticeSpecificationTests : IdentitySpecificationTestBase<SpecificationUser, SpecificationRole>, IDisposable
 {
-    private const string PasskeysNotImplemented = "The Lattice Identity stores do not support passkeys yet: S02 of Epic 2.";
+    internal const string PasskeysNotImplemented = "The Lattice Identity stores do not support passkeys yet: S02 of Epic 2.";
 
     private static readonly LatticeSchema Schema =
         LatticeSchema.Compile(LatticeIdentitySchema.CreateDescriptor<SpecificationUser, SpecificationRole>());

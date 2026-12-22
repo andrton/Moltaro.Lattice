@@ -40,6 +40,17 @@ public sealed class SchemaCheckTests
     }
 
     [Fact]
+    public void Schema_without_the_entity_type_of_passkeys_is_refused()
+    {
+        var schema = AppSchema.CompileWith(tables => tables.Remove(tables.Table("IdentityUserPasskey")));
+
+        var exception = Assert.Throws<LatticeException>(() => LatticeIdentitySchema.Validate<AppUser, AppRole>(schema));
+
+        Assert.Equal(LatticeErrorEnum.InvalidSchema, exception.Error);
+        Assert.Contains("entity type 'IdentityUserPasskey' is missing", exception.Message);
+    }
+
+    [Fact]
     public void Application_chooses_identities_and_string_storage_and_adds_fields()
     {
         var schema = AppSchema.CompileWith(tables =>
