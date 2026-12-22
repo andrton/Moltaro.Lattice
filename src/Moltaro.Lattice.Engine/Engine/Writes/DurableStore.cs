@@ -93,8 +93,8 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     public CancellationTokenSource Deadline() => new(timeout, time);
     public bool TimedOut(long start) => time.GetElapsedTime(start) >= timeout;
 
-    // The state at the time now, which keeps the range of the generation of every active attempt. A candidate that
-    // refuses more must be committed before an expiry is reported (AdvanceAsync).
+    // The state at the time now, which keeps the generation of every active attempt (AdmissionState.Advance). A candidate
+    // that refuses more must be committed before an expiry is reported (AdvanceAsync).
     public AdmissionState Candidate() => _state.Advance(Now, _state.Retention, Admissions.Pinned);
 
     // Before reporting an expiry, persist the evidence for that decision.

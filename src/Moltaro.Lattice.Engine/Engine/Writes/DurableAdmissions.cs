@@ -18,7 +18,7 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
     private DurableAttempt? _delete;
 
     // The oldest generation of an active attempt, long.MaxValue when none is; written under the write lock and read by the
-    // turn of the store, which keeps the range of that generation (AdmissionState.Advance). An attempt is added before
+    // turn of the store, which keeps every generation from it on (AdmissionState.Advance). An attempt is added before
     // any turn that admits it, so the turn reads a value that includes it.
     private long _pinned = long.MaxValue;
 
