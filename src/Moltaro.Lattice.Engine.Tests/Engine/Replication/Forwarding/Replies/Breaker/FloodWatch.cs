@@ -4,13 +4,12 @@ using Moltaro.Lattice.Engine.Children;
 using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Replication;
-using Xunit.Sdk;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.Breaker;
 
-// What the master of ReplyNodes showed while a flood probe waited on it, for the message of a wait that fails: the
-// requests taken and the pauses of its reading over the wait, at every look, and at the last look what its one
-// connection owes, read from the internals of the engine (ConnectionProbe). It asserts nothing.
+// The wait of a flood probe on the master of ReplyNodes, and what the master showed during it, for the message of a
+// wait that fails: the requests taken and the pauses of its reading, at every look, and at the last look what its one
+// connection owes, read from the internals of the engine (ConnectionProbe). It asserts nothing of the master.
 internal sealed class FloodWatch(ReplyNodes nodes, int taken)
 {
     private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -45,24 +44,36 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
 
     private TimeSpan _budgetWaitedFor;
 
-    // Waits as Eventually does, and fails with the message given and what the master showed.
+    private TimeSpan _lastProgress;
+
+    // Fails with the message and what the master showed after TestWait.Bound without progress: no request taken, no pause
+    // begun or ended. Settling takes tens of seconds even on an idle machine, since at a nearly full budget the reading
+    // pauses for memory and to catch up (docs/design/milestone-1-engine-contract.md, "A pause of the reading").
     public async Task HoldsAsync(Func<bool> condition, string failure)
     {
-        try
+        while (true)
         {
-            await Eventually.HoldsAsync(() =>
+            if (Look())
             {
-                Look();
-                return condition();
-            }, failure);
-        }
-        catch (FailException)
-        {
-            Assert.Fail($"{failure} {Describe()}");
+                _lastProgress = _watched.Elapsed;
+            }
+
+            if (condition())
+            {
+                return;
+            }
+
+            if (_watched.Elapsed - _lastProgress > TestWait.Bound)
+            {
+                Assert.Fail($"{failure} {Describe()}");
+            }
+
+            await Task.Delay(1);
         }
     }
 
-    private void Look()
+    // Whether the master progressed since the last look.
+    private bool Look()
     {
         var now = _watched.Elapsed;
         var accepted = nodes.Accepted - taken;
@@ -93,6 +104,7 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
             _pauses++;
         }
 
+        var progressed = accepted != _accepted || paused != _paused;
         _looks++;
         _lastLook = now;
         _accepted = accepted;
@@ -100,6 +112,7 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
         _grows = grows;
         _pieceWaits = pieceWaits;
         _budgetWaits = budgetWaits;
+        return progressed;
     }
 
     private string Describe()
@@ -107,7 +120,8 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
         var watched = _watched.Elapsed;
         var lines = new List<string>
         {
-            $"Over {Seconds(watched)} and {_looks} looks the master took {_accepted} requests of the flood; that count changed at {_changes} looks, the last {Seconds(watched - _lastChange)} before the end.",
+            $"Over {Seconds(watched)} and {_looks} looks the master took {_accepted} requests of the flood; that count changed at {_changes} looks, the last {Seconds(watched - _lastChange)} before the end, "
+                + $"and its last progress came {Seconds(watched - _lastProgress)} before the end.",
             $"Its reading paused {_pauses} times, {Seconds(_pausedFor)} in all; a send waited during {Seconds(_grewFor)} of that, "
                 + $"a piece of this connection waited in the line of memory during {Seconds(_pieceWaitedFor)}, and the budget had a waiter during {Seconds(_budgetWaitedFor)}.",
         };
