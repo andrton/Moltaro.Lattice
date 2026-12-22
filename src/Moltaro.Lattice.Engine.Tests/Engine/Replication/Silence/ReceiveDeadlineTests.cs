@@ -16,7 +16,7 @@ public sealed class ReceiveDeadlineTests
     [Theory]
     [InlineData(-1)]
     [InlineData(0)]
-    public async Task Short_reads_of_one_frame_never_give_its_last_byte_a_later_deadline(int ticks)
+    public async Task Each_short_read_of_one_frame_starts_the_wait_again_so_a_frame_slower_than_the_timeout_is_applied(int ticks)
     {
         var time = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
@@ -32,26 +32,15 @@ public sealed class ReceiveDeadlineTests
             BeforeChildReceiveCompletion = link.ObserveAsync,
         });
         await AwaitReceiveAsync(time);
-        var original = child.Position;
         var later = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
         await Eventually.HoldsAsync(() => relay.FromMaster.Any(frame => frame.Kind == FrameKindEnum.Transaction),
             "The transaction did not reach the relay.");
         var bytes = TransactionPayload.SingleFrameAt(relay, later.Position).Bytes;
         await link.SendAsync(bytes);
         var waiting = child.WaitForPositionAsync(later.Position, Bound).AsTask();
-        if (ticks < 0)
-        {
-            await waiting.WaitAsync(Bound);
-            Assert.NotNull(child.Set<PieceSchema.Piece>().Get(1L));
-            Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
-        }
-        else
-        {
-            await ExpectFailureAsync(waiting, LatticeErrorEnum.SynchronizationTimeout);
-            await ExpectLossAsync(child, time, original);
-            Assert.Null(child.Set<PieceSchema.Piece>().Get(1L));
-            Assert.DoesNotContain(Acknowledged.By(relay), sequence => sequence > original.Sequence);
-        }
+        await waiting.WaitAsync(Bound);
+        Assert.NotNull(child.Set<PieceSchema.Piece>().Get(1L));
+        Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
     }
 
     [Theory]
@@ -59,7 +48,7 @@ public sealed class ReceiveDeadlineTests
     [InlineData("checksum", 0)]
     [InlineData("sequence", -1)]
     [InlineData("sequence", 0)]
-    public async Task A_malformed_reply_cannot_hide_receive_expiry_or_confirm_a_write(string damage, int ticks)
+    public async Task A_malformed_reply_read_in_short_reads_ends_the_link_for_its_own_reason_and_confirms_no_write(string damage, int ticks)
     {
         var time = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
@@ -89,8 +78,8 @@ public sealed class ReceiveDeadlineTests
             _ => throw new ArgumentOutOfRangeException(nameof(damage)),
         };
 
-        // The last byte decides both frame validity and elapsed time.
-        // No timer runs before the receiver must make that decision.
+        // Each byte read starts the wait again, so the last byte, even at the deadline
+        // of the first, is an arrival and the frame's own fault ends the link.
         await link.SendAsync(damaged.Bytes);
         await ExpectFailureAsync(write, LatticeErrorEnum.IndeterminateOutcome);
         await child.FollowingTask!.WaitAsync(Bound);
@@ -98,14 +87,14 @@ public sealed class ReceiveDeadlineTests
         Assert.Equal(original, child.Position);
         var status = child.GetLocalStatus();
         Assert.Equal(LatticeConnectionStateEnum.Disconnected, status.Connection);
-        Assert.Equal(ticks < 0 ? LatticeStatusReasonEnum.Unknown : LatticeStatusReasonEnum.MasterTimeout, status.Reason);
+        Assert.Equal(LatticeStatusReasonEnum.Unknown, status.Reason);
     }
 
     [Theory]
     [InlineData("silence")]
     [InlineData("partial frame")]
     [InlineData("partial transaction")]
-    public async Task A_stalled_stream_ends_at_the_original_deadline_and_retains_only_the_last_whole_change(string stall)
+    public async Task A_stalled_stream_ends_one_timeout_after_its_last_byte_and_retains_only_the_last_whole_change(string stall)
     {
         var time = new ControlledTime();
         var reads = 0;
@@ -126,7 +115,8 @@ public sealed class ReceiveDeadlineTests
                 return [];
             }
 
-            return [stall == "partial frame" ? new WireFrame(frame.Bytes[..^1]) : frame];
+            // The part of a frame is small enough for one read, so that all of it arrives at one time.
+            return [stall == "partial frame" ? new WireFrame(frame.Bytes[..(WireFrame.HeaderSize + Protocol.CheckSize)]) : frame];
         });
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs
         {
@@ -149,7 +139,10 @@ public sealed class ReceiveDeadlineTests
         await Eventually.AtAsync(healthy, later.Position);
         if (stall == "partial frame")
         {
+            // The prefix starts the wait again: the first deadline passes without a loss.
             await Eventually.HoldsAsync(() => Volatile.Read(ref reads) > 0, "The child did not receive the prefix.");
+            time.Advance(DefaultTimeout / 2);
+            time.DeliverDueTimers();
         }
 
         if (stall == "partial transaction")
@@ -173,13 +166,7 @@ public sealed class ReceiveDeadlineTests
         Assert.Equal(original.Position, child.Position);
         Assert.Null(local.Get(2L));
         time.Advance(Tick);
-        // A short read of the prefix can itself observe expiry before the timer.
-        var delivered = time.DeliverDueTimers();
-        if (stall != "partial frame")
-        {
-            Assert.Equal(1, delivered);
-        }
-
+        Assert.Equal(1, time.DeliverDueTimers());
         await ExpectLossAsync(child, time, original.Position);
         await ExpectFailureAsync(waiting, LatticeErrorEnum.SynchronizationTimeout);
         await ExpectFailureAsync(child.WaitForPositionAsync(later.Position).AsTask(), LatticeErrorEnum.SynchronizationTimeout);
@@ -200,7 +187,7 @@ public sealed class ReceiveDeadlineTests
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
-    public async Task A_delayed_receive_continuation_checks_the_deadline_even_with_bytes_waiting_before_timer_delivery(int ticks)
+    public async Task A_delayed_receive_continuation_keeps_the_bytes_in_hand_and_the_next_wait_runs_a_full_timeout(int ticks)
     {
         var time = new ControlledTime();
         using var held = new HeldEngineCallback();
@@ -210,7 +197,6 @@ public sealed class ReceiveDeadlineTests
             SilenceTime = time,
             BeforeChildReceiveCompletion = async token => await held.HoldAsync().WaitAsync(token),
         });
-        var original = child.Position;
         await AwaitReceiveAsync(time);
         var first = time.ArmCount;
         var stale = time.QueueNotification();
@@ -222,27 +208,17 @@ public sealed class ReceiveDeadlineTests
             Assert.False(held.HasContinued);
         }
 
-        if (ticks < 0)
-        {
-            await Eventually.AtAsync(child, later.Position);
-            await AwaitReceiveAsync(time, first);
-            time.Advance(Tick);
-            stale();
-            time.Advance(DefaultTimeout - 2 * Tick);
-            Assert.Equal(0, time.DeliverDueTimers());
-            Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
-            time.Advance(Tick);
-            Assert.Equal(1, time.DeliverDueTimers());
-            await ExpectLossAsync(child, time, later.Position);
-            Assert.NotNull(child.Set<PieceSchema.Piece>().Get(1L));
-        }
-        else
-        {
-            await ExpectLossAsync(child, time, original);
-            stale();
-            Assert.Null(child.Set<PieceSchema.Piece>().Get(1L));
-            Assert.Equal(LatticeStatusReasonEnum.MasterTimeout, child.GetLocalStatus().Reason);
-        }
+        await Eventually.AtAsync(child, later.Position);
+        await AwaitReceiveAsync(time, first);
+        time.Advance(Tick);
+        stale();
+        time.Advance(DefaultTimeout - 2 * Tick);
+        Assert.Equal(0, time.DeliverDueTimers());
+        Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
+        time.Advance(Tick);
+        Assert.Equal(1, time.DeliverDueTimers());
+        await ExpectLossAsync(child, time, later.Position);
+        Assert.NotNull(child.Set<PieceSchema.Piece>().Get(1L));
     }
 
     [Fact]
@@ -258,8 +234,7 @@ public sealed class ReceiveDeadlineTests
             BeforeChildTransactionFrame = (_, index) => complete = index + 1,
             BeforeChildReceiveCompletion = _ =>
             {
-                // A short socket read alone earns no extra time. Delay at most
-                // once after each complete transaction fragment.
+                // Delay at most once after each complete transaction fragment.
                 if (complete != advancedAfter)
                 {
                     advancedAfter = complete;
