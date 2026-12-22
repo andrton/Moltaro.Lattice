@@ -18,20 +18,6 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
-## Architect's review of Epic 2, after S03, 22 December 2026
-
-Found by the architect's review of the package `Moltaro.Lattice.AspNet.Identity` at `d5887803`. What
-is done or refused is in the
-[archive](refactoring-archive.md#architects-review-of-epic-2-after-s03-22-december-2026).
-
-- **ID1, joined (the close of Epic 2).** The reasoning of the kept changes has no lasting home. It lives
-  only in the working document of Epic 2: why changes are kept by object and not by id, why the version
-  is taken at the first kept change, why an insert needs `BasedOnStored`, why the user is the first
-  operation of its batch. The head of `KeptChanges` points to no design document. The text moves,
-  shortened, into the design reference, linked from `docs/design/architecture.md`, with a pointer line
-  in the heads of `KeptChanges` and `LatticeUserStore` and a sentence on why
-  `LatticeRoleStore.CreateAsync` needs no `BasedOnStored` check.
-
 ## Found in S33C, 21 December 2026
 
 Found by the implementer and the reviewer of [S33C](epic-1/sprints/s33c.md), outside its brief.

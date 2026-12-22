@@ -9,7 +9,7 @@ production readiness; required release checks remain explicit.
 The R1 reference records the design discussion that led to the accepted Unique
 contract. Consumer drafts can change; they do not override the engine baseline.
 The Identity package was adapted to the accepted indexes, Unique indexes and atomic
-WriteBatch on 14 November 2026; see [Epic 2](../work/epic-2/README.md).
+WriteBatch on 14 November 2026; see [the design of the stores](identity-stores.md).
 
 [Architecture](index.html) · [Decision records](../decisions/README.md) · [Retry protocol](operation-retry-protocol.md)
 
