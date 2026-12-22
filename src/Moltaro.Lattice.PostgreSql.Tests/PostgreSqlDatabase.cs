@@ -54,6 +54,9 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
     // True while a session holds the lock of the store whose schema $1 names.
     public const string StoreLockHeld = $"SELECT EXISTS (SELECT FROM {StoreLock})";
 
+    // The same question with the schema written into it, for a client that sends no parameters.
+    public static string StoreLockHeldOf(string schemaName) => StoreLockHeld.Replace("$1", $"'{schemaName}'", StringComparison.Ordinal);
+
     // Ends the session that holds the leadership of the store, as an administrator or a dropped network ends it
     // while the master lives, and waits until it has ended. True when there was such a session.
     public async Task<bool> EndLeadershipAsync(string schemaName)
@@ -72,6 +75,20 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
         await using var held = new NpgsqlCommand(StoreLockHeld, connection);
         held.Parameters.AddWithValue(schemaName);
         return (bool)(await held.ExecuteScalarAsync())!;
+    }
+
+    // The backend of the session that holds the lock of the store whose schema is given: its process ID and the
+    // time it started, which together name one connection of the server.
+    public async Task<(int Pid, DateTime Started)> LeadershipBackendAsync(string schemaName)
+    {
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var backend = new NpgsqlCommand(
+            $"SELECT pid, backend_start FROM pg_stat_activity WHERE pid = (SELECT l.pid FROM {StoreLock})", connection);
+        backend.Parameters.AddWithValue(schemaName);
+        await using var reader = await backend.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync(), $"No session holds the lock of the store {schemaName}.");
+        return (reader.GetInt32(0), reader.GetDateTime(1));
     }
 
     // The leadership number of the store, as the provider keeps it in its schema.

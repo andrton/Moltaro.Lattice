@@ -211,12 +211,14 @@ or address a usable root slot. The exception reports `WriteRejected` with `Memor
 `RootSlots`, respectively. A single delete takes a reserve the master keeps for it, bytes
 in its headroom and blocks of the size of its index nodes, when nothing else is left. A resource failure of a batch has no operation index.
 
-After open the master limits each provider attempt to
-`PersistenceAttemptTimeout` (five seconds by default). A confirmed rollback
+After open the master ends a provider attempt that makes no progress for
+`PersistenceAttemptTimeout` (five seconds by default); a large commit or save of the base
+that the store keeps taking may last longer in all. A confirmed rollback
 gives `Unavailable` and leaves the master Ready. After a lost connection or an
 uncertain commit the master takes its leadership back and settles the group by
 its operation IDs, while the writes wait and reads go on, within
-`PersistenceRecoveryTimeout` (30 seconds by default) from the first failure.
+`PersistenceRecoveryTimeout` (30 seconds by default) from the first failure; a large
+group sent again within it may last longer while the store keeps taking it.
 When that wait passes, or another master has taken the store, writes that may
 have committed report `IndeterminateOutcome`, the others `Unavailable`, and the
 master faults. The receipt lookup of a retry waits for the store in the same way.
@@ -371,7 +373,8 @@ for that store. While held, another master is refused. Each acquisition
 advances a store-local leadership number. Each transaction that changes the store checks this number. The
 master checks its session every `LeadershipCheckInterval` (five seconds by default). A master whose
 session ended takes the store back while the number is still its own; otherwise it faults and has to be
-reopened. MemoryOnly
+reopened. A faulted master closes its session as soon as the turn of the store and the checkpoint in progress
+end, so that a replacement can open the store at once. MemoryOnly
 masters each own an independent database.
 The replication port is
 protected by the deployment, not by the engine: it must be reachable only from the

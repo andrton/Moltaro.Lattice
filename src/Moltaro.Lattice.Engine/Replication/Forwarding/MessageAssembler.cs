@@ -119,8 +119,10 @@ internal sealed class MessageAssembler(MemoryBudget budget)
     // Checks the frame and takes it, its piece with the bytes the caller reserved for it (PieceBytesOf), which are
     // the assembler's from the call and released when the frame is not valid. With none reserved for a frame that
     // takes a piece, a frame that is a whole message by itself is returned in place with nothing taken, and any other
-    // frame gives its request up: Refused, its pieces released and its later frames dropped.
-    public MessageStepEnum Accept(in ReceivedFrame frame, long largest, long reserved, out ulong correlationId, out ReadOnlySequence<byte> body)
+    // frame gives its request up: Refused, its pieces released and its later frames dropped. So does every frame the
+    // caller gives up, for which it has reserved nothing.
+    public MessageStepEnum Accept(in ReceivedFrame frame, long largest, long reserved, bool giveUp, out ulong correlationId,
+        out ReadOnlySequence<byte> body)
     {
         var payload = frame.Payload;
         var begins = !_message.InProgress;
@@ -174,13 +176,13 @@ internal sealed class MessageAssembler(MemoryBudget budget)
         }
 
         var notReserved = reserved == 0 && !payload.IsEmpty;
-        if (begins && complete && notReserved && !tooLarge)
+        if (begins && complete && notReserved && !tooLarge && !giveUp)
         {
             body = new ReadOnlySequence<byte>(payload);
             return MessageStepEnum.Whole;
         }
 
-        if (tooLarge || notReserved)
+        if (tooLarge || notReserved || giveUp)
         {
             budget.Release(TakeCharge());
             _dropping = !complete;

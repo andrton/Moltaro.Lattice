@@ -1051,9 +1051,20 @@ before the write leaves the barrier of the close ([write
 path](write-path.md#forwarded-writes)): a success by the hold that publishes it, before
 its transaction (Writes.WriteExecutor), a refusal where its outcome is given
 (Writes.ForwardedOrigin.Refuse). The receiver awaits nothing of it. The sender of the
-connection sends them (Delivery.RecordedReplies). A request received whole is a submitted
-write: it runs although the connection ends, and its reply is dropped then; an incomplete
-request is dropped.
+connection sends them (Delivery.RecordedReplies). A reply holds its bytes of the budget until
+it is among the frames to send ([the memory
+budget](storage-and-maintenance.md#the-memory-budget)). Two kinds are uncharged: the reply of a
+status request or a single delete read in place while the budget holds no room for it, and the
+refusal of a request the receiver itself refuses for memory or gives up. The reply of such a
+delete is owed from its admission, long before it is recorded. While an uncharged reply is
+owed, the receiver executes no further request (see a pause of the reading), so a connection
+owes at most two: the reply of one request in execution, and the refusal of one given up behind
+it. A request whose answer the master holds in memory takes that slot of the refusal with its
+answer: on a MemoryOnly master a status request, or a repeat of an operation whose receipt holds
+its outcome; a Durable master keeps its receipts in its store and has no such request. A reply
+recorded once the connection sends no more is dropped with its charge. A request
+received whole is a submitted write: it runs although the connection ends, and its reply is
+dropped then; an incomplete request is dropped.
 
 One thread at a time uses a receiver: the task that receives on the connection. The submit
 holds the lock of the writes for as long as one write takes in memory, and waits for
@@ -1061,7 +1072,8 @@ nothing else: a forwarded write is never resolved on the receiving task ([write
 path](write-path.md#the-refusal), step 3), so its wait for memory runs off it, and the
 Applied and the later requests of that child go on meanwhile. They wait while a batch is
 checked, every root of it on the receiving task, and prepared and published in one hold of
-the lock of the writes, and while a piece waits for memory.
+the lock of the writes, while a piece waits for memory, and behind a request whose reply is
+uncharged.
 
 **Memory.** The pieces a request is received in and the import that checks its roots are
 buffers of the connection, charged to the budget of the master (MessageAssembler,
@@ -1074,8 +1086,14 @@ once what is retired and no read can reach is freed; while writes in flight or r
 retired memory hold memory that will be released, it waits for that memory in the line of
 memory as a piece does, until the bound of a piece; otherwise, and at once when the request
 could never fit in the memory limit, the request is refused with WriteRejected and Memory and
-the connection goes on. Both charges pass to the record of the write with the pieces. The
-receiver computes the rest of the estimate and reserves nothing: for a single write
+the connection goes on. Both charges pass to the record of the write with the pieces. Once
+the request is registered, and before its write is admitted, the receiver sets aside the
+bytes of its reply, with an outcome for each command its updates carry, since a success is
+recorded where no charge can be refused. They come out of what the request holds already, or,
+when that is less, out of the estimate, so the reply makes no request need more of the
+budget; when the budget has no room for that either, the reply takes over the little the request
+holds, and that of a delete read in place, which holds nothing, is uncharged. The receiver
+computes the rest of the estimate and reserves nothing more: for a single write
 PerUnitBytes and PerMemberBytes, and for every write the composite keys and the encoded
 length of the commands of each update. The write path reserves it at the
 first try of the write, as for a write made on the master, and a refusal goes through the
@@ -1087,10 +1105,10 @@ ends ([the memory budget](storage-and-maintenance.md#the-memory-budget)).
 
 **The time left.** A forwarded write that waits on the master for memory — in the
 resolution of a refusal, or deferred behind one — for a place to record the result of a
-delete, on a durable master for a place of admission or for the reserve for one delete, or
-for a piece of its request, waits until half of the time its call had left when
-the child took it, counted from the arrival of the first frame of its request on the
-operation clock (Writes.ForwardedDeadline). The time left is read from the head of the
+delete, on a durable master for a place of admission or for the reserve for one delete, for
+a piece of its request, or behind a request whose reply is uncharged, waits until half of the
+time its call had left when the child took it, counted from the arrival of the first frame of
+its request on the operation clock (Writes.ForwardedDeadline). The time left is read from the head of the
 request, which a child sends in its first frame; a piece whose request has not brought its
 head yet does not wait. The deadline is armed only when such a wait begins. When it passes,
 the write is withdrawn, not executed, and its reply is Unavailable; the child keeps its
@@ -1098,25 +1116,51 @@ master. The clock is read before each try to prepare the write and before each a
 piece, so memory freed at the instant of the deadline is not taken. A write already
 dispatched is not withdrawn.
 
-**A pause of the reading.** While a piece waits, the connection reads no frame after it, so the
-Applied frames and the later requests of that child wait behind it. The pause lasts
-from the start of its first wait until the reading has caught up with what arrived during
-it: a request whose first frame arrived in that time counts its arrival from the start of
-the pause. Under steady pressure the next piece may wait before the reading has caught up, so
+**A pause of the reading.** While a piece waits, or a request waits because an uncharged reply
+is owed, the connection reads no frame after it, so the Applied frames and the later requests of
+that child wait behind it. The pause lasts from the start of its first wait until the reading
+has caught up with what arrived during it: a request whose first frame arrived in that time
+counts its arrival from the start of the pause. Under steady pressure the next piece may wait before the reading has caught up, so
 the pause goes on unbroken, and a later request may be given up, Unavailable, well before
 half of its own time left. A piece waits no longer than half of the master's own
-SlowPeerTimeout from the start of the pause either, whichever comes first, so that the pause
-alone never lasts as long as its SlowPeerTimeout. The tail of the children still applies:
+SlowPeerTimeout from the start of the pause either, whichever comes first.
+
+The same bound holds for a request behind one that is still executed without a charge for its
+reply, a single delete at a full budget, whose outcome can take a commit or a whole recovery
+of the store. A commit that ends within the bound costs the request nothing. Once the bound
+passes, the request is given up as one whose piece did not come: Unavailable and not executed,
+a status request too, which its child reports as Unknown. The reading then goes on to what the
+child sent behind it, its Applied among it, and each further request is given up without
+another wait while the pause lasts. A request whose answer the master holds in memory, a status
+request or a repeat whose receipt holds its outcome on a MemoryOnly master, does not wait for
+the bound: it takes the slot of the refusal and is answered. An uncharged reply that is recorded
+is waited for until the sender has taken it, which depends on how fast the child reads.
+
+A send that makes progress has a new deadline, so a child that sends requests and reads a
+trickle would keep a pause, and the memory of its replies, without end. Therefore the master
+counts how long both hold at once: its reading pauses, and one of its sends waits for the child
+(Replication.ReadingPause, on the operation clock). At any other time the count falls at the
+same rate, to zero at the least; neither a new pause nor a send that goes on starts it again.
+When it reaches SlowPeerTimeout, the master ends the connection. A child that reads as fast as
+the master sends is not ended by it, a loading child included. Short pauses of a child on a link
+the stream just fills add up only once both hold for more than half of the time: the count then
+rises from one pause to the next and ends that child too. The cost: a child for which both hold
+less than half of the time is never ended by this bound, and only the budget limits what it
+holds.
+
+The tail of the children still applies:
 the Applied frames of the child are not read during the pause, and once the transactions that
 child has not acknowledged pass `PendingDeliveryByteLimit`, or the oldest of them is
 SlowPeerTimeout old, the master ends its connection, as for any child that falls behind ([the
-tail of the children](#the-tail-of-the-children)). A change the child had not acknowledged
-when the pause began may so reach that age within the pause. A piece waits behind those
-ahead of it in the line of memory, as long as the one at the head waits, up to that one's bound. While it waits the
-connection is watched: what the child sends meanwhile is received into the room the buffer of
-the connection has, and the end of the child's stream or a reset of the connection ends the
-wait and the connection at once. An end behind more than that room holds is found once the
-reading goes on, at the bound of the wait at the latest.
+tail of the children](#the-tail-of-the-children)). A change already unacknowledged for half of
+SlowPeerTimeout when the pause began may so reach that age within the pause.
+
+A piece waits behind those ahead of it in the line of memory, as long as the one at the head
+waits, up to that one's bound. During a wait within the bound the connection is watched: what
+the child sends meanwhile is received into the room the buffer of the connection has, and the
+end of the child's stream or a reset of the connection ends the wait and the connection at once.
+An end behind more than that room holds is found once the reading goes on, at the bound of the
+wait at the latest.
 
 ### The tail of the children
 
@@ -1827,7 +1871,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Explicit WriteBatch | Local snapshots and execution use the instance budget. A new lifetime needs an addressable root slot and a durable append needs capacity in the journal. The application chooses the number of operations and their size. |
 | Internal group | Up to 32 operations / 8 MiB; 1 ms collection delay for a durable commit only, not built before S27; never split a WriteBatch |
 | Queued write input | No limit of its own, by the owner's decision of 15 November 2026: neither on the number of requests nor on their bytes. A write waits for its turn, what waits is counted in the instance budget, and a write is refused only when the budget cannot hold it |
-| Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`) / 5 s per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait |
+| Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`), which a send begun within it may outlast / 5 s without progress per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait |
 | Position wait (`SynchronizationTimeout`) / reload readiness wait | 10 s / 30 s, configurable; cancellation allowed for position waits |
 | Scan/query temporary memory and execution | No limit by default, by the owner's decision of 15 November 2026. An application may set a limit on the memory an enumeration remembers and on the engine time of a read, for the database (`ReadMemoryLimit`, `ReadTimeLimit`); only time inside the engine counts, not the time a caller spends between two items. That memory is not counted in the instance budget |
 | Child open | 30 s to reach the master and between two parts of the load, configurable; then the open fails with Unavailable |
@@ -1944,7 +1988,11 @@ open. While that session lives, the open of any other master on the same store f
 once with an error that names the reason. It does not wait, and nothing is taken over
 from the master that holds the store. PostgreSQL releases the lock when the session
 ends, so a master that closed, or whose process died, frees the store without any action
-of the engine.
+of the engine. A master that faulted closes its session as soon as the turn of the store in
+progress and the checkpoint in progress end, without waiting to be closed. The provider
+asks the server to end a session whose client went silent within about 11 seconds, by
+TCP keepalives and `tcp_user_timeout`, and pins the server settings its reasoning
+assumes ([hosting](../guide/hosting.md)).
 
 An open refused for the stored catalog changes nothing (decided by the owner on
 19 December 2026). Once the provider holds the store exclusively it reads the catalog
@@ -1990,17 +2038,37 @@ write.
   go on from what is published, and nothing is published while an outcome is unknown. A
   write cancelled or expired before its group was handed to the store is withdrawn and
   never runs later; once its group is with the store, a write waits for the outcome of
-  the group even when its caller cancels it.
+  the group even when its caller cancels it. No caller's token reaches a call to the
+  store, since a token that fires during a call ends the connection that holds the
+  leadership: the caller stops waiting, and the call ends within its own attempt.
+- One call to the store runs at a time, in a turn handed on in the order the callers came
+  (`Writes.StoreTurn`). A write behind a large group that makes progress waits for it, and
+  one behind a call that makes none does not wait for ever: the wait for the turn is long
+  enough for a first attempt, a recovery and a last attempt, and starts again with each
+  handover and each progress (the table below). When that
+  bound passes and the store has not ended, every write prepared and not dispatched, and
+  every one that waits for its lookup, ends with `Unavailable`, as nothing of it was sent,
+  and the master stays Ready; a write behind it in the order of its entity takes its place
+  and waits with a bound of its own. A status request answers `Unknown` within its own
+  deadline; the check of the leadership tries again at its next interval. The master faults
+  only when the store has ended.
 - The receipt lookup of a retry or of a write forwarded by a child waits the same way when
   the connection that holds the leadership has ended: the master takes the leadership
   back within the same deadline and reads again. A lookup the store refused ends the
   write with `Unavailable`, and the master stays Ready.
 - One deadline, `PersistenceRecoveryTimeout` from the first failure of the transaction,
-  covers every attempt; each attempt keeps its own `PersistenceAttemptTimeout`. When the
+  bounds the recovery: each confirmation of the leadership, the lookup of the receipt, and
+  the start of a send. A group sent again before it passes goes on past it while it makes
+  progress, as a first send does; when that send fails too, nothing more is sent. When the
   deadline passes, or another master has taken the store, the writes of a group that may
   have committed end with `IndeterminateOutcome`, every other waiting write with
   `Unavailable`, and the master becomes Faulted. The application settles an
-  `IndeterminateOutcome` by its operation ID after a reopen.
+  `IndeterminateOutcome` by its operation ID after a reopen. When it passes after the lookup
+  found nothing and before the send, the writes of the group end with `Unavailable`, as
+  nothing of them is in the store, and the master stays Ready.
+- Each call to the store ends once `PersistenceAttemptTimeout` passes without progress,
+  which the provider reports for each stretch of a large commit or save it sent and each
+  statement of it that the store completed.
 - The master leads only a store that holds what it committed. A confirmation of the
   leadership also compares the counters of the store with those of the last commit the
   master saw confirmed, or of the one whose outcome is unknown: the sequence, the last root
@@ -2018,13 +2086,63 @@ update of its control row, and a failure of that statement is read again after t
 ROLLBACK: when the number is no longer its own, or the counters are not those it last
 committed, the session no longer leads, and only otherwise did the check refuse the
 request itself. A transaction for the base checks the leadership in a statement of its
-own, which the driver names in the error. A connection known to have ended sends nothing
+own, which the driver names in the error; that statement says that another master leads by a
+failed cast, and any other error of it is a definite rejection. A connection known to have ended sends nothing
 and is a loss of the leadership, for a lookup as for a change. Every other failure — a lost connection, a FATAL error such as an
 administrator ending the session, a cancellation after sending — is an unknown outcome,
 and the connection is discarded. The provider takes the leadership back on a new
 connection only when it acquires the advisory lock, which proves that the backend of
 every earlier connection has ended, and then reads the leadership number in a statement
 of its own, whose snapshot follows the lock.
+
+The provider sends every command without a command timeout of the driver, which counts from
+the send of a group that gets no reply before its end; the token of the engine bounds each
+call instead. A group or a save of more than 2 MiB, the payload of one statement, places an
+error barrier after each statement, so that PostgreSQL answers each as it completes and the
+provider reports progress; inside the transaction a barrier commits nothing, and a statement
+that fails makes the ones after it fail, until the ROLLBACK of the provider. When BEGIN itself
+fails there is no transaction, and a statement behind a barrier would commit alone. So BEGIN
+shares its barrier with the check of the leadership, and behind each barrier a `LOCK TABLE`
+comes first, which PostgreSQL refuses outside a transaction block and which makes it skip the
+statement up to the next barrier. The lock is the one the check already holds on the
+leadership table. Tried on PostgreSQL 14 and 18: as the first statement behind the barrier it
+is refused on both; as the second it passes on 18. The payload of such a group or save goes as
+streams that report progress as the driver sends them. So a group that the store refused keeps
+its attempt while the driver sends the rest of it, which nothing can stop, and is still
+reported as refused on a slow link. An ordinary group is
+sent as before, with one synchronization at its end.
+
+Npgsql ends a cancelled call by sending a cancel request to the server on a new connection, inside
+the token's callback and so on the thread that cancels the token, before it breaks the connection.
+On a network gone silent that request waits for the connect `Timeout`, twice with GSS encryption at
+Prefer, after the lookup of the host name. An attempt that makes no progress therefore ends within
+`PersistenceAttemptTimeout` of its last progress plus that time, and an open, a close and the
+maintenance of the base end that much after their own deadlines. The engine never cancels the token
+of a call to the session on a thread whose blocking stops other work: a timer ends an attempt, and a
+token that the application, the close or the bound of an attempt cancels reaches the call from a
+thread of the pool (`Writes.SessionCancellation`).
+
+**How the bounds of one durable write combine.** A write meets them in this order. All count on
+one monotonic clock; the engine takes it as two, the operation clock and the leadership clock,
+so that a test can move one and leave the other.
+
+| Bound | Length and clock | Starts | Starts again |
+| --- | --- | --- | --- |
+| Room among the admitted writes | `OperationAdmissionTimeout`, for a forwarded write what is left of its deadline when that is less; operation clock | with the call | never |
+| The turn of the store | `PersistenceRecoveryTimeout` and twice `PersistenceAttemptTimeout`; operation clock | when the group, or the lookup before it, comes to wait | at each handover of the turn and each progress of its holder |
+| One call to the store: a send, a lookup, a confirmation of the leadership | `PersistenceAttemptTimeout`; operation clock | with the call | at each progress of that call, which only a large send reports before its end |
+| The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the first failure of the transaction | never |
+| The end of a call whose token has fired | the provider's own; for PostgreSQL twice the connect `Timeout` and a lookup of the host name | when the token fires | never |
+
+- The recovery and a call bound each other: the end of the recovery also ends a confirmation
+  or a lookup in progress. It does not end a send, which has only the bound of a call.
+- So a group that is no larger than one statement holds the turn at most for a first send, a
+  recovery and a last send begun just before the recovery ended, and for the ends of two calls.
+  A larger one may take longer while the store keeps taking it, and a write behind it waits
+  that much longer.
+- A caller's cancellation ends the first two waits and no call to the store.
+- The close ends a recovery at once and waits for a send in progress, the first or a repeated
+  one, which ends by the bound of its call.
 
 A failed checkpoint never faults the master. It is started again after a pause that
 doubles from 100 ms up to `CheckpointAge`, and the failures in a row show in the local

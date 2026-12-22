@@ -57,6 +57,11 @@ internal static class ConnectionProbe
     public static bool AnyEnded(EngineDatabase master) =>
         Connections(master).Any(connection => (bool)typeof(ChildConnection).GetField("_ended", Private)!.GetValue(connection)!);
 
+    // Whether some connection of the listener counts towards the end of its pause: its reading pauses and a send of the
+    // master waits for the child (ReadingPause.Grows).
+    public static bool AnyPauseGrows(EngineDatabase master) =>
+        Connections(master).Any(connection => ((ReadingPause)typeof(ChildConnection).GetField("_pause", Private)!.GetValue(connection)!).Grows);
+
     // Every weak reference is dead after a full collection.
     public static void ExpectCollected(List<WeakReference> weak)
     {
@@ -74,10 +79,10 @@ internal static class ConnectionProbe
         Assert.All(weak, reference => Assert.False(reference.IsAlive, $"A {reference.Target?.GetType().Name} of an ended connection is still reachable."));
     }
 
-    private static FrameConnection Frames(ChildConnection connection) =>
+    public static FrameConnection Frames(ChildConnection connection) =>
         (FrameConnection)typeof(ChildConnection).GetField("_connection", Private)!.GetValue(connection)!;
 
-    private static ChildConnection[] Connections(EngineDatabase master)
+    public static ChildConnection[] Connections(EngineDatabase master)
     {
         var listener = typeof(EngineDatabase).GetField("_listener", Private)!.GetValue(master);
 

@@ -17,7 +17,7 @@ public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassF
         var admissions = Enumerable.Range(1, 7).Select(value => ProviderWrites.Admission((byte)value)).ToArray();
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
-            Assert.Equal(3UL, await session.CommitAsync(0, 3, new byte[] { 1 }, Successes(admissions[..3]), token));
+            Assert.Equal(3UL, await session.CommitAsync(0, 3, new byte[] { 1 }, Successes(admissions[..3]), ProgressReports.Ignored, token));
         }, create: true);
 
         var first = Assert.Single(await PartitionsAsync("partitions"));
@@ -29,7 +29,7 @@ public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassF
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
             var last = (ulong)(span + 1);
-            Assert.Equal(last, await session.CommitAsync((ulong)(span - 3), 7, new byte[] { 2 }, Successes(admissions[3..]), token));
+            Assert.Equal(last, await session.CommitAsync((ulong)(span - 3), 7, new byte[] { 2 }, Successes(admissions[3..]), ProgressReports.Ignored, token));
             Assert.Equal([(0m, span), (span, 2 * span)], await PartitionsAsync("partitions"));
             Assert.Equal(Enumerable.Range(-2, 4).Select(offset => (ulong)(span + offset)), await SequencesAsync(session, (ulong)(span - 3), last, token));
 
@@ -60,14 +60,14 @@ public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassF
         var provider = database.Provider("held_partition");
         // A store that has committed holds an admission state; only then may its sequence be moved ahead.
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
-            await session.CommitAsync(0, 0, new byte[] { 1 }, default, token), create: true);
+            await session.CommitAsync(0, 0, new byte[] { 1 }, default, ProgressReports.Ignored, token), create: true);
         var span = Assert.Single(await PartitionsAsync("held_partition")).Upper;
         await ExecuteAsync($"UPDATE held_partition.control SET sequence = {span}");
 
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
             Assert.Equal((ulong)span + 1, await session.CommitAsync(
-                (ulong)span, 1, new byte[] { 1 }, Successes([ProviderWrites.Admission(1)]), token));
+                (ulong)span, 1, new byte[] { 1 }, Successes([ProviderWrites.Admission(1)]), ProgressReports.Ignored, token));
             await using (var holder = await ConnectAsync())
             {
                 await using var hold = new NpgsqlCommand("BEGIN; LOCK TABLE held_partition.journal IN SHARE MODE", holder);
@@ -96,12 +96,12 @@ public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassF
         var provider = database.Provider("last_partition");
         // A store that has committed holds an admission state; only then may its sequence be moved ahead.
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
-            await session.CommitAsync(0, 0, new byte[] { 1 }, default, token), create: true);
+            await session.CommitAsync(0, 0, new byte[] { 1 }, default, ProgressReports.Ignored, token), create: true);
         await ExecuteAsync("UPDATE last_partition.control SET sequence = 18446744073709551613");
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
             var group = Successes([ProviderWrites.Admission(1), ProviderWrites.Admission(2)]);
-            Assert.Equal(ulong.MaxValue, await session.CommitAsync(ulong.MaxValue - 2, 2, new byte[] { 1 }, group, token));
+            Assert.Equal(ulong.MaxValue, await session.CommitAsync(ulong.MaxValue - 2, 2, new byte[] { 1 }, group, ProgressReports.Ignored, token));
             await session.MoveBaseAsync(ulong.MaxValue, new byte[] { 1 }, token);
         });
 
@@ -114,7 +114,7 @@ public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassF
     {
         var provider = database.Provider("pending_partition");
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
-            await session.CommitAsync(0, 0, new byte[] { 1 }, default, token), create: true);
+            await session.CommitAsync(0, 0, new byte[] { 1 }, default, ProgressReports.Ignored, token), create: true);
         var span = Assert.Single(await PartitionsAsync("pending_partition")).Upper;
         await ExecuteAsync($"""
             UPDATE pending_partition.control SET sequence = {2 * span};
@@ -153,7 +153,7 @@ public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassF
     {
         var provider = database.Provider("locked_partition");
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
-            await session.CommitAsync(0, 0, new byte[] { 1 }, default, token), create: true);
+            await session.CommitAsync(0, 0, new byte[] { 1 }, default, ProgressReports.Ignored, token), create: true);
         var span = Assert.Single(await PartitionsAsync("locked_partition")).Upper;
         await ExecuteAsync($"UPDATE locked_partition.control SET sequence = {span - 2}");
 
@@ -165,9 +165,9 @@ public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassF
             await hold.ExecuteNonQueryAsync(token);
 
             var crossing = Successes([ProviderWrites.Admission(1), ProviderWrites.Admission(2), ProviderWrites.Admission(3)]);
-            Assert.Equal((ulong)span + 1, await session.CommitAsync((ulong)span - 2, 3, new byte[] { 2 }, crossing, token));
+            Assert.Equal((ulong)span + 1, await session.CommitAsync((ulong)span - 2, 3, new byte[] { 2 }, crossing, ProgressReports.Ignored, token));
             Assert.Equal((ulong)span + 2, await session.CommitAsync(
-                (ulong)span + 1, 4, new byte[] { 3 }, Successes([ProviderWrites.Admission(4)]), token));
+                (ulong)span + 1, 4, new byte[] { 3 }, Successes([ProviderWrites.Admission(4)]), ProgressReports.Ignored, token));
         });
 
         await ProviderWrites.InSessionAsync(provider, (session, _) =>

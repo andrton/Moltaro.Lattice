@@ -57,7 +57,11 @@ Nothing is handed to another thread, and nothing waits.
 
 ## PostgreSQL admission and commit
 
-The master serializes access to the provider session. At most 32
+The master serializes access to the provider session in one turn. A
+wait for the turn has a bound counted from the last progress of the call
+that holds it; when the bound passes, the writes that wait for it end with
+`Unavailable` and the master stays Ready (the engine contract, "How a
+failure of the store ends"). At most 32
 durable operations are active from admission to commit. With no room,
 the submitting call waits outside admission using the admission
 deadline and the caller's cancellation token; a forwarded request waits

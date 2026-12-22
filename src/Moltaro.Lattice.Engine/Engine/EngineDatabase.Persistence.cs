@@ -14,8 +14,10 @@ internal sealed partial class EngineDatabase
     // the state lock. Only then does the shared close take responsibility for release.
     private ILatticePersistenceSession? _persistenceSession;
 
-    // On a Durable master that is Ready: its checkpoint, and the worker that starts it, which the close waits
-    // for before it frees the arena and closes the session. Set under the state lock with the session.
+    // On a Durable master that is Ready: its store, and its checkpoint and the worker that starts it, which the close
+    // waits for before it frees the arena and closes the session. Set under the state lock with the session.
+    private DurableStore? _store;
+
     private Checkpoint? _checkpoint;
 
     private Task? _checkpointing;
@@ -23,6 +25,10 @@ internal sealed partial class EngineDatabase
     // On a Durable master that is Ready: its own work on the store (WriteCoordinator.WatchStoreAsync), which the
     // close waits for before it closes the session. Set under the state lock with the session.
     private Task? _watching;
+
+    // After a fault of a Durable master that was Ready: the release of its store (ReleaseAfterFault), which owns the
+    // session from then on; the close waits for it in place of closing the session. Set under the state lock.
+    private Task? _releasing;
 
     private async ValueTask OpenDurableAsync(ILatticePersistenceProvider provider, CancellationToken cancellationToken)
     {
@@ -61,6 +67,10 @@ internal sealed partial class EngineDatabase
         using var deadline = new CancellationTokenSource(_options.OpenTimeout, time);
         using var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token, deadline.Token);
         var token = opening.Token;
+
+        // The calls to the session take a token that the application and the close never cancel on their own thread
+        // (SessionCancellation); the deadline's timer cancels it at once.
+        using var call = new SessionCancellation(token, deadline.Token);
         ILatticePersistenceSession? session = null;
 
         try
@@ -74,7 +84,7 @@ internal sealed partial class EngineDatabase
             // that a refused open leaves the store as it was (ILatticePersistenceProvider.OpenAsync). A new store is not
             // checked: its catalog is the candidate this open installed.
             (Guid Id, ulong History, DatabaseLayout Layout)? stored = null;
-            session = await provider.OpenAsync(candidate?.Bytes, bytes => stored = DurableCatalog.Read(bytes.Span, candidate, name), token)
+            session = await provider.OpenAsync(candidate?.Bytes, bytes => stored = DurableCatalog.Read(bytes.Span, candidate, name), call.Token)
                 .ConfigureAwait(false);
             CheckDeadline();
             var catalog = stored ?? DurableCatalog.Read(session.Catalog.Span, candidate, name);
@@ -82,13 +92,13 @@ internal sealed partial class EngineDatabase
             var parts = Build(catalog.Layout.Schema, catalog.History, child: false, catalog.Layout);
             CheckDeadline();
             var unsaved = new UnsavedChanges(_budget, _testInputs?.CheckpointTime ?? TimeProvider.System, _options.CheckpointJournalBytes);
-            Recovery = await DurableRecovery.RecoverAsync(session, parts, unsaved, token).ConfigureAwait(false);
+            Recovery = await DurableRecovery.RecoverAsync(session, parts, unsaved, call.Token).ConfigureAwait(false);
             CheckDeadline();
             var store = new DurableStore(session, parts, _testInputs?.OperationTime ?? TimeProvider.System,
                 _options.PersistenceAttemptTimeout, _options.PersistenceRecoveryTimeout, _options.LeadershipCheckInterval,
                 _testInputs?.LeadershipTime ?? TimeProvider.System, _closing.Token,
-                _testInputs?.InitialStoredRootId ?? session.HeadAtOpen.LastRootId, unsaved);
-            await store.InitializeAsync(_options.OperationRetention, token).ConfigureAwait(false);
+                _testInputs?.InitialStoredRootId ?? session.HeadAtOpen.LastRootId, unsaved, _testInputs?.WaitingForTurn);
+            await store.InitializeAsync(_options.OperationRetention, call.Token).ConfigureAwait(false);
             parts.Coordinator.Attach(store);
             var checkpoint = new Checkpoint(session, parts, _epochs, store, _options.CheckpointAge,
                 _options.PersistenceAttemptTimeout, _testInputs?.CheckpointBatchRoots, _testInputs?.BeforeCheckpointCopy,
@@ -102,6 +112,7 @@ internal sealed partial class EngineDatabase
                 CheckDeadline();
                 BecomeReady();
                 _persistenceSession = session;
+                _store = store;
                 _checkpoint = checkpoint;
                 if (_testInputs?.DisableBackgroundMaintenance != true)
                 {
@@ -151,7 +162,7 @@ internal sealed partial class EngineDatabase
                 // immediately once the deadline or close has been observed.
                 var release = cancellationToken.IsCancellationRequested || IsClosed || time.GetElapsedTime(started) >= _options.OpenTimeout
                     ? new CancellationToken(canceled: true)
-                    : token;
+                    : call.Token;
                 try
                 {
                     await session.CloseAsync(release).ConfigureAwait(false);
@@ -176,6 +187,34 @@ internal sealed partial class EngineDatabase
             token.ThrowIfCancellationRequested();
             cancellationToken.ThrowIfCancellationRequested();
         }
+    }
+
+    // Under the state lock, after a fault: a Durable master that is Ready lets its store go as soon as the turn in
+    // progress and the checkpoint in progress end, without waiting for the close, so that another master can open the
+    // store at once.
+    private void ReleaseAfterFault()
+    {
+        if (_persistenceSession is not { } session)
+        {
+            return;
+        }
+
+        _persistenceSession = null;
+        var store = _store!;
+        var checkpoint = _checkpoint!;
+        _releasing = InstanceWorker.Start(async () =>
+        {
+            await store.EndAsync().ConfigureAwait(false);
+            await checkpoint.StopAsync().ConfigureAwait(false);
+            await CloseSessionAsync(session).ConfigureAwait(false);
+        });
+    }
+
+    // Releases the leadership within OpenTimeout, and discards the connection that held it after that.
+    private async Task CloseSessionAsync(ILatticePersistenceSession session)
+    {
+        using var deadline = new CancellationTokenSource(_options.OpenTimeout, _testInputs?.DeliveryTime ?? TimeProvider.System);
+        await session.CloseAsync(deadline.Token).ConfigureAwait(false);
     }
 
     // Only the Durable path has a deadline for the whole open. Resolve a host name

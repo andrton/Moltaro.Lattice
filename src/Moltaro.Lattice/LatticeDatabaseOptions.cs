@@ -133,6 +133,10 @@ public sealed class LatticeDatabaseOptions
     /// another name.
     /// </para>
     /// <para>
+    /// Ending a call to the store of a Durable master can take the provider longer than this time; its
+    /// documentation says how long.
+    /// </para>
+    /// <para>
     /// <see cref="Validate"/> refuses zero, a negative value, <see cref="Timeout.InfiniteTimeSpan"/>
     /// and a value of more than one day, for a master as for a child.
     /// </para>
@@ -140,11 +144,15 @@ public sealed class LatticeDatabaseOptions
     public TimeSpan OpenTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// How long a Durable master allows one provider attempt after opening. The default
-    /// is five seconds. Increase it if storage regularly takes longer to confirm a commit.
+    /// How long one provider attempt of an open Durable master may go without progress. The
+    /// default is five seconds. Increase it if storage regularly takes longer to confirm a commit.
     /// This also extends the wait to discover a failure. MemoryOnly uses no such wait.
     /// </summary>
     /// <remarks>
+    /// An attempt ends once this long passes without progress. Only a large commit or save of the base
+    /// reports progress, while the store keeps taking it, and may take longer in all; the provider's
+    /// documentation says from which size. Ending a call can take the provider longer; its
+    /// documentation says how long.
     /// A commit that times out ends as the provider reports it. When the provider is certain that
     /// nothing committed, the write reports <see cref="LatticeErrorEnum.Unavailable"/> and the master
     /// stays Ready. When the commit may have committed, or the master lost its connection to the
@@ -170,8 +178,14 @@ public sealed class LatticeDatabaseOptions
     /// again. When the store comes back in time, the waiting writes complete as usual, only later.
     /// </para>
     /// <para>
-    /// One deadline covers every attempt of one wait, and a failed attempt does not extend it.
-    /// When it passes, or when another master has taken the store, the master becomes
+    /// One deadline bounds one wait, and a failed attempt does not extend it: once it has passed the
+    /// master sends nothing more. A commit it began to send again before then goes on while the store
+    /// keeps taking it, as <see cref="PersistenceAttemptTimeout"/> says; one it had yet to send
+    /// reports <see cref="LatticeErrorEnum.Unavailable"/>, and the master stays Ready.
+    /// </para>
+    /// <para>
+    /// When the deadline passes before the store is back, or when another master has taken the
+    /// store, the master becomes
     /// <see cref="LatticeDatabaseStateEnum.Faulted"/>. A write whose commit may have reached the
     /// store reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>; check it with
     /// <see cref="ILatticeDatabase.GetOperationStatusAsync"/> after you reopen the database. Every
@@ -304,11 +318,15 @@ public sealed class LatticeDatabaseOptions
     /// unconfirmed change. The second runs while a send makes no progress.
     /// Sending more bytes only restarts the second interval. This also applies
     /// to a stalled heartbeat send. When closing, the master gives all connections
-    /// together this long to finish before resetting those that remain. A master that
-    /// stops reading a child's writes while it waits for memory gives up the waiting
-    /// write after half of this time at most, so that the pause alone never lasts this
-    /// long. A change the child had not confirmed before the pause can still reach this
-    /// age within it, and the master then disconnects the child.
+    /// together this long to finish before resetting those that remain. A master stops
+    /// reading a child's requests while one of them waits for memory, or waits behind a
+    /// delete whose reply the master has no memory for. It gives up the waiting request
+    /// after half of this time at most. A change the child had not confirmed before
+    /// the pause can still reach this age within it, and the master then disconnects the
+    /// child. The master also stops reading while it has no memory for a reply the child
+    /// has not taken yet. Once its sends have waited for the child for this long in total
+    /// during such pauses, it disconnects the child; time without such a wait is
+    /// subtracted from that total.
     /// </para>
     /// <para>
     /// Allow more time if children regularly need longer to apply a large write. This

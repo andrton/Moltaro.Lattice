@@ -68,7 +68,10 @@ namespace Moltaro.Lattice.Engine;
 // placed and a transaction applied on a child, and under which a maintenance step runs. It is held
 // for synchronous work in memory only. The lock of the state is taken alone. No thread that holds a
 // lock takes the other one. The master listener's connection lock and the child follower's
-// suspension lock are each taken alone. One lock protects the child's queue and pending requests.
+// suspension lock are each taken alone, and so is the lock of the turn of the store (Writes.StoreTurn).
+// The lock of the replies owed to one child (Delivery.RecordedReplies) is the last one taken: inside the
+// lock of the writes by the publishing thread, inside the gate of the child's cursor by its sender, or
+// alone. One lock protects the child's queue and pending requests.
 // Returning a request body under that lock may take the budget's notification lock.
 // No lock is held while bytes are sent or received.
 // A read takes none: it enters the protection of reads, which is no lock and never waits for the publishing
@@ -649,6 +652,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         Task? checkpointing;
         Persistence.Checkpoint? checkpoint;
         Task? watching;
+        DurableStore? store;
 
         lock (_stateLock)
         {
@@ -658,6 +662,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             checkpointing = _checkpointing;
             checkpoint = _checkpoint;
             watching = _watching;
+            store = _store;
         }
 
         try
@@ -688,10 +693,16 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             failure ??= exception;
         }
 
-        // So does the master's own work on the store, which calls the session under its turn.
+        // So does the master's own work on the store, which calls the session under its turn, and a call in a turn
+        // whose caller stopped waiting (WriteCoordinator.InTurnAsync).
         if (watching is not null)
         {
             await watching.ConfigureAwait(false);
+        }
+
+        if (store is not null)
+        {
+            await store.EndAsync().ConfigureAwait(false);
         }
 
         try
@@ -793,18 +804,29 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             failure ??= exception;
         }
 
-        if (_persistenceSession is { } session)
+        ILatticePersistenceSession? session;
+        Task? releasing;
+        lock (_stateLock)
         {
+            session = _persistenceSession;
             _persistenceSession = null;
-            try
+            releasing = _releasing;
+        }
+
+        try
+        {
+            if (releasing is not null)
             {
-                using var deadline = new CancellationTokenSource(_options.OpenTimeout, _testInputs?.DeliveryTime ?? TimeProvider.System);
-                await session.CloseAsync(deadline.Token).ConfigureAwait(false);
+                await releasing.ConfigureAwait(false);
             }
-            catch (Exception exception)
+            else if (session is not null)
             {
-                failure ??= exception;
+                await CloseSessionAsync(session).ConfigureAwait(false);
             }
+        }
+        catch (Exception exception)
+        {
+            failure ??= exception;
         }
 
         // Nothing uses the parts any more: every member reaches them only once it has found the state
@@ -822,6 +844,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _checkpointing = null;
             _checkpoint = null;
             _watching = null;
+            _store = null;
+            _releasing = null;
         }
 
         _budget.Close();
@@ -1189,7 +1213,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // on a master by the write coordinator and on a child by ReceivedChanges. Writes, reads and State saw
     // the mark at once; State shows Closed over it. Here, inside the barrier of the close, the switch of
     // the tests runs on a master (a child offers it under the lock of the writes,
-    // Entities.ChangePublisher.OfferFaultSwitch), and the waits for a position are woken. The writes in
+    // Entities.ChangePublisher.OfferFaultSwitch), a Durable master begins to release its store
+    // (ReleaseAfterFault), and the waits for a position are woken. The writes in
     // progress end as the write coordinator says, and a close works. A MemoryOnly instance that faulted has
     // lost its data.
     private void Fault()
@@ -1202,6 +1227,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         if (_options.Role == LatticeRoleEnum.Master)
         {
             parts.Publisher.OfferFaultSwitch();
+            lock (_stateLock)
+            {
+                ReleaseAfterFault();
+            }
         }
 
         parts.Clock.WakeAll();

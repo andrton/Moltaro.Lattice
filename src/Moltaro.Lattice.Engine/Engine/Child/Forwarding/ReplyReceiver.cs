@@ -30,7 +30,7 @@ internal sealed class ReplyReceiver(ulong history, MemoryBudget budget, PendingR
             return LatticeLimitEnum.Memory;
         }
 
-        var step = _replies.Accept(frame, long.MaxValue, pieceBytes, out var correlationId, out var body);
+        var step = _replies.Accept(frame, long.MaxValue, pieceBytes, giveUp: false, out var correlationId, out var body);
         if (step == MessageStepEnum.Partial)
         {
             return null;

@@ -85,6 +85,10 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public Func<CancellationToken, Task>? Committing { get; set; }
     public Action? Committed { get; set; }
 
+    // What the engine gave the commit in progress to report progress, so that a hook can stand for a store that keeps
+    // taking it.
+    public Action? CommitProgress { get; private set; }
+
     // Called with the number of saves that reached the store before this one. A failure
     // leaves the base unchanged.
     public Func<int, CancellationToken, Task>? Saving { get; set; }
@@ -154,6 +158,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         ulong expectedSequence, long lastRootId,
         ReadOnlyMemory<byte> admissionState,
         ReadOnlyMemory<LatticePersistenceDecision> decisions,
+        Action reportProgress,
         CancellationToken cancellationToken)
     {
         Enter();
@@ -176,6 +181,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                 Commits.Add(ids);
             }
 
+            CommitProgress = reportProgress;
             if (Committing is not null)
             {
                 await Committing(cancellationToken);
@@ -339,7 +345,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     }
 
     public async ValueTask SaveBaseAsync(ReadOnlyMemory<long> removedRootIds, ReadOnlyMemory<LatticeSavedRoot> roots,
-        CancellationToken cancellationToken)
+        Action reportProgress, CancellationToken cancellationToken)
     {
         EnterSaving();
         try

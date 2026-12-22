@@ -35,11 +35,15 @@ internal static class OperationMaster
     // Deletes the absent key 1 until a delete waits for a place for its result, and returns that delete. Nothing
     // else writes on the master, so every absent delete completes at once until the last charged place for a
     // retained result is taken.
-    public static async Task<Task<LatticeWriteResult>> FillUntilWaitingAsync(ILatticeSet<PieceSchema.Piece> items, CancellationToken token)
+    public static Task<Task<LatticeWriteResult>> FillUntilWaitingAsync(ILatticeSet<PieceSchema.Piece> items, CancellationToken token) =>
+        FillUntilWaitingAsync(() => items.DeleteAsync(1L, token));
+
+    // The same with the delete of an absent key given.
+    public static async Task<Task<LatticeWriteResult>> FillUntilWaitingAsync(Func<ValueTask<LatticeWriteResult>> deleteAbsent)
     {
         for (var call = 0; call < 4096; call++)
         {
-            var attempt = items.DeleteAsync(1L, token);
+            var attempt = deleteAbsent();
             if (!attempt.IsCompleted)
             {
                 return attempt.AsTask();

@@ -13,7 +13,7 @@ public sealed class StoreOutageTests(PostgreSqlDatabase database, ITestOutputHel
     [PostgreSqlFact]
     public async Task Writes_during_a_short_outage_wait_and_complete_once_the_server_returns()
     {
-        await using var proxy = new OutageProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         await using (var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, "short_outage")))
         {
             var items = master.Set("Item");
@@ -41,7 +41,7 @@ public sealed class StoreOutageTests(PostgreSqlDatabase database, ITestOutputHel
     [PostgreSqlFact]
     public async Task A_retry_during_a_short_outage_waits_for_the_server_and_returns_the_result_of_the_original_write()
     {
-        await using var proxy = new OutageProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         await using var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, "retry_outage"));
         var items = master.Set("Item");
         var original = await items.InsertAsync(Item(items, 1, 1));
@@ -60,7 +60,7 @@ public sealed class StoreOutageTests(PostgreSqlDatabase database, ITestOutputHel
     public async Task Writes_during_an_outage_longer_than_the_recovery_wait_are_reported_uncertain_or_refused_and_run_at_most_once()
     {
         var ids = new List<LatticeOperationId>();
-        await using var proxy = new OutageProxy(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
         await using (var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, "long_outage",
             recovery: TimeSpan.FromSeconds(2), capture: ids.Add)))
         {

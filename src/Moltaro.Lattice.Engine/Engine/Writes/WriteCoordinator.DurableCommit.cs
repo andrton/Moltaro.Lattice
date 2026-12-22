@@ -78,7 +78,7 @@ internal sealed partial class WriteCoordinator
                 // advance leaves the ID usable after a UTC correction.
                 if (advance is { } floor)
                 {
-                    await store.AdvanceAsync(floor, CancellationToken.None).ConfigureAwait(false);
+                    await store.AdvanceAsync(floor).ConfigureAwait(false);
                     continue;
                 }
 
@@ -86,7 +86,7 @@ internal sealed partial class WriteCoordinator
                 if (count != 0)
                 {
                     dispatched = true;
-                    var confirmed = await store.CommitAsync(state, lastRoot, decisions.AsMemory(0, count), CancellationToken.None)
+                    var confirmed = await store.CommitAsync(state, lastRoot, decisions.AsMemory(0, count))
                         .ConfigureAwait(false);
                     committed = true;
                     if (confirmed != expected)

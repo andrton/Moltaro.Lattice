@@ -50,6 +50,10 @@ internal sealed class EngineTestInputs
     // between its attempts, so that a test can step through them. Null uses system time.
     public TimeProvider? LeadershipTime { get; init; }
 
+    // Outside locks, each time a caller on a Durable master begins to wait for the turn of its store, so that a test
+    // knows the wait has begun before it moves a clock: the wait's bound counts from no later than this call.
+    public Action? WaitingForTurn { get; init; }
+
     // The source of the timestamps a read takes for its time limit, in ticks of Stopwatch, so that a test
     // decides how much time a step spends inside the engine, and when, without the clock of the machine and
     // without waiting (Entities.ReadSettings). It is called on the thread of the read, inside the step, and

@@ -48,6 +48,10 @@ internal sealed class ChildConnection
     private readonly RecordedReplies _replies;
     private readonly MasterLockConnection _locks;
     private readonly LockReplies _lockReplies;
+
+    // The pause of the reading from the child, which the receiver begins and ends.
+    private readonly ReadingPause _pause;
+
     private readonly EngineTestInputs? _inputs;
 
     // Cancelled when the master closes (Finish): the steps before the stream end at once, and the sender of
@@ -85,10 +89,11 @@ internal sealed class ChildConnection
         _beforeReplyDrain = testInputs?.BeforeMasterReplyDrain;
         _beforeAcknowledgement = testInputs?.BeforeMasterAcknowledgement;
         var deadline = new PeerDeadline(capture.Tail.Time, capture.Tail.PeerTimeout, Reset, graceExpired);
-        _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend, CheckDelivery);
+        _pause = new ReadingPause(writes.OperationTime, capture.Tail.PeerTimeout, Reset);
+        _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend, CheckDelivery, _pause);
         _locks = new MasterLockConnection(writes.Locks, writes.Clock, writes.Budget);
         _lockReplies = new LockReplies(capture.Tail, writes.Budget, testInputs?.BeforeMasterLockReply);
-        _replies = new RecordedReplies(capture.Tail) { Locks = _lockReplies };
+        _replies = new RecordedReplies(capture.Tail, writes.Budget) { Locks = _lockReplies };
     }
 
     // The place of the connection among the turns, from its Hello until its capture or the connection ends, and in
@@ -128,6 +133,7 @@ internal sealed class ChildConnection
         }
 
         _lockReplies.End();
+        _replies.End();
         if (inOrder)
         {
             _connection.Dispose();
@@ -241,6 +247,7 @@ internal sealed class ChildConnection
             _framer?.Dispose();
             _copies?.Dispose();
             _requests?.Dispose();
+            _pause.Dispose();
 
             // The buffers go before the socket, so that a peer that sees the end finds nothing held for it, and
             // the turn goes last, so that the next load starts only once this capture has ended and its memory
@@ -300,7 +307,7 @@ internal sealed class ChildConnection
             left -= FrameConnection.FullBufferBytes;
             var descriptors = _writes.Tables.MostDescriptors;
             _requests = new RequestReceiver(_writes, new BlockImport(_writes.Arena, reserved: true, descriptors), _replies, _turn!, _connection,
-                _capture.Tail.PeerTimeout, _locks, Reset, _inputs);
+                _pause, _capture.Tail.PeerTimeout, _locks, Reset, _inputs);
             left -= BlockImport.ScratchBytes + BlockImport.StartsBytes(descriptors);
             _framer = new RootFramer(_connection, budget);
             left -= RootFramer.PayloadBytes;
@@ -537,10 +544,11 @@ internal sealed class ChildConnection
     }
 
     // The frame Closed (docs/design/milestone-1-engine-contract.md, "A connection on the master"): no payload,
-    // the correlation id 0. From here on the receiver drops every request.
+    // the correlation id 0. From here on the receiver drops every request, and a reply it recorded too late is not sent.
     private void AddClosed()
     {
         _closed = true;
+        _replies.End();
         _connection.Add(FrameKindEnum.Closed, 0, ReadOnlySpan<byte>.Empty);
     }
 
@@ -617,19 +625,31 @@ internal sealed class ChildConnection
 
         while (_replies.TryTake(out var reply))
         {
-            if (reply.Refusal is null && !reply.StatusId.IsValid && !reply.Replay && reply.Updates.Count == 0)
+            try
             {
-                await MakeRoomAsync(ResultPayloadSize, cancellationToken).ConfigureAwait(false);
-                AddResult(reply);
-                continue;
+                await AddReplyAsync(reply, cancellationToken).ConfigureAwait(false);
             }
+            finally
+            {
+                _replies.Release(reply);
+            }
+        }
+    }
 
-            var body = await EncodeReplyAsync(reply, cancellationToken).ConfigureAwait(false);
-            for (var index = 0; index < body.FrameCount; index++)
-            {
-                await MakeRoomAsync(body.FrameLength(index), cancellationToken).ConfigureAwait(false);
-                body.AddFrame(_connection, FrameKindEnum.WriteReply, reply.CorrelationId, index);
-            }
+    private async ValueTask AddReplyAsync(RecordedReply reply, CancellationToken cancellationToken)
+    {
+        if (reply.Refusal is null && !reply.StatusId.IsValid && !reply.Replay && reply.Updates.Count == 0)
+        {
+            await MakeRoomAsync(ResultPayloadSize, cancellationToken).ConfigureAwait(false);
+            AddResult(reply);
+            return;
+        }
+
+        var body = await EncodeReplyAsync(reply, cancellationToken).ConfigureAwait(false);
+        for (var index = 0; index < body.FrameCount; index++)
+        {
+            await MakeRoomAsync(body.FrameLength(index), cancellationToken).ConfigureAwait(false);
+            body.AddFrame(_connection, FrameKindEnum.WriteReply, reply.CorrelationId, index);
         }
     }
 
@@ -730,6 +750,7 @@ internal sealed class ChildConnection
 
         while (true)
         {
+            requests.EndPauseOnceRead();
             var frame = await _connection.ReceiveAsync(timeout: null, cancellationToken).ConfigureAwait(false);
 
             switch (frame.Kind)

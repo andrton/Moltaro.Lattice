@@ -103,7 +103,7 @@ internal static class ProviderConformance
         try
         {
             Assert.Empty(checks);
-            Assert.Equal(1ul, await created.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, token));
+            Assert.Equal(1ul, await created.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, ProgressReports.Ignored, token));
         }
         finally
         {

@@ -20,7 +20,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
     public async Task A_save_the_server_receives_after_the_client_gave_up_never_commits_after_a_later_removal_of_its_row()
     {
         var addressed = new NpgsqlConnectionStringBuilder(database.ConnectionString) { ApplicationName = Application }.ConnectionString;
-        await using var proxy = new StallingProxy(addressed);
+        await using var proxy = new NetworkProxy(addressed);
         var provider = new LatticePostgreSqlProvider(proxy.ConnectionString, "late_save");
         using var limit = new CancellationTokenSource(TestWait.Bound);
         var token = limit.Token;
@@ -28,15 +28,15 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         try
         {
             await session.CommitAsync(0, 2, new byte[] { 1 },
-                new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) }, token);
-            await session.SaveBaseAsync(default, new[] { Root(1, 1, 10) }, token);
+                new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) }, ProgressReports.Ignored, token);
+            await session.SaveBaseAsync(default, new[] { Root(1, 1, 10) }, ProgressReports.Ignored, token);
             var maintenance = await MaintenanceBackendAsync(token);
 
             // The checkpoint saves root 2; its request is held in the network and the attempt gives up.
             proxy.Stall();
             using (var attempt = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
-                var late = session.SaveBaseAsync(default, new[] { Root(2, 2, 20) }, attempt.Token).AsTask();
+                var late = session.SaveBaseAsync(default, new[] { Root(2, 2, 20) }, ProgressReports.Ignored, attempt.Token).AsTask();
                 await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The proxy held no request of the save.");
                 await attempt.CancelAsync();
                 var failure = await Assert.ThrowsAnyAsync<Exception>(() => late);
@@ -45,7 +45,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
 
             // Root 2 is deleted since: the next checkpoint removes its row and moves the base past the delete.
             proxy.Restore();
-            await session.SaveBaseAsync(new long[] { 2 }, default, token);
+            await session.SaveBaseAsync(new long[] { 2 }, default, ProgressReports.Ignored, token);
             await session.MoveBaseAsync(2, new byte[] { 2 }, token);
 
             // The held request arrives, followed by the end of its connection.
@@ -64,7 +64,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
     public async Task An_entity_deleted_after_a_checkpoint_whose_save_arrives_late_stays_deleted_after_reopen()
     {
         var addressed = new NpgsqlConnectionStringBuilder(database.ConnectionString) { ApplicationName = Application }.ConnectionString;
-        await using var proxy = new StallingProxy(addressed);
+        await using var proxy = new NetworkProxy(addressed);
         using var limit = new CancellationTokenSource(TestWait.Bound);
         var token = limit.Token;
         var master = Master(proxy, "late_checkpoint");
@@ -110,7 +110,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
     public async Task The_stall_holds_the_save_of_a_checkpoint_also_when_a_stranger_reached_the_proxy_after_the_connection_for_the_base()
     {
         var addressed = new NpgsqlConnectionStringBuilder(database.ConnectionString) { ApplicationName = Application }.ConnectionString;
-        await using var proxy = new StallingProxy(addressed);
+        await using var proxy = new NetworkProxy(addressed);
         using var limit = new CancellationTokenSource(TestWait.Bound);
         var token = limit.Token;
         await using var master = Master(proxy, "late_checkpoint_stranger");
@@ -138,7 +138,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         await Assert.ThrowsAnyAsync<Exception>(() => late);
     }
 
-    private static EngineDatabase Master(StallingProxy proxy, string schemaName) =>
+    private static EngineDatabase Master(NetworkProxy proxy, string schemaName) =>
         EngineDatabase.Create(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,

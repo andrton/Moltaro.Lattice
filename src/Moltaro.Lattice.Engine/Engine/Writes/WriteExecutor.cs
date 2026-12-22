@@ -670,7 +670,7 @@ internal sealed class WriteExecutor
         {
             forwarded.ReleaseInput();
             var result = new LatticeWriteResult(_clock.At(sequence), prepared.ChangesEntity).WithOperation(write.OperationId);
-            forwarded.Replies.Succeed(forwarded.CorrelationId, result, write.Updates);
+            forwarded.Replies.Succeed(forwarded.CorrelationId, forwarded.ReplyCharge, result, write.Updates);
         }
 
         if (delivers)

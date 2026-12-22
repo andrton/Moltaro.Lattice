@@ -11,7 +11,10 @@ namespace Moltaro.Lattice.TestSupport.Concurrency;
 // message given when it does not hold within the bound of these tests.
 internal static class Eventually
 {
-    public static async Task HoldsAsync(Func<bool> condition, string failure)
+    public static Task HoldsAsync(Func<bool> condition, string failure) => HoldsAsync(condition, () => failure);
+
+    // The same, with the message made when the wait fails, so that it can tell what the condition saw last.
+    public static async Task HoldsAsync(Func<bool> condition, Func<string> failure)
     {
         var waited = Stopwatch.StartNew();
 
@@ -19,7 +22,7 @@ internal static class Eventually
         {
             if (waited.Elapsed > Bound)
             {
-                Assert.Fail(failure);
+                Assert.Fail(failure());
             }
 
             await Task.Delay(1);

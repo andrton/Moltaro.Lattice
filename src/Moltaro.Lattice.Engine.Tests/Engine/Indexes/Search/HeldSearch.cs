@@ -55,6 +55,17 @@ internal sealed class HeldSearch<TResult> : IDisposable
         return await _search.WaitAsync(Bound);
     }
 
+    // Lets the search go on, and returns what it found once it has ended without taking another root.
+    public async Task<TResult> EndAsync()
+    {
+        _database.ArmReadSwitch(Hold);
+        _release.Release();
+        var first = await Task.WhenAny(_reached.WaitAsync(Bound), _search).WaitAsync(Bound);
+
+        Assert.True(first == _search, "The search took another root before it ended.");
+        return await _search;
+    }
+
     public void Dispose() => _release.Release();
 
     // Runs on the thread of the search, inside the protection, until the test lets it go; at the root it

@@ -1,26 +1,26 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Enumeration;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 
 // A step of a search walks the index in rounds, each inside one period of the protection of reads
 // (docs/design/ordered-index.md, "How a range is walked", 7): a round walks at most EntriesPerRound entries,
-// the hints and the entities it passes over included, and a round that finds no entry left while the
-// database published walks again in a round like any other. So:
-// - a step that passes over more entries than a round walks leaves the protection between its rounds, and
-//   so does a step that walks again: what a write retired while one round was inside is freed by a drain
-//   while the next round is inside, so retired memory is not held for as long as a writer keeps publishing;
-// - before a round that walks again, the step looks at the time limit, so a caller can always end it: a step
-//   that has spent longer than ReadTimeLimit fails with ReadTime.
+// the hints and the entities it passes over included, and the round that finds no entry left is the last. So:
+// - a step that passes over more entries than a round walks leaves the protection between its rounds: what a
+//   write retired while one round was inside is freed by a drain while the next round is inside, so retired
+//   memory is not held for as long as a writer keeps publishing;
+// - before each next round the step looks at the time limit, so a caller can always end it: a step that has
+//   spent longer than ReadTimeLimit fails with ReadTime.
 // The test holds the step at the roots it takes (HeldSearch) and writes meanwhile, an entity outside the
 // search replaced with the values it has, which retires its old root and moves the sequence. A retired
 // thing is freed once no read that entered with its epoch or an earlier one is inside, and a drain moves
 // the epoch on (Protection.RetiredMemory): so the test drains after the write while the round is held,
 // which frees nothing that round can reach, and drains again while the next round is held, which frees
-// everything retired before it only if the round before has left. A step that walks again takes a root it
-// took in the round before; HeldSearch stops at the next root of another identity than the one it was held
-// at, which the rounds of these tests meet in the order they are counted.
+// everything retired before it only if the round before has left. The first test also states that the last round
+// stays the last whatever the database published meanwhile; HeldSearch stops at the next root of another
+// identity than the one it was held at, and sees that none follows.
 public sealed class RoundsOfAStepTests
 {
     // An entity of Counted outside every search of these tests, which the writes replace, at the key 5,000.
@@ -31,7 +31,7 @@ public sealed class RoundsOfAStepTests
     private const long Last = 500;
 
     [Fact]
-    public async Task Step_leaves_the_protection_after_EntriesPerRound_entries_and_before_it_walks_again_after_the_database_published()
+    public async Task Step_leaves_the_protection_after_EntriesPerRound_entries_and_ends_at_the_round_that_finds_no_entry_left_though_the_database_published()
     {
         // Entities that the walk returns and that then move ahead of it, more than a round walks, at the
         // keys 1 onwards, and one more that the walk returns after them, at the key Last.
@@ -84,25 +84,28 @@ public sealed class RoundsOfAStepTests
         Assert.Equal(0, database.Counters.Arena.RetiredBytes);
 
         // The second round passes over the rest and finds no entry left, while the write moves the sequence:
-        // the step walks again, and its third round takes the first root of the second again.
+        // the step ends at that round, and takes no root after it.
         await ReplaceOutsideAsync(counted);
         database.DrainRetired();
 
-        for (var root = EntityTable.EntriesPerRound; root < moved; root++)
+        for (var root = EntityTable.EntriesPerRound; root < moved - 1; root++)
         {
             await held.NextAsync();
         }
 
+        Assert.False(await held.EndAsync());
+
         database.DrainRetired();
         Assert.Equal(0, database.Counters.Arena.RetiredBytes);
-
-        Assert.False(await held.FinishAsync());
         Assert.Equal(moved + 1, returned.Distinct().Count());
     }
 
     [Fact]
-    public async Task Step_that_walks_again_after_the_database_published_looks_at_the_time_limit()
+    public async Task Step_held_past_ReadTimeLimit_with_entries_left_to_walk_fails_with_ReadTime_at_its_next_round()
     {
+        // More entities at the key than two rounds walk.
+        var matches = 2 * EntityTable.EntriesPerRound;
+
         var database = (EngineDatabase)LatticeDatabase.Create(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -117,15 +120,18 @@ public sealed class RoundsOfAStepTests
 
             var counted = database.Set<IndexSchema.Counted>();
 
-            await counted.InsertAsync(new IndexSchema.Counted { Id = 1, Number = 7 });
-            await counted.InsertAsync(new IndexSchema.Counted { Id = 2, Number = 7 });
+            for (var id = 1L; id <= matches; id++)
+            {
+                await counted.InsertAsync(new IndexSchema.Counted { Id = id, Number = 7 });
+            }
+
             await counted.InsertAsync(new IndexSchema.Counted { Id = Outside, Number = 5_000 });
 
-            // An Offset of both entities: the first round ends to make what the walk remembers, the second
-            // passes over both and finds no entry left. A first search of the same form, so that the search
-            // the test times does not include compiling the code of a step.
+            // An Offset of every entity at the key: the step passes over all of them, in rounds of EntriesPerRound
+            // entries. A first search of the same form, so that the search the test times does not include
+            // compiling the code of a step.
             var byNumber = counted.Index("ByNumber");
-            var options = new LatticeFindOptions { Offset = 2 };
+            var options = new LatticeFindOptions { Offset = matches };
 
             Assert.Empty(byNumber.Find(IndexKey.Equal(7L), options).Items);
 
@@ -133,10 +139,9 @@ public sealed class RoundsOfAStepTests
                 database,
                 () => byNumber.Find(IndexKey.Equal(7L), options));
 
-            // Held at the second root of the second round: the write moves the sequence while it is inside,
-            // and the round spends longer than the time limit.
+            // Held at the second root it takes, with more entries left than one round walks, for longer than the
+            // time limit.
             await held.NextAsync();
-            await ReplaceOutsideAsync(counted);
             await Task.Delay(ReadTimes.BeyondTheLimit);
 
             var failure = await Record.ExceptionAsync(held.FinishAsync);

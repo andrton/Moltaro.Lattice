@@ -47,7 +47,10 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <c>repeatOf</c>.
     /// </remarks>
     /// <param name="id">The ID assigned to the write.</param>
-    /// <param name="cancellationToken">Cancels only the lookup.</param>
+    /// <param name="cancellationToken">
+    /// Ends your wait at once. A lookup the master has already sent to its store finishes there
+    /// within its own deadline.
+    /// </param>
     /// <exception cref="ArgumentException">The ID is invalid. Thrown by the call.</exception>
     /// <exception cref="LatticeException">
     /// The returned task reports <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID
@@ -436,8 +439,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <para>
     /// A close or dispose shares the instance's close. Successful completion means the
     /// native memory has been released. A Durable master releases leadership once with
-    /// a fresh <see cref="LatticeDatabaseOptions.OpenTimeout"/> budget. A caller's cancellation token ends only that caller's
-    /// wait. The synchronous <see cref="IDisposable.Dispose"/> blocks its thread until the
+    /// a fresh <see cref="LatticeDatabaseOptions.OpenTimeout"/> budget. Ending that call can take the
+    /// provider longer; its documentation says how long. A caller's cancellation token ends only that
+    /// caller's wait. The synchronous <see cref="IDisposable.Dispose"/> blocks its thread until the
     /// close has completed.
     /// </para>
     /// <para>

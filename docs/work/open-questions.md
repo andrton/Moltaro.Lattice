@@ -202,6 +202,24 @@ in the meantime.
 | **Until answered** | Nothing changes. The close completes within the attempt timeout. |
 | **Decides** | The planner, at the architect's review at the end of stage 7. |
 
+### Q101. Should one child hold only a share of the replies the master owes?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by the study of [S33S](epic-1/sprints/s33s.md#study-and-decisions-of-step-1). |
+| **Question** | Since S33S a master charges the replies it owes a child to the instance budget and stops reading from that child while the budget is full. One child that sends requests and reads nothing can therefore hold the whole budget for about its `SlowPeerTimeout`, 30 s by default; meanwhile a write on the master that needs memory is refused. Should each connection have a share of its own, beyond which only its receiver waits? |
+| **Taken** | No share per connection, as the brief designs it. The bound ends a peer once the time its reading pauses while the master's sends wait, less the time when that is not so, reaches `SlowPeerTimeout`. So the exposure lasts about `SlowPeerTimeout` for a peer that reads nothing or a trickle, and longer for one that reads in part. A peer for which both hold less than half of the time is never ended by this bound; the budget alone limits it. The replication port requires a trusted network. |
+| **Decides** | The owner, when he reads the record of S33S. |
+
+### Q102. Does an enumeration or a view end under writes that never pause?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by the implementer of [S33S](epic-1/sprints/s33s.md#study-and-decisions-of-step-1). |
+| **Question** | An enumeration ends only after a round at an unchanged sequence (`EntityTable`, the end of the table; [arena protocol](../design/arena-protocol.md), "An enumeration"), and a view confirms a miss only by a sample of the clock unchanged since it looked. Under a writer that never pauses, to any entity type, either may wait without end, as a search with an Offset did before S33S. Does each need its quiet round for correctness, and if so, how does it end within a bound? |
+| **Until answered** | Nothing changes. Neither has failed in a test. |
+| **Decides** | Placed by the planner in [S33E](epic-1/sprints/s33e.md) on 21 December 2026. |
+
 ### Q103. Should a write batch check an entity it does not change?
 
 | | |

@@ -46,10 +46,10 @@ internal sealed class LoadedPeer : IDisposable
     public static async Task<LoadedPeer> ConnectAsync(EngineDatabase master) =>
         await ConnectAsync(master, await Handshake.RecordAsync(master));
 
-    // With the Hello of a handshake the test recorded before.
-    public static async Task<LoadedPeer> ConnectAsync(EngineDatabase master, Handshake handshake)
+    // With the Hello of a handshake the test recorded before, and the receive buffer of the peer (Peer).
+    public static async Task<LoadedPeer> ConnectAsync(EngineDatabase master, Handshake handshake, int? receiveBuffer = LoopbackLink.ReceiveBuffer)
     {
-        var peer = await Peer.ConnectAsync(master.ListenUri!);
+        var peer = await Peer.ConnectAsync(master.ListenUri!, receiveBuffer);
 
         try
         {

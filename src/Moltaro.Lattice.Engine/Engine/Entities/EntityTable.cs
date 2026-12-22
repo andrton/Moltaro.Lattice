@@ -644,7 +644,6 @@ internal sealed class EntityTable
                 {
                     search.CheckRound(started, cancellationToken, entityName, indexName);
 
-                    var before = _clock.Sequence;
                     var passed = 0;
                     var exhausted = true;
 
@@ -778,12 +777,11 @@ internal sealed class EntityTable
                         return true;
                     }
 
-                    // The walk has no entry left: the end, when the database published nothing over it, as at the
-                    // end of an enumeration; otherwise the next round walks again from where the search stands. That is a
-                    // round like any other: at most EntriesPerRound entries, after the token and the time limit.
-                    if (exhausted && _clock.Sequence == before)
+                    // The walk has no entry left: the end, whatever the database published during the round, which met
+                    // every entry present throughout it (docs/design/ordered-index.md, "How a range is walked", 7).
+                    // Nothing reads the sequence of an end without an entity.
+                    if (exhausted)
                     {
-                        sequence = before;
                         next = search.Place;
 
                         return false;

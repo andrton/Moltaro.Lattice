@@ -38,11 +38,21 @@ name the store was created with.
 the role needs permission to create one, and the schema must be absent until then. On later
 opens omit the Lattice schema or supply the same saved definition.
 
-| Error on open | Meaning and what to do |
-| --- | --- |
-| `InvalidSchema` | The supplied Lattice schema differs from the stored one. |
-| `InvalidConfiguration` | The message says which of these it is. An option breaks its rule, such as a missing `DatabaseName`: correct the option. The store does not exist and no Lattice schema was supplied: supply the schema to create the store, or correct the schema name of the provider. The store was created under another `DatabaseName`: correct the schema name of the provider or `DatabaseName`, as above. The master cannot listen at its `ListenUri`: choose an address this machine can listen at; the message gives the reason the system reports. |
-| `Unavailable` | The PostgreSQL schema exists but is incomplete, another master holds the store, or the server could not be reached or refused the connection. The message says which; for a connection that failed, the driver's reason is in `InnerException`. Check the selected database and schema. Never drop a schema to work around an open error. |
+When an open fails, the message of the exception says which of these causes it was:
+
+| Error on open | Cause | What to do |
+| --- | --- | --- |
+| `InvalidSchema` | The supplied Lattice schema differs from the stored one. | Supply the saved definition, or none. |
+| `InvalidConfiguration` | An option breaks its rule, such as a missing `DatabaseName`. | Correct the option. |
+| `InvalidConfiguration` | The store does not exist and no Lattice schema was supplied. | Supply the schema to create the store, or correct the schema name of the provider. |
+| `InvalidConfiguration` | The store was created under another `DatabaseName`. | Correct the schema name of the provider or `DatabaseName`, as above. |
+| `InvalidConfiguration` | The master cannot listen at its `ListenUri`. | Choose an address this machine can listen at; the message gives the reason the system reports. |
+| `InvalidConfiguration` | The connection string, or the `PGOPTIONS` environment variable, sets a server setting the provider fixes. | Remove the setting there ([connection settings](#connection-settings)). |
+| `Unavailable` | Another master holds the store. | Stop that master first. After its machine was lost, try again for a short while. |
+| `Unavailable` | The server could not be reached or refused the connection. | Read the driver's reason in `InnerException`, and check the connection string. |
+| `Unavailable` | The PostgreSQL schema exists but is incomplete. | Check the selected database and schema. |
+
+Never drop a schema to work around an open error.
 
 An open refused for its name or its schema changes nothing in the store.
 
@@ -65,8 +75,16 @@ certificate authority the machine does not trust, name that authority's certific
 that session ends while the master lives, the master takes the lock again on a new session
 unless another master took the store meanwhile. Stop the old master before starting its
 replacement. Use a direct connection: a proxy that pools connections per transaction cannot
-keep the lock. After a crash, the server's detection of dead connections decides how soon it
-releases leadership.
+keep the lock.
+
+When the master's process ends, its connection closes and the store is free almost at once.
+When its machine stops or the network path drops, PostgreSQL needs about 11 seconds to notice.
+Until then a replacement's open fails with `Unavailable`, saying that another master owns the
+store: try again.
+
+**The connection needs no tuning.** Leave `Command Timeout` and PostgreSQL's own timeouts, such
+as `statement_timeout`, out of the connection string. The provider sets what it needs on its
+sessions; [connection settings](#connection-settings) says what that is and what you may change.
 
 **Opening takes time.** Before it serves requests, the master loads its saved base, replays the
 journal written after it and builds the indexes. `OpenTimeout`, 30 seconds by default,
@@ -88,11 +106,6 @@ follow. Cancelling the `CloseAsync` token stops only your wait, not the save. If
 fails, or the process ends before it finished, nothing is lost: the next open replays the
 journal instead.
 
-If the open is
-cancelled or times out during connection negotiation, the driver may hold a socket until
-negotiation ends or its own `Timeout` (15 seconds by default) expires. That connection never
-runs store commands or takes leadership, but rapid retries can tie up several sockets.
-
 **When storage fails.** A successful write has both a committed PostgreSQL transaction and a
 published result in memory. The master commits each group of writes, with the outcomes of
 their operation IDs, in one transaction sent in one round trip.
@@ -109,17 +122,20 @@ name the values of a row, into the message itself.
 
 If the server cannot be reached, or the connection ends while a commit is under way, the
 writes wait and reads go on from what was already published. The master connects again,
-checks whether the commit arrived, and then completes each waiting write once. It waits at
-most `PersistenceRecoveryTimeout`, 30 seconds by default, counted from the first failure. A
-longer wait rides out longer outages, and callers wait longer before they learn of one. A
-write repeated with `repeatOf`, or forwarded by a child, waits for the server in the same way
-before it checks its operation ID.
+checks whether the commit arrived, and then completes each waiting write once. It waits for
+the server at most `PersistenceRecoveryTimeout`, 30 seconds by default, counted from the first
+failure; a large write it began to send again in that time may take longer, while PostgreSQL
+keeps taking it. A longer wait rides out longer outages, and callers wait longer before they
+learn of one. A write repeated with `repeatOf`, or forwarded by a child, waits for the server
+in the same way before it checks its operation ID.
 
 If the server is still unreachable when that wait ends, a write that may have committed gets
 `IndeterminateOutcome`, every other waiting write gets `Unavailable`, and the master becomes
 Faulted. Close it and reopen the same store once the server is back. Look the operation ID of
 an `IndeterminateOutcome` up after reopening instead of submitting a new write, which could
 apply the change twice ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)).
+You need not close a faulted master first for another one to open the store: it releases the
+store once its calls to PostgreSQL in progress, a background save of the base among them, end.
 
 **Leadership is checked.** Every `LeadershipCheckInterval`, five seconds by default, the master
 checks that it still holds its store, even when nobody writes. If its PostgreSQL session was
@@ -142,9 +158,65 @@ A failed background checkpoint does not affect writes. It is tried again after a
 that doubles from 100 ms up to `CheckpointAge`, and `CheckpointFailures` in the
 [local status](replication.md#checking-local-status) counts the failures in a row.
 
-`PersistenceAttemptTimeout`, five seconds by default, bounds each provider attempt after
-opening; a lookup of an outcome and a commit each have their own deadline. Increase it for a slow store, at the
-cost of detecting a failure later. A lookup that cannot finish in time returns `Unknown`.
+**How long a call may take.** `PersistenceAttemptTimeout`, five seconds by default, limits how
+long a call to PostgreSQL may go without progress once the database is open. A commit or a save
+of the base of up to 2 MiB has to finish within it. A larger one may take longer in all, as long
+as PostgreSQL keeps taking its data or finishing parts of it; that holds for a single large value
+too. Increase the timeout when your network or disk cannot take 2 MiB in that time; the cost is
+that a failure is noticed later. The lookup of an outcome has one deadline of that length, its
+wait included, and returns `Unknown` when it cannot finish in time. On a network that has gone
+silent, ending a call takes longer ([connection settings](#connection-settings)).
+
+## Connection settings
+
+What you may change in the connection string of the provider, and what you may not. The defaults
+are safe, and most applications change nothing here.
+
+**When the network goes silent.** Callers can then wait longer than the timeouts above: ending a
+call can take up to twice the connection string's `Timeout` more, 30 seconds with its default of
+15, plus the lookup of the host name. That holds for an open, a close and a save of the base too.
+The lookup depends on the resolver of your system, so use one that is reliable.
+
+- If your callers need an answer sooner, set `Timeout=5`. A server that needs longer than that to
+  accept a connection can then not be opened.
+- If you do not use GSS (Kerberos) encryption, `GssEncryptionMode=Disable` halves the extra time.
+  A server that requires it then refuses the connection.
+
+An open that is cancelled or times out while it connects may keep its socket until `Timeout`
+expires. That connection never runs store commands or takes leadership, but rapid retries can
+tie up several sockets.
+
+**How soon PostgreSQL notices a lost master.** Each session of the provider sets
+`tcp_keepalives_idle` to 5 seconds, `tcp_keepalives_interval` to 2 seconds,
+`tcp_keepalives_count` to 3 and `tcp_user_timeout` to 10 seconds. A path that drops then ends the
+session in about 11 seconds, and the master takes its store back, or another master opens it. On a
+PostgreSQL server that runs on Windows, which has no `tcp_user_timeout` and always sends ten
+probes, it takes about 25 seconds. Both are within the default `PersistenceRecoveryTimeout` of 30
+seconds.
+
+A value you give in the connection string is kept. Leave these alone unless your network
+regularly goes silent for longer than ten seconds and recovers. Then raise them together, for
+example `Options=-c tcp_keepalives_idle=15 -c tcp_user_timeout=20000` (seconds, then
+milliseconds), and keep the time to notice below `PersistenceRecoveryTimeout`: beyond it, a master
+whose path dropped becomes Faulted instead of taking its store back. A longer time also keeps the
+store locked longer after a master is lost. On a PostgreSQL server that runs on Linux,
+`tcp_user_timeout` takes precedence over the count of probes, so raising the count alone changes
+nothing.
+
+**What the provider fixes.** The provider also fixes the settings that could break its work, and
+overrides what a role or a database sets, on its own sessions only: `search_path` to `pg_catalog`,
+`synchronous_commit` to `on`, `default_transaction_isolation` to `read committed`,
+`default_transaction_read_only` to `off`, and `idle_session_timeout`,
+`idle_in_transaction_session_timeout`, `statement_timeout` and, on PostgreSQL 17 and later,
+`transaction_timeout` to `0`. A server timeout would cancel a write that is still making progress,
+or end the session that holds the store. `PersistenceAttemptTimeout` limits the calls instead.
+
+If the connection string, or the `PGOPTIONS` environment variable, sets one of these to another
+value, such as `Options=-c statement_timeout=5000` or `Search Path=public`, the open fails with
+`InvalidConfiguration`, and the message names the setting. `Command Timeout`, set to any value, is
+refused earlier, when you create the provider, with an `ArgumentException` that names it. If your
+own queries need `Command Timeout` or one of these settings, give the provider a copy of the
+connection string without it.
 
 ## Memory
 
@@ -169,12 +241,24 @@ stays connected. Send it again once memory is free.
 
 If the master cannot hold the rest of a request's body as it arrives, it stops reading from
 that child. The child's later writes, its `GetOperationStatusAsync` lookups and its
-acknowledgements of applied changes wait behind that request. Such a pause lasts at most half
-of the master's `SlowPeerTimeout`, so a write held behind it may fail with `Unavailable`
-sooner than half of its own time. The master still disconnects a child that falls behind:
-when, during the pause, the changes the child has not acknowledged pass the master's
-`PendingDeliveryByteLimit`, or the oldest of them becomes `SlowPeerTimeout` old. Reopen the
-child to resume.
+acknowledgements of applied changes wait behind that request. A master whose memory is full
+also stops at a request that comes behind a delete it is still executing, and waits for the
+delete, which can take long while PostgreSQL is away. In both cases the master gives the request
+up after half of its own `SlowPeerTimeout` at most, so this request, and any held behind it, may
+fail with `Unavailable` sooner than half of its own time. It was not executed: send it again once
+memory is free. A lookup given up this way returns `Unknown`. A master that keeps its data only in
+memory answers a lookup at once, and a delete sent again with the operation id of one it has
+already answered. Another write sent again still needs memory for what it carries, and waits for it
+as a new one does.
+
+The master also stops reading from a child while it has no memory for a reply that child has
+not taken yet. In any of these pauses it disconnects the child when:
+
+- the child takes its replies too slowly, for about `SlowPeerTimeout` in all;
+- the changes the child has not confirmed pass the master's `PendingDeliveryByteLimit`; or
+- the oldest of those changes becomes `SlowPeerTimeout` old.
+
+Open a new child to resume. If this repeats, raise the master's `MemoryLimit`.
 
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).
 

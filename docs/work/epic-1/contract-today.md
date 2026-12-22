@@ -97,6 +97,10 @@ once, 10 by default; the others wait for a turn within their `OpenTimeout`. A fo
 write waits on the master for memory at most half of the time its call had left, then ends
 `Unavailable`, not executed. A child keeps a reserve for one forwarded delete of one frame.
 Every send of a Ready child is bounded by `SlowPeerTimeout`.
+Since [S33S](sprints/s33s.md) the reply of a forwarded write counts against the memory budget of
+the master until it is sent. A master that has no memory for a reply reads nothing more from that
+child until the child has taken it, and disconnects a child that keeps its sends waiting for
+`SlowPeerTimeout` in all during such pauses.
 Since [S33H](sprints/s33h.md) every instance sets `DatabaseName`, the same on the master and
 its children, and both send it in the handshake (protocol version 5). A master answers a
 child of another name with its HelloReply alone, and the child's open fails at once with
@@ -148,7 +152,11 @@ Up to 32 operations are active. Callers waiting for room still hold
 their inputs. One transaction per group checks leadership and commits
 admissions, outcomes, journal changes and positions before
 publication. A semantic refusal retains
-its result without advancing the position. Resolve uncertain outcomes
+its result without advancing the position.
+Since [S33S](sprints/s33s.md) an attempt ends once `PersistenceAttemptTimeout` passes without
+progress, which a provider reports through the `reportProgress` argument of `CommitAsync` and
+`SaveBaseAsync`, so a large group on a slow store goes on while it moves. A caller's cancellation
+never reaches a call to the store. Resolve uncertain outcomes
 with the same operation ID under the [retry rules](../../design/operation-retry-protocol.md).
 A faulted instance requires reopening.
 

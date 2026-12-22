@@ -35,7 +35,7 @@ a set of changed roots writes only what changed, which suits hot data changed no
    a delete left unlisted after it sets `UnlistedSince` afresh. When the value taken is
    set, read the journal from it through the position of this take (`ReadJournalAsync`,
    `Journal.TryOpen`, as recovery reads it) in reads of 1,024 positions, each under the
-   attempt timeout, which each entry it yields arms again, so that a read detects a stall
+   attempt timeout, which each entry it yields counts as progress, so that a read detects a stall
    however many entries it holds. Remove the IDs of the delete effects of each read in
    saves of their own before the next read begins: the provider saves and reads the base
    on one connection, so a save cannot run inside a read. With one delete in each entry,
@@ -139,8 +139,12 @@ the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
   third of a page a B-tree entry may hold, is keyed by the SHA-256 of its canonical form
   **[O]**; a first byte tells the two forms apart, so a short key never equals a digest.
   The loader reads the key from the image.
-- Writes are one statement per batch: `INSERT … SELECT FROM unnest(…) ON CONFLICT … DO
-  UPDATE` with binary array parameters. COPY into a temporary table is not built; it
+- Writes are one statement per batch of at most 2 MiB of images: `INSERT … SELECT FROM
+  unnest(…) ON CONFLICT … DO UPDATE` with binary array parameters, a larger image alone in a
+  statement of its own. A batch of more is a large save: it reports its progress at each
+  stretch it sent and each statement that completed, as a large commit does
+  ([milestone-1-engine-contract.md](milestone-1-engine-contract.md), "How a failure of the store
+  ends"). COPY into a temporary table is not built; it
   would be taken only if measured faster. **[O]** Deletes are by stored root ID, which an
   index on it serves, not by key as first designed: the engine no longer holds the key of
   a deleted root when the checkpoint runs. A stored root ID is never reused, so a slot
@@ -212,6 +216,10 @@ the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
   move that gives up fails and the checkpoint is tried again; a removal or a creation
   that gives up is tried again after a later move or commit. Only if creations failed for
   the whole lead, 131,072 commits, would a commit find no partition and fail.
+- No call of the engine waits for the creation of a partition, so it has a bound of its
+  own, the `Timeout` of the connection string: a creation whose reply is lost would keep
+  the second connection, and with it every later save. When it had committed after all, the
+  next creation finds the partition and goes on after it.
 
 ## Fast loading
 

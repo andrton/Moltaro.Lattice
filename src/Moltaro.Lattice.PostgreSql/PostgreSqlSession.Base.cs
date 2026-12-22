@@ -42,6 +42,11 @@ internal sealed partial class PostgreSqlSession
 
     private readonly SemaphoreSlim _maintaining = new(1, 1);
 
+    // How long the creation of partitions in the background may take: the time the connection string gives a connection,
+    // since no call of the engine, with a bound of its own, waits for it. A creation that lost its reply would hold
+    // _maintaining for ever.
+    private readonly TimeSpan _extendingTimeout = TimeSpan.FromSeconds(new NpgsqlConnectionStringBuilder(connectionString).Timeout);
+
     // Ends the creation of partitions in the background when the session closes.
     private readonly CancellationTokenSource _closing = new();
 
@@ -75,7 +80,7 @@ internal sealed partial class PostgreSqlSession
             throw Unavailable("Could not read the PostgreSQL base.", error);
         }
 
-        await using (rows.ConfigureAwait(false))
+        try
         {
             var image = Array.Empty<byte>();
             while (true)
@@ -105,25 +110,16 @@ internal sealed partial class PostgreSqlSession
                 yield return new ReadOnlySequence<byte>(image, 0, length);
             }
         }
+        finally
+        {
+            await EndAsync(rows, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     public async ValueTask SaveBaseAsync(ReadOnlyMemory<long> removedRootIds, ReadOnlyMemory<LatticeSavedRoot> roots,
-        CancellationToken cancellationToken)
+        Action reportProgress, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var types = new int[roots.Length];
-        var keys = new ReadOnlyMemory<byte>[roots.Length];
-        var ids = new long[roots.Length];
-        var images = new ReadOnlyMemory<byte>[roots.Length];
-        for (var index = 0; index < roots.Length; index++)
-        {
-            var root = roots.Span[index];
-            types[index] = root.TypeId;
-            keys[index] = root.Key;
-            ids[index] = root.RootId;
-            images[index] = root.Image.IsSingleSegment ? root.Image.First : root.Image.ToArray();
-        }
-
         await _maintaining.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -140,30 +136,24 @@ internal sealed partial class PostgreSqlSession
                 batch.BatchCommands.Add(remove);
             }
 
-            // A later root of a key in one save replaces an earlier one, as a later save does. The stored key is
-            // the raw key with the byte 0 before it, or the byte 1 and the SHA-256 of a longer key.
-            if (!roots.IsEmpty)
+            // Statements of at most LargeBytes of images in the order of the roots, or one root alone.
+            var largeProgress = Carried(roots.Span) > LargeBytes ? reportProgress : null;
+            while (!roots.IsEmpty)
             {
-                var save = new NpgsqlBatchCommand($"""
-                    INSERT INTO {schema}.base (type_id, key, root_id, data)
-                    SELECT DISTINCT ON (r.type_id, r.stored) r.type_id, r.stored, r.root_id, r.data
-                    FROM (
-                        SELECT u.type_id, u.root_id, u.data, u.place, CASE WHEN length(u.key) <= {LongestStoredKey}
-                            THEN '\x00'::bytea || u.key ELSE '\x01'::bytea || sha256(u.key) END AS stored
-                        FROM unnest($1::integer[], $2::bytea[], $3::bigint[], $4::bytea[]) WITH ORDINALITY AS u(type_id, key, root_id, data, place)
-                    ) AS r
-                    ORDER BY r.type_id, r.stored, r.place DESC
-                    ON CONFLICT (type_id, key) DO UPDATE SET root_id = EXCLUDED.root_id, data = EXCLUDED.data
-                    """);
-                save.Parameters.AddWithValue(types);
-                save.Parameters.AddWithValue(keys);
-                save.Parameters.AddWithValue(ids);
-                save.Parameters.AddWithValue(images);
-                batch.BatchCommands.Add(save);
+                var count = 1;
+                var bytes = roots.Span[0].Image.Length;
+                while (count < roots.Length && bytes + roots.Span[count].Image.Length <= LargeBytes)
+                {
+                    bytes += roots.Span[count].Image.Length;
+                    count++;
+                }
+
+                batch.BatchCommands.Add(Save(roots.Span[..count], largeProgress));
+                roots = roots[count..];
             }
 
             batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
-            await ExecuteMaintenanceAsync(batch, leader, "The save of the PostgreSQL base failed.", cancellationToken)
+            await ExecuteMaintenanceAsync(batch, leader, "The save of the PostgreSQL base failed.", largeProgress, cancellationToken)
                 .ConfigureAwait(false);
         }
         finally
@@ -171,6 +161,71 @@ internal sealed partial class PostgreSqlSession
             _maintaining.Release();
         }
     }
+
+    // One statement of a save. A later root of a key replaces an earlier one, in this statement as in a later one or a
+    // later save. The stored key is the raw key with the byte 0 before it, or the byte 1 and the SHA-256 of a longer key.
+    // It returns a row, so that a large save reports its progress (SendAsync).
+    private NpgsqlBatchCommand Save(ReadOnlySpan<LatticeSavedRoot> roots, Action? reportProgress)
+    {
+        var source = roots.Length == 1
+            ? "(VALUES ($1::integer, $2::bytea, $3::bigint, $4::bytea, 1::bigint))"
+            : "unnest($1::integer[], $2::bytea[], $3::bigint[], $4::bytea[]) WITH ORDINALITY";
+        var save = new NpgsqlBatchCommand($"""
+            WITH saved AS (
+                INSERT INTO {schema}.base (type_id, key, root_id, data)
+                SELECT DISTINCT ON (r.type_id, r.stored) r.type_id, r.stored, r.root_id, r.data
+                FROM (
+                    SELECT u.type_id, u.root_id, u.data, u.place, CASE WHEN length(u.key) <= {LongestStoredKey}
+                        THEN '\x00'::bytea || u.key ELSE '\x01'::bytea || sha256(u.key) END AS stored
+                    FROM {source} AS u(type_id, key, root_id, data, place)
+                ) AS r
+                ORDER BY r.type_id, r.stored, r.place DESC
+                ON CONFLICT (type_id, key) DO UPDATE SET root_id = EXCLUDED.root_id, data = EXCLUDED.data
+                RETURNING 1)
+            SELECT count(*) FROM saved
+            """);
+        if (roots.Length == 1)
+        {
+            save.Parameters.AddWithValue(roots[0].TypeId);
+            save.Parameters.AddWithValue(roots[0].Key);
+            save.Parameters.AddWithValue(roots[0].RootId);
+            save.Parameters.AddWithValue(Sent(Image(roots[0]), reportProgress));
+            return save;
+        }
+
+        var types = new int[roots.Length];
+        var keys = new ReadOnlyMemory<byte>[roots.Length];
+        var ids = new long[roots.Length];
+        var images = new ReadOnlyMemory<byte>[roots.Length];
+        for (var index = 0; index < roots.Length; index++)
+        {
+            types[index] = roots[index].TypeId;
+            keys[index] = roots[index].Key;
+            ids[index] = roots[index].RootId;
+            images[index] = Image(roots[index]);
+        }
+
+        save.Parameters.AddWithValue(types);
+        save.Parameters.AddWithValue(keys);
+        save.Parameters.AddWithValue(ids);
+        save.Parameters.AddWithValue(Sent(images, reportProgress));
+        return save;
+    }
+
+    // The bytes a save carries: its images.
+    private static long Carried(ReadOnlySpan<LatticeSavedRoot> roots)
+    {
+        var bytes = 0L;
+        foreach (var root in roots)
+        {
+            bytes += root.Image.Length;
+        }
+
+        return bytes;
+    }
+
+    private static ReadOnlyMemory<byte> Image(LatticeSavedRoot root) =>
+        root.Image.IsSingleSegment ? root.Image.First : root.Image.ToArray();
 
     public async ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken)
     {
@@ -193,7 +248,7 @@ internal sealed partial class PostgreSqlSession
                 move.Parameters.AddWithValue(state);
                 batch.BatchCommands.Add(move);
                 batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
-                await ExecuteMaintenanceAsync(batch, leader, "The move of the PostgreSQL base position failed.", cancellationToken)
+                await ExecuteMaintenanceAsync(batch, leader, "The move of the PostgreSQL base position failed.", null, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -237,7 +292,9 @@ internal sealed partial class PostgreSqlSession
 
         try
         {
-            await TryCreateAheadAsync(_closing.Token).ConfigureAwait(false);
+            using var bound = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
+            bound.CancelAfter(_extendingTimeout);
+            await TryCreateAheadAsync(bound.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -256,8 +313,8 @@ internal sealed partial class PostgreSqlSession
         }
         catch (Exception)
         {
-            // A lock not granted in time, lost leadership, a lost connection or the close. A failed DDL
-            // transaction leaves the connection in it, so the next use connects again.
+            // A lock not granted in time, a bound that passed, lost leadership, a lost connection or the close. A
+            // failed DDL transaction leaves the connection in it, so the next use connects again.
             await DropMaintenanceAsync().ConfigureAwait(false);
         }
     }
@@ -305,7 +362,22 @@ internal sealed partial class PostgreSqlSession
             ALTER TABLE {schema}.journal ATTACH PARTITION {schema}.journal_{lower} FOR VALUES FROM ({lower}) TO ({upper})
             """));
         batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
-        await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            AddPartition(lower);
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.DuplicateTable)
+        {
+            // An earlier creation committed and its reply was lost. The transaction is aborted, so this one fails as
+            // any other; the next begins after this partition.
+            AddPartition(lower);
+            throw;
+        }
+    }
+
+    private void AddPartition(ulong lower)
+    {
         lock (partitions)
         {
             partitions.Add(lower);
@@ -437,8 +509,8 @@ internal sealed partial class PostgreSqlSession
         NpgsqlConnection opened;
         try
         {
-            opened = await ConnectAsync(connectionString, $"{Settings}; SET lock_timeout = '{MaintenanceLockTimeout}'",
-                cancellationToken).ConfigureAwait(false);
+            opened = await ConnectAsync(connectionString, $"SET lock_timeout = '{MaintenanceLockTimeout}';", cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -482,18 +554,20 @@ internal sealed partial class PostgreSqlSession
     // cancellation the transaction may have reached its COMMIT. The maintenance connection holds
     // no lock of the leadership: only the check of the number tells that another master leads.
     private async ValueTask ExecuteMaintenanceAsync(NpgsqlBatch batch, NpgsqlBatchCommand leader, string failure,
-        CancellationToken cancellationToken)
+        Action? reportProgress, CancellationToken cancellationToken)
     {
         try
         {
-            await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await SendAsync(batch, reportProgress, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
             await DropMaintenanceAsync().ConfigureAwait(false);
-            if (error is PostgresException { InvariantSeverity: "ERROR" } rejected)
+            if (Rejection(error) is { } rejected)
             {
-                throw ReferenceEquals(rejected.BatchCommand, leader) ? LeadershipLost(error) : Unavailable(failure, error);
+                // The failed cast is how the check says that another master leads; any other error says nothing of it.
+                var lost = ReferenceEquals(rejected.BatchCommand, leader) && rejected.SqlState == PostgresErrorCodes.InvalidTextRepresentation;
+                throw lost ? LeadershipLost(error) : Unavailable(failure, error);
             }
 
             throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, failure, error);

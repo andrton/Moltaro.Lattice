@@ -8,12 +8,13 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 internal static class FailureMaster
 {
     public static LatticeDatabaseOptions Options(string connectionString, string store, TimeSpan? recovery = null,
-        TimeSpan? interval = null, Action<LatticeOperationId>? capture = null) => new()
+        TimeSpan? interval = null, Action<LatticeOperationId>? capture = null, TimeSpan? attempt = null) => new()
         {
             DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = new LatticePostgreSqlProvider(connectionString, store),
             Schema = DurableSchema.Compile(),
             PersistenceRecoveryTimeout = recovery ?? TimeSpan.FromSeconds(30),
+            PersistenceAttemptTimeout = attempt ?? new LatticeDatabaseOptions().PersistenceAttemptTimeout,
             LeadershipCheckInterval = interval ?? TimeSpan.FromDays(1),
             OperationSubmitting = capture,
         };

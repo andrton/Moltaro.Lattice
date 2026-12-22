@@ -161,6 +161,28 @@ internal sealed class OperationReceipts
         return answer.Status();
     }
 
+    // Whether Admit answers a write of the id at once from its receipt, with its outcome or as expired, so that it
+    // neither executes nor joins an attempt.
+    public bool HoldsAnswer(LatticeOperationId id)
+    {
+        lock (_writes)
+        {
+            if (_lifecycle.Read().RefusesReads || id.History != _history)
+            {
+                return false;
+            }
+
+            var slot = Find(id);
+            if (slot == 0)
+            {
+                return !Open(id.Generation);
+            }
+
+            ref var receipt = ref Receipt(slot);
+            return _floor >= receipt.Expires || (!receipt.Active && (receipt.Sequence != 0 || receipt.Error != default));
+        }
+    }
+
     // Before capturing a fresh delete, or attempting a delete with an existing
     // ID. A repeat with a receipt never needs another slot. A forwarded delete
     // waits until its deadline at most (ForwardedDeadline).

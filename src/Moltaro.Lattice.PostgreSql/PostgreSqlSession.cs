@@ -16,15 +16,17 @@ internal sealed partial class PostgreSqlSession(
     // The first key of the advisory lock of a store: "LATT". The second is the OID of its schema.
     internal const int LockNamespace = 0x4C415454;
 
-    // What every statement on a connection of a session assumes.
-    internal const string Settings = "SET search_path = pg_catalog; SET synchronous_commit = on";
-
     // The engine groups up to 32 operations. One statement handles that ordinary
     // group and at most 2 MiB of journal payload, well below PostgreSQL's array
     // limit. Additional statements still belong to the same transaction.
     private const int RowsPerStatement = 32;
     private const int FragmentBytes = 64 * 1024;
     private const int GroupBytes = RowsPerStatement * FragmentBytes;
+
+    // A group or a save that carries more is large: it reports its progress, of the bytes it sends (Sent) and of each
+    // statement that completed (SendAsync). The payload of one statement, so that an ordinary group still goes out
+    // with one Sync.
+    private const int LargeBytes = GroupBytes;
 
     // The counters of the control row as this session last saw them committed: the sequence, the last root ID and
     // the number of commits, which every commit advances, also one that changes only the admission state. Used, as
@@ -45,6 +47,7 @@ internal sealed partial class PostgreSqlSession(
         ulong expectedSequence, long lastRootId,
         ReadOnlyMemory<byte> admissionState,
         ReadOnlyMemory<LatticePersistenceDecision> decisions,
+        Action reportProgress,
         CancellationToken cancellationToken)
     {
         var successes = Validate(decisions.Span);
@@ -79,6 +82,7 @@ internal sealed partial class PostgreSqlSession(
         batch.BatchCommands.Add(control);
 
         var remaining = successes;
+        var largeProgress = Carried(decisions.Span) > LargeBytes ? reportProgress : null;
         while (!decisions.IsEmpty)
         {
             var count = 1;
@@ -91,15 +95,15 @@ internal sealed partial class PostgreSqlSession(
             }
 
             var group = decisions.Span[..count];
-            var ids = InsertReceipts(batch, group, ref remaining);
-            InsertJournal(batch, ids, group, cancellationToken);
+            var ids = InsertReceipts(batch, group, ref remaining, largeProgress);
+            InsertJournal(batch, ids, group, largeProgress, cancellationToken);
             decisions = decisions[count..];
         }
 
         batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
         var committed = expectedSequence + (uint)successes;
         var target = (committed, lastRootId, _stored.Commits + 1);
-        await ExecuteAsync(batch, control, target, cancellationToken).ConfigureAwait(false);
+        await ExecuteAsync(batch, control, target, largeProgress, cancellationToken).ConfigureAwait(false);
         _stored = target;
         _sent = null;
         _committedOnce = true;
@@ -132,9 +136,22 @@ internal sealed partial class PostgreSqlSession(
         return successes;
     }
 
+    // The bytes a group carries: its outcomes and its effects.
+    private static long Carried(ReadOnlySpan<LatticePersistenceDecision> decisions)
+    {
+        var bytes = 0L;
+        foreach (var decision in decisions)
+        {
+            bytes += decision.Outcome.Length + (decision.Effects?.Length ?? 0);
+        }
+
+        return bytes;
+    }
+
     // A success takes its position from the new high-water mark of the control row,
     // in the engine's order. A duplicate ID violates the primary key and fails the group.
-    private string[] InsertReceipts(NpgsqlBatch batch, ReadOnlySpan<LatticePersistenceDecision> group, ref int remaining)
+    private string[] InsertReceipts(NpgsqlBatch batch, ReadOnlySpan<LatticePersistenceDecision> group, ref int remaining,
+        Action? reportProgress)
     {
         var count = group.Length;
         var ids = new string[count];
@@ -176,7 +193,7 @@ internal sealed partial class PostgreSqlSession(
             insert.Parameters.AddWithValue(admitted[0]);
             insert.Parameters.AddWithValue(expires[0]);
             insert.Parameters.AddWithValue(NpgsqlDbType.Integer, (object?)offsets[0] ?? DBNull.Value);
-            insert.Parameters.AddWithValue(outcomes[0]);
+            insert.Parameters.AddWithValue(Sent(outcomes[0], reportProgress));
             insert.Parameters.AddWithValue(generations[0]);
         }
         else
@@ -186,7 +203,7 @@ internal sealed partial class PostgreSqlSession(
             insert.Parameters.AddWithValue(admitted);
             insert.Parameters.AddWithValue(expires);
             insert.Parameters.AddWithValue(offsets);
-            insert.Parameters.AddWithValue(outcomes);
+            insert.Parameters.AddWithValue(Sent(outcomes, reportProgress));
             insert.Parameters.AddWithValue(generations);
         }
 
@@ -195,7 +212,7 @@ internal sealed partial class PostgreSqlSession(
     }
 
     private void InsertJournal(NpgsqlBatch batch, string[] ids,
-        ReadOnlySpan<LatticePersistenceDecision> group, CancellationToken token)
+        ReadOnlySpan<LatticePersistenceDecision> group, Action? reportProgress, CancellationToken token)
     {
         var operations = new List<string>(group.Length);
         var ordinals = new List<long>(group.Length);
@@ -260,7 +277,7 @@ internal sealed partial class PostgreSqlSession(
             insert.Parameters.AddWithValue(operations);
             insert.Parameters.AddWithValue(ordinals);
             insert.Parameters.AddWithValue(lengths);
-            insert.Parameters.AddWithValue(fragments);
+            insert.Parameters.AddWithValue(Sent(fragments, reportProgress));
             batch.BatchCommands.Add(insert);
         }
     }
@@ -274,15 +291,16 @@ internal sealed partial class PostgreSqlSession(
         FROM changed
         """);
 
-    // Sends a group; target is what the control row holds once it committed.
+    // Sends a group, reporting its progress when it is large (SendAsync); target is what the control row holds once it
+    // committed.
     private async ValueTask ExecuteAsync(NpgsqlBatch batch, NpgsqlBatchCommand control,
-        (ulong Sequence, long LastRootId, long Commits) target, CancellationToken token)
+        (ulong Sequence, long LastRootId, long Commits) target, Action? reportProgress, CancellationToken token)
     {
         try
         {
-            await batch.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            await SendAsync(batch, reportProgress, token).ConfigureAwait(false);
         }
-        catch (PostgresException error) when (error.InvariantSeverity == "ERROR")
+        catch (Exception failure) when (Rejection(failure) is { } error)
         {
             // The error left the transaction aborted and skipped its COMMIT: nothing committed. Ending it keeps
             // the connection. If that fails, discarding the connection rolls the transaction back as well, and
@@ -333,6 +351,74 @@ internal sealed partial class PostgreSqlSession(
             await connection.DisposeAsync().ConfigureAwait(false);
             return false;
         }
+    }
+
+    // Sends a batch, whose first command is BEGIN, in one round trip. With reportProgress each statement ends with an
+    // error barrier, so that the server answers it once it completed; the reader stops at each statement that returns
+    // rows, as every statement that carries data does, and reports progress. After a statement that failed the others
+    // fail as an aborted transaction, which the caller ends (Rejection). Npgsql reads those failures without a word to
+    // the caller and cannot stop sending; the streams of the payload go on reporting meanwhile (Sent).
+    private async ValueTask SendAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
+    {
+        if (reportProgress is null)
+        {
+            await batch.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            return;
+        }
+
+        // BEGIN has no barrier of its own: when it fails, the server skips the statement after it. Behind each barrier
+        // the guard stands first.
+        batch.EnableErrorBarriers = true;
+        batch.BatchCommands[0].AppendErrorBarrier = false;
+        for (var statement = 2; statement < batch.BatchCommands.Count; statement += 2)
+        {
+            batch.BatchCommands.Insert(statement, Guard());
+        }
+
+        await using var reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false);
+        do
+        {
+            reportProgress();
+        }
+        while (await reader.NextResultAsync(token).ConfigureAwait(false));
+    }
+
+    // Without it a statement behind a barrier would commit alone when BEGIN had failed: PostgreSQL refuses LOCK TABLE
+    // outside a transaction block, and the server then skips the statement up to its barrier. It has to be the first
+    // statement behind the barrier: PostgreSQL 18 takes a later one of a pipeline as inside a block, 14 does not. The
+    // lock is the one that the check of the leadership already holds on the table.
+    private NpgsqlBatchCommand Guard() =>
+        new($"LOCK TABLE ONLY {schema}.leadership IN ROW SHARE MODE") { AppendErrorBarrier = false };
+
+    // The error PostgreSQL reported for a statement, which aborted the transaction: thrown alone, or, behind error
+    // barriers, first of the errors that Npgsql gathers from the statements after it.
+    private static PostgresException? Rejection(Exception failure) => failure switch
+    {
+        PostgresException { InvariantSeverity: "ERROR" } error => error,
+        NpgsqlException { InnerException: AggregateException { InnerExceptions: [PostgresException { InvariantSeverity: "ERROR" } error, ..] } } =>
+            error,
+        _ => null,
+    };
+
+    // The payload of a large group or save goes as streams that report progress as they are sent, also once the store
+    // has refused a statement before them.
+    private static object Sent(ReadOnlyMemory<byte> value, Action? reportProgress) =>
+        reportProgress is null ? value : new ProgressStream(value, reportProgress);
+
+    private static object Sent(IReadOnlyList<ReadOnlyMemory<byte>> values, Action? reportProgress)
+    {
+        if (reportProgress is null)
+        {
+            return values;
+        }
+
+        var streams = new Stream[values.Count];
+        for (var index = 0; index < streams.Length; index++)
+        {
+            streams[index] = new ProgressStream(values[index], reportProgress);
+        }
+
+        return streams;
     }
 
     private static LatticeException Unavailable(string message, Exception? error = null) =>
@@ -415,7 +501,7 @@ internal sealed partial class PostgreSqlSession(
         NpgsqlConnection fresh;
         try
         {
-            fresh = await ConnectAsync(connectionString, Settings, cancellationToken).ConfigureAwait(false);
+            fresh = await ConnectAsync(connectionString, "", cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -496,8 +582,9 @@ internal sealed partial class PostgreSqlSession(
         return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2), reader.GetInt64(3));
     }
 
-    // A connection whose first command, setup, holds Settings, in one round trip. Npgsql can wait for an
-    // encryption negotiation reply until its own connection timeout and refuses Close while connecting: a
+    // A connection whose first command holds the statements of setup, each ended, and SessionSettings, in one round trip;
+    // a pinned setting that the connection string contradicts is refused with InvalidConfiguration. Npgsql can wait
+    // for an encryption negotiation reply until its own connection timeout and refuses Close while connecting: a
     // connection whose negotiation is cut short has run no SQL and is disposed once the negotiation ends.
     internal static async ValueTask<NpgsqlConnection> ConnectAsync(string connectionString, string setup,
         CancellationToken cancellationToken)
@@ -509,8 +596,15 @@ internal sealed partial class PostgreSqlSession(
             negotiation = opened.OpenAsync(cancellationToken);
             await negotiation.WaitAsync(cancellationToken).ConfigureAwait(false);
             negotiation = null;
-            await using var command = new NpgsqlCommand(setup, opened);
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = new NpgsqlCommand($"{setup} {SessionSettings.Apply}", opened);
+            await using (var conflicts = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (await conflicts.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    throw SessionSettings.Refusal(conflicts.GetString(0), conflicts.GetString(1), conflicts.GetString(2));
+                }
+            }
+
             return opened;
         }
         catch
