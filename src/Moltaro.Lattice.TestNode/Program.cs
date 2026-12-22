@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Options;
 using Moltaro.Lattice.TestSupport.Persistence;
 
@@ -83,7 +84,7 @@ internal static class Program
     private static async Task RunMasterAsync(string command, string store)
     {
         var provider = new ReportingProvider(
-            Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES")!, store, command == "interrupt");
+            Environment.GetEnvironmentVariable(PostgreSqlLane.Variable)!, store, command == "interrupt");
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -104,7 +105,7 @@ internal static class Program
     // items follow while it waits; the parent then kills this process.
     private static async Task RunCheckpointAsync(string store)
     {
-        var provider = new HeldSaveProvider(Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES")!, store);
+        var provider = new HeldSaveProvider(Environment.GetEnvironmentVariable(PostgreSqlLane.Variable)!, store);
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,

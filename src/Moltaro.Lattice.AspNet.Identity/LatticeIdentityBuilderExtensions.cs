@@ -65,21 +65,21 @@ public static class LatticeIdentityBuilderExtensions
         RequireStringKey(userType, typeof(IdentityUser<string>));
         RequireStringKey(roleType, typeof(IdentityRole<string>));
 
+        var createUserStore = ActivatorUtilities.CreateFactory(
+            typeof(LatticeUserStore<,>).MakeGenericType(userType, roleType),
+            [typeof(ILatticeDatabase)]);
         builder.Services.AddScoped(
             typeof(IUserStore<>).MakeGenericType(userType),
-            provider => ActivatorUtilities.CreateInstance(
-                provider,
-                typeof(LatticeUserStore<,>).MakeGenericType(userType, roleType),
-                ResolveDatabase(provider, key, userType, roleType)));
+            provider => createUserStore(provider, [ResolveDatabase(provider, key, userType, roleType)]));
 
         if (builder.RoleType is not null)
         {
+            var createRoleStore = ActivatorUtilities.CreateFactory(
+                typeof(LatticeRoleStore<>).MakeGenericType(roleType),
+                [typeof(ILatticeDatabase)]);
             builder.Services.AddScoped(
                 typeof(IRoleStore<>).MakeGenericType(roleType),
-                provider => ActivatorUtilities.CreateInstance(
-                    provider,
-                    typeof(LatticeRoleStore<>).MakeGenericType(roleType),
-                    ResolveDatabase(provider, key, userType, roleType)));
+                provider => createRoleStore(provider, [ResolveDatabase(provider, key, userType, roleType)]));
         }
 
         return builder;

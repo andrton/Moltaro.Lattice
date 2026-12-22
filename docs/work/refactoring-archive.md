@@ -7,6 +7,42 @@ backlog. Where a review still has live entries, its introduction and those entri
 the backlog, and the section here holds the rest. Line numbers are those each section
 names.
 
+## Architect's review of Epic 2, after S03, 22 December 2026
+
+The review of the package `Moltaro.Lattice.AspNet.Identity`, its tests, the Identity sample, the
+scenario `identity-reads` and the code of the guide at `d5887803`, by an architect who had no part in
+S01 to S03 of Epic 2. Paths are in `src`. The rest of this review, with its live entry, is in the
+[backlog](refactoring.md#architects-review-of-epic-2-after-s03-22-december-2026).
+
+- **ID2, done in S03R of Epic 2, `f95e2961` and `d3f2e251`.** The PostgreSQL lane is checked twice:
+  `Moltaro.Lattice.AspNet.Identity.Tests/Restart/PostgreSqlFactAttribute.cs` repeats
+  `Moltaro.Lattice.PostgreSql.Tests/PostgreSqlDatabase.cs` and the skip reason of its two lane
+  attributes. `TestSupport/Lanes/PostgreSqlLane.cs` holds the variable, the connection string and the
+  skip reason, with no xunit in it; the three attributes, `PostgreSqlDatabase` and `RestartTests` read
+  it, and `TestNode` and `Node` take the name of the variable from it. Joined P4: `RestartTests` kept
+  Npgsql's 15 s open limit while `PostgreSqlDatabase` raised it to `TestWait.Bound`; it takes the
+  raised limit. The attributes stay in each project: sharing them would add an xunit extensibility
+  package to `TestSupport`.
+- **ID3, done in S03R of Epic 2, `a21403ca`.** One test area in three classes and two folders: the
+  default declaration and `Validate` in `ContractTests` and `IdentityDescriptorFormTests` at the root
+  and in `Schema/SchemaCheckTests`, which repeated `ContractTests.ExpectInvalid` three times. They are
+  in `Schema/DefaultDeclarationTests` and `Schema/SchemaCheckTests`, with one `ExpectInvalid` beside
+  `CompileWith` in `AppSchema`; `ContractTests` keeps the four registration tests. Same test names and
+  count, no assertion reworded.
+- **ID4, done in S03R of Epic 2, `42d8880d` and `d3f2e251`.** `AddLatticeStores` created the stores
+  with `ActivatorUtilities.CreateInstance` on every request, against "No reflection on a call path".
+  The factory is built once with `ActivatorUtilities.CreateFactory` and called per scope.
+  `InvalidSchema` still comes when a store is asked for, and a keyed database still works. No speed is
+  claimed.
+- **Refused for now: one check of the schema per scope.** Every scope checks the whole schema once per
+  store (`ResolveDatabase`). No figure shows a cost, and the check is what refuses a schema that a
+  child received from its master and the stores cannot use. Reopened only by a measured cost per
+  request.
+- **Not refactorings.** A test that `UserManager` refuses `ProtectPersonalData`, which the guide
+  states, and the five passkey members in the list of operations of `EndedOperationTests`: with the
+  close of Epic 2. The report header of the measurement program prints no commit: passed to the
+  planner of Epic 1.
+
 ## Review of 18 December 2026
 
 The rest of this review, with its live entries, is in the [backlog](refactoring.md#review-of-18-december-2026).

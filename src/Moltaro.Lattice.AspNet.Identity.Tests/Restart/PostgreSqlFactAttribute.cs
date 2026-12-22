@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Moltaro.Lattice.TestSupport.Lanes;
 
 namespace Moltaro.Lattice.AspNet.Identity.Tests.Restart;
 
@@ -9,8 +10,6 @@ internal sealed class PostgreSqlFactAttribute : FactAttribute
     public PostgreSqlFactAttribute([CallerFilePath] string? sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)
         : base(sourceFilePath, sourceLineNumber)
     {
-        Skip = string.IsNullOrWhiteSpace(ConnectionString) ? "the lane is not enabled" : null;
+        Skip = PostgreSqlLane.SkipReason;
     }
-
-    public static string? ConnectionString => Environment.GetEnvironmentVariable("LATTICE_TEST_POSTGRES");
 }
