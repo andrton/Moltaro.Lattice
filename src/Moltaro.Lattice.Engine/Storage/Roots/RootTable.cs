@@ -51,9 +51,6 @@ internal sealed class RootTable
     // child. On a Durable master the journal numbers its lifetimes instead (Engine.Writes.DurableStore.LastRootId).
     private readonly bool _countsLifetimes;
 
-    // The highest number given to a lifetime (LastNumber).
-    private long _lastNumber;
-
     // The pages in the order they were added; the directory holds references to them, and growing
     // the directory copies those references, never an entry. Only the first Pages are pages.
     private RootEntry[][] _pages = [];
@@ -68,7 +65,7 @@ internal sealed class RootTable
     // and writes every other field anew. The list takes no memory beyond the entries, and Release
     // allocates nothing. A retired slot is never in the list.
     //
-    // With the count, on lines of their own (RootTableCounts).
+    // With the count and the highest number given to a lifetime, on lines of their own (RootTableCounts).
     private RootTableCounts _counts;
 
     // The table of a database, which charges its budget; a test of the address limit bounds its
@@ -214,8 +211,8 @@ internal sealed class RootTable
     // master sets it to the last ID it gave before it publishes what it numbered. It never falls.
     public long LastNumber
     {
-        get => Volatile.Read(ref _lastNumber);
-        set => Volatile.Write(ref _lastNumber, value);
+        get => Volatile.Read(ref _counts.LastNumber);
+        set => Volatile.Write(ref _counts.LastNumber, value);
     }
 
     // How many pages the table has. Times EntriesPerPage, this is the number of its slots.
@@ -227,8 +224,8 @@ internal sealed class RootTable
     // Numbers do not run out: 2^63 inserts.
     private long NextNumber()
     {
-        var number = _lastNumber + 1;
-        Volatile.Write(ref _lastNumber, number);
+        var number = _counts.LastNumber + 1;
+        Volatile.Write(ref _counts.LastNumber, number);
 
         return number;
     }
