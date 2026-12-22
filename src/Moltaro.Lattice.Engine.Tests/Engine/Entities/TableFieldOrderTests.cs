@@ -30,7 +30,7 @@ public sealed class TableFieldOrderTests
         var schema = KeySchema.Of("Utf8", "Ordinal", "Int64");
         Assert.True(schema.TryGetEntityType("Int64", out var entityType));
         var owner = new object();
-        var roots = new RootTable(new MemoryBudget(), pageLimit: null);
+        var roots = new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: false);
         var lifecycle = ReadyLifecycle.Of(owner);
         var epochs = new ReadEpochs(lifecycle);
         using var arena = new Arena(new ArenaOptions { MemoryLimit = new ArenaOptions().SegmentSize }, new MemoryBudget());
@@ -44,7 +44,7 @@ public sealed class TableFieldOrderTests
             ("_roots", BytesBefore(ref RootsOf(table), ref indexes)),
             ("_epochs", BytesBefore(ref EpochsOf(table), ref indexes)),
             ("_clock", BytesBefore(ref ClockOf(table), ref indexes)),
-            ("_index", BytesBefore(ref PrimaryIndexOf(table), ref indexes)),
+            ("_index", BytesBefore(ref PrimaryIndexField.Of(table), ref indexes)),
             ("Layout", BytesBefore(ref LayoutOf(table), ref indexes)),
         ];
 
@@ -66,9 +66,6 @@ public sealed class TableFieldOrderTests
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_clock")]
     private static extern ref PositionClock ClockOf(EntityTable table);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_index")]
-    private static extern ref PrimaryIndex? PrimaryIndexOf(EntityTable table);
 
     // The field the compiler makes for the property Layout.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Layout>k__BackingField")]

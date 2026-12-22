@@ -156,16 +156,6 @@ in the meantime.
 | **Planned** | Beside each count, an order-independent digest of the root IDs of that entity type, adjusted by every insert and delete as the count is, saved with the base at its position and adjusted by the replayed journal; recovery compares it after the replay. Cost: one hash and one addition per insert and delete on the publishing thread, one digest per entity type in the stored base, and at recovery one hash per loaded root and per replayed effect. A fuzzy base is read while writes go on, so the digest, like the count, has to be the one of the saved position, not one computed from the rows read. |
 | **Decides** | Placed in [S36](epic-1/sprints/s36.md) by the planner on 21 December 2026, after [the review of that day](epic-1/decisions.md#the-review-of-21-december-2026): a restore validates a store, and the digest is part of that validation. |
 
-### Q92. Does a view confirm a miss, or only a test say so?
-
-| | |
-| --- | --- |
-| **Found** | 19 December 2026, by the code review of [S33F](epic-1/sprints/s33f.md) step 2. |
-| **Question** | After a wait for a position, a read by key looks its key up once: an insert publishes its index entry before its position, so one lookup finds every key inserted up to that position. `TryView` still looks again when a write was published during its lookup, so it also finds a key inserted after it began. `ViewPositionTests.A_view_retries_a_negative_lookup_if_the_position_changes_before_it_can_confirm_a_miss` asserts that retry, and no decision record or the engine contract states it; an engine test has to state an invariant of one of them. Is the view's stronger rule a guarantee? |
-| **Until answered** | Nothing changes (the planner, 19 December 2026). The retry stays, and `docs/design/arena-protocol.md` says that the test is its only reason. |
-| **Answers** | Either a decision record states the stronger rule, and a read by key gets it too, which costs a read of an absent key a second lookup when a write was published during the first; or the test and the retry go, in a sprint that changes behavior, and a view and a read by key look up once alike. |
-| **Decides** | The planner, at the architect's review at the end of stage 7. |
-
 ### Q95. A connection in its handshake breaks a reading at rest
 
 | | |
@@ -201,15 +191,6 @@ in the meantime.
 | **Question** | A close cancels an attempt of a checkpoint that a caller started, but not one of the background worker. That one ends at its deadline, so a close of a master whose store hangs takes up to `PersistenceAttemptTimeout`. `AttemptDeadlineProbes` states that. Should the close cancel it as well? |
 | **Until answered** | Nothing changes. The close completes within the attempt timeout. |
 | **Decides** | The planner, at the architect's review at the end of stage 7. |
-
-### Q102. Does an enumeration or a view end under writes that never pause?
-
-| | |
-| --- | --- |
-| **Found** | 21 December 2026, by the implementer of [S33S](epic-1/sprints/s33s.md#study-and-decisions-of-step-1). |
-| **Question** | An enumeration ends only after a round at an unchanged sequence (`EntityTable`, the end of the table; [arena protocol](../design/arena-protocol.md), "An enumeration"), and a view confirms a miss only by a sample of the clock unchanged since it looked. Under a writer that never pauses, to any entity type, either may wait without end, as a search with an Offset did before S33S. Does each need its quiet round for correctness, and if so, how does it end within a bound? |
-| **Until answered** | Nothing changes. Neither has failed in a test. |
-| **Decides** | Placed by the planner in [S33E](epic-1/sprints/s33e.md) on 21 December 2026. |
 
 ### Q103. Should a write batch check an entity it does not change?
 

@@ -97,7 +97,7 @@ public sealed class RetirementReservationTests
         var budget = new MemoryBudget(InstanceBudget.Segment);
         using var arena = new Arena(new ArenaOptions { MemoryLimit = InstanceBudget.Segment }, budget);
         var epochs = new ReadEpochs(ReadyLifecycle.Of(new object()));
-        var retired = new RetiredMemory(epochs, arena, new RootTable(budget, pageLimit: null));
+        var retired = new RetiredMemory(epochs, arena, new RootTable(budget, pageLimit: null, countsLifetimes: false));
         budget.ReserveHeadroom(RingBytes(8), RingBytes(8));
         var baseline = budget.Charged;
         retired.Reserve(4);

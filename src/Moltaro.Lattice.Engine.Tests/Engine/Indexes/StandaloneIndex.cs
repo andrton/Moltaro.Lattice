@@ -22,7 +22,7 @@ internal sealed class StandaloneIndex : IDisposable
     {
         Item = new RootArena(schema, entityType, memoryLimit);
         Roots = new RootArena(schema, entityType);
-        Retired = new RetiredMemory(new ReadEpochs(ReadyLifecycle.Of(new object())), Item.Arena, new RootTable(new MemoryBudget(), pageLimit: null));
+        Retired = new RetiredMemory(new ReadEpochs(ReadyLifecycle.Of(new object())), Item.Arena, new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: false));
         Assert.True(Item.EntityType.TryGetIndex(indexName, out var definition));
         Index = SecondaryIndex.Open(definition, Item.Layout, Item.Arena, Retired);
     }

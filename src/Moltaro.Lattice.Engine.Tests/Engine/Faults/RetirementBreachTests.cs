@@ -24,7 +24,7 @@ public sealed class RetirementBreachTests
         var budget = new MemoryBudget(InstanceBudget.Segment);
         using var arena = new Arena(new ArenaOptions { MemoryLimit = InstanceBudget.Segment }, budget);
         var epochs = new ReadEpochs(ReadyLifecycle.Of(new object()));
-        var retired = new RetiredMemory(epochs, arena, new RootTable(budget, pageLimit: null));
+        var retired = new RetiredMemory(epochs, arena, new RootTable(budget, pageLimit: null, countsLifetimes: false));
         retired.Reserve(4);
         for (var index = 1; index <= 4; index++)
         {

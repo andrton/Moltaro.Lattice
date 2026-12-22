@@ -73,9 +73,10 @@ internal sealed class ReadEpochs
     // The current epoch; 1 when the database opens. Only the publishing thread and the close move it on.
     private long _current = 1;
 
-    // An action at the next read cut under protection (EngineDatabase.ArmReadSwitch).
-    // The cuts are before reading a root found by key or search, and before confirming a
-    // protected view's candidate miss. A read only loads a null field when the switch is unarmed.
+    // An action at the next read cut under protection (EngineDatabase.ArmReadSwitch): before reading a
+    // root found by key or search, in a view after its lookup missed, and where a round of an
+    // enumeration found none at the end of its table.
+    // A read only loads a null field when the switch is unarmed.
     private Action<RootHandle>? _readSwitch;
 
     public ReadEpochs(InstanceLifecycle lifecycle)
@@ -248,12 +249,11 @@ internal sealed class ReadEpochs
         return Volatile.Read(ref epoch) == Free && Interlocked.CompareExchange(ref epoch, Volatile.Read(ref _current), Free) == Free;
     }
 
-    // Arms a one-shot action at the next read cut under protection, including a
-    // protected view's candidate miss.
+    // Arms a one-shot action at the next read cut under protection.
     public void ArmReadSwitch(Action<RootHandle> action) => Volatile.Write(ref _readSwitch, action);
 
-    // Offers the read switch inside the epoch with the handle of a found root or a default
-    // handle before a protected view confirms a miss. An unarmed switch costs one field load.
+    // Offers the read switch inside the epoch with the handle of a found root, or a default handle
+    // where a read found none. An unarmed switch costs one field load.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void OfferReadSwitch(RootHandle handle)
     {

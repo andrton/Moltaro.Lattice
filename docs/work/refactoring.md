@@ -18,6 +18,31 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Found in S33E, 22 December 2026
+
+Found by the reviews of [S33E](epic-1/sprints/s33e.md), outside its brief. Paths are in
+`src/Moltaro.Lattice.Engine` unless a path says otherwise.
+
+- **B14, open.** Since S33E the field `RootEntry.StoredRootId` numbers every lifetime in insert order in
+  every mode, and an enumeration skips by it; only a Durable master stores it. A name for what it holds,
+  the number of the lifetime, would read plainly at both its users: `RootTable`, `Journal`,
+  `DurableRecovery`, `Checkpoint` and `DurableStore.LastRootId` on one side, `EntityPass` and
+  `EntityTable.TryReadNext` on the other.
+- **B15, open.** `IndexTable.Fibonacci` and `Storage/Text/TextBucketSet.Fibonacci` are two copies of the
+  multiplier of Fibonacci hashing.
+- **B16, open.** `PublicationAtEachTake` at the root of `src/Moltaro.Lattice.Engine.Tests/Engine` is
+  named for its mechanism; a name for what it does for a test (it lets a writer publish once at each
+  take of a read's protection) would say why a test uses it.
+- **B17, open.** `TestSupport/Persistence/DurableSchema.Item` builds a record of the Durable test schema since
+  S33E; older inline copies of it remain in `src/Moltaro.Lattice.PostgreSql.Tests/Failures/FailureMaster.cs`,
+  `src/Moltaro.Lattice.Engine.Tests/Persistence/DurableIsolationTests.cs`,
+  `src/Moltaro.Lattice.Engine.Tests/Storage/Probes/JournalPartitionProbes.cs` and
+  `src/Moltaro.Lattice.TestSupport/Persistence/DurableNaming.cs`.
+- **B18, open.** `RootTable._nextUnusedSlot` lies at offset 20 from the first field of the table, 12 bytes after
+  `_pages`, which every read loads through `EntryOfSlot`; the publishing thread writes it at every insert that
+  takes a slot never given out (`TakeUnusedSlot`). `RootTableCounts` keeps the other stores of an insert off
+  that line; this one predates S33E, and no figure has shown its cost.
+
 ## Found in S33C, 21 December 2026
 
 Found by the implementer and the reviewer of [S33C](epic-1/sprints/s33c.md), outside its brief.

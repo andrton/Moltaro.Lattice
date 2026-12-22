@@ -303,7 +303,7 @@ public sealed class ReclamationTests
     {
         using var item = new RootArena(ItemSchema.Compile("{ 'Id': 2, 'Name': 'Region', 'Type': 'String', 'StringStorage': 'Dictionary' }"));
         var epochs = new ReadEpochs(ReadyLifecycle.Of(new object()));
-        var retired = new RetiredMemory(epochs, item.Arena, new RootTable(new MemoryBudget(), pageLimit: null));
+        var retired = new RetiredMemory(epochs, item.Arena, new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: false));
         var written = new string('N', length);
         var root = Write(item, 1, written);
 

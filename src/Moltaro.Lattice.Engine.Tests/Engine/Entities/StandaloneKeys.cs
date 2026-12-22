@@ -20,8 +20,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Entities;
 // every time, and the keys of two numbers differ.
 internal sealed class StandaloneKeys : IDisposable
 {
-    private const ulong Seed = 0x9E3779B97F4A7C15;
-
     private readonly string _keyType;
 
     private readonly Arena _arena;
@@ -49,14 +47,14 @@ internal sealed class StandaloneKeys : IDisposable
         Assert.True(schema.TryGetEntityType(keyType, out var entityType));
 
         var owner = new object();
-        var roots = new RootTable(new MemoryBudget(), pageLimit: null);
+        var roots = new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: false);
         var lifecycle = ReadyLifecycle.Of(owner);
         var epochs = new ReadEpochs(lifecycle);
 
         _keyType = keyType;
         _textLength = textLength;
         _arena = new Arena(new ArenaOptions { MemoryLimit = 64L * new ArenaOptions().SegmentSize }, new MemoryBudget());
-        _table = EntityTable.Open(entityType, schema, _arena, roots, epochs, new RetiredMemory(epochs, _arena, roots), new PositionClock(1, lifecycle), Seed);
+        _table = EntityTable.Open(entityType, schema, _arena, roots, epochs, new RetiredMemory(epochs, _arena, roots), new PositionClock(1, lifecycle), IndexSeeds.Fixed);
         _layout = _table.Layout!;
         _fixedPart = new byte[RootReader.FixedPartLength(_layout)];
         _offset = _layout.StoredFieldOf(entityType.PrimaryKey[0]).Offset - BlockHeader.Size;

@@ -1,24 +1,10 @@
 namespace Moltaro.Lattice.Engine.Entities;
 
-// One enumeration of the entities of one entity type, as it stands between two of its steps: where it
-// is in the primary index, the keys it has returned (ReturnedKeys), the time its steps have spent
-// inside the engine and the read limit that failed it, if one did; EntityTable.TryReadNext reads it
-// and moves it on. It is managed memory of the enumeration alone: the engine holds no reference to it
-// and it holds nothing of the engine, no table of the index, no root and no slot of the protection of
-// reads, so an enumeration that is abandoned without being disposed leaves nothing behind, keeps
-// nothing from being reused, and is counted nowhere: nothing of the engine is held between two steps.
-//
-// Where it is: the position of the next word of a table of the index to look at, and the version of
-// that table (PrimaryIndex.TableAndVersion), which a growth changes. A position belongs to the table
-// of its version, and a step that finds another table walks it from its start (EntityTable).
-//
-// The read limits of the database, and what the pass has spent of them (ReadLimits): the
-// memory is the bytes ReturnedKeys holds, by its rule, checked before it grows for the key of an entry the
-// pass has not returned, before the entry is copied; the time is that of its steps, checked each time a
-// round of a step has entered the protection of reads, so once for every EntityTable.WordsPerRound words of
-// the index it walks at the most, empty ones included. A step that would exceed a limit fails with
-// LatticeException, ReadLimitExceeded, and the limit; the pass lets its keys go, and every later step fails
-// the same way, so it never ends as if it were complete.
+// One enumeration of one entity type between two of its steps: where it stands in the table of Version of the
+// primary index, the keys it has returned (ReturnedKeys) and what it has spent of the read limits (ReadLimits);
+// EntityTable.TryReadNext reads it and moves it on. Managed memory of the enumeration alone, it holds nothing of
+// the engine between two steps. A lifetime numbered above Mark was inserted after the pass began and is skipped
+// (docs/design/arena-protocol.md, "An enumeration").
 internal sealed class EntityPass
 {
     private readonly string _entityName;
@@ -30,14 +16,17 @@ internal sealed class EntityPass
 
     private int _stagedVersion;
 
-    public EntityPass(string entityName, ReturnedKeys returned, ReadSettings settings)
+    public EntityPass(string entityName, ReturnedKeys returned, ReadSettings settings, long mark)
     {
         _entityName = entityName;
         Returned = returned;
         _limits = new ReadLimits(settings);
+        Mark = mark;
     }
 
     public ReturnedKeys Returned { get; }
+
+    public long Mark { get; }
 
     // The next word of the table of Version to look at. A new pass stands at the start of the first
     // table of the index, of version 0; if the index has grown since, its first step finds another

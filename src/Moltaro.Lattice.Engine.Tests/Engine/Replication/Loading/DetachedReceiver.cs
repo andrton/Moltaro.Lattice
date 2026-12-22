@@ -24,7 +24,7 @@ internal static class DetachedReceiver
         Action? beforeScratchAllocation = null)
     {
         var owner = new object();
-        var roots = new RootTable(new MemoryBudget(), pageLimit: null);
+        var roots = new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: true);
         var lifecycle = ReadyLifecycle.Of(owner);
         var epochs = new ReadEpochs(lifecycle);
         var retired = new RetiredMemory(epochs, arena, roots);

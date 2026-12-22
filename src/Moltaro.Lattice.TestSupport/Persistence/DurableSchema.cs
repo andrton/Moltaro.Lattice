@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.TestSupport.Persistence;
@@ -29,4 +30,12 @@ internal static class DurableSchema
         schema.Save(stream);
         return stream.ToArray();
     }
+
+    // A record of the entity type of the schema, by name.
+    public static LatticeRecord Item(ILatticeSet items, int warehouse, int product, int quantity) => new(items.EntityType)
+    {
+        ["Warehouse"] = warehouse,
+        ["Product"] = product,
+        ["Quantity"] = quantity,
+    };
 }

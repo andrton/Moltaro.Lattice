@@ -6,6 +6,7 @@ using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.Engine.Tests.Engine.Batches.BatchSchema;
+using static Moltaro.Lattice.Engine.Tests.Engine.Protection.HeldRead;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Batches;
@@ -54,11 +55,13 @@ public sealed class ChildPublicationTests
 
         foreach (var id in Replaced.Concat(Inserted).Concat(Deleted))
         {
-            byKey.Add(await StartAsync(nodes.Child, () => items.Get(id)));
+            byKey.Add(await StartAtTheRootOrTheEndAsync(nodes.Child, () => items.Get(id)));
         }
 
-        var newTag = await StartAsync(nodes.Child, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions()));
-        var newGroup = await StartAsync(nodes.Child, () => items.Index("ByGroup").Find(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions()));
+        var newTag = await StartAtTheRootOrTheEndAsync(nodes.Child, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions()));
+        var newGroup = await StartAtTheRootOrTheEndAsync(nodes.Child, () => items.Index("ByGroup").Find(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions()));
+
+        // After the reads that take the read switch, since an enumeration offers it at the end of its table.
         var enumeration = OwnThread.Run(() => items.Enumerate().ToList());
 
         Assert.Equal(("old", 1L), StateOf(items.Get(Other)));
@@ -91,7 +94,7 @@ public sealed class ChildPublicationTests
         await nodes.WriteMembersAsync();
         await held.ReachedAsync();
 
-        var read = await StartAsync(nodes.Child, () => items.Get(1L));
+        var read = await StartAtTheRootOrTheEndAsync(nodes.Child, () => items.Get(1L));
 
         Assert.False(read.IsCompleted, "A read of a member returned while the position of its transaction was not published.");
         Assert.Equal(("old", 1L), StateOf(items.Get(Other)));
@@ -113,8 +116,8 @@ public sealed class ChildPublicationTests
         await nodes.WriteMembersAsync();
         await held.ReachedAsync();
 
-        var byKey = await StartAsync(nodes.Child, () => items.Get(2L));
-        var search = await StartAsync(nodes.Child, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions()));
+        var byKey = await StartAtTheRootOrTheEndAsync(nodes.Child, () => items.Get(2L));
+        var search = await StartAtTheRootOrTheEndAsync(nodes.Child, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions()));
 
         held.Fail();
 
@@ -141,7 +144,7 @@ public sealed class ChildPublicationTests
         await nodes.WriteMembersAsync();
         await held.ReachedAsync();
 
-        var rest = await StartAsync(nodes.Child, () =>
+        var rest = await StartAtTheRootOrTheEndAsync(nodes.Child, () =>
         {
             var more = new List<long>();
 
@@ -161,21 +164,6 @@ public sealed class ChildPublicationTests
 
         Assert.Equal(returned.Count, returned.Distinct().Count());
         Assert.Contains(Other, returned);
-    }
-
-    // Starts the read on a thread of its own and returns once it has taken its first root inside the engine,
-    // or ended: the read switch tells the first.
-    private static async Task<Task<T>> StartAsync<T>(EngineDatabase database, Func<T> read)
-    {
-        var inside = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        database.ArmReadSwitch(_ => inside.TrySetResult());
-
-        var started = OwnThread.Run(read);
-
-        await Task.WhenAny(inside.Task, started).WaitAsync(Bound);
-
-        return started;
     }
 
     // A master that holds the state before the batch of BatchSchema and a child of it through a relay that

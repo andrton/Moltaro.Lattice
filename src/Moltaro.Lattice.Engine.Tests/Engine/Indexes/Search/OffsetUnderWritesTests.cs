@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 
 // A search whose Offset lies past its last match ends a few rounds after its walk is exhausted, whatever another
 // entity type publishes meanwhile, with no token and no ReadTimeLimit to end it (docs/design/ordered-index.md,
-// "How a range is walked", 7). The test counts the rounds of the step (SearchRounds) and makes a publication land
+// "How a range is walked", 7). The test counts the rounds of the step (ReadRounds) and makes a publication land
 // inside every round that takes a root (PublicationAtEachTake).
 public sealed class OffsetUnderWritesTests
 {
@@ -32,9 +32,9 @@ public sealed class OffsetUnderWritesTests
     [MemberData(nameof(Searches))]
     public async Task Find_whose_Offset_lies_past_its_last_match_ends_while_another_entity_type_is_written_without_pause(bool fullKey, int matches)
     {
-        var rounds = new SearchRounds();
+        var rounds = new ReadRounds();
 
-        await using var database = await OpenAsync(rounds);
+        await using var database = await rounds.OpenAsync(IndexSchema.Utf8);
         var uncounted = database.Set<IndexSchema.Uncounted>();
         var options = new LatticeFindOptions { Offset = matches + 1 };
         var search = fullKey
@@ -72,24 +72,6 @@ public sealed class OffsetUnderWritesTests
         Assert.Equal((0, false), answer);
         Assert.True(rounds.Readings - quiet <= RoundsAfterTheEnd,
             $"Under the writes the step walked {rounds.Readings - quiet} rounds after the round that exhausted its walk, at most {RoundsAfterTheEnd} expected.");
-    }
-
-    // A master whose reads take their timestamps from the rounds counted, under a time limit they never reach.
-    private static async Task<EngineDatabase> OpenAsync(SearchRounds rounds)
-    {
-        var database = EngineDatabase.Create(
-            new LatticeDatabaseOptions
-            {
-                DatabaseName = TestOptions.DatabaseName,
-                PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-                Schema = IndexSchema.Utf8,
-                ReadTimeLimit = TimeSpan.FromDays(1),
-            },
-            new EngineTestInputs { ReadTimestamps = rounds.Timestamps });
-
-        await database.OpenAsync();
-
-        return database;
     }
 
     // Matches of Counted at the key Number, between two entities of the keys beside it, and the search by the

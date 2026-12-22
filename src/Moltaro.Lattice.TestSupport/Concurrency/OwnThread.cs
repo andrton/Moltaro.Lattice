@@ -20,4 +20,13 @@ internal static class OwnThread
     // completes, with this thread blocked meanwhile. A failure of the operation is thrown as it is.
     public static T Wait<T>(ValueTask<T> operation) =>
         operation.IsCompletedSuccessfully ? operation.Result : operation.AsTask().GetAwaiter().GetResult();
+
+    // The same for an operation without a result, such as a wait for a position.
+    public static void Wait(ValueTask operation)
+    {
+        if (!operation.IsCompletedSuccessfully)
+        {
+            operation.AsTask().GetAwaiter().GetResult();
+        }
+    }
 }

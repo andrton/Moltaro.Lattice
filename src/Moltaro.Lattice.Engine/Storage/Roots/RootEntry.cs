@@ -37,9 +37,11 @@ internal struct RootEntry
     // root through it (arena protocol, "Ownership and addresses").
     public ArenaAddress KeyDescriptor;
 
-    // The identity under which the provider of durable persistence keeps this root (milestone contract,
-    // "Independent base, journal and recovery"). It is neither a public key nor a native handle,
-    // and a reinserted entity gets a new one.
+    // The number of the lifetime, from 1 in the order of the inserts, set before the lifetime is published. On a
+    // Durable master the journal gives it and the provider keeps the root under it (milestone contract,
+    // "Independent base, journal and recovery"); a MemoryOnly master and a child count their own (RootTable.Add).
+    // It is neither a public key nor a native handle, and a reinserted entity gets a new one. A pass skips a
+    // lifetime numbered after it began (Engine.Entities.EntityPass).
     public long StoredRootId;
 
     // The generation of the slot, 1 for its first lifetime. A handle matches the entry only while

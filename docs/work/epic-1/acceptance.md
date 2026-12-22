@@ -119,6 +119,10 @@ which grew from four planned hours to more than seven by additions:
 - A comparison across trees is judged only when the trees rotate (the planner, 23 November
   2026, at the close of S17): a fall of S16 measured with its trees adjacent in one order
   did not reproduce once they rotated (K1 of the [refactoring backlog](../refactoring-archive.md)).
+- A fall of a read line is called a fall, or ruled out, only on builds rotated within one slot over
+  at least six rounds (the planner, 22 December 2026, at the close of S33E): two lines of
+  `view-by-key` slower in all three rounds of one slot were not slower over six rounds of the next,
+  and one commit read one of them at 711 to 726 ns in one slot and 750 to 799 ns in the other.
 
 ## Measured results
 

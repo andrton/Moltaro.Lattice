@@ -116,6 +116,10 @@ rebuild its local lookup. Full Save prepares a complete replacement without auto
 Use segmented managed arrays of 4,096 root entries. Initial logical entry fields:
 root address (8), last mutation position (8), key-descriptor address (8), stored-root
 ID (8), generation (4), type ID (4), state (4), reserved (4): 48 bytes before CLR alignment checks.
+The stored-root ID numbers each lifetime in the order of its insert, in every mode, before the
+lifetime is published: a Durable master's journal reserves it ("Independent base, journal and
+recovery"), and a MemoryOnly master and a child count their own as they take the entry. An
+enumeration skips a lifetime numbered after it began ([an enumeration](arena-protocol.md#an-enumeration)).
 Assert actual layout in implementation tests; do not silently rely on an estimated
 struct size. Root handle = generation UInt32 plus slot UInt32. Increment generation
 on reuse; permanently retire a slot on generation exhaustion. Entry-array growth

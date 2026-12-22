@@ -4,6 +4,27 @@ The entries of the [open questions](open-questions.md) that have been answered, 
 unchanged on 18 December 2026. Each says who answered it and where its rule now lives. How an
 entry is written and answered is in [how the register is used](open-questions.md#how-it-is-used).
 
+### Q102. Does an enumeration or a view end under writes that never pause?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by the implementer of [S33S](epic-1/sprints/s33s.md#study-and-decisions-of-step-1). |
+| **Question** | An enumeration ends only after a round at an unchanged sequence (`EntityTable`, the end of the table; [arena protocol](../design/arena-protocol.md), "An enumeration"), and a view confirms a miss only by a sample of the clock unchanged since it looked. Under a writer that never pauses, to any entity type, either may wait without end, as a search with an Offset did before S33S. Does each need its quiet round for correctness, and if so, how does it end within a bound? |
+| **Until answered** | Nothing changes. Neither has failed in a test. |
+| **Decides** | Placed by the planner in [S33E](epic-1/sprints/s33e.md) on 21 December 2026. |
+| **Answered** | By the planner on 22 December 2026, in [S33E](epic-1/sprints/s33e.md#record), from the studies of the sprint: neither needs its quiet round. An enumeration ends with the round that walks to the end of its table and skips every lifetime inserted after it began, so it takes at most a step for each entity present at its start and each insert of a write prepared and not yet published then, whatever is written meanwhile; a view looks its key up once. The rules are in the [arena protocol](../design/arena-protocol.md), "An enumeration" and "What a read sees". |
+
+### Q92. Does a view confirm a miss, or only a test say so?
+
+| | |
+| --- | --- |
+| **Found** | 19 December 2026, by the code review of [S33F](epic-1/sprints/s33f.md) step 2. |
+| **Question** | After a wait for a position, a read by key looks its key up once: an insert publishes its index entry before its position, so one lookup finds every key inserted up to that position. `TryView` still looks again when a write was published during its lookup, so it also finds a key inserted after it began. `ViewPositionTests.A_view_retries_a_negative_lookup_if_the_position_changes_before_it_can_confirm_a_miss` asserts that retry, and no decision record or the engine contract states it; an engine test has to state an invariant of one of them. Is the view's stronger rule a guarantee? |
+| **Until answered** | Nothing changes (the planner, 19 December 2026). The retry stays, and `docs/design/arena-protocol.md` says that the test is its only reason. |
+| **Answers** | Either a decision record states the stronger rule, and a read by key gets it too, which costs a read of an absent key a second lookup when a write was published during the first; or the test and the retry go, in a sprint that changes behavior, and a view and a read by key look up once alike. |
+| **Decides** | The planner, at the architect's review at the end of stage 7. |
+| **Answered** | By the planner on 22 December 2026, in [S33E](epic-1/sprints/s33e.md#record): the second answer. The retry and its test are gone, and a view looks its key up once, as a read by key does; a miss is its answer. The rule is in the [arena protocol](../design/arena-protocol.md), "What a read sees". |
+
 ### Q101. Should one child hold only a share of the replies the master owes?
 
 | | |
