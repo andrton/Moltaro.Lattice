@@ -76,8 +76,8 @@ internal sealed class EngineTestInputs
     public Func<CancellationToken, ValueTask>? BeforeChildReceiveCompletion { get; init; }
 
     // Outside locks, on a child after its handshake, before each socket read of what its master sends: in the load,
-    // the catch-up and once ready. The wait for that read counts on the reading clock from before this call, so a
-    // test that moves the clock after it moves it within the wait.
+    // the catch-up and once ready. Any timer of that wait is armed before this call, and the wait counts from before
+    // it, so a test that moves the clock after it moves it within the wait: the exact ticks of the tests rely on that.
     public Action? BeforeChildSocketRead { get; init; }
 
     // Outside locks, on a ready child, once its receive deadline has ended the posted receive and before the reader

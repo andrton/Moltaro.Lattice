@@ -1,4 +1,3 @@
-using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Replication;
@@ -40,6 +39,46 @@ public sealed class ReceiveDeadlineTests
         await link.SendAsync(bytes);
         var waiting = child.WaitForPositionAsync(later.Position, Bound).AsTask();
         await waiting.WaitAsync(Bound);
+        Assert.NotNull(child.Set<PieceSchema.Piece>().Get(1L));
+        Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
+    }
+
+    // Every part of the frame comes a timeout less a tick after the wait for it began, so that the frame takes almost
+    // twice the timeout from its first byte to its last.
+    [Fact]
+    public async Task A_frame_whose_parts_come_less_than_the_timeout_apart_is_applied_although_it_takes_longer_than_the_timeout()
+    {
+        var time = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
+        {
+            SilenceTime = new ControlledTime(),
+            DeliveryTime = new ControlledTime(),
+        });
+        await using var held = HeldFrames.Start(master.ListenUri!, frame => frame.Kind != FrameKindEnum.Transaction);
+        await using var child = await ReplicationNodes.OpenChildAsync(held.Address, new EngineTestInputs
+        {
+            SilenceTime = time,
+            BeforeChildSocketRead = held.ObserveRead,
+        });
+        var following = child.FollowingTask!;
+        await AwaitReceiveAsync(time);
+        var later = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
+        await Eventually.HoldsAsync(() => held.Relay.FromMaster.Any(frame => frame.Kind == FrameKindEnum.Transaction),
+            "The transaction did not reach the relay.");
+        var bytes = TransactionPayload.SingleFrameAt(held.Relay, later.Position).Bytes;
+        int[] cuts = [0, Protocol.HeaderSize + Protocol.CheckSize, bytes.Length - 1, bytes.Length];
+        Assert.True(cuts[1] < cuts[2]);
+
+        for (var part = 0; part < cuts.Length - 1; part++)
+        {
+            time.Advance(DefaultTimeout - Tick);
+            time.DeliverDueTimers();
+            Assert.True(LatticeConnectionStateEnum.Connected == child.GetLocalStatus().Connection,
+                $"The child lost its master before part {part + 1} of the frame, a timeout less a tick after the part before.");
+            await held.SendAsync(bytes.AsMemory(cuts[part], cuts[part + 1] - cuts[part]), following);
+        }
+
+        await child.WaitForPositionAsync(later.Position, Bound).AsTask().WaitAsync(Bound);
         Assert.NotNull(child.Set<PieceSchema.Piece>().Get(1L));
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
     }
@@ -330,20 +369,14 @@ public sealed class ReceiveDeadlineTests
     public async Task Bytes_waiting_in_the_system_when_the_deadline_ends_the_receive_are_read_and_with_nothing_waiting_the_child_is_lost(bool waiting)
     {
         var time = new ControlledTime();
-        var held = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var connected = new TaskCompletionSource<Socket>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transaction = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
         {
             SilenceTime = new ControlledTime(),
             DeliveryTime = new ControlledTime(),
         });
-        await using var relay = FrameRelay.Start(master.ListenUri!, frame => frame.Kind == FrameKindEnum.Transaction ? [] : [frame]);
-        await using var link = new LoopbackLink(relay.Address, (from, to, token) =>
-        {
-            connected.TrySetResult(to);
-            return LoopbackLink.CopyAsync(from, to, token);
-        });
-        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
+        await using var held = HeldFrames.Start(master.ListenUri!, frame => frame.Kind != FrameKindEnum.Transaction);
+        await using var child = await ReplicationNodes.OpenChildAsync(held.Address, new EngineTestInputs
         {
             SilenceTime = time,
             BeforeChildReceiveDecision = async socket =>
@@ -353,18 +386,17 @@ public sealed class ReceiveDeadlineTests
                     return;
                 }
 
-                var bytes = await held.Task.WaitAsync(Bound);
-                using var deadline = new CancellationTokenSource(Bound);
-                await LoopbackLink.SendAsync(await connected.Task.WaitAsync(Bound), bytes, deadline.Token);
+                var bytes = await transaction.Task.WaitAsync(Bound);
+                await held.SendAsync(bytes);
                 await Eventually.HoldsAsync(() => socket.Available >= bytes.Length, "The transaction is not waiting in the child's socket.");
             },
         });
         await AwaitReceiveAsync(time);
         var original = child.Position;
         var later = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
-        await Eventually.HoldsAsync(() => relay.FromMaster.Any(frame => frame.Kind == FrameKindEnum.Transaction),
+        await Eventually.HoldsAsync(() => held.Relay.FromMaster.Any(frame => frame.Kind == FrameKindEnum.Transaction),
             "The transaction did not reach the relay.");
-        held.SetResult(TransactionPayload.SingleFrameAt(relay, later.Position).Bytes);
+        transaction.SetResult(TransactionPayload.SingleFrameAt(held.Relay, later.Position).Bytes);
 
         time.Advance(DefaultTimeout);
         Assert.Equal(1, time.DeliverDueTimers());
