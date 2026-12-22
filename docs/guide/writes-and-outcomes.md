@@ -138,8 +138,10 @@ See the [versions sample](../../src/Moltaro.Lattice.Samples/Writes/VersionSample
 
 Suppose you delete a user and lose the reply. The key may have been absent at the time. If
 someone has since created a user with that key, a second ordinary delete would remove the
-new user. Lattice never retries for you. Instead, every write gets an `OperationId`; one
-batch has one ID. Keep it from the write result, or from the exception if the reply was lost.
+new user. Lattice never retries for you. Instead, every write gets an `OperationId` before it
+can execute; one batch has one ID. Keep it from the write result, or from the exception if the
+reply was lost. An exception without an `OperationId` means the write never got one and never
+executed: submit it again as a new write.
 
 When a write through a child fails, check `CommittedPosition` on the exception first. If it
 is present, the master has already committed the write: keep that position, and wait for it
@@ -154,25 +156,28 @@ before your next read.
 | `SynchronizationTimeout` with `CommittedPosition` | The master committed. Do not repeat the write. Wait for that position on a node of the same history before reading. |
 | `OperationConflict` | The repeat differs from the original request. Check the inputs kept for this ID. |
 | `OperationExpired` or `HistoryMismatch` on repeat | The ID cannot be used here. Reconcile what happened before deciding on a new write. |
+| `OperationExpired` on a new write | The write reached the master after the window of its new ID, as a write through a child can, and did not run unless the ID was repeated elsewhere. Submit it again as a new write; if this recurs, widen `OperationRetention` ([writes through a child](#writes-through-a-child)). |
 
 ### When a write is `Unavailable`
 
 Suppose PostgreSQL rolls back a commit, or a child's write waits in its queue past its
 deadline. The write did not run, and Lattice does not send it again. What you do next
-depends on the instance, so read `database.State`:
+depends on the instance, so read `database.State`. An exception without an `OperationId` is a
+write refused before it got one: it never executed.
 
 - **`Faulted`.** The instance has stopped and does not recover. Close it and open a new
   one. An application that takes the database from dependency injection cannot replace
   that singleton, so it restarts. A durable master reopens the same store: once the cause
   is fixed and the store is open again, send the write again with its operation ID, as
   for `Ready`, within `OperationRetention` ([how long outcomes are
-  kept](#how-long-outcomes-are-kept)). A MemoryOnly instance that faulted has lost its
-  data.
+  kept](#how-long-outcomes-are-kept)); a write without an ID is submitted again as a new
+  write. A MemoryOnly instance that faulted has lost its data.
 - **`Ready`.** Send the same request again with its operation ID, as
   [repeating the original request](#repeating-the-original-request) shows. If an earlier
   attempt with that ID did run, the repeat returns its outcome instead of running it
-  twice. On a child, check `GetLocalStatus().Connection` first: a `Disconnected` child
-  does not reconnect by itself, so open a new child and repeat through it
+  twice. Submit a write without an ID again as a new write. On a child, check
+  `GetLocalStatus().Connection` first: a `Disconnected` child does not reconnect by itself,
+  so open a new child and repeat through it
   ([master and children](replication.md#when-a-child-falls-behind-or-disconnects)).
 - **`Closed`.** The instance was closed while the write waited. Repeat on an open instance.
 - **Any other state.** The instance is not open yet. Call `OpenAsync`, or await the call
@@ -222,13 +227,15 @@ executed: repeat it again with the same ID, and the write runs at most once. See
 [retry sample](../../src/Moltaro.Lattice.Samples/Replication/OperationRetrySample.cs).
 
 If the calling process might stop before it receives a reply, set `OperationSubmitting` to
-save `id.ToString()` outside the process before each write is submitted, and recover it with
+save `id.ToString()` outside the process before each write can execute, and recover it with
 `LatticeOperationId.Parse`. The callback runs once per new write, outside engine locks, and
 concurrent writes can overlap, so keep a record per request. If it throws, that write fails
-and never executes. A write that first waits for room to start gets its ID, and runs the
-callback, once it has that room; one refused before then, with `Unavailable`, has no ID and
-never executed, so submit it again as a new write. The ID is enough for a lookup; to repeat,
-save the original inputs too.
+with that exception and does not execute. On a durable master that has as many writes under
+way as it takes at once, and for a delete when memory is full, a write first waits for room to
+start: it gets its ID, and runs the callback, once it has that room. One refused before then,
+with `Unavailable`, has no ID and never executed, so submit it again as a new write. A write
+through a child gets its ID, and runs the callback, as soon as it is submitted. The ID is
+enough for a lookup; to repeat, save the original inputs too.
 
 ### How long outcomes are kept
 
@@ -237,7 +244,10 @@ save the original inputs too.
   write for PostgreSQL, before the commit, so a slow commit uses part of it: a write prepared
   at 10:00 whose commit returns at 10:04 can be resolved until 10:15, eleven minutes after
   its commit. A write that never committed can be repeated with its ID for the retention,
-  counted from up to two minutes before the ID was issued. A repeat does not extend it. When
+  counted from the start of the ID's generation, a minute the master issued: up to two minutes
+  before the ID was made, more on a child that is behind its master. A write that has been
+  admitted is never refused as expired while it waits for its outcome, however long that
+  takes. A repeat does not extend the retention. When
   a lookup or a repeat reports that the ID expired, check whether the write took effect
   before you submit a fresh one: a fresh write gets a new ID and may apply the change twice.
   A MemoryOnly master keeps outcomes within `MemoryLimit` and loses them when it closes; its
@@ -246,7 +256,9 @@ save the original inputs too.
 - `OperationAdmissionTimeout`, 20 minutes by default, bounds the wait for room to start a
   durable write, for an earlier attempt with the same ID, or for space to keep a single
   delete at a full budget. When it runs out, joining an unresolved write gives
-  `IndeterminateOutcome` and a write that could not start gives `Unavailable`.
+  `IndeterminateOutcome` and a write that could not start gives `Unavailable`: a new write
+  then has no ID and never executed, so submit it again as a new write. A longer value rides
+  out a longer burst of writes; callers then wait that long to learn that the master is full.
 
 Both accept one tick to one day.
 
@@ -262,9 +274,13 @@ only while it waits in the queue.
 - An answer confirmed in time stands, including an early refusal of a large request.
 - A status lookup through a child has the same deadline; when it is missed the answer is
   `Unknown`. Ask again on the master or a connected child.
-- Keep the child's `SlowPeerTimeout`, the master's and two minutes within the master's
-  `OperationRetention`: three minutes against fifteen by default. Beyond that, a write that
-  reaches the master late can be refused with `OperationExpired`; it was never executed.
+- The window of a new ID has to hold the sum of three times: two minutes, for which a child
+  gives new IDs of one generation; the master's `SlowPeerTimeout`, how far behind its master
+  the child's stream can be; and the child's `SlowPeerTimeout`, how long its write can take to
+  reach the master. Keep that sum within the master's `OperationRetention`: three minutes
+  against fifteen by default. Raise `OperationRetention` with either timeout. Beyond it, a
+  write that reaches the master late can be refused with `OperationExpired`; it was never
+  executed.
 
 After a confirmed commit the child waits separately for local application, up to
 `SynchronizationTimeout`. If that wait fails, or the child closes, faults or loses its
@@ -273,4 +289,6 @@ not submit the write again; wait for that position on a node of the same history
 dependent read.
 
 Increase the child's `SlowPeerTimeout` (at most one day) if large batches routinely need more
-time; a stalled write is then detected later.
+time; a stalled write is then detected later. Raise the master's `OperationRetention` with it,
+so that the sum above still fits; otherwise such a write can be refused with
+`OperationExpired`.

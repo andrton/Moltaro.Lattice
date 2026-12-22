@@ -93,7 +93,7 @@ internal static class MasterAndChildSample
         }
 
         // Inspecting the child never contacts the master. A connected child can still lag.
-        // After opening, the child allows 30 seconds by default to receive a whole frame
+        // After opening, the child allows 30 seconds by default without a byte from its master
         // (MasterSilenceTimeout). An idle master sends a heartbeat every 10 seconds.
         var live = child.GetLocalStatus();
         Console.WriteLine($"At {live.ObservedAtUtc:u} the {live.Role} was {live.Connection} at {live.Position}.");
@@ -147,6 +147,8 @@ internal static class MasterAndChildSample
         // Start with the defaults used above. Suppose the child regularly needs 45 seconds
         // to apply a large import, and another 40 MiB of changes arrive in that time.
         // Allow this burst on the master. It can hold more history and take longer to close.
+        // A write through a child needs the master's OperationRetention, 15 minutes by default,
+        // to cover this minute, the child's own SlowPeerTimeout and two minutes; it still does.
         var options = new LatticeDatabaseOptions
         {
             DatabaseName = "users",
