@@ -23,7 +23,7 @@ injection. No version of Lattice is published on nuget.org before its first rele
 clone the Lattice repository next to your project and reference its two projects:
 
 ```bash
-git clone <address of the Lattice repository> ../Moltaro.Lattice
+git clone https://github.com/andrton/Moltaro.Lattice.git ../Moltaro.Lattice
 dotnet add reference ../Moltaro.Lattice/src/Moltaro.Lattice.AspNet.Identity
 dotnet add reference ../Moltaro.Lattice/src/Moltaro.Lattice.DependencyInjection
 ```
@@ -311,8 +311,8 @@ builder.Services.AddLattice(new LatticeDatabaseOptions
 
 A save through a child is executed by the master and returns when that child has it. Another child
 may not have it yet: a user who registers on one server and signs in on the next request at another
-may not be found there. So carry the position of the database from each response to the next
-request, and wait for it before Identity runs, as
+may not be found there. So carry the position of the database, the point its history of saves had
+reached, from each response to the next request, and wait for it before Identity runs, as
 [reading your own writes](reading.md#reading-your-own-writes) says. This middleware does it with a
 cookie that Data Protection seals, so that a client cannot change it. Put it, with the two calls that
 follow it, before `app.MapIdentityApi<IdentityUser>()`, put the function `TryUnseal` at the end of
@@ -351,8 +351,8 @@ app.Use(async (context, next) =>
         }
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.HistoryMismatch)
         {
-            // Not served: the database was replaced since that position, and what was saved then is
-            // not in it. The cookie goes, so that a retry is served from the database as it is now.
+            // Not served: the position and this server belong to two histories, because the master was
+            // replaced. The cookie goes, so that a retry is served from what this server has.
             context.Response.Cookies.Delete(PositionCookie);
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return;
@@ -401,9 +401,11 @@ A request is served, or it is refused in one of three ways:
   does not wait for the user's last save.
 - **`503`, and the cookie stays.** This server has not reached the position within the
   `SynchronizationTimeout` of its child, 10 seconds by default. A retry waits again.
-- **`503`, and the cookie is deleted.** The position belongs to a database that was replaced since,
-  for example a MemoryOnly master that restarted, and what was saved then is not in it. The next
-  request is served from the database as it is now.
+- **`503`, and the cookie is deleted.** The position and this server belong to two histories of the
+  database, because the master was replaced, for example a MemoryOnly master that restarted. The
+  next request is served from the database this server has: the current one when the cookie was the
+  older, the replaced one when this server's child still follows the old master, until that server
+  is restarted (see "When a child loses its master" below).
 
 The servers must share the keys of Data Protection, as they already must for the cookies of Identity.
 
@@ -415,8 +417,10 @@ the same time.
 **When a child loses its master.** A child does not reconnect by itself
 ([when a child falls behind or disconnects](replication.md#when-a-child-falls-behind-or-disconnects)).
 It still answers reads, but registrations and every other save on that server fail, and a request
-whose cookie carries a position the child has not reached waits and gets `503`. Restart the process
-of that server: it opens a new child, which loads the current data.
+whose cookie carries a position the child has not reached gets `503`, at once when the child knows
+it has lost its master, and the cookie stays. If the master was replaced, that request gets `503`
+at once and its cookie is deleted, and the requests after it are served from the replaced data.
+Restart the process of that server: it opens a new child, which loads the current data.
 
 The [Identity sample](../../src/Moltaro.Lattice.Samples/Hosting/IdentitySample.cs) registers a user,
 checks a password, and adds a role, an external login and a passkey.
