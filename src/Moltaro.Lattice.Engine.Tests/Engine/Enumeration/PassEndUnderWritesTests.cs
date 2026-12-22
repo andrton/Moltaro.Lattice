@@ -11,9 +11,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Enumeration;
 // engine with a default handle (PublicationAtEachTake).
 public sealed class PassEndUnderWritesTests
 {
-    // The seed of the primary indexes, so that a second database opened with it places every entry where the first does.
-    private const ulong Seed = 0x9E3779B97F4A7C15;
-
     // 63 entities and the key of the writer, 64 entries, lie in 16 main buckets, since the main table doubles only once
     // it holds MostEntriesPerBucket a bucket, and in at most 9 overflow buckets, one for every EntriesPerBucket entries a
     // chain holds beyond its main bucket: 175 words of 7 a bucket, which one round walks whole.
@@ -57,14 +54,14 @@ public sealed class PassEndUnderWritesTests
         var growth = table == "a growth";
         var rounds = new ReadRounds();
 
-        await using var database = await rounds.OpenAsync(IndexSchema.Utf8, Seed);
+        await using var database = await rounds.OpenAsync(IndexSchema.Utf8, IndexSeeds.Fixed);
         var present = await FillAsync(database, table);
 
         // The quiet pass: of this database, or, with a growth, of a second one opened and filled the same way, with
         // the same growth at the same step.
         int quiet;
 
-        await using (var twin = growth ? await rounds.OpenAsync(IndexSchema.Utf8, Seed) : null)
+        await using (var twin = growth ? await rounds.OpenAsync(IndexSchema.Utf8, IndexSeeds.Fixed) : null)
         {
             var quietDatabase = twin ?? database;
 

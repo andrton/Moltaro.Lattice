@@ -28,8 +28,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Enumeration;
 // return twice, is the same at every run.
 public sealed class PassAcrossGrowthTests
 {
-    private const ulong Seed = 0x9E3779B97F4A7C15;
-
     private const int Many = 4_000;
 
     private const int TakenBeforeTheGrowth = 3_600;
@@ -52,7 +50,7 @@ public sealed class PassAcrossGrowthTests
     [MemberData(nameof(KeyTypes))]
     public async Task Pass_that_meets_a_growth_late_returns_every_entity_once(string keyType)
     {
-        await using var database = await EngineMaster.OpenAsync(KeySchema.Of("Utf8", "Ordinal", keyType), Seed);
+        await using var database = await EngineMaster.OpenAsync(KeySchema.Of("Utf8", "Ordinal", keyType), IndexSeeds.Fixed);
         var records = database.Set(keyType);
         var keys = ManyOf(keyType, 0);
 
@@ -89,7 +87,7 @@ public sealed class PassAcrossGrowthTests
             _ => (edgeCase, "Utf8", "Ordinal"),
         };
 
-        await using var database = await EngineMaster.OpenAsync(KeySchema.Of(encoding, comparison, keyType), Seed);
+        await using var database = await EngineMaster.OpenAsync(KeySchema.Of(encoding, comparison, keyType), IndexSeeds.Fixed);
         var records = database.Set(keyType);
         var (keys, edges) = EdgesOf(keyType);
 

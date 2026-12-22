@@ -16,8 +16,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Enumeration;
 // its number, and the entity is returned. Each pass stops at a cap of one step for each entity present and one more.
 public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
 {
-    private const ulong Seed = 0x9E3779B97F4A7C15;
-
     private const int Present = 100;
 
     private const int MostSteps = Present + 1;
@@ -42,7 +40,7 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
     {
         var rounds = new ReadRounds();
 
-        await using var database = await rounds.OpenAsync(IndexSchema.Utf8, Seed);
+        await using var database = await rounds.OpenAsync(IndexSchema.Utf8, IndexSeeds.Fixed);
         var uncounted = database.Set<IndexSchema.Uncounted>();
         var present = await InsertAsync(uncounted, 1, Present);
         var index = PrimaryIndexField.Of(database.Parts!.Tables.Stored((uint)uncounted.EntityType.Id));
@@ -101,7 +99,7 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
     [Fact]
     public async Task Pass_beside_a_writer_that_deletes_each_entity_it_returns_and_inserts_two_into_freed_slots_returns_exactly_the_entities_present_at_its_start()
     {
-        await using var database = await EngineMaster.OpenAsync(IndexSchema.Utf8, Seed);
+        await using var database = await EngineMaster.OpenAsync(IndexSchema.Utf8, IndexSeeds.Fixed);
         var uncounted = database.Set<IndexSchema.Uncounted>();
 
         // The freed slots lie below every slot the entities present take, so an insert that reuses one lies below the
@@ -136,7 +134,7 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
     [MemberData(nameof(Changes))]
     public async Task Pass_returns_once_each_entity_present_at_its_start_that_is_changed_after_every_step(string change)
     {
-        await using var database = await EngineMaster.OpenAsync(UpdateSchema.Schema, Seed);
+        await using var database = await EngineMaster.OpenAsync(UpdateSchema.Schema, IndexSeeds.Fixed);
         var items = database.Set<UpdateItem>();
         var present = Enumerable.Range(1, Present).Select(number => $"item {number:D3}").ToList();
 
@@ -165,7 +163,7 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
     [Fact]
     public async Task Pass_does_not_return_an_entity_whose_key_is_deleted_and_inserted_again_ahead_of_it()
     {
-        await using var database = await EngineMaster.OpenAsync(IndexSchema.Utf8, Seed);
+        await using var database = await EngineMaster.OpenAsync(IndexSchema.Utf8, IndexSeeds.Fixed);
         var uncounted = database.Set<IndexSchema.Uncounted>();
         var present = await InsertAsync(uncounted, 1, Present);
         var again = true;

@@ -10,8 +10,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Following;
 // so that what the master inserted meanwhile is applied before the next step.
 public sealed class PassBesideAppliedInsertsTests
 {
-    private const ulong Seed = 0x9E3779B97F4A7C15;
-
     private const int Present = 100;
 
     // The first key the master inserts during the pass, above every key present, and the most it inserts: a writer
@@ -23,7 +21,7 @@ public sealed class PassBesideAppliedInsertsTests
     [Fact]
     public async Task Pass_on_a_child_beside_a_master_that_inserts_without_pause_returns_exactly_the_entities_the_child_held_at_its_start()
     {
-        var seed = new EngineTestInputs { IndexSeed = Seed };
+        var seed = new EngineTestInputs { IndexSeed = IndexSeeds.Fixed };
 
         await using var master = await ReplicationNodes.OpenMasterAsync(IndexSchema.Utf8, seed);
         var inserts = master.Set<IndexSchema.Uncounted>();

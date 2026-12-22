@@ -102,5 +102,20 @@ internal sealed class HeldRead : IDisposable
         return started;
     }
 
+    // Starts the read on a thread of its own and returns once it has taken its first root inside the engine,
+    // or ended: the read switch tells the first.
+    public static async Task<Task<T>> StartAtTheRootOrTheEndAsync<T>(EngineDatabase database, Func<T> read)
+    {
+        var inside = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        database.ArmReadSwitch(_ => inside.TrySetResult());
+
+        var started = OwnThread.Run(read);
+
+        await Task.WhenAny(inside.Task, started).WaitAsync(Bound);
+
+        return started;
+    }
+
     public void Dispose() => _released.TrySetResult();
 }

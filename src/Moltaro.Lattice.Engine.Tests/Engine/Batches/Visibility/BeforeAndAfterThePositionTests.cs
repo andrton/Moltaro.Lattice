@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
 using static Moltaro.Lattice.Engine.Tests.Engine.Batches.BatchSchema;
+using static Moltaro.Lattice.Engine.Tests.Engine.Protection.HeldRead;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Visibility;
@@ -53,14 +54,14 @@ public sealed class BeforeAndAfterThePositionTests
 
         foreach (var id in Replaced.Concat(Inserted).Concat(Deleted))
         {
-            byKey.Add(await StartAsync(reader, () => items.Get(id)));
+            byKey.Add(await StartAtTheRootOrTheEndAsync(reader, () => items.Get(id)));
         }
 
-        var pair = await StartAsync(reader, () => (items.Get(2L), items.Get(1L)));
-        var newTag = await StartAsync(reader, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions()));
-        var firstOfNewTag = await StartAsync(reader, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions { Limit = 1 }));
-        var newGroup = await StartAsync(reader, () => items.Index("ByGroup").Find(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions()));
-        var doomed = await StartAsync(reader, () => items.Index("ByTag").Find(IndexKey.Equal("doomed"), new LatticeFindOptions()));
+        var pair = await StartAtTheRootOrTheEndAsync(reader, () => (items.Get(2L), items.Get(1L)));
+        var newTag = await StartAtTheRootOrTheEndAsync(reader, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions()));
+        var firstOfNewTag = await StartAtTheRootOrTheEndAsync(reader, () => items.Index("ByTag").Find(IndexKey.Equal("new"), new LatticeFindOptions { Limit = 1 }));
+        var newGroup = await StartAtTheRootOrTheEndAsync(reader, () => items.Index("ByGroup").Find(IndexKey.All.Range(IndexBound.Inclusive(2L), IndexBound.Inclusive(2L)), new LatticeFindOptions()));
+        var doomed = await StartAtTheRootOrTheEndAsync(reader, () => items.Index("ByTag").Find(IndexKey.Equal("doomed"), new LatticeFindOptions()));
 
         // After the reads that take the read switch, since an enumeration offers it at the end of its table.
         var enumeration = OwnThread.Run(() => items.Enumerate().ToList());
@@ -97,20 +98,5 @@ public sealed class BeforeAndAfterThePositionTests
 
         await doomed.WaitAsync(Bound);
         await enumeration.WaitAsync(Bound);
-    }
-
-    // Starts the read on a thread of its own and returns once it has taken its first root inside the engine,
-    // or ended: the read switch tells the first.
-    private static async Task<Task<T>> StartAsync<T>(EngineDatabase database, Func<T> read)
-    {
-        var inside = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        database.ArmReadSwitch(_ => inside.TrySetResult());
-
-        var started = OwnThread.Run(read);
-
-        await Task.WhenAny(inside.Task, started).WaitAsync(Bound);
-
-        return started;
     }
 }
