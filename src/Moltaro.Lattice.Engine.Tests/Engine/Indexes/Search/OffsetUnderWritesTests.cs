@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 
 // A search whose Offset lies past its last match ends a few rounds after its walk is exhausted, whatever another
 // entity type publishes meanwhile, with no token and no ReadTimeLimit to end it (docs/design/ordered-index.md,
-// "How a range is walked", 7). The test counts the rounds of the step (SearchRounds) and makes a publication land
+// "How a range is walked", 7). The test counts the rounds of the step (ReadRounds) and makes a publication land
 // inside every round that takes a root (PublicationAtEachTake).
 public sealed class OffsetUnderWritesTests
 {
@@ -32,7 +32,7 @@ public sealed class OffsetUnderWritesTests
     [MemberData(nameof(Searches))]
     public async Task Find_whose_Offset_lies_past_its_last_match_ends_while_another_entity_type_is_written_without_pause(bool fullKey, int matches)
     {
-        var rounds = new SearchRounds();
+        var rounds = new ReadRounds();
 
         await using var database = await OpenAsync(rounds);
         var uncounted = database.Set<IndexSchema.Uncounted>();
@@ -75,7 +75,7 @@ public sealed class OffsetUnderWritesTests
     }
 
     // A master whose reads take their timestamps from the rounds counted, under a time limit they never reach.
-    private static async Task<EngineDatabase> OpenAsync(SearchRounds rounds)
+    private static async Task<EngineDatabase> OpenAsync(ReadRounds rounds)
     {
         var database = EngineDatabase.Create(
             new LatticeDatabaseOptions

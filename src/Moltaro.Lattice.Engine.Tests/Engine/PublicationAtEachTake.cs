@@ -1,12 +1,11 @@
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
+namespace Moltaro.Lattice.Engine.Tests.Engine;
 
-// Makes a publication land inside every round of a search that takes a root: the switch of the engine
-// (EngineDatabase.ArmReadSwitch), which a step offers at each root it takes, before it reads it, waits there,
-// inside the protection of reads, until a writer of the test has published once more, for as long as the test
-// says, and is armed again at each take.
+// Makes a publication land inside a read wherever it offers the switch of the engine
+// (EngineDatabase.ArmReadSwitch), inside the protection of reads: the switch waits there until a writer of the
+// test has published once more, for as long as the test says, and is armed again at each offer.
 internal sealed class PublicationAtEachTake
 {
     private readonly EngineDatabase _database;
@@ -22,7 +21,7 @@ internal sealed class PublicationAtEachTake
     public static void Arm(EngineDatabase database, Func<bool> waits) =>
         database.ArmReadSwitch(new PublicationAtEachTake(database, waits).Take);
 
-    // On the thread of the search, inside the protection.
+    // On the thread of the read, inside the protection.
     private void Take(RootHandle handle)
     {
         if (_waits())
