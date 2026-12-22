@@ -38,6 +38,10 @@ Found by the reviews of [S33E](epic-1/sprints/s33e.md), outside its brief. Paths
   `src/Moltaro.Lattice.Engine.Tests/Persistence/DurableIsolationTests.cs`,
   `src/Moltaro.Lattice.Engine.Tests/Storage/Probes/JournalPartitionProbes.cs` and
   `src/Moltaro.Lattice.TestSupport/Persistence/DurableNaming.cs`.
+- **B18, open.** `RootTable._nextUnusedSlot` lies at offset 20 from the first field of the table, 12 bytes after
+  `_pages`, which every read loads through `EntryOfSlot`; the publishing thread writes it at every insert that
+  takes a slot never given out (`TakeUnusedSlot`). `RootTableCounts` keeps the other stores of an insert off
+  that line; this one predates S33E, and no figure has shown its cost.
 
 ## Found in S33C, 21 December 2026
 
