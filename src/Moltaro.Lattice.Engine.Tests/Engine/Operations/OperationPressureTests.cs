@@ -200,7 +200,11 @@ public sealed class OperationPressureTests
         {
             Assert.False(delete.IsCompleted, "The delete did not wait for room.");
             time.Advance(pastTheClose);
+            var waits = time.ArmCount;
             Assert.True(node.TryRunMaintenanceTurn());
+
+            // The turn wakes the delete, which takes the lock of the writes to look for room before it waits again.
+            await Eventually.HoldsAsync(() => time.ArmCount > waits, "The delete did not wait for room again.");
         }
 
         Assert.False(delete.IsCompleted, "The delete did not wait for room.");
