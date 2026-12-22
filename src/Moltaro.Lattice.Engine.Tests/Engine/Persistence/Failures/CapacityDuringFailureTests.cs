@@ -39,12 +39,12 @@ public sealed class CapacityDuringFailureTests
 
         time.Advance(AdmissionTimeout);
         time.DeliverDueTimers();
-        await FailureAsync(later, LatticeErrorEnum.Unavailable, ids[^1]);
+        await FailureAsync(later, LatticeErrorEnum.Unavailable, default);
 
         unreachable = false;
         await DriveAsync(leadership, arms, Task.WhenAll(writes), TimeSpan.FromSeconds(1));
         await Task.WhenAll(writes).WaitAsync(Bound);
-        Assert.False(provider.Receipts.ContainsKey(ids[^1]));
+        Assert.Equal(CommitGroup.MaxOperations, ids.Count);
         Assert.Equal(CommitGroup.MaxOperations, provider.Journal.Count);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         Assert.Equal(0, master.Counters.QueuedWrites);
@@ -66,7 +66,6 @@ public sealed class CapacityDuringFailureTests
                 var writes = await FillAsync(master, provider, held, rollBack: true);
                 using var caller = new CancellationTokenSource();
                 var later = master.Set("Piece").DeleteAsync(100L, caller.Token).AsTask();
-                var laterId = ids[^1];
 
                 // The rollback gives the room back while the waiting write gives up.
                 using var start = new Barrier(2);
@@ -93,7 +92,7 @@ public sealed class CapacityDuringFailureTests
                 await FailureAsync(writes[0], LatticeErrorEnum.Unavailable, ids[0]);
                 await Task.WhenAll(writes[1..]).WaitAsync(Bound);
                 var outcome = await Record.ExceptionAsync(() => later.WaitAsync(Bound));
-                Assert.Equal(outcome is null, provider.Receipts.ContainsKey(laterId));
+                Assert.Equal(outcome is null, ids.Count > CommitGroup.MaxOperations && provider.Receipts.ContainsKey(ids[^1]));
                 Assert.True(outcome is null or OperationCanceledException or LatticeException { Error: LatticeErrorEnum.Unavailable },
                     $"The waiting write ended with {outcome}.");
                 Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);

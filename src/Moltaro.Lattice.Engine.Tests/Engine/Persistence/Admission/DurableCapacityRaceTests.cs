@@ -29,7 +29,6 @@ public sealed class DurableCapacityRaceTests
         var retryId = id;
         using var caller = new CancellationTokenSource();
         var waiting = pieces.DeleteAsync(lastKey + 1, caller.Token).AsTask();
-        var waitingId = id;
         Assert.Equal(CommitGroup.MaxOperations, master.Counters.QueuedWrites);
         Assert.False(waiting.IsCompleted);
 
@@ -63,7 +62,7 @@ public sealed class DurableCapacityRaceTests
         var result = await retry.WaitAsync(Bound);
         Assert.Equal(retryId, result.OperationId);
         Assert.Equal(result, await duplicate.WaitAsync(Bound));
-        Assert.False(provider.Receipts.ContainsKey(waitingId));
+        Assert.Equal(retryId, id);
         Assert.Single(provider.Journal, entry => entry.OperationId == retryId);
         Assert.Equal(CommitGroup.MaxOperations, provider.Journal.Count);
     }

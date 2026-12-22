@@ -21,10 +21,9 @@ public sealed class DurableCapacityTests
 
         using var caller = new CancellationTokenSource();
         var cancelled = pieces.DeleteAsync(100L, caller.Token).AsTask();
-        var cancelledId = ids[^1];
         var later = pieces.DeleteAsync(101L).AsTask();
-        var laterId = ids[^1];
         Assert.Equal(CommitGroup.MaxOperations, master.Counters.QueuedWrites);
+        Assert.Equal(CommitGroup.MaxOperations, ids.Count);
         Assert.False(later.IsCompleted);
         await caller.CancelAsync();
         var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(Bound));
@@ -36,8 +35,8 @@ public sealed class DurableCapacityTests
         var results = await Task.WhenAll(writes).WaitAsync(Bound);
         Assert.Equal(results[0], await retry.WaitAsync(Bound));
         await FailureAsync(conflicting, LatticeErrorEnum.OperationConflict, ids[0]);
-        Assert.Equal(laterId, (await later.WaitAsync(Bound)).OperationId);
-        Assert.False(provider.Receipts.ContainsKey(cancelledId));
+        Assert.Equal(ids[^1], (await later.WaitAsync(Bound)).OperationId);
+        Assert.Equal(CommitGroup.MaxOperations + 1, ids.Count);
         Assert.Equal(CommitGroup.MaxOperations + 1, provider.Journal.Count);
         Assert.Equal(0, master.Counters.QueuedWrites);
     }
@@ -58,7 +57,7 @@ public sealed class DurableCapacityTests
         if (close)
         {
             var closing = master.CloseAsync().AsTask();
-            await FailureAsync(later, LatticeErrorEnum.Unavailable, ids[^1]);
+            await FailureAsync(later, LatticeErrorEnum.Unavailable, default);
             Assert.False(closing.IsCompleted);
             held.Release();
             await Task.WhenAll(writes).WaitAsync(Bound);
@@ -71,7 +70,7 @@ public sealed class DurableCapacityTests
             provider.Confirming = _ => Task.FromResult(false);
             provider.Committed = () => throw new IOException("Lost confirmation.");
             held.Release();
-            await FailureAsync(later, LatticeErrorEnum.Unavailable, ids[^1]);
+            await FailureAsync(later, LatticeErrorEnum.Unavailable, default);
             await FailureAsync(writes[0], LatticeErrorEnum.IndeterminateOutcome, ids[0]);
             for (var index = 1; index < writes.Length; index++)
             {
@@ -81,7 +80,7 @@ public sealed class DurableCapacityTests
             Assert.Single(provider.Journal);
         }
 
-        Assert.False(provider.Receipts.ContainsKey(ids[^1]));
+        Assert.Equal(CommitGroup.MaxOperations, ids.Count);
     }
 
     [Fact]
@@ -111,11 +110,11 @@ public sealed class DurableCapacityTests
 
         try
         {
-            await FailureAsync(later, LatticeErrorEnum.Unavailable, ids[^1]);
+            await FailureAsync(later, LatticeErrorEnum.Unavailable, default);
             await Task.WhenAll(writes).WaitAsync(Bound);
             Assert.False(notification.HasContinued);
             Assert.Equal(CommitGroup.MaxOperations, provider.Journal.Count);
-            Assert.False(provider.Receipts.ContainsKey(ids[^1]));
+            Assert.Equal(CommitGroup.MaxOperations, ids.Count);
         }
         finally
         {
@@ -154,7 +153,7 @@ public sealed class DurableCapacityTests
         await caller.CancelAsync();
         Assert.False(timer.HasContinued);
         timer.Release();
-        await FailureAsync(later, LatticeErrorEnum.Unavailable, ids[^1]);
+        await FailureAsync(later, LatticeErrorEnum.Unavailable, default);
         Assert.Single(provider.Journal);
     }
 
@@ -179,11 +178,12 @@ public sealed class DurableCapacityTests
         var later = master.Set("Piece").DeleteAsync(100L).AsTask();
         time.Advance(timeout);
         time.DeliverDueTimers();
-        await FailureAsync(later, LatticeErrorEnum.Unavailable, ids[^1]);
+        await FailureAsync(later, LatticeErrorEnum.Unavailable, default);
         Assert.False(held.HasContinued);
         held.Release();
         await Task.WhenAll(writes).WaitAsync(Bound);
-        Assert.False(provider.Receipts.ContainsKey(ids[^1]));
+        Assert.Equal(CommitGroup.MaxOperations, ids.Count);
+        Assert.Equal(CommitGroup.MaxOperations, provider.Receipts.Count);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
     }
 }
