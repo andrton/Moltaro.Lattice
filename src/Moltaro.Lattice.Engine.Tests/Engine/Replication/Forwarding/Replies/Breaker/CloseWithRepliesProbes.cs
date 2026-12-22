@@ -31,6 +31,12 @@ public sealed class CloseWithRepliesProbes
             : [ForwardPayload.Status], id, sequence));
         await PeerFlood.SettledAsync(nodes, taken, requests);
 
+        // The close begins while a send of the master waits for the peer; the deletes pause the reading without one.
+        if (!deletes)
+        {
+            await nodes.SendWaitsAsync();
+        }
+
         var close = nodes.Master.CloseAsync().AsTask();
         for (var quarter = 0; quarter < 8 && !close.IsCompleted; quarter++)
         {
