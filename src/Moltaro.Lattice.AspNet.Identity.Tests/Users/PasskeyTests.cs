@@ -59,7 +59,8 @@ public sealed class PasskeyTests
     }
 
     // Identity has no error for this case. The relational store finds a passkey by its credential id
-    // alone and updates it whoever owns it. A text key longer than 64 bytes takes another form in the index.
+    // alone and updates it whoever owns it. A text key longer than 64 bytes takes another form in the
+    // index (docs/decisions/index-structures.md), so the longest credential id is a case of its own.
     [Theory(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
     [InlineData(16)]
     [InlineData(1_023)]
@@ -112,6 +113,30 @@ public sealed class PasskeyTests
         Assert.Equal(LatticeErrorEnum.DuplicateKey, exception.Error);
         Passkeys.AssertEqual(adas, await Passkeys.StoredAsync(app, adaId, credentialId));
         Assert.Equal(0, Passkeys.Count(app, graceId));
+    }
+
+    // The other order: the passkey was free when it was kept as new, and another user took it before
+    // the save. Changed again, it is still an add, and the save is refused.
+    [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
+    public async Task Passkey_kept_as_new_and_changed_again_is_not_written_over_one_another_user_stored_meanwhile()
+    {
+        var validator = new ControlledValidator();
+        await using var app = await IdentityApp.StartAsync(validator: validator);
+        var adaId = await app.AddUserAsync("ada");
+        var graceId = await app.AddUserAsync("grace");
+        var credentialId = Passkeys.CredentialId(16);
+        await using var scope = app.NewScope();
+        var ada = (await scope.Users.FindByIdAsync(adaId))!;
+        await validator.RefuseAsync(() => scope.Users.AddOrUpdatePasskeyAsync(ada, Passkeys.New(credentialId, seed: 1)));
+        await validator.RefuseAsync(() => scope.Users.AddOrUpdatePasskeyAsync(ada, Passkeys.New(credentialId, seed: 1, signCount: 8, name: "Renamed")));
+        var graces = Passkeys.New(credentialId, seed: 2, transports: ["ble"], name: "Grace's");
+        await Passkeys.StoreAsync(app, graceId, graces);
+
+        var exception = await Assert.ThrowsAsync<LatticeException>(() => scope.Users.UpdateAsync(ada));
+
+        Assert.Equal(LatticeErrorEnum.DuplicateKey, exception.Error);
+        Passkeys.AssertEqual(graces, await Passkeys.StoredAsync(app, graceId, credentialId));
+        Assert.Equal(0, Passkeys.Count(app, adaId));
     }
 
     [Fact(Skip = LatticeSpecificationTests.PasskeysNotImplemented)]
