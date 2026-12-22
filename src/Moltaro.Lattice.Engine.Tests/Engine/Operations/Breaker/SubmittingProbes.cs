@@ -196,12 +196,13 @@ public sealed class SubmittingProbes
         }
     }
 
-    // The callback runs longer than the window of the generation of its new ID. The ID is the write's attempt from the
-    // moment it is minted, so the write executes once rather than being refused as expired, on either master.
+    // The callback runs longer than the window of the generation of its new ID. On a durable master the ID is the write's
+    // attempt from the moment it is minted, so the write executes once. A MemoryOnly master admits the ID only once the
+    // callback has returned, so the write is refused as expired and never executes.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_write_whose_callback_outlasts_the_window_of_its_new_id_executes_once(bool durable)
+    public async Task A_write_whose_callback_outlasts_the_window_of_its_new_id_executes_once_on_a_durable_master_and_never_on_a_MemoryOnly_one(bool durable)
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
@@ -212,14 +213,23 @@ public sealed class SubmittingProbes
             time.Advance(Retention + (2 * WriteCoordinator.GenerationDuration));
         });
         var pieces = master.Set<PieceSchema.Piece>();
+        var before = master.Position;
 
-        var result = await pieces.InsertAsync(PieceSchema.Of(Key, 8)).AsTask().WaitAsync(Bound);
+        var write = pieces.InsertAsync(PieceSchema.Of(Key, 8)).AsTask();
+        if (!durable)
+        {
+            var refused = await Assert.ThrowsAsync<LatticeException>(() => write.WaitAsync(Bound));
+            Assert.Equal(LatticeErrorEnum.OperationExpired, refused.Error);
+            Assert.Equal(seen, refused.OperationId);
+            Assert.Equal(before, master.Position);
+            Assert.Null(pieces.Get(Key));
+            return;
+        }
+
+        var result = await write.WaitAsync(Bound);
         Assert.Equal(seen, result.OperationId);
         Assert.True(result.Changed);
         Assert.NotNull(pieces.Get(Key));
-        if (durable)
-        {
-            Assert.Single(provider.Journal, entry => entry.OperationId == seen);
-        }
+        Assert.Single(provider.Journal, entry => entry.OperationId == seen);
     }
 }
