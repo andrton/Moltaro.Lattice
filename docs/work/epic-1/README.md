@@ -60,7 +60,7 @@ manual maintenance commands, CLI or GUI; a message broker. A partition layer and
 election or promotion of a master are not part of the design at all. Nothing else is left
 out: an accepted feature that is hard is scheduled, not deferred.
 
-**Not part of this epic.** The stores of [Epic 2](../epic-2/README.md). That package
+**Not part of this epic.** The stores of [Epic 2](../../design/identity-stores.md). That package
 adapts to the engine and does not set its scope. Its skipped tests, including Microsoft's
 specification tests, become a check of the finished engine when Epic 2 runs.
 
@@ -163,7 +163,7 @@ Why this order:
 - **Migration and diagnostics last among the features.** Migration needs the saved base
   and the reload of children; diagnostics report counters that exist only when their
   mechanisms do.
-- [Epic 2](../epic-2/README.md#beside-epic-1) runs beside this epic, by rules of its own that keep it
+- [Epic 2](https://github.com/andrton/Moltaro.Lattice/blob/b26e0ee4e45f28effb1dd74c241d63134aac1624/docs/work/epic-2/README.md#beside-epic-1) runs beside this epic, by rules of its own that keep it
   out of the engine.
 
 ### Status

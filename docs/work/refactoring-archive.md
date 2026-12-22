@@ -11,9 +11,15 @@ names.
 
 The review of the package `Moltaro.Lattice.AspNet.Identity`, its tests, the Identity sample, the
 scenario `identity-reads` and the code of the guide at `d5887803`, by an architect who had no part in
-S01 to S03 of Epic 2. Paths are in `src`. The rest of this review, with its live entry, is in the
-[backlog](refactoring.md#architects-review-of-epic-2-after-s03-22-december-2026).
+S01 to S03 of Epic 2. Paths are in `src`.
 
+- **ID1, done in the close of Epic 2, `cffd2c80`.** The reasoning of the kept changes has no lasting home. It lives
+  only in the working document of Epic 2: why changes are kept by object and not by id, why the version
+  is taken at the first kept change, why an insert needs `BasedOnStored`, why the user is the first
+  operation of its batch. The head of `KeptChanges` points to no design document. The text moves,
+  shortened, into the design reference, linked from `docs/design/architecture.md`, with a pointer line
+  in the heads of `KeptChanges` and `LatticeUserStore` and a sentence on why
+  `LatticeRoleStore.CreateAsync` needs no `BasedOnStored` check.
 - **ID2, done in S03R of Epic 2, `f95e2961` and `d3f2e251`.** The PostgreSQL lane is checked twice:
   `Moltaro.Lattice.AspNet.Identity.Tests/Restart/PostgreSqlFactAttribute.cs` repeats
   `Moltaro.Lattice.PostgreSql.Tests/PostgreSqlDatabase.cs` and the skip reason of its two lane

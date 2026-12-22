@@ -15,7 +15,7 @@ The epic is done when all of the following hold.
    such as `Durable_persistence_is_not_implemented_yet`, are gone.
 3. The placeholder is gone. The samples run to the end against the engine, and the code in
    `README.md` compiles.
-4. Nothing that Epic 2 needs from the core is missing: its R1, R2, R7 and R13.
+4. Nothing that Epic 2 needs from the core is missing: its [R1, R2, R7 and R13](https://github.com/andrton/Moltaro.Lattice/blob/b26e0ee4e45f28effb1dd74c241d63134aac1624/docs/work/epic-2/README.md#what-the-package-needs-from-the-database).
 
 **Release checks.** Each row of the
 [verification table](../../design/milestone-1-engine-contract.md#verification-handoff-and-closure)

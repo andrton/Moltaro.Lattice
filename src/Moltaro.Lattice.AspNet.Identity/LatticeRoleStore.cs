@@ -32,6 +32,8 @@ internal sealed class LatticeRoleStore<TRole>
         }
     }
 
+    // No BasedOnStored check, unlike a user: a role keeps only claims, whose keys are new Guids, so no
+    // kept change of a role can reach a record of another owner.
     public override async Task<IdentityResult> CreateAsync(TRole role, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(role);

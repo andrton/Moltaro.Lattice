@@ -72,6 +72,27 @@ public sealed class ContractTests
     }
 
     [Fact]
+    public async Task User_manager_throws_when_created_with_ProtectPersonalData_because_the_store_does_not_protect_personal_data()
+    {
+        await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        {
+            DatabaseName = TestOptions.DatabaseName,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            Schema = AppSchema.Compiled,
+        });
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(database);
+        services.AddIdentityCore<AppUser>(options => options.Stores.ProtectPersonalData = true).AddRoles<AppRole>().AddLatticeStores();
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>());
+        Assert.Contains("IProtectedUserStore", exception.Message);
+    }
+
+    [Fact]
     public void Only_string_keys_are_supported()
     {
         var services = new ServiceCollection();

@@ -46,6 +46,7 @@ tracked in [Epic 1](../work/epic-1/README.md).
 | [How reads are protected](epoch-protection.md) | An explanation for a reader, not a specification: epochs, memory that is freed later, and what an application can rely on; with an [animated version](epoch-protection.html) |
 | [How a write is executed](write-path.md) | An explanation for a reader, not a specification: the lock of the writes, groups at the persistence step, the order of writes to one entity and what it costs; with an [animated version](write-path.html). Its Words are the vocabulary of the engine |
 | [The ordered secondary index](ordered-index.md) | The copy-on-write B+tree of a declared index: entries and their order, nodes in the arena, how a reader descends without a lock, writes and their reservation, text keys, the search by a full key and the walk of ranges, order and paging; built |
+| [The stores of ASP.NET Core Identity](identity-stores.md) | The design of `Moltaro.Lattice.AspNet.Identity`: an entity type for each kind of Identity data, the changes kept for a user or a role object and saved with it in one batch, the schema that belongs to the application, and the measured cost of its reads; built |
 | [Architecture](index.html) | Illustrated design; generated from [Markdown](architecture.md) |
 | [Decision register](questions.md) | Settled contracts and the specified engineering areas; nothing in it awaits a decision |
 | [Decision records](../decisions/README.md) | Detailed rationale and alternatives, grouped by responsibility |

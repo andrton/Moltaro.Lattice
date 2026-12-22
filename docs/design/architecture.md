@@ -403,7 +403,8 @@ to these contracts. The first is the storage for ASP.NET Core Identity,
 `Moltaro.Lattice.AspNet.Identity`: each kind of Identity data is an entity type of the
 application's schema, every lookup is a key or a declared index, a user or a role is saved
 in one batch with what was changed for it, and the master keeps names unique and refuses a
-stale copy. The [Identity guide](../guide/identity.md) says how an application uses it.
+stale copy. The [Identity guide](../guide/identity.md) says how an application uses it, and
+[the stores of ASP.NET Core Identity](identity-stores.md) how they are designed and why.
 
 ## Release targets
 

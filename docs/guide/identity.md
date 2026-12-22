@@ -98,6 +98,11 @@ breaks its rule, and the message names it.
   [keeping the users](#keeping-the-users).
 - A save of a user writes it together with the roles, claims, logins, tokens and passkeys that
   were changed for it: all of it is stored, or nothing.
+- Deleting a user deletes, in the same way, its role memberships, claims, logins, tokens and
+  passkeys. Deleting a role deletes its claims and the memberships of its users.
+- When a user joins a role while another request deletes that role, the membership can stay
+  without its role. Identity no longer sees it, but a role created later with the same id would
+  have that user. Identity gives every new role a new id, unless your code sets one.
 - A user name is unique: when two requests register the same name at the same moment, one of them
   gets `DuplicateUserName`. The database keeps it unique, not a look before the save.
 - A lookup by id, name, e-mail, login or passkey goes through a key or an index of the database.
@@ -218,13 +223,17 @@ Without that call the stores find the same mistake at the first request that use
 
 Each settable property that your user class adds needs a [field](schema.md#the-descriptor) or the
 mark `[LatticeNotStored]`. `Validate` does not check this: the first use of the class fails with
-`BindingFailed` and names the property.
+`BindingFailed` and names the property. Your user and role classes keep a `string` key, as
+`IdentityUser` and `IdentityRole` have: `AddLatticeStores` throws `InvalidOperationException` for
+another key type.
 
 ## When a save fails
 
 - `DuplicateUserName` in the `IdentityResult`: the name is taken. For e-mail addresses,
   `RequireUniqueEmail` alone can miss two registrations at the same moment: declare the index
-  `ByNormalizedEmail` unique in your schema as well.
+  `ByNormalizedEmail` unique in your schema as well. Without a unique index two users can have one
+  address, and `FindByEmailAsync` then throws `InvalidOperationException` instead of choosing one
+  of them, because the caller may be about to reset a password.
 - `LoginAlreadyAssociated`: the external login belongs to another user.
 - `ConcurrencyFailure`: another request saved or deleted the same user first. Read the user again
   and repeat the change on the new copy. If the user is no longer there, it was deleted.
