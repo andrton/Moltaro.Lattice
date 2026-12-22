@@ -369,9 +369,9 @@ internal sealed class EntityTable
     }
 
     // A new enumeration of the entity type under the read limits of the options, standing before its
-    // first step.
+    // first step, with the highest number given to a lifetime so far as its mark.
     public EntityPass StartPass(ReadSettings settings) =>
-        new(EntityType.Name, new ReturnedKeys(Keys), settings);
+        new(EntityType.Name, new ReturnedKeys(Keys), settings, _roots.LastNumber);
 
     // Reads the next entity of the enumeration into the copy and stages it in the pass, as
     // docs/design/arena-protocol.md, "An enumeration", says: true when there is one, which the caller
@@ -419,6 +419,16 @@ internal sealed class EntityTable
                     while (table.TryFindNext(ref position, stop, out var slot, out var hash))
                     {
                         ref var entry = ref _roots.EntryOfSlot(slot);
+
+                        // Step 2 of a round (arena-protocol.md, "An enumeration"): a lifetime numbered above the
+                        // mark was inserted after the pass began. Its number is stored before the release store of
+                        // the word that names its slot, which TryFindNext loaded with acquire semantics: by Add,
+                        // or by Journal.Encode over the 0 Add left, both under the lock the publication takes
+                        // after them. A published entry is never numbered 0, and 0 is never skipped.
+                        if (entry.StoredRootId > pass.Mark)
+                        {
+                            continue;
+                        }
 
                         // Any root of the entry holds the key of its lifetime (arena-protocol.md, "A
                         // read by key"); it is live or retired, never freed, while the round is inside.

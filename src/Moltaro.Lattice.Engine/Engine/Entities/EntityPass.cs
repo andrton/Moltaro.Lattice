@@ -12,6 +12,11 @@ namespace Moltaro.Lattice.Engine.Entities;
 // that table (PrimaryIndex.TableAndVersion), which a growth changes. A position belongs to the table
 // of its version, and a step that finds another table walks it from its start (EntityTable).
 //
+// What it skips: a lifetime numbered above its mark, the highest number given when it began
+// (Storage.Roots.RootTable.LastNumber), was inserted after it began. So it takes at most a step for each
+// entity present then and each insert of a write not yet published then, whatever its writers do
+// (docs/design/arena-protocol.md, "An enumeration").
+//
 // The read limits of the database, and what the pass has spent of them (ReadLimits): the
 // memory is the bytes ReturnedKeys holds, by its rule, checked before it grows for the key of an entry the
 // pass has not returned, before the entry is copied; the time is that of its steps, checked each time a
@@ -30,14 +35,17 @@ internal sealed class EntityPass
 
     private int _stagedVersion;
 
-    public EntityPass(string entityName, ReturnedKeys returned, ReadSettings settings)
+    public EntityPass(string entityName, ReturnedKeys returned, ReadSettings settings, long mark)
     {
         _entityName = entityName;
         Returned = returned;
         _limits = new ReadLimits(settings);
+        Mark = mark;
     }
 
     public ReturnedKeys Returned { get; }
+
+    public long Mark { get; }
 
     // The next word of the table of Version to look at. A new pass stands at the start of the first
     // table of the index, of version 0; if the index has grown since, its first step finds another

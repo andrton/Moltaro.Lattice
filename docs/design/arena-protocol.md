@@ -601,11 +601,13 @@ of work, however many entries a step has to pass, as after a growth. A round:
    every entry anew, so a position in the old table means nothing in the new one. Mapping
    it, bucket b to buckets 2b and 2b + 1, would miss the entries the growth moved from the
    overflow buckets of the old table into main buckets that the position has passed.
-2. It walks the words of the table from the position. For each entry it reads the key the
-   root of the entry stores and skips it when the pass has returned that key: that keeps a
-   key from being returned twice, after a growth, whose walk meets again what was walked,
-   and after a delete and an insert of a returned key, whose new entry the walk may meet at
-   a later word.
+2. It walks the words of the table from the position. For each entry it first looks at the
+   number of its lifetime: one above the mark of the pass, the highest number given when the
+   pass began, was inserted after the pass began, and the round passes it without reading its
+   root. Otherwise it reads the key the root of the entry stores and skips it when the pass
+   has returned that key: that keeps a key from being returned twice, after a growth, whose
+   walk meets again what was walked, and after a delete and an insert of a returned key,
+   whose new entry the walk may meet at a later word.
 3. Otherwise, when the key the entry holds has no room in the pass, the round ends before
    the entry, before it copies anything; outside the protection the room is counted against
    the memory limit of a read and made, and the next round reads the entry anew. So a step
@@ -629,12 +631,23 @@ waiting for a round in which nothing is published. A round meets every entry pre
 throughout it at the words it reads, since an entry does not move within a table. Where the
 pass stands moves only past words some round read in the table of its version, so the entry
 of such an entity lies at or after that place until a round meets it, and the round that
-walks to the end of the table meets it at the latest. A growth restarts the walk from the
-start of the new table, at most once for each growth, and each growth doubles the table. The
+walks to the end of the table meets it at the latest. Its number is at or below the mark:
+each lifetime is numbered before it is published, by a count of the root table as its entry
+is taken on a MemoryOnly master and a child, and by the journal as it encodes the insert on a
+Durable master, which sets the last number it gave before it publishes what it numbered. The
 key an entry stores is the same in every root of its lifetime, so it is skipped only once it
-has been returned. Every returned entity is one written state, by the stamp of its entry. An
-insert, a replace, a delete or a growth never ends the pass nor keeps it from ending, and a
-replace changes no entry of the index at all.
+has been returned. Every returned entity is one written state, by the stamp of its entry. A
+replace, a field assignment and a collection edit keep the entry and its number, so the
+entity is still returned; a delete and an insert of its key make a lifetime with a new number.
+
+An entity inserted after the pass began is never returned, so the pass takes at most one step
+for each entity present when it began and each insert of a write prepared and not yet
+published then, whatever the rate of inserts and deletes. Its rounds are at most its steps,
+its rounds that make room, and a round for every 256 words it reads: the words of each table
+it walks, the one of its start and one after each growth, and the word each round that made
+room reads again. A growth restarts the walk from the start of the new table, which costs
+words, never steps, and doubles the table, so a pass meets at most 26 growths. A replace
+changes no entry of the index at all.
 
 The set of returned keys owns a composite key in primary-key order.
 It remembers fixed fields and the length and UTF-16 code units of

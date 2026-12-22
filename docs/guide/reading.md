@@ -8,7 +8,8 @@ network call. The examples use the `User` and `Setting` types of the
 
 `Get`, `TryGet` and `Enumerate` return copies that belong to you. Nothing you hold changes
 when the database changes, and editing a copy changes nothing until you write it. A read is
-coherent for one entity; several reads are not a snapshot.
+coherent for one entity; several reads are not a snapshot. A pass of `Enumerate` does not
+return an entity inserted after it began.
 
 When the entity type declares a [version](schema.md#versions), every read fills it with the
 version of the state it read in a class and a `LatticeRecord`, and a view shows it. Replace

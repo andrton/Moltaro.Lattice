@@ -94,10 +94,14 @@ internal sealed partial class EngineDatabase
             var unsaved = new UnsavedChanges(_budget, _testInputs?.CheckpointTime ?? TimeProvider.System, _options.CheckpointJournalBytes);
             Recovery = await DurableRecovery.RecoverAsync(session, parts, unsaved, call.Token).ConfigureAwait(false);
             CheckDeadline();
+
+            // The journal numbers on from the last ID of the store, the highest a recovered root holds, set before
+            // Ready, so that no pass takes a lower mark.
+            parts.Roots.LastNumber = _testInputs?.InitialStoredRootId ?? session.HeadAtOpen.LastRootId;
             var store = new DurableStore(session, parts, _testInputs?.OperationTime ?? TimeProvider.System,
                 _options.PersistenceAttemptTimeout, _options.PersistenceRecoveryTimeout, _options.LeadershipCheckInterval,
-                _testInputs?.LeadershipTime ?? TimeProvider.System, _closing.Token,
-                _testInputs?.InitialStoredRootId ?? session.HeadAtOpen.LastRootId, unsaved, _testInputs?.WaitingForTurn);
+                _testInputs?.LeadershipTime ?? TimeProvider.System, _closing.Token, unsaved,
+                _testInputs?.WaitingForTurn);
             await store.InitializeAsync(_options.OperationRetention, call.Token).ConfigureAwait(false);
             parts.Coordinator.Attach(store);
             var checkpoint = new Checkpoint(session, parts, _epochs, store, _options.CheckpointAge,

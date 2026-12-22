@@ -36,7 +36,7 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
     // keep the root entry of an entity and its number.
     public static TheoryData<string> Changes => ["a replace", "a field assignment", "a collection edit"];
 
-    [Theory(Skip = InsertedAfterTheStart.Returned)]
+    [Theory]
     [MemberData(nameof(InsertsPerStep))]
     public async Task Pass_beside_a_consumer_that_inserts_after_each_step_returns_exactly_the_entities_present_at_its_start_within_the_rounds_of_its_walks(int insertsPerStep)
     {
@@ -98,7 +98,7 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
             $"of {EntityTable.WordsPerRound} words of the {walked.Count} tables it walked, of {string.Join(", ", walked)} words.");
     }
 
-    [Fact(Skip = InsertedAfterTheStart.Returned)]
+    [Fact]
     public async Task Pass_beside_a_writer_that_deletes_each_entity_it_returns_and_inserts_two_into_freed_slots_returns_exactly_the_entities_present_at_its_start()
     {
         await using var database = await EngineMaster.OpenAsync(IndexSchema.Utf8, Seed);
@@ -162,7 +162,7 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
         Assert.Equal(present.Order(StringComparer.Ordinal), returned.Select(item => item.Id).Order(StringComparer.Ordinal));
     }
 
-    [Fact(Skip = InsertedAfterTheStart.Returned)]
+    [Fact]
     public async Task Pass_does_not_return_an_entity_whose_key_is_deleted_and_inserted_again_ahead_of_it()
     {
         await using var database = await EngineMaster.OpenAsync(IndexSchema.Utf8, Seed);
@@ -194,13 +194,13 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
             $"The pass returned {returned.Count - 1} entities whose key was deleted and inserted again after it began: none expected.");
     }
 
-    [Fact(Skip = InsertedAfterTheStart.Returned)]
+    [Fact]
     public Task Pass_of_a_Durable_master_reopened_from_its_store_beside_inserts_returns_exactly_the_recovered_entities() =>
         RecoveredPass.BesideInsertsAsync(new ControlledProvider());
 
     // The store is created by a master whose close saves no base, so the reopen replays every entity from the journal:
     // the reopen read no image of the base, as the provider counts them at each open (ControlledProvider).
-    [Fact(Skip = InsertedAfterTheStart.Returned)]
+    [Fact]
     public async Task Pass_of_a_Durable_master_reopened_from_its_journal_beside_inserts_returns_exactly_the_replayed_entities()
     {
         var provider = new ControlledProvider();

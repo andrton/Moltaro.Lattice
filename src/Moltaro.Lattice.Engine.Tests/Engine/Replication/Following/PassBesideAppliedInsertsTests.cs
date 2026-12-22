@@ -20,7 +20,7 @@ public sealed class PassBesideAppliedInsertsTests
 
     private const int MostInserts = 20 * Present;
 
-    [Fact(Skip = InsertedAfterTheStart.Returned)]
+    [Fact]
     public async Task Pass_on_a_child_beside_a_master_that_inserts_without_pause_returns_exactly_the_entities_the_child_held_at_its_start()
     {
         var seed = new EngineTestInputs { IndexSeed = Seed };

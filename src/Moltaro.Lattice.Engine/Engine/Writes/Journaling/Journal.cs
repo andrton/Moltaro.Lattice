@@ -23,8 +23,10 @@ internal static class Journal
     // 2: an inserted or replaced root is its image (BlockExport), not its field values.
     public const int Version = 2;
 
-    // Under the write lock: reserves stored root IDs for the unpublished insertions. Until commit, no published
-    // root or committed counter changes. The buffer takes over the charge the preparation reserved for the entry
+    // Under the write lock: reserves stored root IDs for the unpublished insertions, and stores each in the entry
+    // RootTable.Add left at 0, before anything publishes the entry. Until commit, no published root or committed
+    // counter changes; the master sets the last ID as the mark of a pass before it publishes the group
+    // (DurableStore.LastRootId). The buffer takes over the charge the preparation reserved for the entry
     // (Length), or is not charged when the entry has a fixed envelope (HasFixedEnvelope). An entry not as long as
     // the preparation measured is a defect of the encoding and fails the write (LengthDefect).
     public static ReadOnlySequence<byte> Encode(PreparedWrite prepared, LatticeOperationId operationId, ulong sequence,
