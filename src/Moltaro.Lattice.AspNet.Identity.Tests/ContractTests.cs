@@ -15,7 +15,7 @@ public sealed class ContractTests
         Assert.Equal(
             [
                 "IdentityUser", "IdentityRole", "IdentityUserRole", "IdentityUserClaim",
-                "IdentityUserLogin", "IdentityUserToken", "IdentityRoleClaim",
+                "IdentityUserLogin", "IdentityUserToken", "IdentityRoleClaim", "IdentityUserPasskey",
             ],
             schema.EntityTypes.Select(entityType => entityType.Name));
 
@@ -29,6 +29,7 @@ public sealed class ContractTests
             [
                 "IdentityUser (Id)", "IdentityRole (Id)", "IdentityUserRole (UserId, RoleId)", "IdentityUserClaim (Id)",
                 "IdentityUserLogin (LoginProvider, ProviderKey)", "IdentityUserToken (UserId, LoginProvider, Name)", "IdentityRoleClaim (Id)",
+                "IdentityUserPasskey (CredentialId)",
             ],
             schema.EntityTypes.Select(entityType => $"{entityType.Name} ({string.Join(", ", entityType.PrimaryKey.Select(field => field.Name))})"));
         Assert.Equal(
@@ -47,9 +48,24 @@ public sealed class ContractTests
                 "IdentityUserRole.ByUser (UserId)", "IdentityUserRole.ByRole (RoleId)",
                 "IdentityUserClaim.ByUser (UserId)", "IdentityUserClaim.ByClaim (ClaimType, ClaimValue)",
                 "IdentityUserLogin.ByUser (UserId)", "IdentityUserToken.ByUser (UserId)", "IdentityRoleClaim.ByRole (RoleId)",
+                "IdentityUserPasskey.ByUser (UserId)",
             ],
             schema.EntityTypes.Where(entityType => entityType.ClrTypeName is null).SelectMany(entityType => entityType.Indexes
                 .Select(index => $"{entityType.Name}.{index.Name} ({string.Join(", ", index.Parts.Select(part => part.Field.Name))})")));
+
+        // A passkey holds what WebAuthn gives for it. Its credential id is Base64Url text, because a
+        // Binary field cannot be a key.
+        Assert.True(schema.TryGetEntityType("IdentityUserPasskey", out var passkey));
+        Assert.Equal(
+            [
+                "CredentialId String", "UserId String", "PublicKey Binary", "Name String?", "CreatedAt DateTimeOffset",
+                "SignCount UInt32", "Transports List?", "IsUserVerified Boolean", "IsBackupEligible Boolean",
+                "IsBackedUp Boolean", "AttestationObject Binary", "ClientDataJson Binary",
+            ],
+            passkey.Fields.Select(field => $"{field.Name} {field.Declaration.Type}{(field.Declaration.IsNullable ? "?" : "")}"));
+        Assert.True(passkey.TryGetField("Transports", out var transports));
+        Assert.Equal(LatticeFieldTypeEnum.String, transports.Declaration.Element!.Type);
+        Assert.False(transports.Declaration.Element.IsNullable);
 
         // The database refuses a save of an outdated user or role.
         Assert.Equal(
@@ -171,12 +187,10 @@ public sealed class ContractTests
         Assert.True(users.SupportsUserAuthenticationTokens);
         Assert.True(users.SupportsUserAuthenticatorKey);
         Assert.True(users.SupportsUserTwoFactorRecoveryCodes);
+        Assert.True(users.SupportsUserPasskey);
         Assert.True(users.SupportsQueryableUsers);
         Assert.True(scope.Roles.SupportsRoleClaims);
         Assert.True(scope.Roles.SupportsQueryableRoles);
-
-        // Passkeys are not supported yet.
-        Assert.False(users.SupportsUserPasskey);
     }
 
     [Fact]

@@ -37,6 +37,29 @@ public sealed class UserDeletionTests
     }
 
     [Fact]
+    public async Task Deleting_a_user_removes_its_passkeys_and_leaves_those_of_others()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        var adaId = await app.AddUserAsync("ada");
+        var graceId = await app.AddUserAsync("grace");
+        byte[][] adas = [Passkeys.CredentialId(16, seed: 1), Passkeys.CredentialId(16, seed: 2)];
+        var graces = Passkeys.CredentialId(16, seed: 3);
+        await Passkeys.StoreAsync(app, adaId, Passkeys.New(adas[0]));
+        await Passkeys.StoreAsync(app, adaId, Passkeys.New(adas[1]));
+        await Passkeys.StoreAsync(app, graceId, Passkeys.New(graces));
+        await using var scope = app.NewScope();
+        var ada = (await scope.Users.FindByIdAsync(adaId))!;
+
+        Assert.True((await scope.Users.DeleteAsync(ada)).Succeeded);
+
+        Assert.Equal(0, Passkeys.Count(app, adaId));
+        Assert.Null(await scope.Users.FindByPasskeyIdAsync(adas[0]));
+        Assert.Null(await scope.Users.FindByPasskeyIdAsync(adas[1]));
+        Assert.Equal(1, Passkeys.Count(app, graceId));
+        Assert.Equal(graceId, (await scope.Users.FindByPasskeyIdAsync(graces))?.Id);
+    }
+
+    [Fact]
     public async Task User_that_owns_nothing_is_deleted()
     {
         await using var app = await IdentityApp.StartAsync();

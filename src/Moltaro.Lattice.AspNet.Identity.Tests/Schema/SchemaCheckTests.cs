@@ -40,6 +40,33 @@ public sealed class SchemaCheckTests
     }
 
     [Fact]
+    public void Schema_without_the_entity_type_of_passkeys_is_refused()
+    {
+        var schema = AppSchema.CompileWith(tables => tables.Remove(tables.Table("IdentityUserPasskey")));
+
+        var exception = Assert.Throws<LatticeException>(() => LatticeIdentitySchema.Validate<AppUser, AppRole>(schema));
+
+        Assert.Equal(LatticeErrorEnum.InvalidSchema, exception.Error);
+        Assert.Contains("entity type 'IdentityUserPasskey' is missing", exception.Message);
+    }
+
+    // The element of a list is compared as a field is: its type, its nullability and its string comparison.
+    [Theory]
+    [InlineData("""{ "Type": "Int32" }""")]
+    [InlineData("""{ "Type": "String", "Nullable": true }""")]
+    [InlineData("""{ "Type": "String", "Comparison": "OrdinalIgnoreCase" }""")]
+    public void List_whose_element_is_declared_otherwise_is_refused(string element)
+    {
+        var schema = AppSchema.CompileWith(tables =>
+            tables.Table("IdentityUserPasskey").Named("Fields", "Transports")["Element"] = JsonNode.Parse(element));
+
+        var exception = Assert.Throws<LatticeException>(() => LatticeIdentitySchema.Validate<AppUser, AppRole>(schema));
+
+        Assert.Equal(LatticeErrorEnum.InvalidSchema, exception.Error);
+        Assert.Contains("field 'IdentityUserPasskey.Transports'", exception.Message);
+    }
+
+    [Fact]
     public void Application_chooses_identities_and_string_storage_and_adds_fields()
     {
         var schema = AppSchema.CompileWith(tables =>
