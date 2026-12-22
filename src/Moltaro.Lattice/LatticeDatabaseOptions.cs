@@ -492,9 +492,12 @@ public sealed class LatticeDatabaseOptions
     /// has that room. A write refused before then has no ID, never runs the callback and never
     /// executes, so a caller that saved no ID resubmits it safely as a new write. Explicit repeats
     /// reuse the saved ID without invoking this callback. Concurrent calls may overlap. If it
-    /// throws, the write fails through its returned task and never executes. To recover after a caller restart, store the ID with
-    /// the request it belongs to before returning. Lookup needs only the ID. Repeating
-    /// a write also needs the original inputs.
+    /// throws, the write fails through its returned task and never executes. A repeat of the ID
+    /// made from inside the callback joins the write on a Durable master: if the callback then
+    /// throws, the repeat fails with it. On a MemoryOnly master the same repeat executes as the
+    /// write. Either way the write executes at most once. To recover after a caller restart,
+    /// store the ID with the request it belongs to before returning. Lookup needs only the ID.
+    /// Repeating a write also needs the original inputs.
     /// </remarks>
     public Action<LatticeOperationId>? OperationSubmitting { get; init; }
 
