@@ -20,7 +20,7 @@ public sealed class RequestFloodProbes
     // Replies beyond what the sockets take, so that a send of the master waits; a reply is at least a frame of the
     // shortest body.
     private static readonly int Flood =
-        LoopbackLink.FramesBeyondTheBuffers(WireFrame.HeaderSize + ShortestReply + Protocol.CheckSize, 128 * 1024);
+        FramesBeyondTheBuffers(WireFrame.HeaderSize + ShortestReply + Protocol.CheckSize, 128 * 1024);
 
     private const byte RefusedInsert = ForwardPayload.Insert;
     private const byte Upsert = ForwardPayload.Upsert;

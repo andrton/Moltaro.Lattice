@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -22,6 +23,12 @@ internal sealed class ReplyNodes : IAsyncDisposable
 
     // The default, named so that a test can move the clocks past it.
     public static readonly TimeSpan OperationRetention = TimeSpan.FromMinutes(15);
+
+    // The receive buffer of the peer: on Linux left to the system, which grows a buffer it was not given rather than
+    // drop what arrives. Replies are small segments, each charged to the buffer with its overhead: a fixed one filled
+    // before the master's send waited, and the peer's kernel pruned it, dropping the master's segments and the
+    // acknowledgements in them, so that the peer's requests crawled. Elsewhere LoopbackLink.ReceiveBuffer.
+    private static readonly int? PeerReceiveBuffer = OperatingSystem.IsLinux() ? null : LoopbackLink.ReceiveBuffer;
 
     // The shortest frame of a reply to a status request: the header, then the kind, the operation ID and the state
     // (ForwardEncoding.WriteStatus), then the check.
@@ -115,7 +122,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
         {
             var handshake = await Handshake.RecordSettledAsync(master);
             var unconnected = master.Budget.Charged;
-            var peer = await LoadedPeer.ConnectAsync(master, handshake);
+            var peer = await LoadedPeer.ConnectAsync(master, handshake, PeerReceiveBuffer);
             return new ReplyNodes(master, peer, operations, delivery, accepted, sent, unconnected);
         }
         catch
@@ -194,11 +201,22 @@ internal sealed class ReplyNodes : IAsyncDisposable
     public static bool EndsTheReply(WireFrame frame, ulong id) =>
         frame.Kind == ForwardPayload.WriteReply && frame.CorrelationId == id && frame.EndsABody;
 
+    // How many frames of at least frameBytes each a master cannot all hand to the peer while it reads nothing, so that
+    // one of its sends waits. On Linux, one more than the largest send buffer of tcp_wmem and the largest receive buffer
+    // of tcp_rmem hold: the most the system grows the master's buffer and the peer's to, as the peer reads a burst or
+    // as replies arrive once its buffer is full. Elsewhere, the count given (measured on Windows).
+    public static int FramesBeyondTheBuffers(int frameBytes, int elsewhere) =>
+        OperatingSystem.IsLinux() ? (int)(((long)Largest("tcp_wmem") + Largest("tcp_rmem")) / frameBytes) + 1 : elsewhere;
+
     public async ValueTask DisposeAsync()
     {
         Peer.Dispose();
         await Master.DisposeAsync();
     }
+
+    // The third value of the setting of Linux, its largest size, read from the machine because it may be raised there.
+    private static int Largest(string setting) =>
+        int.Parse(File.ReadAllText($"/proc/sys/net/ipv4/{setting}").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[2], CultureInfo.InvariantCulture);
 
     private byte[] StatusRequests(ulong firstId, int count)
     {

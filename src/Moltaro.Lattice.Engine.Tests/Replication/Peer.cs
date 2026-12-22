@@ -15,26 +15,38 @@ namespace Moltaro.Lattice.Engine.Tests.Replication;
 // bounded. Its receive buffer is fixed before it connects (LoopbackLink.ReceiveBuffer), so that while it
 // reads nothing the master can hand its socket only that buffer and its own send buffer, and the master
 // is still sending a load or a transaction of 8 MiB: on Windows the two take about 192 KiB, as measured;
-// on Linux the send buffer may grow to 4 MiB, half of such a write (LoopbackLink.ReceiveBuffer).
+// on Linux the send buffer may grow to 4 MiB, half of such a write (LoopbackLink.ReceiveBuffer). A test
+// may leave the buffer to the system instead (ReplyNodes.PeerReceiveBuffer).
 internal sealed class Peer : IDisposable
 {
-    private readonly Socket _socket = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ReceiveBufferSize = LoopbackLink.ReceiveBuffer };
+    private readonly Socket _socket;
 
     // What was received and not handed out yet, and the frames sent so far.
     private readonly List<byte> _received = [];
 
     private ulong _sent;
 
-    private Peer()
+    private Peer(int? receiveBuffer)
     {
+        _socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        if (receiveBuffer is { } bytes)
+        {
+            _socket.ReceiveBufferSize = bytes;
+        }
+
+        ReceiveBufferSet = receiveBuffer;
     }
 
-    // The receive buffer the system gives the socket, read back from it; Linux reports twice the size set.
+    // The receive buffer fixed before the socket connected; null when it is left to the system.
+    public int? ReceiveBufferSet { get; }
+
+    // The receive buffer the system gives the socket, read back from it: Linux reports twice the size fixed, and
+    // grows a buffer left to it.
     public int ReceiveBufferSize => _socket.ReceiveBufferSize;
 
-    public static async Task<Peer> ConnectAsync(Uri masterUri)
+    public static async Task<Peer> ConnectAsync(Uri masterUri, int? receiveBuffer = LoopbackLink.ReceiveBuffer)
     {
-        var peer = new Peer();
+        var peer = new Peer(receiveBuffer);
 
         await peer._socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(masterUri.Host), masterUri.Port)).WaitAsync(Bound);
         return peer;

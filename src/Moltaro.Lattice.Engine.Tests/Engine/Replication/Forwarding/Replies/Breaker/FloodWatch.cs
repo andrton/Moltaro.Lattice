@@ -16,6 +16,8 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
 {
     private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
 
+    private const string TcpMemory = "/proc/sys/net/ipv4/tcp_mem";
+
     // The counters of TCP that tell of lost segments and of its memory (SystemTcp).
     private static readonly string[] TcpCountersShown =
         ["RetransSegs", "TCPTimeouts", "TCPMemoryPressures", "PruneCalled", "RcvPruned", "TCPRcvQDrop", "TCPBacklogDrop", "TCPZeroWindowDrop", "TCPAbortOnMemory"];
@@ -149,7 +151,8 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
             lines.Add("At the last look the master ran no connection.");
         }
 
-        lines.Add($"The receive buffer of the peer's socket is {nodes.Peer.Peer.ReceiveBufferSize} bytes; {LoopbackLink.ReceiveBuffer} were set.");
+        var set = nodes.Peer.Peer.ReceiveBufferSet is { } bytes ? $"{bytes} were set" : "none was set, so the system sizes it";
+        lines.Add($"The receive buffer of the peer's socket is {nodes.Peer.Peer.ReceiveBufferSize} bytes; {set}.");
         if (_tcpAtStart is not null)
         {
             lines.Add(SystemTcp(_tcpAtStart));
@@ -171,7 +174,8 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
     }
 
     // What TCP of the whole system counted during the wait that tells of lost segments and of its memory: the counters
-    // that changed, and the memory it held at the end against tcp_mem, in pages.
+    // that changed, and the memory it held at the end against tcp_mem, in pages, which only the first network
+    // namespace has: a container has none.
     private static string SystemTcp(Dictionary<string, long> atStart)
     {
         var now = TcpCounters()!;
@@ -179,9 +183,10 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
             .Where(name => now.ContainsKey(name) && now[name] != atStart[name])
             .Select(name => $"{name} +{now[name] - atStart[name]}");
         var memory = File.ReadAllLines("/proc/net/sockstat").Single(line => line.StartsWith("TCP:", StringComparison.Ordinal));
+        var limits = File.Exists(TcpMemory) ? $"tcp_mem is {File.ReadAllText(TcpMemory).Trim()}" : "tcp_mem is not in this network namespace";
 
         return $"During the wait TCP of the system counted {string.Join(", ", changed.DefaultIfEmpty("none of " + string.Join(", ", TcpCountersShown)))}; "
-            + $"at the end, {memory}, and tcp_mem is {File.ReadAllText("/proc/sys/net/ipv4/tcp_mem").Trim()}.";
+            + $"at the end, {memory}, and {limits}.";
     }
 
     // On Linux, the counters of Tcp in /proc/net/snmp and of TcpExt in /proc/net/netstat by name, each file a line of

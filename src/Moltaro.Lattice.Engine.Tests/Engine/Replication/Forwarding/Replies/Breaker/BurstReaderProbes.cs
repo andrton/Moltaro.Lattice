@@ -9,8 +9,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.Bre
 // clocks move only in one of these two states, so the count is known at each step.
 public sealed class BurstReaderProbes
 {
-    // Replies beyond what the sockets take (LoopbackLink.FramesBeyondTheBuffers), so that each burst begins with a send that waits.
-    private static readonly int PerBurst = LoopbackLink.FramesBeyondTheBuffers(ShortestStatusReplyFrame, 8 * 1024);
+    // Replies beyond what the sockets take (FramesBeyondTheBuffers), so that each burst begins with a send that waits.
+    private static readonly int PerBurst = FramesBeyondTheBuffers(ShortestStatusReplyFrame, 8 * 1024);
 
     private static readonly TimeSpan Eighth = SlowPeerTimeout / 8;
 

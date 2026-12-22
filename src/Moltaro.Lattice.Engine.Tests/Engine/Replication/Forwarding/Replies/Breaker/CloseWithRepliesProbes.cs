@@ -14,7 +14,7 @@ public sealed class CloseWithRepliesProbes
 {
     // Status requests whose replies go beyond what the sockets take, so that with room in the budget the replies it
     // charges wait for the peer.
-    private static readonly int Requests = LoopbackLink.FramesBeyondTheBuffers(ShortestStatusReplyFrame, 64 * 1024);
+    private static readonly int Requests = FramesBeyondTheBuffers(ShortestStatusReplyFrame, 64 * 1024);
 
     [Theory]
     [InlineData(64 * 1024, false)]
