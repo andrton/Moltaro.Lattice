@@ -21,6 +21,15 @@ internal static class AppSchema
         return LatticeSchema.Compile(descriptor.ToJsonString());
     }
 
+    // The refusal of a schema the stores cannot work with, returned for the problems a test checks further.
+    internal static LatticeException ExpectInvalid(Action action, string expectedProblem)
+    {
+        var exception = Assert.Throws<LatticeException>(action);
+        Assert.Equal(LatticeErrorEnum.InvalidSchema, exception.Error);
+        Assert.Contains(expectedProblem, exception.Message);
+        return exception;
+    }
+
     public static JsonNode Table(this JsonArray tables, string name) =>
         tables.Single(table => table!["Name"]!.GetValue<string>() == name)!;
 
