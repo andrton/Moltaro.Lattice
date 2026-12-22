@@ -33,6 +33,11 @@ Found by the reviews of [S33E](epic-1/sprints/s33e.md), outside its brief. Paths
 - **B16, open.** `PublicationAtEachTake` at the root of `src/Moltaro.Lattice.Engine.Tests/Engine` is
   named for its mechanism; a name for what it does for a test (it lets a writer publish once at each
   take of a read's protection) would say why a test uses it.
+- **B17, open.** `TestSupport/Persistence/DurableSchema.Item` builds a record of the Durable test schema since
+  S33E; older inline copies of it remain in `src/Moltaro.Lattice.PostgreSql.Tests/Failures/FailureMaster.cs`,
+  `src/Moltaro.Lattice.Engine.Tests/Persistence/DurableIsolationTests.cs`,
+  `src/Moltaro.Lattice.Engine.Tests/Storage/Probes/JournalPartitionProbes.cs` and
+  `src/Moltaro.Lattice.TestSupport/Persistence/DurableNaming.cs`.
 
 ## Found in S33C, 21 December 2026
 

@@ -7,8 +7,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Enumeration;
 
 // The tables of the primary index of an entity type that a pass walks, each in the words a walk reads to its end. A
 // table a growth replaces is measured when the growth switch runs: it is never written again once the grown one is
-// published (PrimaryIndex.Grow). The table in use is measured when asked. Growths run under the lock of the writes, on
-// the thread that writes; the lock of the list orders them with a read of it.
+// published, and the switch runs before it is retired (PrimaryIndex.Grow). The table in use is measured when asked.
+// Growths run under the lock of the writes, on the thread that writes; the lock of the list orders them with a read
+// of it.
 internal sealed class WalkedTables
 {
     private readonly List<long> _replaced = [];
