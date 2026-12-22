@@ -5,15 +5,19 @@ using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.AspNet.Identity;
 
-// The user store. The base class from Microsoft.Extensions.Identity.Stores implements every Identity
-// store interface on top of the members below. A role, claim, login or token is kept for the user
-// object it was changed with and written when that object is saved (KeptChanges). Names and logins
-// are kept unique by the database: no member reads first to see whether a value is free.
+// The user store. The base class from Microsoft.Extensions.Identity.Stores implements the Identity
+// store interfaces on top of the members below, all but the one of passkeys, which is implemented here.
+// A role, claim, login or token is kept for the user object it was changed with and written when that
+// object is saved (KeptChanges). Names and logins are kept unique by the database: no member reads
+// first to see whether a value is free.
 internal sealed class LatticeUserStore<TUser, TRole>
-    : UserStoreBase<TUser, TRole, string, IdentityUserClaim<string>, IdentityUserRole<string>, IdentityUserLogin<string>, IdentityUserToken<string>, IdentityRoleClaim<string>>
+    : UserStoreBase<TUser, TRole, string, IdentityUserClaim<string>, IdentityUserRole<string>, IdentityUserLogin<string>, IdentityUserToken<string>, IdentityRoleClaim<string>>,
+    IUserPasskeyStore<TUser>
     where TUser : IdentityUser<string>
     where TRole : IdentityRole<string>
 {
+    private const string PasskeysNotSupported = "The Lattice Identity stores do not support passkeys yet.";
+
     private readonly KeptChangesByObject<TUser> _kept;
 
     public LatticeUserStore(ILatticeDatabase database, IdentityErrorDescriber describer)
@@ -382,6 +386,23 @@ internal sealed class LatticeUserStore<TUser, TRole>
     protected override Task AddUserTokenAsync(IdentityUserToken<string> token) => throw new UnreachableException();
 
     protected override Task RemoveUserTokenAsync(IdentityUserToken<string> token) => throw new UnreachableException();
+
+    // --- Passkeys of a user ---
+
+    public Task AddOrUpdatePasskeyAsync(TUser user, UserPasskeyInfo passkey, CancellationToken cancellationToken) =>
+        throw new NotSupportedException(PasskeysNotSupported);
+
+    public Task<IList<UserPasskeyInfo>> GetPasskeysAsync(TUser user, CancellationToken cancellationToken) =>
+        throw new NotSupportedException(PasskeysNotSupported);
+
+    public Task<TUser?> FindByPasskeyIdAsync(byte[] credentialId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException(PasskeysNotSupported);
+
+    public Task<UserPasskeyInfo?> FindPasskeyAsync(TUser user, byte[] credentialId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException(PasskeysNotSupported);
+
+    public Task RemovePasskeyAsync(TUser user, byte[] credentialId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException(PasskeysNotSupported);
 
     // --- Shared ---
 

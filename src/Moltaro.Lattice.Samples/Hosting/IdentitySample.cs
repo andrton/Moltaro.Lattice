@@ -8,6 +8,8 @@ namespace Moltaro.Lattice.Samples.Hosting;
 
 // ASP.NET Core Identity with its users and roles in a Lattice database. The application
 // keeps using UserManager and RoleManager; only the registration of the stores differs.
+// The sample registers a user, gives it a role, an external login and a passkey, and finds
+// it by each.
 internal static class IdentitySample
 {
     public static async Task RunAsync()
@@ -70,6 +72,34 @@ internal static class IdentitySample
         // An external login leads back to the user.
         await users.AddLoginAsync(ada, new UserLoginInfo("github", "42", "GitHub"));
         Console.WriteLine($"User of the GitHub account 42: {(await users.FindByLoginAsync("github", "42"))?.UserName}");
+
+        // A passkey. The browser creates it and the application's WebAuthn code checks it; the
+        // store keeps what that check produced. The bytes here stand for that result.
+        byte[] credentialId = [0x3f, 0x91, 0x0c, 0x5e, 0xa7, 0x22, 0x68, 0xd4];
+        var passkey = new UserPasskeyInfo(
+            credentialId,
+            publicKey: [0xa5, 0x01, 0x02, 0x03, 0x26],
+            createdAt: DateTimeOffset.UtcNow,
+            signCount: 0,
+            transports: ["internal", "hybrid"],
+            isUserVerified: true,
+            isBackupEligible: true,
+            isBackedUp: true,
+            attestationObject: [0xa3, 0x63, 0x66, 0x6d, 0x74],
+            clientDataJson: [0x7b, 0x7d])
+        {
+            Name = "Laptop",
+        };
+        await users.AddOrUpdatePasskeyAsync(ada, passkey);
+
+        // The user renames it. An update changes only the name, the sign count and the flags of
+        // verification and backup; the rest stays as the passkey was created.
+        passkey.Name = "Work laptop";
+        await users.AddOrUpdatePasskeyAsync(ada, passkey);
+        Console.WriteLine($"Passkeys of ada: {string.Join(", ", (await users.GetPasskeysAsync(ada)).Select(stored => stored.Name))}");
+
+        // A sign-in with the passkey: its credential id leads back to the user.
+        Console.WriteLine($"User of the passkey: {(await users.FindByPasskeyIdAsync(credentialId))?.UserName}");
 
         Console.WriteLine();
     }

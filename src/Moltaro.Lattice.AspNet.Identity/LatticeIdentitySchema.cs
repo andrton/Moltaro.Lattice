@@ -20,7 +20,7 @@ namespace Moltaro.Lattice.AspNet.Identity;
 /// <see cref="CreateDescriptor{TUser, TRole}"/> returns the same text.
 /// </para>
 /// <para>
-/// <b>What the stores need.</b> Seven entity types:
+/// <b>What the stores need.</b> Eight entity types:
 /// </para>
 /// <list type="table">
 /// <item><term>the user</term><description>The entity type bound to the application's user class, under any name. The fields of <see cref="IdentityUser{TKey}"/>, with its <c>Id</c> as the key and <c>ConcurrencyStamp</c> as the version; unique index <c>ByNormalizedUserName</c>, index <c>ByNormalizedEmail</c>.</description></item>
@@ -30,11 +30,12 @@ namespace Moltaro.Lattice.AspNet.Identity;
 /// <item><term>IdentityUserLogin</term><description>One external login, with the key (<c>LoginProvider</c>, <c>ProviderKey</c>). Index <c>ByUser</c>.</description></item>
 /// <item><term>IdentityUserToken</term><description>One named value of a user: authentication tokens, the authenticator key, recovery codes. The key is (<c>UserId</c>, <c>LoginProvider</c>, <c>Name</c>). Index <c>ByUser</c>.</description></item>
 /// <item><term>IdentityRoleClaim</term><description>One claim of one role, with a generated <c>Id</c> as the key. Index <c>ByRole</c>.</description></item>
+/// <item><term>IdentityUserPasskey</term><description>One passkey of one user, with its credential id as the key, held as Base64Url text because a Binary field cannot be a key. The public key, the attestation object and the client data are Binary fields, the transports a nullable List of String. Index <c>ByUser</c>.</description></item>
 /// </list>
 /// <para>
 /// The default declaration is the exact list of fields, keys and indexes. The database keeps
 /// values unique, not the stores: user names and role names by a unique index; memberships,
-/// external logins and tokens by the primary key. The version lets it refuse a save or a
+/// external logins, tokens and passkeys by the primary key. The version lets it refuse a save or a
 /// delete of a user or a role that has changed since it was read.
 /// </para>
 /// <para>
