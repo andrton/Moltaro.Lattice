@@ -1,7 +1,6 @@
-using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Indexes;
+using Moltaro.Lattice.Engine.Tests.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Storage.Hashing;
@@ -33,8 +32,8 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
 
     public static TheoryData<int> InsertsPerStep => [2, 20];
 
-    // These pass on the engine as it is, and guard against a skip by the stamp of the last change: a replace, a field
-    // assignment and a collection edit keep the root entry of an entity and its number.
+    // These guard against a skip by the stamp of the last change: a replace, a field assignment and a collection edit
+    // keep the root entry of an entity and its number.
     public static TheoryData<string> Changes => ["a replace", "a field assignment", "a collection edit"];
 
     [Theory(Skip = InsertedAfterTheStart.Returned)]
@@ -46,7 +45,7 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
         await using var database = await rounds.OpenAsync(IndexSchema.Utf8, Seed);
         var uncounted = database.Set<IndexSchema.Uncounted>();
         var present = await InsertAsync(uncounted, 1, Present);
-        var index = PrimaryIndexOf(database.Parts!.Tables.Stored((uint)uncounted.EntityType.Id));
+        var index = PrimaryIndexField.Of(database.Parts!.Tables.Stored((uint)uncounted.EntityType.Id));
 
         // The words of each table the pass walks: the one of its start, measured when a growth replaces it, and each
         // one a growth makes, measured when the next growth replaces it or at the end of the pass.
@@ -76,11 +75,17 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
         var ids = returned.Select(entity => entity.Id).ToList();
         var growths = walked.Count;
 
+        Assert.True(growths >= 1,
+            $"The pass met no growth of the primary index, with {insertsPerStep} inserts after each step: at least one expected.");
         Assert.True(ended, NotEnded(ids, growths));
         Assert.Equal(present, ids.Order());
 
-        // A round ends with the step that returns an entity, with the pass, to make room, or after the words of its
-        // bound; a growth starts a walk of the grown table, and a room round reads its word again.
+        // The bound adds up the four ways a round ends, from these facts:
+        // - a step takes a reading as it starts, one as it ends and one in each round (ReadRounds);
+        // - a round ends with an entity, with the pass, for room or at WordsPerRound words (EntityTable.TryReadNext);
+        // - room is made for the first key and for a key past three quarters of the places (ReturnedKeys.PlacesFor);
+        // - the growth switch runs once the grown table is published, before the old is retired (PrimaryIndex.Grow).
+        // A growth starts a walk of the grown table, and a room round reads its word again.
         walked.Add(WordsOf(table));
 
         var steps = ids.Count + 1;
@@ -154,7 +159,6 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
         });
 
         Assert.True(ended, $"The pass had not ended after {MostSteps} steps: it returned {returned.Count} entities.");
-        Assert.True(returned.Count == Present, $"The pass returned {returned.Count} entities: each of the {Present} present at its start once expected.");
         Assert.Equal(present.Order(StringComparer.Ordinal), returned.Select(item => item.Id).Order(StringComparer.Ordinal));
     }
 
@@ -268,7 +272,4 @@ public sealed class PassSkipsWhatWasInsertedAfterItBeganTests
 
         return position;
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_index")]
-    private static extern ref PrimaryIndex PrimaryIndexOf(EntityTable table);
 }

@@ -36,10 +36,9 @@ public sealed class PassBesideAppliedInsertsTests
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, seed);
         await child.WaitForPositionAsync(master.Position);
 
-        // The master starts to insert once the pass has taken its first step, and stops once the pass has ended or
-        // stopped at its cap, or after its own most. Each step waits for one more insert than the steps before it,
-        // so that the child applies at least one insert between two steps, and a pass that runs ahead of the master
-        // still meets its inserts.
+        // The master starts to insert after the first step, and stops once the pass has ended or stopped at its cap, or
+        // after its own most. Each insert releases the semaphore once, and after step k the pass waits on it a k-th
+        // time and then for the master's position: before step k + 1 the child has applied at least k inserts.
         var stop = false;
         Task? writer = null;
         using var written = new SemaphoreSlim(0);
