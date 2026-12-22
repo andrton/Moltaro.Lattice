@@ -79,10 +79,10 @@ internal static class ConnectionProbe
         Assert.All(weak, reference => Assert.False(reference.IsAlive, $"A {reference.Target?.GetType().Name} of an ended connection is still reachable."));
     }
 
-    private static FrameConnection Frames(ChildConnection connection) =>
+    public static FrameConnection Frames(ChildConnection connection) =>
         (FrameConnection)typeof(ChildConnection).GetField("_connection", Private)!.GetValue(connection)!;
 
-    private static ChildConnection[] Connections(EngineDatabase master)
+    public static ChildConnection[] Connections(EngineDatabase master)
     {
         var listener = typeof(EngineDatabase).GetField("_listener", Private)!.GetValue(master);
 

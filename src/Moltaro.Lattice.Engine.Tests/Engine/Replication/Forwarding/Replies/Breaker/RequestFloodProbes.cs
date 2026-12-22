@@ -55,8 +55,8 @@ public sealed class RequestFloodProbes
         // A piece that waits gives its request up at half of SlowPeerTimeout, so the reading moves on by single requests.
         for (var quarter = 0; quarter < 8 && !Ended(nodes); quarter++)
         {
-            await Eventually.HoldsAsync(() => Ended(nodes) || Turns.Breaker.ConnectionProbe.AnyPauseGrows(nodes.Master),
-                "The reading of the master neither paused behind a send that waits nor ended.");
+            await new FloodWatch(nodes, taken).HoldsAsync(() => Ended(nodes) || Turns.Breaker.ConnectionProbe.AnyPauseGrows(nodes.Master),
+                $"In the quarter {quarter + 1}, the reading of the master neither paused behind a send that waits nor ended.");
             Assert.True(nodes.Held <= Bound, $"The master held {nodes.Held} replies of a peer that reads nothing; {Bound} fit.");
             nodes.Advance(SlowPeerTimeout / 4);
         }

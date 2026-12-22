@@ -29,6 +29,9 @@ internal sealed class Peer : IDisposable
     {
     }
 
+    // The receive buffer the system gives the socket, read back from it; Linux reports twice the size set.
+    public int ReceiveBufferSize => _socket.ReceiveBufferSize;
+
     public static async Task<Peer> ConnectAsync(Uri masterUri)
     {
         var peer = new Peer();

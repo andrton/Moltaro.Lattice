@@ -41,7 +41,7 @@ internal static class PeerFlood
     {
         var accepted = 0;
         var looks = 0;
-        await Eventually.HoldsAsync(() =>
+        await new FloodWatch(nodes, taken).HoldsAsync(() =>
         {
             var before = accepted;
             accepted = nodes.Accepted - taken;
