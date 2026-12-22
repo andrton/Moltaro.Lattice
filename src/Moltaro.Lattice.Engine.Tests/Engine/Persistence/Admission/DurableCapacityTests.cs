@@ -35,7 +35,9 @@ public sealed class DurableCapacityTests
         var results = await Task.WhenAll(writes).WaitAsync(Bound);
         Assert.Equal(results[0], await retry.WaitAsync(Bound));
         await FailureAsync(conflicting, LatticeErrorEnum.OperationConflict, ids[0]);
-        Assert.Equal(ids[^1], (await later.WaitAsync(Bound)).OperationId);
+        // The IDs are read once later has its outcome: it takes its ID when a slot frees, on another thread.
+        var laterResult = await later.WaitAsync(Bound);
+        Assert.Equal(ids[^1], laterResult.OperationId);
         Assert.Equal(CommitGroup.MaxOperations + 1, ids.Count);
         Assert.Equal(CommitGroup.MaxOperations + 1, provider.Journal.Count);
         Assert.Equal(0, master.Counters.QueuedWrites);
