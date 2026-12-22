@@ -32,6 +32,22 @@ is done or refused is in the
   in the heads of `KeptChanges` and `LatticeUserStore` and a sentence on why
   `LatticeRoleStore.CreateAsync` needs no `BasedOnStored` check.
 
+## Found in S33E, 22 December 2026
+
+Found by the reviews of [S33E](epic-1/sprints/s33e.md), outside its brief. Paths are in
+`src/Moltaro.Lattice.Engine` unless a path says otherwise.
+
+- **B14, open.** Since S33E the field `RootEntry.StoredRootId` numbers every lifetime in insert order in
+  every mode, and an enumeration skips by it; only a Durable master stores it. A name for what it holds,
+  the number of the lifetime, would read plainly at both its users: `RootTable`, `Journal`,
+  `DurableRecovery`, `Checkpoint` and `DurableStore.LastRootId` on one side, `EntityPass` and
+  `EntityTable.TryReadNext` on the other.
+- **B15, open.** `IndexTable.Fibonacci` and `Storage/Text/TextBucketSet.Fibonacci` are two copies of the
+  multiplier of Fibonacci hashing.
+- **B16, open.** `PublicationAtEachTake` at the root of `src/Moltaro.Lattice.Engine.Tests/Engine` is
+  named for its mechanism; a name for what it does for a test (it lets a writer publish once at each
+  take of a read's protection) would say why a test uses it.
+
 ## Found in S33C, 21 December 2026
 
 Found by the implementer and the reviewer of [S33C](epic-1/sprints/s33c.md), outside its brief.
