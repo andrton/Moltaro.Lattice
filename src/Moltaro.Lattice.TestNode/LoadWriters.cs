@@ -19,7 +19,7 @@ internal static class LoadWriters
             DatabaseName = TestOptions.DatabaseName,
             Schema = DurableSchema.Compile(),
             PersistenceProvider = new Moltaro.Lattice.PostgreSql.LatticePostgreSqlProvider(
-                PostgreSqlLane.ConnectionString!, store),
+                Environment.GetEnvironmentVariable(PostgreSqlLane.Variable)!, store),
             CheckpointJournalBytes = 4096,
         });
         var items = master.Set("Item");

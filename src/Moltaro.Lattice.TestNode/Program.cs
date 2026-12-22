@@ -84,7 +84,7 @@ internal static class Program
     private static async Task RunMasterAsync(string command, string store)
     {
         var provider = new ReportingProvider(
-            PostgreSqlLane.ConnectionString!, store, command == "interrupt");
+            Environment.GetEnvironmentVariable(PostgreSqlLane.Variable)!, store, command == "interrupt");
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -105,7 +105,7 @@ internal static class Program
     // items follow while it waits; the parent then kills this process.
     private static async Task RunCheckpointAsync(string store)
     {
-        var provider = new HeldSaveProvider(PostgreSqlLane.ConnectionString!, store);
+        var provider = new HeldSaveProvider(Environment.GetEnvironmentVariable(PostgreSqlLane.Variable)!, store);
         await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,

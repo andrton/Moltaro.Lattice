@@ -14,8 +14,8 @@ internal static class PostgreSqlLane
     {
         get
         {
-            var configured = Environment.GetEnvironmentVariable(Variable);
-            if (string.IsNullOrWhiteSpace(configured))
+            var configured = Configured;
+            if (configured is null)
             {
                 return null;
             }
@@ -26,5 +26,15 @@ internal static class PostgreSqlLane
         }
     }
 
-    public static string? SkipReason => ConnectionString is null ? "the lane is not enabled" : null;
+    // Decided on the variable as it is, so that a malformed string fails a test of the lane, not test discovery.
+    public static string? SkipReason => Configured is null ? "the lane is not enabled" : null;
+
+    private static string? Configured
+    {
+        get
+        {
+            var configured = Environment.GetEnvironmentVariable(Variable);
+            return string.IsNullOrWhiteSpace(configured) ? null : configured;
+        }
+    }
 }
