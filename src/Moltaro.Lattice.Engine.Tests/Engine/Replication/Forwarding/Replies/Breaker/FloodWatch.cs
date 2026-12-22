@@ -18,6 +18,9 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
 
     private const string TcpMemory = "/proc/sys/net/ipv4/tcp_mem";
 
+    // A master that takes a request now and then yet never reaches the condition fails within this.
+    private static readonly TimeSpan Total = 5 * TestWait.Bound;
+
     // The counters of TCP that tell of lost segments and of its memory (SystemTcp).
     private static readonly string[] TcpCountersShown =
         ["RetransSegs", "TCPTimeouts", "TCPMemoryPressures", "PruneCalled", "RcvPruned", "TCPRcvQDrop", "TCPBacklogDrop", "TCPZeroWindowDrop", "TCPAbortOnMemory"];
@@ -58,8 +61,9 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
     private readonly Dictionary<string, long>? _tcpAtStart = TcpCounters();
 
     // Fails with the message and what the master showed after TestWait.Bound without progress: no request taken, no pause
-    // begun or ended. Settling takes tens of seconds even on an idle machine, since at a nearly full budget the reading
-    // pauses for memory and to catch up (docs/design/milestone-1-engine-contract.md, "A pause of the reading").
+    // begun or ended, or after Total with progress. Settling takes tens of seconds even on an idle machine, since at a nearly
+    // full budget the reading pauses for memory and to catch up (docs/design/milestone-1-engine-contract.md, "A pause of the
+    // reading").
     public async Task HoldsAsync(Func<bool> condition, string failure)
     {
         while (true)
@@ -74,7 +78,7 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
                 return;
             }
 
-            if (_watched.Elapsed - _lastProgress > TestWait.Bound)
+            if (_watched.Elapsed - _lastProgress > TestWait.Bound || _watched.Elapsed > Total)
             {
                 Assert.Fail($"{failure} {Describe()}");
             }
