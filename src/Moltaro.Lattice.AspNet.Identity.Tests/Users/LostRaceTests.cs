@@ -6,13 +6,30 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
 // change that lost is stored, then or later.
 public sealed class LostRaceTests
 {
-    public static MatrixTheoryData<UserPartEnum, bool> Changes => UserParts.AddedAndRemoved;
+    // Every change on the master. On a child the store is the same; what only a child can break is that the
+    // refusal and the index of the refused operation come back from the master, and one case whose batch
+    // has a second member shows that.
+    public static TheoryData<UserPartEnum, bool, StoresOnEnum> Changes
+    {
+        get
+        {
+            var changes = new TheoryData<UserPartEnum, bool, StoresOnEnum>();
+            foreach (var part in Enum.GetValues<UserPartEnum>())
+            {
+                changes.Add(part, false, StoresOnEnum.Master);
+                changes.Add(part, true, StoresOnEnum.Master);
+            }
+
+            changes.Add(UserPartEnum.Login, false, StoresOnEnum.Child);
+            return changes;
+        }
+    }
 
     [Theory]
     [MemberData(nameof(Changes))]
-    public async Task Change_of_an_outdated_user_is_refused_and_never_stored(UserPartEnum part, bool removed)
+    public async Task Change_of_an_outdated_user_is_refused_and_never_stored(UserPartEnum part, bool removed, StoresOnEnum storesOn)
     {
-        await using var app = await IdentityApp.StartAsync();
+        await using var app = await IdentityApp.StartAsync(storesOn: storesOn);
         await app.AddRoleAsync(UserParts.Role);
         var userId = await app.AddUserAsync("ada");
         if (removed)

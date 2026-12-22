@@ -222,4 +222,15 @@ in the meantime.
 | **Until when** | Before [S35](epic-1/sprints/s35.md), which verifies batches across a cluster. The planner of Epic 1 brings it to the owner no later than the contract of [S25Q](epic-1/sprints/s25q.md); a condition the owner accepts gets a sprint of its own between the two. Placed on 21 December 2026. |
 | **Decides** | The owner, with the planner of Epic 1. |
 
+### Q106. What does the README inside a package say on nuget.org?
+
+| | |
+| --- | --- |
+| **Found** | 22 December 2026, by the technical writer of [S03 of Epic 2](epic-2/sprints/s03.md), which made the Identity package packable. |
+| **Question** | Every package carries the repository `README.md` (`src/Directory.Build.targets`). On nuget.org its links do not resolve, because all of them are relative: a reader of `Moltaro.Lattice.AspNet.Identity` there cannot reach the Identity guide. Its text also speaks to a reader of the repository: "The first release is pending: until then use a project reference", and the quick start references `src/…csproj`. From the first push both are wrong there. Should the README a package carries use absolute links to the tagged commit, or should each package carry a short README of its own, and which step of the release brings it up to date? |
+| **Until answered** | Every package carries the repository README as it is. Nothing is published before the first release, which is the owner's. |
+| **Answers** | Recommended: one short package README, kept in `src`, with absolute links to the documents on GitHub, and a step of the release in [branches and releases](branches.md#releases) that checks it. Or absolute links in the repository README. |
+| **Until when** | Before the first release. |
+| **Decides** | The owner, with the planner of Epic 1, who keeps the release procedure. |
+
 Answered entries are kept in the [answered questions](open-questions-answered.md).

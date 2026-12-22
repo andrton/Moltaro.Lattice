@@ -7,6 +7,8 @@ internal sealed class IdentityScope(AsyncServiceScope scope) : IAsyncDisposable
 
     public RoleManager<AppRole> Roles => scope.ServiceProvider.GetRequiredService<RoleManager<AppRole>>();
 
+    public SignInManager<AppUser> SignIn => scope.ServiceProvider.GetRequiredService<SignInManager<AppUser>>();
+
     public IUserStore<AppUser> UserStore => scope.ServiceProvider.GetRequiredService<IUserStore<AppUser>>();
 
     public IRoleStore<AppRole> RoleStore => scope.ServiceProvider.GetRequiredService<IRoleStore<AppRole>>();

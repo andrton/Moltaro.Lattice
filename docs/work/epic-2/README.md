@@ -1,8 +1,11 @@
 # Epic 2: Storage for ASP.NET Core Identity
 
-**Status:** approved by the owner on 21 December 2026, S01 and S02 done · runs beside
-[Epic 1](../epic-1/README.md) by the [rules below](#beside-epic-1). The core delivers everything the
-stores need. The user store and the role store work on a master, passkeys included.
+**Status:** approved by the owner on 21 December 2026, S01, S02 and S03 done; the
+[architect's review](../process.md#the-architects-review) of the package and the close of the epic
+remain · runs beside [Epic 1](../epic-1/README.md) by the [rules below](#beside-epic-1). The core
+delivers everything the stores need. The user store and the role store work on a master, through a
+child and after a restart in PostgreSQL, passkeys included; the package is packable and has a
+[guide](../../guide/identity.md).
 
 ## Goal
 
@@ -50,7 +53,8 @@ depends on Entity Framework:
 
 ## What exists
 
-The package, in `src/Moltaro.Lattice.AspNet.Identity`, since [S01](sprints/s01.md) and [S02](sprints/s02.md):
+The package, in `src/Moltaro.Lattice.AspNet.Identity`, since [S01](sprints/s01.md), [S02](sprints/s02.md)
+and [S03](sprints/s03.md):
 
 | Part | State |
 | --- | --- |
@@ -58,11 +62,13 @@ The package, in `src/Moltaro.Lattice.AspNet.Identity`, since [S01](sprints/s01.m
 | `LatticeIdentitySchema.CreateDescriptor<TUser, TRole>()` | Returns the default declaration bound to the application's classes |
 | `LatticeIdentitySchema.Validate<TUser, TRole>(schema)` | Refuses a schema the stores cannot work with, and lists everything it found |
 | `AddLatticeStores(key)` on the Identity builder | Registers the stores for the default database or the one registered under the key; the schema of that database is checked when a store is created |
-| `LatticeUserStore`, `LatticeRoleStore` | Work on a master. A child and a restart are tested in [S03](sprints/s03.md) |
+| `LatticeUserStore`, `LatticeRoleStore` | Work on a master and through a child, with the same results and errors; a user signs in after a restart of a master in PostgreSQL |
 | Passkeys | Added, renamed, used and removed through `UserManager`; a credential id of another user stays with it, and the save is `DuplicateKey` |
 | Microsoft's specification tests | In the repository, as published for ASP.NET Core 10.0.15: 112 tests, all of which pass |
 | Sample | Runs to the end |
-| Package | Not packable; [S03](sprints/s03.md) |
+| Guide | [ASP.NET Core Identity](../../guide/identity.md): from an empty project to a signed-in user, durable users, several servers |
+| Measured | [The figures of S03](sprints/s03.md#measured), at 100,000 users on a rented ARM64 machine |
+| Package | Packable, with the core library and `Microsoft.Extensions.Identity.Stores` as its only dependencies; published with the other packages from the first release, which is the owner's |
 
 ### What a trial of the stores showed
 
@@ -84,7 +90,7 @@ scenario through a child.
   check an entity it does not change: [Q103](../open-questions.md).
 - **Listing is a scan.** `Users.Count(filter)` over 100,000 users took 0.5 to 2 s and allocated
   120 MB, and `FindByNameAsync` through `UserManager` took 8 to 31 µs and 1.8 KB, on a loaded
-  workstation. These give a direction only; [S03](sprints/s03.md) measures.
+  workstation. These give a direction only; [S03](sprints/s03.md#measured) measured them.
 
 ## Design
 
@@ -203,7 +209,7 @@ The names of the record entity types and of the indexes are fixed by the package
 | R8 | A write that succeeds only if the entity still has the version that was read | Optimistic concurrency | **Works** |
 | R9 | Keys of type String and Guid, alone or composite. Fields of type String, Boolean, Int32, nullable DateTimeOffset; for a passkey also UInt32 and Binary | The Identity data | **Works** |
 | R10 | Several databases in one application, each obtainable by key from dependency injection | Identity data in a database of its own | **Works** |
-| R11 | Enumerating all entities of a type | `IQueryable` over users and roles | **Works**, within the read limits of the options; it copies every entity. Measured in [S03](sprints/s03.md) |
+| R11 | Enumerating all entities of a type | `IQueryable` over users and roles | **Works**, within the read limits of the options; it copies every entity: about half a second and 108 MB a filter at 100,000 users ([S03](sprints/s03.md#measured)) |
 | R12 | A write submitted through a child completes when that child has applied it, and a later read can wait for a position | An application on a replica creates a user and reads it back | **Works** |
 | R13 | A write batch over several entity types, applied atomically | Saving and deleting a user or a role with what belongs to it | **Works** |
 | R14 | A batch that checks an entity it does not change | A role deleted while a user joins it | **Missing**. **Should**: [Q103](../open-questions.md), with the workaround there |
@@ -246,7 +252,7 @@ sprint builds one result end to end: an application registers, signs in and admi
 | --- | --- | --- | --- |
 | [S01](sprints/s01.md) | The user store and the role store work | Full | Done, 21 December 2026 |
 | [S02](sprints/s02.md) | Passkeys; all of Microsoft's tests pass | Full | Done, 22 December 2026 |
-| [S03](sprints/s03.md) | Children, restart, measurement, guide and package | Full | Not started |
+| [S03](sprints/s03.md) | Children, restart, measurement, guide and package | Full | Done, 22 December 2026 |
 
 The three sprints are one stage. The [architect's review](../process.md#the-architects-review) of the
 package runs once, after S03. No sprint changes a guarantee of the engine, so none has a breaker. The implementer and the
