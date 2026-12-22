@@ -37,6 +37,14 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
 
     private TimeSpan _grewFor;
 
+    private bool _pieceWaits;
+
+    private TimeSpan _pieceWaitedFor;
+
+    private bool _budgetWaits;
+
+    private TimeSpan _budgetWaitedFor;
+
     // Waits as Eventually does, and fails with the message given and what the master showed.
     public async Task HoldsAsync(Func<bool> condition, string failure)
     {
@@ -58,15 +66,20 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
     {
         var now = _watched.Elapsed;
         var accepted = nodes.Accepted - taken;
-        var pause = Connection() is { } connection ? PauseOf(connection) : null;
+        var connection = Connection();
+        var pause = connection is null ? null : PauseOf(connection);
         var paused = pause?.Since is not null;
         var grows = pause?.Grows ?? false;
+        var pieceWaits = connection is not null && PieceWaits(connection);
+        var budgetWaits = nodes.Master.Budget.HasWaiter;
 
         if (_looks > 0)
         {
             var since = now - _lastLook;
             _pausedFor += _paused ? since : TimeSpan.Zero;
             _grewFor += _grows ? since : TimeSpan.Zero;
+            _pieceWaitedFor += _paused && _pieceWaits ? since : TimeSpan.Zero;
+            _budgetWaitedFor += _paused && _budgetWaits ? since : TimeSpan.Zero;
 
             if (accepted != _accepted)
             {
@@ -85,6 +98,8 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
         _accepted = accepted;
         _paused = paused;
         _grows = grows;
+        _pieceWaits = pieceWaits;
+        _budgetWaits = budgetWaits;
     }
 
     private string Describe()
@@ -93,14 +108,17 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
         var lines = new List<string>
         {
             $"Over {Seconds(watched)} and {_looks} looks the master took {_accepted} requests of the flood; that count changed at {_changes} looks, the last {Seconds(watched - _lastChange)} before the end.",
-            $"Its reading paused {_pauses} times, {Seconds(_pausedFor)} in all, and a send waited during {Seconds(_grewFor)} of that.",
+            $"Its reading paused {_pauses} times, {Seconds(_pausedFor)} in all; a send waited during {Seconds(_grewFor)} of that, "
+                + $"a piece of this connection waited in the line of memory during {Seconds(_pieceWaitedFor)}, and the budget had a waiter during {Seconds(_budgetWaitedFor)}.",
         };
 
+        var budget = nodes.Master.Budget;
         if (Connection() is { } connection)
         {
             var pause = PauseOf(connection);
             lines.Add($"At the last look it owed {Owed(connection)}; {ConnectionProbe.Frames(connection).PendingBytes} bytes of frames waited to be sent; "
-                + $"the count of the pause was {Seconds(CountOf(pause))} of SlowPeerTimeout, {Seconds(ReplyNodes.SlowPeerTimeout)}, and {(pause.Grows ? "grew" : "did not grow")}.");
+                + $"the count of the pause was {Seconds(CountOf(pause))} of SlowPeerTimeout, {Seconds(ReplyNodes.SlowPeerTimeout)}, and {(pause.Grows ? "grew" : "did not grow")}; "
+                + $"a piece {(PieceWaits(connection) ? "waited" : "did not wait")} in the line of memory, and the budget charged {budget.Charged} bytes of {budget.Limit}.");
         }
         else
         {
@@ -112,6 +130,11 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
     }
 
     private ChildConnection? Connection() => ConnectionProbe.Connections(nodes.Master).SingleOrDefault();
+
+    // A piece of the connection is in the line of memory: its turn holds a place there with the rank of a piece
+    // (LoadTurn.ReservePieceAsync), read without the lock of the turns.
+    private static bool PieceWaits(ChildConnection connection) =>
+        typeof(ChildConnection).GetField("_turn", Private)!.GetValue(connection) is LoadTurn { MemoryPlace: not null, MemoryRank: MemoryRankEnum.Piece };
 
     private static ReadingPause PauseOf(ChildConnection connection) =>
         (ReadingPause)typeof(ChildConnection).GetField("_pause", Private)!.GetValue(connection)!;
