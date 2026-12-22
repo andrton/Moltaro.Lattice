@@ -4,9 +4,8 @@ using Moltaro.Lattice.Access;
 namespace Moltaro.Lattice.AspNet.Identity;
 
 // The changes of what one user or role owns, kept until that object is saved and written with it in
-// one batch. The version of the object protects them: every other save of what it owns gives it a new
-// one, and then the batch is refused. A login and a passkey need that most. Their keys do not name
-// their owner, so a change based on an older version could reach a record of somebody else.
+// one batch, which the version the object had at the first change protects. Why, and the rules a
+// change follows: docs/design/identity-stores.md.
 internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, string ownerIndex)
 {
     // A batch takes one operation per entity, so the last change of a record is the one kept.
