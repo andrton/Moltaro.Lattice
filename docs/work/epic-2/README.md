@@ -1,8 +1,8 @@
 # Epic 2: Storage for ASP.NET Core Identity
 
-**Status:** approved by the owner on 21 December 2026, S01, S02 and S03 done; the
-[architect's review](../process.md#the-architects-review) of the package and the close of the epic
-remain · runs beside [Epic 1](../epic-1/README.md) by the [rules below](#beside-epic-1). The core
+**Status:** approved by the owner on 21 December 2026, S01, S02 and S03 done, the
+[architect's review](../process.md#the-architects-review) of the package carried out in
+[S03R](sprints/s03r.md); the close of the epic remains · runs beside [Epic 1](../epic-1/README.md) by the [rules below](#beside-epic-1). The core
 delivers everything the stores need. The user store and the role store work on a master, through a
 child and after a restart in PostgreSQL, passkeys included; the package is packable and has a
 [guide](../../guide/identity.md).
@@ -253,9 +253,11 @@ sprint builds one result end to end: an application registers, signs in and admi
 | [S01](sprints/s01.md) | The user store and the role store work | Full | Done, 21 December 2026 |
 | [S02](sprints/s02.md) | Passkeys; all of Microsoft's tests pass | Full | Done, 22 December 2026 |
 | [S03](sprints/s03.md) | Children, restart, measurement, guide and package | Full | Done, 22 December 2026 |
+| [S03R](sprints/s03r.md) | The refactoring the architect's review named | Refactoring | Done, 22 December 2026 |
 
 The three sprints are one stage. The [architect's review](../process.md#the-architects-review) of the
-package runs once, after S03. No sprint changes a guarantee of the engine, so none has a breaker. The implementer and the
+package ran once, after S03; its list is in the
+[refactoring archive](../refactoring-archive.md#architects-review-of-epic-2-after-s03-22-december-2026). No sprint changes a guarantee of the engine, so none has a breaker. The implementer and the
 reviewer work at high, by the [table of roles](../process.md#models-and-effort-by-role).
 
 ### Beside Epic 1
