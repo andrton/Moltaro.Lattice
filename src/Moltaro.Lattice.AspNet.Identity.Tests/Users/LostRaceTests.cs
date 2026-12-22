@@ -6,13 +6,14 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
 // change that lost is stored, then or later.
 public sealed class LostRaceTests
 {
-    public static MatrixTheoryData<UserPartEnum, bool> Changes => UserParts.AddedAndRemoved;
+    public static MatrixTheoryData<UserPartEnum, bool, StoresOnEnum> Changes =>
+        new(Enum.GetValues<UserPartEnum>(), [false, true], Enum.GetValues<StoresOnEnum>());
 
     [Theory]
     [MemberData(nameof(Changes))]
-    public async Task Change_of_an_outdated_user_is_refused_and_never_stored(UserPartEnum part, bool removed)
+    public async Task Change_of_an_outdated_user_is_refused_and_never_stored(UserPartEnum part, bool removed, StoresOnEnum storesOn)
     {
-        await using var app = await IdentityApp.StartAsync();
+        await using var app = await IdentityApp.StartAsync(storesOn: storesOn);
         await app.AddRoleAsync(UserParts.Role);
         var userId = await app.AddUserAsync("ada");
         if (removed)

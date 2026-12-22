@@ -67,6 +67,7 @@ jobs:
           addr=$(docker port "$db" 5432/tcp)
           export LATTICE_TEST_POSTGRES="Host=127.0.0.1;Port=${addr##*:};Username=postgres;Password=$POSTGRES_PASSWORD;Database=postgres"
           dotnet test --project Moltaro.Lattice.PostgreSql.Tests --configuration Release --no-build
+          dotnet test --project Moltaro.Lattice.AspNet.Identity.Tests --configuration Release --no-build
           LATTICE_SAMPLE_POSTGRES="$LATTICE_TEST_POSTGRES" dotnet run --project Moltaro.Lattice.Samples --configuration Release --no-build
 
   # The same default lane on Linux ARM64. Reads take no lock and a write is published by one

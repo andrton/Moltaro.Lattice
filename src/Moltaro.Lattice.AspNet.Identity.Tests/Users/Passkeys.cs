@@ -52,12 +52,12 @@ internal static class Passkeys
         };
 
     // Adds a passkey to a stored user in a unit of work of its own.
-    public static async Task StoreAsync(IdentityApp app, string userId, UserPasskeyInfo passkey)
-    {
-        await using var scope = app.NewScope();
-        var user = (await scope.Users.FindByIdAsync(userId))!;
-        Assert.True((await scope.Users.AddOrUpdatePasskeyAsync(user, passkey)).Succeeded);
-    }
+    public static Task StoreAsync(IdentityApp app, string userId, UserPasskeyInfo passkey) =>
+        app.OnMasterAsync(async scope =>
+        {
+            var user = (await scope.Users.FindByIdAsync(userId))!;
+            Assert.True((await scope.Users.AddOrUpdatePasskeyAsync(user, passkey)).Succeeded);
+        });
 
     // The passkey of a user as another unit of work reads it, or null.
     public static async Task<UserPasskeyInfo?> StoredAsync(IdentityApp app, string userId, byte[] credentialId)
