@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Moltaro.Lattice.TestNode;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Lanes;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Processes;
 
@@ -26,7 +27,7 @@ internal sealed class Node : IAsyncDisposable
             info.ArgumentList.Add(store);
         }
 
-        info.Environment["LATTICE_TEST_POSTGRES"] = connectionString;
+        info.Environment[PostgreSqlLane.Variable] = connectionString;
         _process = Process.Start(info)!;
         _errors = _process.StandardError.ReadToEndAsync();
     }

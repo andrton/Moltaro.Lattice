@@ -34,14 +34,16 @@ public static class LatticeIdentityBuilderExtensions
     /// application's own classes with properties of their own.
     /// </para>
     /// <para>
-    /// A role, a claim, an external login or a token is written together with its user, and a claim
-    /// of a role with its role, in one batch: all of it is stored or nothing. An outdated copy is
-    /// refused as Identity's concurrency failure. A failure that Identity has no error for reaches
+    /// A role, a claim, an external login, a token or a passkey is written together with its user, and
+    /// a claim of a role with its role, in one batch: all of it is stored or nothing. An outdated copy
+    /// is refused as Identity's concurrency failure. A failure that Identity has no error for reaches
     /// the caller as a <see cref="LatticeException"/>, for example
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>.
     /// </para>
     /// <para>
-    /// Passkeys are not supported yet.
+    /// A passkey belongs to one user. Adding a passkey whose credential id another user has leaves it
+    /// with that user, and the save reaches the caller as a <see cref="LatticeException"/> with
+    /// <see cref="LatticeErrorEnum.DuplicateKey"/>, because Identity has no error for it.
     /// </para>
     /// </remarks>
     /// <param name="builder">The Identity builder.</param>
@@ -63,21 +65,21 @@ public static class LatticeIdentityBuilderExtensions
         RequireStringKey(userType, typeof(IdentityUser<string>));
         RequireStringKey(roleType, typeof(IdentityRole<string>));
 
+        var createUserStore = ActivatorUtilities.CreateFactory(
+            typeof(LatticeUserStore<,>).MakeGenericType(userType, roleType),
+            [typeof(ILatticeDatabase)]);
         builder.Services.AddScoped(
             typeof(IUserStore<>).MakeGenericType(userType),
-            provider => ActivatorUtilities.CreateInstance(
-                provider,
-                typeof(LatticeUserStore<,>).MakeGenericType(userType, roleType),
-                ResolveDatabase(provider, key, userType, roleType)));
+            provider => createUserStore(provider, [ResolveDatabase(provider, key, userType, roleType)]));
 
         if (builder.RoleType is not null)
         {
+            var createRoleStore = ActivatorUtilities.CreateFactory(
+                typeof(LatticeRoleStore<>).MakeGenericType(roleType),
+                [typeof(ILatticeDatabase)]);
             builder.Services.AddScoped(
                 typeof(IRoleStore<>).MakeGenericType(roleType),
-                provider => ActivatorUtilities.CreateInstance(
-                    provider,
-                    typeof(LatticeRoleStore<>).MakeGenericType(roleType),
-                    ResolveDatabase(provider, key, userType, roleType)));
+                provider => createRoleStore(provider, [ResolveDatabase(provider, key, userType, roleType)]));
         }
 
         return builder;

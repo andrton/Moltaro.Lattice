@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Writes;
 // the close barrier and the child senders.
 internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
-    CancellationToken closing, long lastRootId, UnsavedChanges unsaved, Action? waitingForTurn)
+    CancellationToken closing, UnsavedChanges unsaved, Action? waitingForTurn)
 {
     // Two clocks, one outside tests: time also paces the rotation and the retirement of the generations,
     // leadershipTime the check of the leadership. What each bound counts on, and how they combine, is in the engine
@@ -41,7 +41,14 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     public Arena Arena => parts.Arena;
     public RootTable Roots => parts.Roots;
     public int SchemaVersion => parts.Schema.Version;
-    public long LastRootId { get; set; } = lastRootId;
+
+    // Set under the coordinator's write lock: the last stored root ID the journal gave, set before the roots it
+    // numbered are published. The root table holds it as the mark a pass takes (RootTable.LastNumber).
+    public long LastRootId
+    {
+        get => parts.Roots.LastNumber;
+        set => parts.Roots.LastNumber = value;
+    }
 
     // Under the coordinator's write lock: what the saved base is missing.
     public UnsavedChanges Unsaved => unsaved;

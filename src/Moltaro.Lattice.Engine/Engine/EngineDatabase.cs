@@ -1117,7 +1117,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         try
         {
-            var roots = new RootTable(_budget, _testInputs?.RootPageLimit);
+            // The journal of a Durable master numbers the lifetimes of its roots; a MemoryOnly master and a child
+            // number them as they take their entries.
+            var numbers = child || _options.PersistenceProvider is null;
+            var roots = new RootTable(_budget, _testInputs?.RootPageLimit, numbers);
             var retired = new RetiredMemory(_epochs, arena, roots, _testInputs?.BeforePublishedRetiredTrim)
             {
                 BeforeRetirement = _testInputs?.BeforeRetirement,

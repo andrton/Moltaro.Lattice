@@ -29,7 +29,7 @@ This repository is public. Nothing specific to a private product goes into it.
 | `src/Moltaro.Lattice.TestNode` | Isolated database process used by restart tests. Never shipped |
 | `src/Moltaro.Lattice.DependencyInjection` | Registration in a container; a thin separate package |
 | `src/Moltaro.Lattice.Generators` | The build-time generator of typed protected views, packed as an analyzer |
-| `src/Moltaro.Lattice.AspNet.Identity` | Storage for ASP.NET Core Identity; a separate package, not published yet, without passkeys |
+| `src/Moltaro.Lattice.AspNet.Identity` | Storage for ASP.NET Core Identity; a separate package |
 | `src/Moltaro.Lattice.Samples` | Runnable samples of intended use |
 | `src/*.Tests` | Tests, one project per library. `Moltaro.Lattice.Engine.Tests` may also test internal mechanisms of the engine |
 | `src/Moltaro.Lattice.TestSupport` | Code shared by the test projects; never shipped |

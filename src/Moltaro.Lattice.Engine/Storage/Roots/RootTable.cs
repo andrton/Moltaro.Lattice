@@ -47,6 +47,13 @@ internal sealed class RootTable
     // The most pages this table holds: MostPages, or fewer for a test of the address limit.
     private readonly int _pageLimit;
 
+    // Whether Add numbers each lifetime it gives out: on a MemoryOnly master and a child. On a Durable master
+    // the journal numbers its lifetimes instead (Engine.Writes.DurableStore.LastRootId).
+    private readonly bool _numbers;
+
+    // The highest number given to a lifetime (LastNumber).
+    private long _lastNumber;
+
     // The pages in the order they were added; the directory holds references to them, and growing
     // the directory copies those references, never an entry. Only the first Pages are pages.
     private RootEntry[][] _pages = [];
@@ -58,7 +65,7 @@ internal sealed class RootTable
     // The list of released slots that Add gives out again, the last released first: the first slot
     // plus one, 0 when no slot is free. A free entry has no entity type, so its TypeId holds the
     // next slot of the list in the same form; Add overwrites it with the type of the new lifetime
-    // and zeroes every other field. The list takes no memory beyond the entries, and Release
+    // and writes every other field anew. The list takes no memory beyond the entries, and Release
     // allocates nothing. A retired slot is never in the list.
     //
     // With the count, on lines of their own (RootTableCounts).
@@ -66,10 +73,11 @@ internal sealed class RootTable
 
     // The table of a database, which charges its budget; a test of the address limit bounds its
     // pages.
-    public RootTable(MemoryBudget budget, int? pageLimit)
+    public RootTable(MemoryBudget budget, int? pageLimit, bool numbers = false)
     {
         _budget = budget;
         _pageLimit = pageLimit ?? MostPages;
+        _numbers = numbers;
         ArgumentOutOfRangeException.ThrowIfLessThan(_pageLimit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(_pageLimit, MostPages);
     }
@@ -82,10 +90,10 @@ internal sealed class RootTable
 
     // Takes a free slot for a new lifetime of a root of the entity type typeId and returns its
     // handle, which carries the slot's next generation. When no slot is free, the table adds a
-    // page; adding a page copies no existing entry. The entry gets the generation and typeId,
-    // every other field zero, and the state Prepared: it belongs to a write that has not published
-    // it yet. BudgetRefusedException, RootSlots, when the table would need more pages than it may
-    // hold, and Memory when the budget cannot hold the page.
+    // page; adding a page copies no existing entry. The entry gets the generation and typeId, the
+    // next number when the table numbers its lifetimes, every other field zero, and the state Prepared:
+    // it belongs to a write that has not published it yet. BudgetRefusedException, RootSlots, when the
+    // table would need more pages than it may hold, and Memory when the budget cannot hold the page.
     public RootHandle Add(uint typeId)
     {
         uint slot;
@@ -116,7 +124,7 @@ internal sealed class RootTable
         entry.Root = default;
         entry.LastMutationSequence = 0;
         entry.KeyDescriptor = default;
-        entry.StoredRootId = 0;
+        entry.StoredRootId = _numbers ? NextNumber() : 0;
         entry.Generation = generation;
         entry.TypeId = typeId;
         entry.Member = 0;
@@ -201,11 +209,29 @@ internal sealed class RootTable
     // below it.
     public int SlotExtent => _nextUnusedSlot;
 
+    // The mark a pass takes at its start without a lock (Engine.Entities.EntityPass): no lifetime published so far
+    // is numbered above it. Add raises it when the table numbers its lifetimes; otherwise the journal of a Durable
+    // master sets it to the last ID it gave before it publishes what it numbered. It never falls.
+    public long LastNumber
+    {
+        get => Volatile.Read(ref _lastNumber);
+        set => Volatile.Write(ref _lastNumber, value);
+    }
+
     // How many pages the table has. Times EntriesPerPage, this is the number of its slots.
     public int Pages { get; private set; }
 
     private ref RootEntry EntryAt(uint slot) =>
         ref _pages[slot / EntriesPerPage][slot % EntriesPerPage];
+
+    // Numbers do not run out: 2^63 inserts.
+    private long NextNumber()
+    {
+        var number = _lastNumber + 1;
+        Volatile.Write(ref _lastNumber, number);
+
+        return number;
+    }
 
     // The lowest slot never given out, after adding a page when every slot of the table was.
     private uint TakeUnusedSlot()

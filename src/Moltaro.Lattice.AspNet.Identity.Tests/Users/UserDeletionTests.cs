@@ -37,6 +37,29 @@ public sealed class UserDeletionTests
     }
 
     [Fact]
+    public async Task Deleting_a_user_removes_its_passkeys_and_leaves_those_of_others()
+    {
+        await using var app = await IdentityApp.StartAsync();
+        var adaId = await app.AddUserAsync("ada");
+        var graceId = await app.AddUserAsync("grace");
+        byte[][] adas = [Passkeys.CredentialId(16, seed: 1), Passkeys.CredentialId(16, seed: 2)];
+        var graces = Passkeys.CredentialId(16, seed: 3);
+        await Passkeys.StoreAsync(app, adaId, Passkeys.New(adas[0]));
+        await Passkeys.StoreAsync(app, adaId, Passkeys.New(adas[1]));
+        await Passkeys.StoreAsync(app, graceId, Passkeys.New(graces));
+        await using var scope = app.NewScope();
+        var ada = (await scope.Users.FindByIdAsync(adaId))!;
+
+        Assert.True((await scope.Users.DeleteAsync(ada)).Succeeded);
+
+        Assert.Equal(0, Passkeys.Count(app, adaId));
+        Assert.Null(await scope.Users.FindByPasskeyIdAsync(adas[0]));
+        Assert.Null(await scope.Users.FindByPasskeyIdAsync(adas[1]));
+        Assert.Equal(1, Passkeys.Count(app, graceId));
+        Assert.Equal(graceId, (await scope.Users.FindByPasskeyIdAsync(graces))?.Id);
+    }
+
+    [Fact]
     public async Task User_that_owns_nothing_is_deleted()
     {
         await using var app = await IdentityApp.StartAsync();
@@ -86,10 +109,12 @@ public sealed class UserDeletionTests
         Assert.Equal(before, app.Database.Position);
     }
 
-    [Fact]
-    public async Task Deleting_an_outdated_copy_is_a_concurrency_failure_and_deletes_nothing()
+    [Theory]
+    [InlineData(StoresOnEnum.Master)]
+    [InlineData(StoresOnEnum.Child)]
+    public async Task Deleting_an_outdated_copy_is_a_concurrency_failure_and_deletes_nothing(StoresOnEnum storesOn)
     {
-        await using var app = await IdentityApp.StartAsync();
+        await using var app = await IdentityApp.StartAsync(storesOn: storesOn);
         await app.AddRoleAsync(UserParts.Role);
         var userId = await app.AddUserAsync("ada");
         foreach (var part in EveryPart)
@@ -106,5 +131,29 @@ public sealed class UserDeletionTests
         Assert.Equal(nameof(IdentityErrorDescriber.ConcurrencyFailure), Assert.Single(result.Errors).Code);
         Assert.NotNull(app.Database.Set<AppUser>().Get(userId));
         Assert.Equal([1, 1, 1, 1], EveryPart.Select(part => UserParts.Count(app, userId, part)));
+    }
+
+    // Another unit of work deletes the user between the read and the save of this one.
+    [Theory]
+    [InlineData(StoresOnEnum.Master)]
+    [InlineData(StoresOnEnum.Child)]
+    public async Task Change_of_a_user_deleted_meanwhile_is_a_concurrency_failure_and_stores_nothing(StoresOnEnum storesOn)
+    {
+        await using var app = await IdentityApp.StartAsync(storesOn: storesOn);
+        await app.AddRoleAsync(UserParts.Role);
+        var userId = await app.AddUserAsync("ada");
+        await using var scope = app.NewScope();
+        var user = (await scope.Users.FindByIdAsync(userId))!;
+        await app.OnMasterAsync(async other =>
+        {
+            var otherCopy = (await other.Users.FindByIdAsync(userId))!;
+            Assert.True((await other.Users.DeleteAsync(otherCopy)).Succeeded);
+        });
+
+        var result = await UserParts.AddAsync(scope.Users, user, UserPartEnum.Role);
+
+        Assert.Equal(nameof(IdentityErrorDescriber.ConcurrencyFailure), Assert.Single(result.Errors).Code);
+        Assert.Null(app.Database.Set<AppUser>().Get(userId));
+        Assert.Equal(0, UserParts.Count(app, userId, UserPartEnum.Role));
     }
 }

@@ -6,23 +6,10 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests;
 // Microsoft's specification tests for an Identity store, run against the Lattice stores.
 // The tests themselves are in the Specification folder, as published; this class only
 // tells them how to get a store, a user and a role.
-//
-// The tests are inherited, so they cannot carry a Skip of their own: every one of them starts
-// by asking for a test context, and that is where the four tests of passkeys are skipped.
 public sealed class LatticeSpecificationTests : IdentitySpecificationTestBase<SpecificationUser, SpecificationRole>, IDisposable
 {
-    private const string PasskeysNotImplemented = "The Lattice Identity stores do not support passkeys yet: S02 of Epic 2.";
-
     private static readonly LatticeSchema Schema =
         LatticeSchema.Compile(LatticeIdentitySchema.CreateDescriptor<SpecificationUser, SpecificationRole>());
-
-    private static readonly string[] PasskeyTests =
-    [
-        nameof(CanAddAndRetrievePasskey),
-        nameof(CanRemovePasskey),
-        nameof(CanAddMultiplePasskeys),
-        nameof(UpdatingPasskeyChangesOnlyMutableFields),
-    ];
 
     private readonly List<ILatticeDatabase> _databases = [];
 
@@ -63,8 +50,6 @@ public sealed class LatticeSpecificationTests : IdentitySpecificationTestBase<Sp
     // A test context is a database of its own, with the default declaration.
     protected override object CreateTestContext()
     {
-        Assert.SkipWhen(PasskeyTests.Contains(TestContext.Current.TestMethod?.MethodName), PasskeysNotImplemented);
-
         var database = LatticeDatabase.Create(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,

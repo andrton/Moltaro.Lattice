@@ -399,7 +399,11 @@ hosting decision.
 
 Declared indexes, Unique indexes, collections, PostgreSQL durability and atomic
 multi-type WriteBatch remain first-milestone requirements. Consumer integrations adapt
-to these contracts.
+to these contracts. The first is the storage for ASP.NET Core Identity,
+`Moltaro.Lattice.AspNet.Identity`: each kind of Identity data is an entity type of the
+application's schema, every lookup is a key or a declared index, a user or a role is saved
+in one batch with what was changed for it, and the master keeps names unique and refuses a
+stale copy. The [Identity guide](../guide/identity.md) says how an application uses it.
 
 ## Release targets
 

@@ -44,7 +44,7 @@ public sealed class TableFieldOrderTests
             ("_roots", BytesBefore(ref RootsOf(table), ref indexes)),
             ("_epochs", BytesBefore(ref EpochsOf(table), ref indexes)),
             ("_clock", BytesBefore(ref ClockOf(table), ref indexes)),
-            ("_index", BytesBefore(ref PrimaryIndexOf(table), ref indexes)),
+            ("_index", BytesBefore(ref PrimaryIndexField.Of(table), ref indexes)),
             ("Layout", BytesBefore(ref LayoutOf(table), ref indexes)),
         ];
 
@@ -66,9 +66,6 @@ public sealed class TableFieldOrderTests
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_clock")]
     private static extern ref PositionClock ClockOf(EntityTable table);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_index")]
-    private static extern ref PrimaryIndex? PrimaryIndexOf(EntityTable table);
 
     // The field the compiler makes for the property Layout.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Layout>k__BackingField")]

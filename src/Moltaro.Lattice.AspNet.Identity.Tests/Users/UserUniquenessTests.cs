@@ -4,12 +4,14 @@ namespace Moltaro.Lattice.AspNet.Identity.Tests.Users;
 // looks for a duplicate before the save. These tests get past that look, as a race does.
 public sealed class UserUniquenessTests
 {
-    [Fact]
-    public async Task One_external_login_added_to_many_users_at_once_is_given_to_one()
+    [Theory]
+    [InlineData(StoresOnEnum.Master)]
+    [InlineData(StoresOnEnum.Child)]
+    public async Task One_external_login_added_to_many_users_at_once_is_given_to_one(StoresOnEnum storesOn)
     {
         const int callers = 16;
         var validator = new ControlledValidator();
-        await using var app = await IdentityApp.StartAsync(validator: validator);
+        await using var app = await IdentityApp.StartAsync(validator: validator, storesOn: storesOn);
         var userIds = new List<string>();
         for (var number = 0; number < callers; number++)
         {
@@ -61,10 +63,12 @@ public sealed class UserUniquenessTests
         Assert.Equal(1, UserParts.Count(app, userId, UserPartEnum.Role));
     }
 
-    [Fact]
-    public async Task User_renamed_through_the_store_to_a_taken_name_is_a_duplicate_user_name()
+    [Theory]
+    [InlineData(StoresOnEnum.Master)]
+    [InlineData(StoresOnEnum.Child)]
+    public async Task User_renamed_through_the_store_to_a_taken_name_is_a_duplicate_user_name(StoresOnEnum storesOn)
     {
-        await using var app = await IdentityApp.StartAsync();
+        await using var app = await IdentityApp.StartAsync(storesOn: storesOn);
         await app.AddUserAsync("ada");
         var graceId = await app.AddUserAsync("grace");
         await using var scope = app.NewScope();
