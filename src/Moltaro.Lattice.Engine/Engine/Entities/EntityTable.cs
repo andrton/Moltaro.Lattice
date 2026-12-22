@@ -57,7 +57,7 @@ internal sealed class EntityTable
     // and entering it again, some tens of nanoseconds, is lost in that. A round over empty words takes
     // about a microsecond. A step that finds an entity among the first words, as every step does while
     // the index does not grow, takes one round.
-    private const int WordsPerRound = 256;
+    public const int WordsPerRound = 256;
 
     // The entries of the index a round of a step of a search walks at most inside the protection of
     // reads, the matches it skips by Offset and the hints it passes over included, so that no round holds
@@ -466,10 +466,16 @@ internal sealed class EntityTable
                     }
 
                     // The end of the table, when the round neither stopped at its bound nor for room, at a sequence
-                    // unchanged since the round began (arena-protocol.md, "An enumeration").
-                    if (room is null && position < stop && _clock.Sequence == before)
+                    // unchanged since the round began (arena-protocol.md, "An enumeration"). The switch of the
+                    // tests comes before the round decides.
+                    if (room is null && position < stop)
                     {
-                        return false;
+                        _epochs.OfferReadSwitch(default);
+
+                        if (_clock.Sequence == before)
+                        {
+                            return false;
+                        }
                     }
                 }
                 finally
