@@ -143,9 +143,10 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // Under the lock, after WithdrawCancelledBeforeHandoff: the state holds the range of every operation's
-    // generation. What the entries hold was reserved when each write was prepared (Journal.Encode), so only an
-    // exhausted counter, or an entry not as long as its preparation measured, withdraws a write here.
+    // Under the lock, after WithdrawCancelledBeforeHandoff. What the entries hold was reserved when each write was prepared
+    // (Journal.Encode), so only an exhausted counter, an entry not as long as its preparation measured, or a generation
+    // the state has let go (AdmissionState.Admit) withdraws a write here; the admission comes first, so that a write it
+    // refuses has encoded nothing.
     private void EncodeGroup(DurableStore store, AdmissionState state, LatticePersistenceDecision[] decisions,
         ref long lastRoot, ref ulong sequence, ref Hold hold)
     {
@@ -156,9 +157,10 @@ internal sealed partial class WriteCoordinator
             var attempt = store.Admissions.Find(write.OperationId)!;
             try
             {
+                var admission = Admit(attempt);
                 if (write.Failure is not null)
                 {
-                    decisions[index] = new(Admit(attempt), DurableOutcome.Encode(attempt.Answer()), null);
+                    decisions[index] = new(admission, DurableOutcome.Encode(attempt.Answer()), null);
                 }
                 else
                 {
@@ -168,7 +170,7 @@ internal sealed partial class WriteCoordinator
                     var next = checked(sequence + 1);
                     var effects = Journal.Encode(prepared, write.OperationId, next, store.SchemaVersion, store.Arena,
                         store.Roots, ref lastRoot);
-                    decisions[index] = new(Admit(attempt), outcome, effects);
+                    decisions[index] = new(admission, outcome, effects);
                     sequence = next;
                 }
 
@@ -181,7 +183,7 @@ internal sealed partial class WriteCoordinator
             }
             catch (LatticeException failure)
             {
-                // Only Journal.Encode throws one here: a defect of the encoding of this write.
+                // A defect of the encoding of this write (Journal.Encode), or its generation let go (AdmissionState.Admit).
                 WithdrawDecision(index, failure, ref hold);
             }
         }

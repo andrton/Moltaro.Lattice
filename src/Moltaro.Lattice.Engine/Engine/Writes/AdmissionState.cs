@@ -149,11 +149,19 @@ internal sealed class AdmissionState
     public AdmissionState Retire(long through) =>
         new(Floor, _firstOpen, Math.Max(Retired, through), (Range[])_ranges.Clone());
 
-    // Only for a generation that Accepts.
+    // For an active attempt, whose generation the state keeps (Advance). A generation it no longer holds is one a turn let
+    // go before the attempt of a new ID in it was registered, at least a generation duration after the ID was made: that
+    // write is refused as expired, and has not executed.
     public LatticePersistenceAdmission Admit(OperationIdentity operation)
     {
         var generation = operation.Id.Generation;
-        ref var range = ref _ranges[IndexOf(generation)];
+        var index = IndexOf(generation);
+        if (index < 0)
+        {
+            throw OperationReceipts.Expired(operation.Id);
+        }
+
+        ref var range = ref _ranges[index];
         var admitted = new DateTimeOffset(Floor, TimeSpan.Zero);
         var expires = admitted.AddTicks(range.Retention);
         range = range with { Promise = Math.Max(range.Promise, expires.UtcTicks - range.StartOf(generation)) };
