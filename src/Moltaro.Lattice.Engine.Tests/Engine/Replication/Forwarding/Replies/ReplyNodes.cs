@@ -137,19 +137,26 @@ internal sealed class ReplyNodes : IAsyncDisposable
         }
     }
 
+    // The socket sends of the master begun, each part of a send that waited included.
+    public long Sends => _sent.Sends;
+
     // Until the reading of the master pauses and a send of the master waits for the peer, which reads nothing meanwhile.
-    // The same send waits at ten looks in a row: one that waits only until the sockets have moved some bytes goes on.
-    public async Task SendWaitsAsync()
+    public Task SendWaitsAsync() =>
+        Eventually.HoldsAsync(SendWaits(), "No send of the master waited for the peer while the reading of the master paused.");
+
+    // A look, true once the reading of the master pauses and the same send waits at ten looks in a row: one that waits
+    // only until the sockets have moved some bytes goes on.
+    public Func<bool> SendWaits()
     {
         var sends = 0L;
         var looks = 0;
-        await Eventually.HoldsAsync(() =>
+        return () =>
         {
             var before = sends;
-            sends = _sent.Sends;
+            sends = Sends;
             looks = ConnectionProbe.AnyPauseGrows(Master) && sends == before ? looks + 1 : 0;
             return looks == 10;
-        }, "No send of the master waited for the peer while the reading of the master paused.");
+        };
     }
 
     // Moves both clocks, and delivers the timers due on them.

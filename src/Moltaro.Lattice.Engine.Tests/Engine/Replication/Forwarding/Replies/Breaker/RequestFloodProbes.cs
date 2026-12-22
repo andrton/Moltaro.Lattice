@@ -51,15 +51,20 @@ public sealed class RequestFloodProbes
         await PeerFlood.SettledAsync(nodes, taken, Flood);
         Assert.True(nodes.Held <= Bound, $"The master held {nodes.Held} replies of a peer that reads nothing; {Bound} fit.");
 
-        // A piece that waits gives its request up at half of SlowPeerTimeout, so the reading moves on by single requests.
-        for (var quarter = 0; quarter < 8 && !Ended(nodes); quarter++)
+        // The pause counts only while a send waits, and a piece that waits gives its request up at half of SlowPeerTimeout,
+        // so that the reading moves on by single requests: each quarter waits for the same send to wait at ten looks. The
+        // count reaches SlowPeerTimeout at the fourth quarter and not before.
+        for (var quarter = 1; quarter <= 4; quarter++)
         {
-            await new FloodWatch(nodes, taken).HoldsAsync(() => Ended(nodes) || Turns.Breaker.ConnectionProbe.AnyPauseGrows(nodes.Master),
-                $"In the quarter {quarter + 1}, the reading of the master neither paused behind a send that waits nor ended.");
+            var waits = nodes.SendWaits();
+            await new FloodWatch(nodes, taken).HoldsAsync(() => Ended(nodes) || waits(),
+                $"In the quarter {quarter}, the reading of the master did not pause behind a send that waits.");
+            Assert.False(Ended(nodes), $"The connection of the peer ended in the quarter {quarter}, before SlowPeerTimeout.");
             Assert.True(nodes.Held <= Bound, $"The master held {nodes.Held} replies of a peer that reads nothing; {Bound} fit.");
             nodes.Advance(SlowPeerTimeout / 4);
         }
 
+        // The clocks stay: the end comes at SlowPeerTimeout or not at all.
         await peer.Peer.EndedInOrderAsync().WaitAsync(TestWait.Bound);
         await flood.WaitAsync(TestWait.Bound);
         await Eventually.HoldsAsync(() => Ended(nodes), "The connection of the peer did not end.");
