@@ -5,12 +5,14 @@ using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.AspNet.Identity;
 
-// The user store. The base class from Microsoft.Extensions.Identity.Stores implements every Identity
-// store interface on top of the members below. A role, claim, login or token is kept for the user
-// object it was changed with and written when that object is saved (KeptChanges). Names and logins
-// are kept unique by the database: no member reads first to see whether a value is free.
+// The user store. The base class from Microsoft.Extensions.Identity.Stores implements the Identity
+// store interfaces on top of the members below, all but the one of passkeys, which is implemented here.
+// A role, claim, login, token or passkey is kept for the user object it was changed with and written
+// when that object is saved (KeptChanges). Names, logins and passkeys are kept unique by the database:
+// no member reads first to see whether a value is free.
 internal sealed class LatticeUserStore<TUser, TRole>
-    : UserStoreBase<TUser, TRole, string, IdentityUserClaim<string>, IdentityUserRole<string>, IdentityUserLogin<string>, IdentityUserToken<string>, IdentityRoleClaim<string>>
+    : UserStoreBase<TUser, TRole, string, IdentityUserClaim<string>, IdentityUserRole<string>, IdentityUserLogin<string>, IdentityUserToken<string>, IdentityRoleClaim<string>>,
+    IUserPasskeyStore<TUser>
     where TUser : IdentityUser<string>
     where TRole : IdentityRole<string>
 {
@@ -37,15 +39,15 @@ internal sealed class LatticeUserStore<TUser, TRole>
 
     // --- The user itself ---
 
-    // The insert checks no version. An object whose stored records were removed belonged to a user that
-    // was deleted since, and a login it had may be somebody else's.
+    // The insert checks no version. An object with changes based on its stored records belonged to a user
+    // that was deleted since, and a login or a passkey it had may be somebody else's.
     public override async Task<IdentityResult> CreateAsync(TUser user, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(user);
         var changes = _kept.Take(user);
         ThrowIfEnded(cancellationToken);
 
-        if (changes.RemovedStored)
+        if (changes.BasedOnStored)
         {
             return IdentityResult.Failed(ErrorDescriber.ConcurrencyFailure());
         }
@@ -82,7 +84,8 @@ internal sealed class LatticeUserStore<TUser, TRole>
             IdentityRecords.UserRole,
             IdentityRecords.UserClaim,
             IdentityRecords.UserLogin,
-            IdentityRecords.UserToken);
+            IdentityRecords.UserToken,
+            IdentityRecords.UserPasskey);
 
         using var batch = Database.CreateWriteBatch();
         batch.Delete(user);
@@ -291,7 +294,7 @@ internal sealed class LatticeUserStore<TUser, TRole>
         if (changes.Restore(IdentityRecords.UserLogin, IdentityRecords.UserLoginKey(login.LoginProvider, login.ProviderKey)) is { } own)
         {
             IdentityRecords.SetLoginName(own, login.ProviderDisplayName);
-            changes.Put(own);
+            changes.Change(own);
         }
         else
         {
@@ -382,6 +385,82 @@ internal sealed class LatticeUserStore<TUser, TRole>
     protected override Task AddUserTokenAsync(IdentityUserToken<string> token) => throw new UnreachableException();
 
     protected override Task RemoveUserTokenAsync(IdentityUserToken<string> token) => throw new UnreachableException();
+
+    // --- Passkeys of a user ---
+
+    // The key does not name the user, so a passkey of somebody else is found too. It is added as new
+    // then, and the save is refused with DuplicateKey: Identity has no error for it. An own passkey,
+    // stored or kept, removed or not, is updated, and a passkey kept as new stays new.
+    public Task AddOrUpdatePasskeyAsync(TUser user, UserPasskeyInfo passkey, CancellationToken cancellationToken)
+    {
+        ThrowIfEnded(cancellationToken);
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(passkey);
+
+        var changes = _kept.Of(user);
+        var key = IdentityRecords.UserPasskeyKey(passkey.CredentialId);
+        var own = changes.Restore(IdentityRecords.UserPasskey, key) ?? changes.Get(IdentityRecords.UserPasskey, key);
+        if (own?.Get<string>(IdentityRecords.UserId) == user.Id)
+        {
+            IdentityRecords.UpdatePasskey(own, passkey);
+            changes.Change(own);
+        }
+        else
+        {
+            changes.Add(IdentityRecords.NewUserPasskey(Database, user.Id, passkey), whenTaken: null);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<IList<UserPasskeyInfo>> GetPasskeysAsync(TUser user, CancellationToken cancellationToken)
+    {
+        ThrowIfEnded(cancellationToken);
+        ArgumentNullException.ThrowIfNull(user);
+
+        return Task.FromResult<IList<UserPasskeyInfo>>([.. Stored(IdentityRecords.UserPasskey, user).Select(IdentityRecords.ToPasskeyInfo)]);
+    }
+
+    // The sign-in with a passkey: the base has no member for it.
+    public Task<TUser?> FindByPasskeyIdAsync(byte[] credentialId, CancellationToken cancellationToken)
+    {
+        ThrowIfEnded(cancellationToken);
+        ArgumentNullException.ThrowIfNull(credentialId);
+
+        var passkey = Database.Set(IdentityRecords.UserPasskey).Get(IdentityRecords.UserPasskeyKey(credentialId));
+        return Task.FromResult(passkey is null ? null : Database.Set<TUser>().Get(passkey.Get<string>(IdentityRecords.UserId)!));
+    }
+
+    public Task<UserPasskeyInfo?> FindPasskeyAsync(TUser user, byte[] credentialId, CancellationToken cancellationToken)
+    {
+        ThrowIfEnded(cancellationToken);
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(credentialId);
+
+        var passkey = FindOwnPasskey(user, credentialId);
+        return Task.FromResult(passkey is null ? null : IdentityRecords.ToPasskeyInfo(passkey));
+    }
+
+    public Task RemovePasskeyAsync(TUser user, byte[] credentialId, CancellationToken cancellationToken)
+    {
+        ThrowIfEnded(cancellationToken);
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(credentialId);
+
+        if (FindOwnPasskey(user, credentialId) is { } passkey)
+        {
+            _kept.Of(user).Remove(passkey);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    // The passkey of this user as its kept changes leave it; one of somebody else is not found.
+    private LatticeRecord? FindOwnPasskey(TUser user, byte[] credentialId)
+    {
+        var passkey = _kept.Of(user).Get(IdentityRecords.UserPasskey, IdentityRecords.UserPasskeyKey(credentialId));
+        return passkey?.Get<string>(IdentityRecords.UserId) == user.Id ? passkey : null;
+    }
 
     // --- Shared ---
 

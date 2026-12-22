@@ -20,7 +20,7 @@ namespace Moltaro.Lattice.AspNet.Identity;
 /// <see cref="CreateDescriptor{TUser, TRole}"/> returns the same text.
 /// </para>
 /// <para>
-/// <b>What the stores need.</b> Seven entity types:
+/// <b>What the stores need.</b> Eight entity types:
 /// </para>
 /// <list type="table">
 /// <item><term>the user</term><description>The entity type bound to the application's user class, under any name. The fields of <see cref="IdentityUser{TKey}"/>, with its <c>Id</c> as the key and <c>ConcurrencyStamp</c> as the version; unique index <c>ByNormalizedUserName</c>, index <c>ByNormalizedEmail</c>.</description></item>
@@ -30,11 +30,12 @@ namespace Moltaro.Lattice.AspNet.Identity;
 /// <item><term>IdentityUserLogin</term><description>One external login, with the key (<c>LoginProvider</c>, <c>ProviderKey</c>). Index <c>ByUser</c>.</description></item>
 /// <item><term>IdentityUserToken</term><description>One named value of a user: authentication tokens, the authenticator key, recovery codes. The key is (<c>UserId</c>, <c>LoginProvider</c>, <c>Name</c>). Index <c>ByUser</c>.</description></item>
 /// <item><term>IdentityRoleClaim</term><description>One claim of one role, with a generated <c>Id</c> as the key. Index <c>ByRole</c>.</description></item>
+/// <item><term>IdentityUserPasskey</term><description>One passkey of one user, with its credential id as the key, held as Base64Url text because a Binary field cannot be a key. The public key, the attestation object and the client data are Binary fields, the transports a nullable List of String. Index <c>ByUser</c>.</description></item>
 /// </list>
 /// <para>
 /// The default declaration is the exact list of fields, keys and indexes. The database keeps
 /// values unique, not the stores: user names and role names by a unique index; memberships,
-/// external logins and tokens by the primary key. The version lets it refuse a save or a
+/// external logins, tokens and passkeys by the primary key. The version lets it refuse a save or a
 /// delete of a user or a role that has changed since it was read.
 /// </para>
 /// <para>
@@ -103,7 +104,8 @@ public static class LatticeIdentitySchema
     /// A schema that passes declares, for each entity type of the default declaration: the same
     /// primary key, with its fields in the same order; every field, with the same type,
     /// nullability and string comparison; every index, on the same fields, and unique where the
-    /// default is. The version of the user and of the role is <c>ConcurrencyStamp</c>. A field
+    /// default is. The element of a list is compared as a field is. The version of the user and of
+    /// the role is <c>ConcurrencyStamp</c>. A field
     /// that the application added to another entity type is nullable, and only such a field is the
     /// version there. The check does not bind the classes: a property without a field is found by
     /// the database when the class is first used.
@@ -207,6 +209,11 @@ public static class LatticeIdentitySchema
             {
                 problems.Add($"field '{actual.Name}.{field.Name}' must have the comparison {field.Declaration.Comparison}");
             }
+            else if (field.Declaration.Element is { } element && !IsSame(element, found.Declaration.Element!))
+            {
+                var nullable = element.IsNullable ? "nullable " : "";
+                problems.Add($"field '{actual.Name}.{field.Name}' must be a list of {nullable}{element.Type} with the comparison {element.Comparison}");
+            }
         }
 
         // The application's own class fills the fields it adds to the user and the role. The
@@ -224,6 +231,10 @@ public static class LatticeIdentitySchema
             }
         }
     }
+
+    // An element of a list is compared as a field is.
+    private static bool IsSame(LatticeValueDeclaration required, LatticeValueDeclaration actual) =>
+        actual.Type == required.Type && actual.IsNullable == required.IsNullable && actual.Comparison == required.Comparison;
 
     private static void CompareIndexes(LatticeEntityType required, LatticeEntityType actual, List<string> problems)
     {

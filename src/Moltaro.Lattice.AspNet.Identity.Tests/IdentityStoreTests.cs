@@ -70,10 +70,12 @@ public sealed class IdentityStoreTests
         Assert.Single(scope.Users.Users);
     }
 
-    [Fact]
-    public async Task Registering_one_name_from_many_callers_at_once_creates_one_user()
+    [Theory]
+    [InlineData(StoresOnEnum.Master)]
+    [InlineData(StoresOnEnum.Child)]
+    public async Task Registering_one_name_from_many_callers_at_once_creates_one_user(StoresOnEnum storesOn)
     {
-        await using var app = await IdentityApp.StartAsync();
+        await using var app = await IdentityApp.StartAsync(storesOn: storesOn);
 
         // Each caller is its own unit of work, as concurrent web requests are.
         var results = await Task.WhenAll(Enumerable.Range(0, 32).Select(async _ =>

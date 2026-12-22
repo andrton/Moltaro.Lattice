@@ -34,12 +34,12 @@ internal static class UserParts
     };
 
     // Stores a part of a stored user in a unit of work of its own.
-    public static async Task StoreAsync(IdentityApp app, string userId, UserPartEnum part)
-    {
-        await using var scope = app.NewScope();
-        var user = (await scope.Users.FindByIdAsync(userId))!;
-        Assert.True((await AddAsync(scope.Users, user, part)).Succeeded);
-    }
+    public static Task StoreAsync(IdentityApp app, string userId, UserPartEnum part) =>
+        app.OnMasterAsync(async scope =>
+        {
+            var user = (await scope.Users.FindByIdAsync(userId))!;
+            Assert.True((await AddAsync(scope.Users, user, part)).Succeeded);
+        });
 
     public static int Count(IdentityApp app, string userId, UserPartEnum part) =>
         app.Count($"IdentityUser{part}", "ByUser", userId);

@@ -17,6 +17,8 @@
     <ProjectReference Include="..\Moltaro.Lattice.AspNet.Identity\Moltaro.Lattice.AspNet.Identity.csproj" />
     <!-- The tests open their database through LatticeDatabase, which is in the engine. -->
     <ProjectReference Include="..\Moltaro.Lattice.Engine\Moltaro.Lattice.Engine.csproj" />
+    <!-- The restart of a durable master, in the PostgreSQL lane. -->
+    <ProjectReference Include="..\Moltaro.Lattice.PostgreSql\Moltaro.Lattice.PostgreSql.csproj" />
     <ProjectReference Include="..\Moltaro.Lattice.TestSupport\Moltaro.Lattice.TestSupport.csproj" />
   </ItemGroup>
   <ItemGroup>
