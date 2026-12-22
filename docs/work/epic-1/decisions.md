@@ -34,7 +34,7 @@ before S25Q. The other findings went to the documents that own their code:
 | No stress of reads against relocation that never stops, on ARM64 | [S35](sprints/s35.md) |
 | A durable write stream that never pauses may stop compaction | [S41](sprints/s41.md), with Q71 |
 | `WriteCoordinator` does the store's work; `Arena` holds the search for destinations | [B11, B12](../refactoring.md#review-of-21-december-2026) |
-| Identity: a write at once leaves a role after a lost race; its secrets cross the replication port | [Epic 2](../epic-2/README.md) |
+| Identity: a write at once leaves a role after a lost race; its secrets cross the replication port | [Epic 2](../../design/identity-stores.md) |
 | The merges of S33G and S33H after a red run of `main` | A rule in the [development process](../process.md#cost-against-value) |
 
 ## S33H the database name

@@ -38,19 +38,19 @@ entry is written and answered is in [how the register is used](open-questions.md
 
 | | |
 | --- | --- |
-| **Found** | 21 December 2026, by the implementer of [S01 of Epic 2](epic-2/sprints/s01.md), and again by its reviewer. |
+| **Found** | 21 December 2026, by the implementer of [S01 of Epic 2](https://github.com/andrton/Moltaro.Lattice/blob/b26e0ee4e45f28effb1dd74c241d63134aac1624/docs/work/epic-2/sprints/s01.md), and again by its reviewer. |
 | **Question** | A recovery code is redeemed with one copy of a user, a validator refuses the save, and the shorter list of codes stays kept. Another request redeems a second code. If the application then copies the current `ConcurrencyStamp` into its old copy before it saves, the save passes, and the kept list makes the second code valid again. The store could remember the version a kept change was made at and refuse the save. |
 | **First answer** | No check: an application that replaces the version asks for its old copy to win. The review showed that this reaches another user. A removal of an external login is kept unsaved in one store; the same object is saved through a second store, which removes the login; another user adds that login; the first store then saves, and deletes or takes over what is now the login of the other user. |
-| **Answered** | By the planner of Epic 2 on 21 December 2026: the store checks it. It remembers the version the object had at the first kept change and reports a concurrency failure when the object holds another one at the save. An object without kept changes is saved with the version it holds. The rule is in the [design of Epic 2](epic-2/README.md#design), and the guide of [S03](epic-2/sprints/s03.md) says what an application sees. |
+| **Answered** | By the planner of Epic 2 on 21 December 2026: the store checks it. It remembers the version the object had at the first kept change and reports a concurrency failure when the object holds another one at the save. An object without kept changes is saved with the version it holds. The rule is in the [design of the stores](../design/identity-stores.md#the-kept-changes), and the [Identity guide](../guide/identity.md#one-user-one-copy) says what an application sees. |
 
 ### Q104. Does a change of a user see the changes kept before it?
 
 | | |
 | --- | --- |
-| **Found** | 21 December 2026, by the independent reviewer of [S01 of Epic 2](epic-2/sprints/s01.md). |
+| **Found** | 21 December 2026, by the independent reviewer of [S01 of Epic 2](https://github.com/andrton/Moltaro.Lattice/blob/b26e0ee4e45f28effb1dd74c241d63134aac1624/docs/work/epic-2/sprints/s01.md). |
 | **Question** | A validator refuses a user after an external login was added to it, so the login stays kept and is not stored. The application then removes that login from the same object. The brief lets only the lookups of a token and of a membership see what is kept. A store that follows it literally finds no login in the database to remove, reports success, and the same save stores the login: whoever holds that account can sign in. A claim behaves the same way. |
 | **Until answered** | Taken by the coordinator of S01: a change is applied to the state that the changes kept before it for the same object left. A login or a claim that was added and never saved is removed or replaced like a stored one, and one whose removal is kept is absent. Lists and searches still read the database only. |
-| **Answered** | By the planner of Epic 2 on 21 December 2026: as taken. The removal of a login or a claim that a user no longer wants wins over an addition that was never saved. Where this departs from the relational stores, it is the safer side. The rule is in the [design of Epic 2](epic-2/README.md#design). |
+| **Answered** | By the planner of Epic 2 on 21 December 2026: as taken. The removal of a login or a claim that a user no longer wants wins over an addition that was never saved. Where this departs from the relational stores, it is the safer side. The rule is in the [design of the stores](../design/identity-stores.md#the-kept-changes). |
 
 ### Q100. Does a durable store keep the .NET class of an entity type?
 
@@ -404,7 +404,7 @@ entry is written and answered is in [how the register is used](open-questions.md
 | **Found** | 14 November 2026, tests of Epic 1, sprint S02 |
 | **Question** | The brief of S02 says the Identity package's "descriptor and its validation follow the new form". It does not say whether the validation of an application's schema also compares the comparison and the string storage of a field, or the identities of the indexes, with what the package needs |
 | **Answer** | The owner, 14 November 2026, through the planner's session: the validation compares, for every field of the default declaration, its type, its nullability and its string comparison. It compares neither the string storage nor an identity. The comparison decides which values are equal, so what an index finds and what a unique index refuses, and Identity tells some of its values apart by case; the storage changes memory and the cost of a write only; identities belong to the application's schema, and the stores address everything by name |
-| **Where the rule lives** | [Epic 2](epic-2/README.md), "The schema belongs to the application". It is implemented in Epic 2; during Epic 1 the validation keeps comparing type and nullability |
+| **Where the rule lives** | [The stores of ASP.NET Core Identity](../design/identity-stores.md#the-schema-belongs-to-the-application), "The schema belongs to the application". It is implemented in Epic 2; during Epic 1 the validation keeps comparing type and nullability |
 
 ### Q14. A class can fail to bind with an exception that is not a `LatticeException`
 

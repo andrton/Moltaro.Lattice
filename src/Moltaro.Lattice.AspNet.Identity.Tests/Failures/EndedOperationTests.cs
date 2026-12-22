@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Moltaro.Lattice.AspNet.Identity.Tests.Users;
 
 namespace Moltaro.Lattice.AspNet.Identity.Tests.Failures;
 
@@ -28,7 +29,7 @@ public sealed class EndedOperationTests
         // Nor was a change kept for a later save.
         Assert.True((await scope.Users.UpdateAsync(user)).Succeeded);
         Assert.True((await scope.Roles.UpdateAsync(role)).Succeeded);
-        foreach (var entityName in new[] { "IdentityUserRole", "IdentityUserClaim", "IdentityUserLogin", "IdentityUserToken" })
+        foreach (var entityName in new[] { "IdentityUserRole", "IdentityUserClaim", "IdentityUserLogin", "IdentityUserToken", "IdentityUserPasskey" })
         {
             Assert.Equal(0, app.Count(entityName, "ByUser", userId));
         }
@@ -160,6 +161,8 @@ public sealed class EndedOperationTests
         var claims = (IUserClaimStore<AppUser>)users;
         var logins = (IUserLoginStore<AppUser>)users;
         var tokens = (IUserAuthenticationTokenStore<AppUser>)users;
+        var passkeys = (IUserPasskeyStore<AppUser>)users;
+        var passkey = Passkeys.New(Passkeys.CredentialId(16));
         var roleClaims = (IRoleClaimStore<AppRole>)roles;
 
         return
@@ -187,6 +190,11 @@ public sealed class EndedOperationTests
             ("Set a token", token => tokens.SetTokenAsync(user, "github", "access_token", "secret", token)),
             ("Get a token", token => tokens.GetTokenAsync(user, "github", "access_token", token)),
             ("Remove a token", token => tokens.RemoveTokenAsync(user, "github", "access_token", token)),
+            ("Add or update a passkey", token => passkeys.AddOrUpdatePasskeyAsync(user, passkey, token)),
+            ("Get the passkeys", token => passkeys.GetPasskeysAsync(user, token)),
+            ("Find a user by passkey", token => passkeys.FindByPasskeyIdAsync(passkey.CredentialId, token)),
+            ("Find a passkey", token => passkeys.FindPasskeyAsync(user, passkey.CredentialId, token)),
+            ("Remove a passkey", token => passkeys.RemovePasskeyAsync(user, passkey.CredentialId, token)),
             ("Create a role", token => roles.CreateAsync(new AppRole("Reviewer") { NormalizedName = "REVIEWER" }, token)),
             ("Update a role", token => roles.UpdateAsync(role, token)),
             ("Delete a role", token => roles.DeleteAsync(role, token)),

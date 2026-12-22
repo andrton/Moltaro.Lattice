@@ -5,11 +5,10 @@ using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.AspNet.Identity;
 
-// The user store. The base class from Microsoft.Extensions.Identity.Stores implements the Identity
-// store interfaces on top of the members below, all but the one of passkeys, which is implemented here.
+// The user store, on the base class from Microsoft.Extensions.Identity.Stores, with passkeys added.
 // A role, claim, login, token or passkey is kept for the user object it was changed with and written
-// when that object is saved (KeptChanges). Names, logins and passkeys are kept unique by the database:
-// no member reads first to see whether a value is free.
+// when that object is saved (KeptChanges). The database keeps names, logins and passkeys unique.
+// Design: docs/design/identity-stores.md.
 internal sealed class LatticeUserStore<TUser, TRole>
     : UserStoreBase<TUser, TRole, string, IdentityUserClaim<string>, IdentityUserRole<string>, IdentityUserLogin<string>, IdentityUserToken<string>, IdentityRoleClaim<string>>,
     IUserPasskeyStore<TUser>

@@ -6,7 +6,7 @@ delivered over several sprints.
 | Epic | Result | Status |
 | --- | --- | --- |
 | [1. Core](epic-1/README.md) | The database engine behind the existing public contract, as the first production milestone | Planned from the accepted [engine design](../design/planning-handoff.md): 42 sprints with briefs. The owner answered its questions on 14 November 2026, and those of the first independent review; the owner answered those of the later reviews as well, and seven independent reviews followed; the last found nothing that blocks. The owner approved the plan by merging it. In progress: the epic document has the status of every sprint |
-| [2. Storage for ASP.NET Core Identity](epic-2/README.md) | A package that keeps the users and roles of a standard ASP.NET Core Identity application in a Lattice database | Approved by the owner on 21 December 2026 in three sprints, all done: the stores work on a master, through a child and after a restart, passkeys included, and the package has a guide. The architect's review was carried out in S03R; the close of the epic remains |
+| 2. Storage for ASP.NET Core Identity | A package that keeps the users and roles of a standard ASP.NET Core Identity application in a Lattice database | Done on 22 December 2026, in three sprints and a refactoring sprint: the stores work on a master, through a child and after a restart, passkeys included. What it delivered is in the [Identity guide](../guide/identity.md) and the [design of the stores](../design/identity-stores.md) |
 | [3. After the first milestone](epic-3-after-the-first-milestone.md) | Change subscription, the lookup of referring entities, and what the first milestone left out | Outline; opened 18 November 2026. Comes after Epic 2 |
 
 The [refactoring backlog](refactoring.md) holds what the architect's review and the
@@ -14,8 +14,8 @@ reviews of understandability have named, and the P3 findings a review left after
 round, until a refactoring sprint carries it out; what is done or refused moves to the
 [refactoring archive](refactoring-archive.md).
 
-Epic 2 runs [beside Epic 1](epic-2/README.md#beside-epic-1), in branches of its own. It is the first
-real consumer of the database and adapts to it: the scope of the engine is set by its accepted
+Epic 2 ran beside Epic 1, in branches of its own. It was the first
+real consumer of the database and adapted to it: the scope of the engine is set by its accepted
 design, not by a consumer.
 
 How an epic is planned, carried out sprint by sprint and reviewed is described in the
@@ -45,7 +45,7 @@ An epic whose sprints have briefs is a folder, so that an agent reads the index 
 brief of its sprint instead of the whole epic. Epic 1 is the folder
 [`epic-1/`](epic-1/README.md): an index with the goal, the scope, the rules of its sprints
 and the status of each, one file for each other part, and one file per sprint under
-`sprints/`. Epic 2 is the folder [`epic-2/`](epic-2/README.md). Epic 3 stays a single file until it
+`sprints/`. Epic 2 was such a folder until it was finished. Epic 3 stays a single file until it
 has sprints with briefs.
 
 A requirement level is one of:
