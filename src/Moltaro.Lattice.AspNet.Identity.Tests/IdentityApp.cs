@@ -53,8 +53,8 @@ internal sealed class IdentityApp : IAsyncDisposable
             return new IdentityApp(master, null, services, services);
         }
 
-        // The child's waits for a position, the one of each write it forwards among them, have the
-        // patience of a test.
+        // A write through the child completes when the child has applied it, and a wait for a position ends
+        // by the SynchronizationTimeout of the child; the test bounds both with TestWait.Bound.
         var child = LatticeDatabase.Create(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,

@@ -123,10 +123,12 @@ public sealed class RoleStoreTests
 
     // RoleManager looks for the name before it calls the store. The store is called directly here, as
     // if the name had been taken after that look.
-    [Fact]
-    public async Task Role_that_takes_the_name_of_another_through_the_store_is_a_duplicate_role_name()
+    [Theory]
+    [InlineData(StoresOnEnum.Master)]
+    [InlineData(StoresOnEnum.Child)]
+    public async Task Role_that_takes_the_name_of_another_through_the_store_is_a_duplicate_role_name(StoresOnEnum storesOn)
     {
-        await using var app = await IdentityApp.StartAsync();
+        await using var app = await IdentityApp.StartAsync(storesOn: storesOn);
         await app.AddRoleAsync("Auditor");
         var reviewerId = await app.AddRoleAsync("Reviewer");
         await using var scope = app.NewScope();
