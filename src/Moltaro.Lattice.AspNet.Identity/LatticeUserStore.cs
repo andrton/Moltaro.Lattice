@@ -294,7 +294,7 @@ internal sealed class LatticeUserStore<TUser, TRole>
         if (changes.Restore(IdentityRecords.UserLogin, IdentityRecords.UserLoginKey(login.LoginProvider, login.ProviderKey)) is { } own)
         {
             IdentityRecords.SetLoginName(own, login.ProviderDisplayName);
-            changes.Put(own);
+            changes.Change(own);
         }
         else
         {

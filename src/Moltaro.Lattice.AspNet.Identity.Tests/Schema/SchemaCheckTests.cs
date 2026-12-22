@@ -50,7 +50,7 @@ public sealed class SchemaCheckTests
         Assert.Contains("entity type 'IdentityUserPasskey' is missing", exception.Message);
     }
 
-    // A schema that passes the check must not fail when the store writes the list.
+    // The element of a list is compared as a field is: its type, its nullability and its string comparison.
     [Theory]
     [InlineData("""{ "Type": "Int32" }""")]
     [InlineData("""{ "Type": "String", "Nullable": true }""")]

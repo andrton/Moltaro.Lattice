@@ -15,9 +15,9 @@ internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, 
     // The version the owner had when the first of the changes was made. A save at another one is refused.
     public string? OwnerVersion { get; private set; }
 
-    // Whether a stored record of the owner was changed or removed since nothing was kept, even if it was
-    // added again later. The changes rest on the owner as it was stored then, which an insert of the
-    // owner does not check. Once nothing is kept, the next StartAt clears it.
+    // Whether a stored record of the owner was changed through Change or removed since nothing was kept,
+    // even if it was added again later. The changes rest on the owner as it was stored then, which an
+    // insert of the owner does not check. Once nothing is kept, the next StartAt clears it.
     public bool BasedOnStored { get; private set; }
 
     // Before a lookup or a change. The version is taken over only while nothing is kept.
@@ -58,7 +58,8 @@ internal sealed class KeptChanges(ILatticeDatabase database, string ownerField, 
     public void Add(LatticeRecord record, IdentityError? whenTaken) =>
         _changes[IdOf(record)] = new KeptChange(record, IsNew: true, WhenTaken: whenTaken);
 
-    // Stores a record of the owner, over the stored one if there is one. It does not ask whose that is.
+    // Stores a record of the owner, over the stored one if there is one. Only for a record whose key names
+    // its owner or is generated, a token or a claim: it does not ask whose the stored one is.
     public void Put(LatticeRecord record) => _changes[IdOf(record)] = new KeptChange(record);
 
     // Changes a record of the owner that Get or Restore returned. One kept as new stays new, so it never
