@@ -20,6 +20,9 @@ internal sealed class ReplyNodes : IAsyncDisposable
 {
     public static readonly TimeSpan SlowPeerTimeout = TimeSpan.FromSeconds(10);
 
+    // The default, named so that a test can move the clocks past it.
+    public static readonly TimeSpan OperationRetention = TimeSpan.FromMinutes(15);
+
     // The shortest frame of a reply to a status request: the header, then the kind, the operation ID and the state
     // (ForwardEncoding.WriteStatus), then the check.
     public const int ShortestStatusReplyFrame = WireFrame.HeaderSize + 1 + ForwardEncoding.IdLength + 1 + Protocol.CheckSize;
@@ -31,7 +34,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
     private readonly SentReplies _sent;
 
     private ReplyNodes(EngineDatabase master, LoadedPeer peer, ControlledTime operations, ControlledTime delivery, StrongBox<int> accepted,
-        SentReplies sent)
+        SentReplies sent, long unconnected)
     {
         Master = master;
         Peer = peer;
@@ -39,9 +42,14 @@ internal sealed class ReplyNodes : IAsyncDisposable
         Delivery = delivery;
         _accepted = accepted;
         _sent = sent;
+        Unconnected = unconnected;
     }
 
     public EngineDatabase Master { get; }
+
+    // The charge of the budget of the master before the peer connected, once the child that supplied the Hello had
+    // gone (Handshake.RecordSettledAsync).
+    public long Unconnected { get; }
 
     public LoadedPeer Peer { get; }
 
@@ -85,6 +93,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
             Schema = MarkedRoot.Schema,
             ListenUri = MasterAndChild.Loopback,
             SlowPeerTimeout = SlowPeerTimeout,
+            OperationRetention = OperationRetention,
             // A limit that a held array can fill (LoadRoom).
             MemoryLimit = 16L * InstanceBudget.Segment,
         }, new EngineTestInputs
@@ -105,8 +114,9 @@ internal sealed class ReplyNodes : IAsyncDisposable
         try
         {
             var handshake = await Handshake.RecordSettledAsync(master);
+            var unconnected = master.Budget.Charged;
             var peer = await LoadedPeer.ConnectAsync(master, handshake);
-            return new ReplyNodes(master, peer, operations, delivery, accepted, sent);
+            return new ReplyNodes(master, peer, operations, delivery, accepted, sent, unconnected);
         }
         catch
         {
