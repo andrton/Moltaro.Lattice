@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Replication;
@@ -311,5 +312,109 @@ public sealed class ReceiveDeadlineTests
         Assert.NotNull(child.Set<PieceSchema.Piece>().Get(2L));
         Assert.Equal(change.Position, child.Position);
         await AwaitReceiveAsync(time);
+    }
+
+    // The relay holds the transaction. Once the deadline has ended the receive and before the child decides, the test
+    // sends the transaction to the child and waits until all of it is in the child's socket.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Bytes_waiting_in_the_system_when_the_deadline_ends_the_receive_are_read_and_with_nothing_waiting_the_child_is_lost(bool waiting)
+    {
+        var time = new ControlledTime();
+        var held = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connected = new TaskCompletionSource<Socket>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
+        {
+            SilenceTime = new ControlledTime(),
+            DeliveryTime = new ControlledTime(),
+        });
+        await using var relay = FrameRelay.Start(master.ListenUri!, frame => frame.Kind == FrameKindEnum.Transaction ? [] : [frame]);
+        await using var link = new LoopbackLink(relay.Address, (from, to, token) =>
+        {
+            connected.TrySetResult(to);
+            return LoopbackLink.CopyAsync(from, to, token);
+        });
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
+        {
+            SilenceTime = time,
+            BeforeChildReceiveDecision = async socket =>
+            {
+                if (!waiting)
+                {
+                    return;
+                }
+
+                var bytes = await held.Task.WaitAsync(Bound);
+                using var deadline = new CancellationTokenSource(Bound);
+                await LoopbackLink.SendAsync(await connected.Task.WaitAsync(Bound), bytes, deadline.Token);
+                await Eventually.HoldsAsync(() => socket.Available >= bytes.Length, "The transaction is not waiting in the child's socket.");
+            },
+        });
+        await AwaitReceiveAsync(time);
+        var original = child.Position;
+        var later = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
+        await Eventually.HoldsAsync(() => relay.FromMaster.Any(frame => frame.Kind == FrameKindEnum.Transaction),
+            "The transaction did not reach the relay.");
+        held.SetResult(TransactionPayload.SingleFrameAt(relay, later.Position).Bytes);
+
+        time.Advance(DefaultTimeout);
+        Assert.Equal(1, time.DeliverDueTimers());
+        if (!waiting)
+        {
+            await ExpectLossAsync(child, time, original);
+            return;
+        }
+
+        await child.WaitForPositionAsync(later.Position, Bound).AsTask().WaitAsync(Bound);
+        Assert.NotNull(child.Set<PieceSchema.Piece>().Get(1L));
+        Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
+    }
+
+    // The application is held before the child admits the transaction; the suspension is the child's own switch.
+    [Theory]
+    [InlineData("application")]
+    [InlineData("suspension")]
+    public async Task Local_application_or_a_suspension_held_for_twice_the_timeout_leaves_the_next_wait_its_full_timeout(string pause)
+    {
+        var time = new ControlledTime();
+        using var held = new HeldEngineCallback();
+        var suspended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var nextWait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resumed = false;
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+        {
+            SilenceTime = time,
+            BeforeChildTransactionFrame = pause == "application" ? (_, _) => held.Hold() : null,
+            AfterChildApplicationSuspended = () => suspended.TrySetResult(),
+            BeforeChildSocketRead = () =>
+            {
+                if (Volatile.Read(ref resumed))
+                {
+                    nextWait.TrySetResult();
+                }
+            },
+        });
+        await AwaitReceiveAsync(time);
+        using var stopped = pause == "suspension" ? child.SuspendApplying() : null;
+        var later = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
+        await (stopped is null ? held.ReachedAsync() : suspended.Task.WaitAsync(Bound));
+
+        time.Advance(2 * DefaultTimeout);
+        time.DeliverDueTimers();
+        Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
+        Volatile.Write(ref resumed, true);
+        held.Release();
+        stopped?.Dispose();
+        await Eventually.AtAsync(child, later.Position);
+        await nextWait.Task.WaitAsync(Bound);
+
+        time.Advance(DefaultTimeout - Tick);
+        time.DeliverDueTimers();
+        Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
+        time.Advance(Tick);
+        Assert.Equal(1, time.DeliverDueTimers());
+        await ExpectLossAsync(child, time, later.Position);
     }
 }

@@ -269,7 +269,7 @@ internal sealed class Follower
             }
 
             var frame = await _link.Connection.ReceiveAsync(timeout, waiting ? _received : null,
-                waiting ? _inputs?.BeforeChildReceiveCompletion : null, cancellationToken).ConfigureAwait(false);
+                waiting ? _inputs?.BeforeChildReceiveCompletion : null, _inputs?.BeforeChildSocketRead, cancellationToken).ConfigureAwait(false);
 
             if (frame.Kind == FrameKindEnum.Generation)
             {

@@ -289,14 +289,15 @@ internal sealed class FrameConnection : IDisposable
     // TimeoutException when no whole frame came within the timeout; OperationCanceledException for the token;
     // a failure of the socket as the socket reports it.
     public ValueTask<ReceivedFrame> ReceiveAsync(TimeSpan? timeout, CancellationToken cancellationToken) =>
-        ReceiveAsync(timeout, null, null, cancellationToken);
+        ReceiveAsync(timeout, null, null, null, cancellationToken);
 
     // A following child decides its own deadline at each socket completion,
     // including the last one even if the corresponding timer has yet to run.
     // The callback takes true when this read ends the wait, whether with
-    // a whole frame or with a validation error.
+    // a whole frame or with a validation error. A test sees each socket read begin
+    // (EngineTestInputs.BeforeChildSocketRead).
     public async ValueTask<ReceivedFrame> ReceiveAsync(TimeSpan? timeout, Action<bool>? received,
-        Func<CancellationToken, ValueTask>? beforeCompletion, CancellationToken cancellationToken)
+        Func<CancellationToken, ValueTask>? beforeCompletion, Action? beforeRead, CancellationToken cancellationToken)
     {
         if (TryTake(out var frame))
         {
@@ -319,6 +320,7 @@ internal sealed class FrameConnection : IDisposable
                     throw Protocol.Invalid("A frame larger than those of the handshake came before the connection took its full buffers.");
                 }
 
+                beforeRead?.Invoke();
                 var read = await _socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, deadline?.Token ?? cancellationToken).ConfigureAwait(false);
 
                 if (read == 0)

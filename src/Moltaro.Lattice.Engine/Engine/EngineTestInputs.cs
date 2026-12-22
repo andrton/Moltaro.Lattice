@@ -75,6 +75,15 @@ internal sealed class EngineTestInputs
     // the bytes. A test can delay the receive continuation past the deadline.
     public Func<CancellationToken, ValueTask>? BeforeChildReceiveCompletion { get; init; }
 
+    // Outside locks, on a child after its handshake, before each socket read of what its master sends: in the load,
+    // the catch-up and once ready. The wait for that read counts on the reading clock from before this call, so a
+    // test that moves the clock after it moves it within the wait.
+    public Action? BeforeChildSocketRead { get; init; }
+
+    // Outside locks, on a ready child, once its receive deadline has ended the posted receive and before the reader
+    // decides whether bytes arrived; given the child's socket, so that a test can make bytes wait in it. Not called yet.
+    public Func<Socket, ValueTask>? BeforeChildReceiveDecision { get; init; }
+
     // Outside locks, after freezing delivery evidence at receive expiry and
     // before notifying callers or cancelling either loop.
     public Action<CancellationToken>? AfterMasterTimeout { get; init; }

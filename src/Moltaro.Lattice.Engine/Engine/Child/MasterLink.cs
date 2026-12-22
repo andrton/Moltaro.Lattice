@@ -48,13 +48,15 @@ internal sealed class MasterLink : IDisposable
 
     private readonly TimeSpan _openTimeout;
     private readonly MemoryBudget _budget;
+    private readonly Action? _beforeRead;
 
-    private MasterLink(FrameConnection connection, HelloBody master, TimeSpan openTimeout, MemoryBudget budget)
+    private MasterLink(FrameConnection connection, HelloBody master, TimeSpan openTimeout, MemoryBudget budget, Action? beforeRead)
     {
         _connection = connection;
         Master = master;
         _openTimeout = openTimeout;
         _budget = budget;
+        _beforeRead = beforeRead;
     }
 
     // The Hello of the master: its database, its history and the fingerprint of its schema.
@@ -65,9 +67,9 @@ internal sealed class MasterLink : IDisposable
     // from it, also when it accepted the connection and replied nothing within the time left;
     // InvalidConfiguration when it serves a database of another name; ValidationFailed for a reply that is
     // not valid; OperationCanceledException for the token. The open clock runs on the clock given, and a
-    // Waiting frame starts it again.
+    // Waiting frame starts it again. A test sees each socket read of the load begin (beforeRead).
     public static async Task<MasterLink> ConnectAsync(Uri masterUri, TimeSpan openTimeout, HelloBody hello, MemoryBudget budget,
-        TimeProvider time, CancellationToken cancellationToken)
+        TimeProvider time, Action? beforeRead, CancellationToken cancellationToken)
     {
         var endPoint = EndPointOf(masterUri);
         var started = time.GetTimestamp();
@@ -116,7 +118,7 @@ internal sealed class MasterLink : IDisposable
 
                     var master = MasterOf(reply, hello, masterUri);
 
-                    return new MasterLink(connection, master, openTimeout, budget);
+                    return new MasterLink(connection, master, openTimeout, budget, beforeRead);
                 }
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -164,7 +166,7 @@ internal sealed class MasterLink : IDisposable
 
         while (true)
         {
-            var frame = await _connection.ReceiveAsync(_openTimeout, cancellationToken).ConfigureAwait(false);
+            var frame = await _connection.ReceiveAsync(_openTimeout, null, null, _beforeRead, cancellationToken).ConfigureAwait(false);
 
             if (frame.Kind != FrameKindEnum.Schema)
             {
@@ -197,7 +199,7 @@ internal sealed class MasterLink : IDisposable
         {
             while (true)
             {
-                var frame = await _connection.ReceiveAsync(_openTimeout, cancellationToken).ConfigureAwait(false);
+                var frame = await _connection.ReceiveAsync(_openTimeout, null, null, _beforeRead, cancellationToken).ConfigureAwait(false);
 
                 switch (frame.Kind)
                 {
