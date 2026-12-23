@@ -63,12 +63,14 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
     }
 
     // Whether a timer is armed to fall due the time given from now: tells a wait of a known length from others.
-    public bool HasTimerDueIn(TimeSpan dueTime)
+    public bool HasTimerDueIn(TimeSpan dueTime) => TimersDueIn(dueTime) > 0;
+
+    public int TimersDueIn(TimeSpan dueTime)
     {
         lock (_gate)
         {
             var dueAt = Volatile.Read(ref _timestamp) + dueTime.Ticks;
-            return _timers.Any(timer => timer.DueAt == dueAt);
+            return _timers.Count(timer => timer.DueAt == dueAt);
         }
     }
 

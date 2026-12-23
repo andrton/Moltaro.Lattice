@@ -67,10 +67,9 @@ public sealed class LoadMemoryWaitTests
         var loadBytes = Assert.Single(reservations);
         var cursors = TurnMaster.Cursors(master);
         using var room = LoadRoom.Leave(master, loadBytes - 1);
-        var arms = time.ArmCount;
 
         await using var waiting = TurnChild.Start(master);
-        await Eventually.HoldsAsync(() => reservations.Count == 2 && master.LoadTurns!.Held == 1 && time.ArmCount > arms,
+        await Eventually.HoldsAsync(() => reservations.Count == 2 && master.LoadTurns!.Held == 1 && time.HasTimerDueIn(OpenTimeout),
             "The child whose turn came did not try to reserve its load and wait for memory.");
 
         time.Advance(OpenTimeout - Tick);
@@ -104,17 +103,15 @@ public sealed class LoadMemoryWaitTests
         var handshake = await Handshake.RecordSettledAsync(master);
         var recorded = reservations.Count;
         using var room = LoadRoom.Leave(master, loadBytes - 1);
-        var arms = time.ArmCount;
 
         using var expiring = await Peer.ConnectAsync(master.ListenUri!);
         await expiring.SendAsync(handshake.Hello);
-        await Eventually.HoldsAsync(() => reservations.Count == recorded + 1 && master.LoadTurns!.Held == 1 && time.ArmCount > arms,
+        await Eventually.HoldsAsync(() => reservations.Count == recorded + 1 && master.LoadTurns!.Held == 1 && time.HasTimerDueIn(OpenTimeout),
             "The connection whose turn came did not try to reserve its load and wait for memory.");
         time.Advance(TimeSpan.FromSeconds(1));
-        arms = time.ArmCount;
         using var next = await Peer.ConnectAsync(master.ListenUri!);
         await next.SendAsync(handshake.Hello);
-        await Eventually.HoldsAsync(() => master.LoadTurns!.Waiting == 1 && time.ArmCount > arms,
+        await Eventually.HoldsAsync(() => master.LoadTurns!.Waiting == 1 && time.HasTimerDueIn(OpenTimeout),
             "The next connection did not join the line with its wait armed.");
 
         time.Advance(OpenTimeout - TimeSpan.FromSeconds(1) - Tick);
