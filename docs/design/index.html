@@ -404,6 +404,9 @@ A <code>SynchronizationTimeout</code> with <code>CommittedPosition</code> alread
 proves commit. Wait for the position before a dependent read.</p>
 <h2 id="replica-lifecycle">Replica lifecycle</h2>
 <p>Initial loading and live updates come from master memory over the internal connection.
+The master listens at every address of its machine that the host of its <code>ListenUri</code> stands
+for, or its open fails. It ends a connection that has not introduced itself within a third
+of its <code>SlowPeerTimeout</code>.
 Its handshake checks that both nodes speak the same formats and serve the same
 <code>DatabaseName</code>: a master answers a child of another name with its reply alone, and the
 child's open fails at once with <code>InvalidConfiguration</code>, both names in the message.

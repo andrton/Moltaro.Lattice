@@ -289,6 +289,9 @@ proves commit. Wait for the position before a dependent read.
 ## Replica lifecycle
 
 Initial loading and live updates come from master memory over the internal connection.
+The master listens at every address of its machine that the host of its `ListenUri` stands
+for, or its open fails. It ends a connection that has not introduced itself within a third
+of its `SlowPeerTimeout`.
 Its handshake checks that both nodes speak the same formats and serve the same
 `DatabaseName`: a master answers a child of another name with its reply alone, and the
 child's open fails at once with `InvalidConfiguration`, both names in the message.
