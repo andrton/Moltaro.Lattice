@@ -68,8 +68,8 @@ internal sealed class EngineTestInputs
     // included) and forwarding on a child.
     public TimeProvider? DeliveryTime { get; init; }
 
-    // Independent of write and delivery deadlines. Controls idle sends on a
-    // master and the waits of a ready child for bytes. Null uses system time.
+    // Independent of write and delivery deadlines. Controls the idle sends of either node and the wait of either for the
+    // next byte of the other, once the child is ready. Null uses system time.
     public TimeProvider? SilenceTime { get; init; }
 
     // Outside locks, after a socket read on a ready child and before consuming
@@ -84,6 +84,11 @@ internal sealed class EngineTestInputs
     // Outside locks, on a ready child, once its receive deadline has ended the posted receive and before the reader
     // decides whether bytes arrived; given the child's socket, so that a test can make bytes wait in it.
     public Func<Socket, ValueTask>? BeforeChildReceiveDecision { get; init; }
+
+    // Outside locks, on the connection of a ready child on a master, once the deadline of its silence has ended the posted
+    // receive and before the master decides whether bytes arrived; given the socket of the master, so that a test can make
+    // bytes wait in it.
+    public Func<Socket, ValueTask>? BeforeMasterReceiveDecision { get; init; }
 
     // Outside locks, after freezing delivery evidence at receive expiry and
     // before notifying callers or cancelling either loop.

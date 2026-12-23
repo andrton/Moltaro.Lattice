@@ -34,8 +34,8 @@ internal sealed class BreakerNodes : IAsyncDisposable
 
     public ControlledTime ChildTime { get; } = new();
 
-    // The clock of the idle sends of the master (EngineTestInputs.SilenceTime): it sends no heartbeat unless a
-    // probe moves it. The child bears the silence of its master for a day.
+    // The clock of silence of the master (EngineTestInputs.SilenceTime): it sends no heartbeat unless a probe moves it,
+    // and waits for the next byte of its child as long as a probe says. The one of the child stands still.
     public ControlledTime Silence { get; } = new();
 
     public CountingNativeAllocator Allocator { get; } = new();
@@ -51,7 +51,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
     public Action<int, long>? BeforePiece { get; set; }
 
     public static async Task<BreakerNodes> OpenAsync(LatticeSchema? schema = null, long limit = ForwardingNodes.Limit, long? childLimit = null,
-        Func<Socket, ReadOnlyMemory<byte>, CancellationToken, ValueTask<int>>? send = null, bool relay = false)
+        Func<Socket, ReadOnlyMemory<byte>, CancellationToken, ValueTask<int>>? send = null, bool relay = false, TimeSpan? masterSilenceTimeout = null)
     {
         var nodes = new BreakerNodes();
         try
@@ -63,6 +63,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 ListenUri = MasterAndChild.Loopback,
                 MemoryLimit = limit,
+                PeerSilenceTimeout = masterSilenceTimeout ?? TimeSpan.FromDays(1),
             }, new EngineTestInputs
             {
                 Allocator = nodes.Allocator,
@@ -87,6 +88,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
             {
                 Allocator = nodes.ChildAllocator,
                 DeliveryTime = nodes.ChildTime,
+                SilenceTime = new ControlledTime(),
                 DisableBackgroundMaintenance = true,
                 ChildSocketSend = send,
                 BeforeChildWriteAdmission = (sender, _) =>
