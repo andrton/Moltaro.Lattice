@@ -24,7 +24,4 @@ internal struct RetryPause
 
         return pause;
     }
-
-    // After an attempt that succeeded: the next failure waits the first pause again.
-    public void Reset() => _next = default;
 }

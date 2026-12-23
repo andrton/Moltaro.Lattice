@@ -41,39 +41,10 @@ internal static class ListenSockets
     private static Socket[] OpenAll(Uri listenUri, IPAddress[] addresses, Action<int>? afterFirst)
     {
         var sockets = new List<Socket>(addresses.Length);
-        var port = listenUri.Port;
-        LatticeException? absent = null;
 
         try
         {
-            foreach (var address in addresses)
-            {
-                try
-                {
-                    sockets.Add(Bind(address, port));
-                }
-                catch (SocketException exception) when (exception.SocketErrorCode == SocketError.AddressNotAvailable)
-                {
-                    // This machine does not have the address, so no child could reach the master there.
-                    absent ??= Failure(listenUri, address, exception);
-                    continue;
-                }
-                catch (SocketException exception)
-                {
-                    throw Failure(listenUri, address, exception);
-                }
-
-                if (sockets.Count == 1 && addresses.Length > 1)
-                {
-                    port = LocalEndPoint(sockets[0]).Port;
-                    afterFirst?.Invoke(port);
-                }
-            }
-
-            if (sockets.Count == 0)
-            {
-                throw absent!;
-            }
+            BindAll(listenUri, addresses, sockets, afterFirst);
 
             foreach (var socket in sockets)
             {
@@ -86,6 +57,45 @@ internal static class ListenSockets
         {
             Close(sockets);
             throw;
+        }
+    }
+
+    // Adds a socket for each address this machine has, at the port the first one is bound to, and fails without any.
+    private static void BindAll(Uri listenUri, IPAddress[] addresses, List<Socket> sockets, Action<int>? afterFirst)
+    {
+        var port = listenUri.Port;
+        LatticeException? absent = null;
+
+        foreach (var address in addresses)
+        {
+            try
+            {
+                sockets.Add(Bind(address, port));
+            }
+            catch (SocketException exception)
+            {
+                var failure = Failure(listenUri, address, exception);
+
+                if (exception.SocketErrorCode != SocketError.AddressNotAvailable)
+                {
+                    throw failure;
+                }
+
+                // This machine does not have the address, so no child could reach the master there.
+                absent ??= failure;
+                continue;
+            }
+
+            if (sockets.Count == 1 && addresses.Length > 1)
+            {
+                port = LocalEndPoint(sockets[0]).Port;
+                afterFirst?.Invoke(port);
+            }
+        }
+
+        if (sockets.Count == 0)
+        {
+            throw absent!;
         }
     }
 
@@ -116,7 +126,7 @@ internal static class ListenSockets
         }
     }
 
-    // On Linux a port that another socket has bound and does not listen at yet is refused only here.
+    // On Linux two sockets can bind one port while neither listens; the one that listens second is refused here.
     private static void Listen(Uri listenUri, Socket socket)
     {
         try
