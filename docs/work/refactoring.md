@@ -18,6 +18,29 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Found in S34B, 23 December 2026
+
+Found by the implementer, the reviews and the breaker of [S34B](epic-1/sprints/s34b.md), outside its
+brief. Paths are in `src/Moltaro.Lattice.Engine/Engine` unless a path says otherwise.
+
+- **B19, open; not a refactoring.** A MemoryOnly master runs `OperationSubmitting` before it admits the
+  new ID, a Durable master after it has registered the attempt, so two rare cases differ between them;
+  either way the write executes at most once, and the documentation of `OperationSubmitting` names both.
+  A repeat of the ID made inside a callback that then throws executes as the write on MemoryOnly and
+  joins it, failing with the callback's exception, on Durable. A callback that outlasts the window of
+  its new ID gets the write refused as expired on MemoryOnly and executed on Durable. Registering
+  before the callback on MemoryOnly as well, sharing one `Submit` with Durable in
+  `Writes/WriteCoordinator.Admission.cs`, is about 60 lines, and a receipt ended before its write
+  started is then either `Pending` without an outcome or needs a removal from the middle of the age
+  list of `OperationReceipts`, which today only retirement shortens from its oldest end.
+- **B20, open.** A repeat that joins a refused attempt rethrows the very exception object of the
+  original caller, so the original's stack trace shows the joiner's frames, and both callers share
+  one mutable object.
+- **B21, open.** `Tick = TimeSpan.FromTicks(1)` is declared in sixteen files of
+  `src/Moltaro.Lattice.Engine.Tests`, for example `Replication/Forwarding/ForwardingDeadline.cs`,
+  `Locks/LockDeadlineTests.cs` and `Replication/Delivery/DeliveryDeadlineTests.cs`; one shared place
+  would serve them all.
+
 ## Found in S33E, 22 December 2026
 
 Found by the reviews of [S33E](epic-1/sprints/s33e.md), outside its brief. Paths are in
@@ -93,25 +116,6 @@ From the independent review of `0730040f`, part "architecture, code health and t
   `MasterLink`, `PendingRequests`, the sender, the lock endpoint, `Follower` — is built in
   `EngineDatabase` once per instance. S34 builds it per connection in `Child`; its first
   commit moves the code and changes nothing else.
-
-## After the last review round of S33F
-
-From the code review of [S33F](epic-1/sprints/s33f.md) step 2, 19 December 2026. Paths are
-in `src/Moltaro.Lattice.Engine/Engine`.
-
-- **B10, joined to [S34B](epic-1/sprints/s34b.md); not a refactoring.** Tried in S33FR:
-  rounding every re-armed timer up to the whole millisecond moves deadlines that six
-  engine tests state exactly under controlled time — `HeartbeatHandshakeTests` (three
-  cases) and `ReceiveDeadlineTests` at `PendingRequests.ArmReceive`, two
-  `DeliveryDeadlineTests` at `DeliveryTail.Schedule`. S34B rebuilds the timers of
-  `PendingRequests` and takes it as a behavior item. A wait on a `TimeProvider` drops what
-  is below a millisecond, so a timer armed with less ends at once. Three places round a remaining time up, each in
-  its own way: `PositionClock.TimerDelay`, `PendingRequests.ArmReceive` with a floor of
-  1 ms, and `LockWaiter.ShortestDelay`. Timers re-armed with a remaining time in
-  `PeerDeadline`, `PendingRequests`, `DeliveryTail` and the loop of `Checkpoint` round
-  nothing, so each fires early and is armed again until the clock catches up, which is
-  within a millisecond. Every such timer goes through `TimerDelay`, and the other two
-  forms go.
 
 ## After S33 and S34A
 

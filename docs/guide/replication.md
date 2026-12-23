@@ -70,8 +70,9 @@ builds on both ends.
 
 A child keeps trying to reach its master for `OpenTimeout`, 30 seconds by default, so it may
 be started first. If it reaches nothing or receives nothing in that time, opening fails with
-`Unavailable`. A load that keeps arriving is not ended by the timeout, as long as each frame
-arrives whole within it. If the child cannot hold the initial state, or the master drops it
+`Unavailable`. A load that keeps arriving is not ended by the timeout, however slowly it
+arrives: the timeout counts only while the child waits for the next byte, and every byte
+starts it again. If the child cannot hold the initial state, or the master drops it
 for falling behind during the load, opening fails with `Unavailable`; try again after the
 burst of writes.
 
@@ -82,13 +83,15 @@ when capacity returns.
 ## When the stream goes quiet
 
 An idle master sends a small heartbeat every 10 seconds. A child waits up to
-`MasterSilenceTimeout`, 30 seconds by default, for each complete frame. When the wait
-expires, the child stays `Ready` and reports `Disconnected` with the reason `MasterTimeout`;
-this can also happen when the child was too busy to process frames in time.
+`MasterSilenceTimeout`, 30 seconds by default, for the next byte from its master. When no byte
+arrives for that long, the child stays `Ready` and reports `Disconnected` with the reason
+`MasterTimeout`. Every byte that arrives starts the wait again, even in the middle of a frame.
+A byte has arrived once it reaches the child's machine, even when the child is too busy to
+read it.
 
-Shorten the timeout to detect a stalled stream sooner, or lengthen it for busy nodes; a short
-one can disconnect a healthy child. The heartbeat interval is a third of it. Values from three
-milliseconds to one day are accepted.
+Shorten the timeout to detect a stalled stream sooner, or lengthen it for a slow network or a
+busy master; a short one can disconnect a healthy child. The heartbeat interval is a third of
+it. Values from three milliseconds to one day are accepted.
 
 ## When a child falls behind or disconnects
 
@@ -117,7 +120,10 @@ disconnects a child you want to keep, or when children that start together fail 
 - `SlowPeerTimeout`, 30 seconds by default, is how long a child has to confirm each change
   from its publication, even while loading. It also limits a stalled send, and gives all
   connections together that long to finish when the master closes. Increase it for a long
-  load under writes if the extra retention and longer shutdown are acceptable.
+  load under writes if the extra retention and longer shutdown are acceptable. Raise
+  `OperationRetention` with it, so that a write through a child still reaches the master
+  within the window of its ID; otherwise such a write can be refused with `OperationExpired`
+  ([writes through a child](writes-and-outcomes.md#writes-through-a-child)).
 - `ConcurrentChildLoadLimit`, 10 by default, is how many children the master loads at once.
   A child beyond the limit waits for a turn; if no turn frees within its own `OpenTimeout` or
   the master's, its open fails with `Unavailable`. Raise `OpenTimeout` on the master and the
@@ -162,7 +168,7 @@ new object: check on demand or on a timer, not in a busy loop.
 | --- | --- |
 | `Connected` with `Memory` or `RootSlots` | The child waits for space to receive or apply a change. Check its budget and let long reads finish; it resumes when space returns. |
 | `Ready` and `Disconnected` | `MasterClosed` is an orderly end of the stream, `ConnectionLost` a transport loss, `Unknown` no more specific cause. Check write outcomes and replace the child. |
-| `MasterTimeout` | The child could not receive a complete frame in time. Check the connection and the load on both nodes. |
+| `MasterTimeout` | The child read no byte from its master in time. Check the connection and the load on both nodes. |
 | `WriteTimeout` | A forwarded write or lookup timed out after the sender took it, and the child disconnected. Check outstanding writes on a connected node. |
 | `Faulted` | The instance cannot serve further data operations. Resolve outstanding write outcomes and close it. |
 

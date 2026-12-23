@@ -1,14 +1,15 @@
 using Moltaro.Lattice.Engine.Positions;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// The provider session of a Durable master, used in one turn at a time (_turn), and the admission state
-// its last commit installed (docs/design/operation-retry-protocol.md#one-durable-transition). A failed
-// transaction ends as docs/design/milestone-1-engine-contract.md, "How a failure of the store ends", says; no
-// attempt of the call starts after its one deadline (StoreRecovery). EngineDatabase releases the session after
-// the close barrier and the child senders.
+// The provider session of a Durable master, used in one turn at a time (_turn), and the admission state its last
+// commit installed (docs/design/operation-retry-protocol.md#one-durable-transition). A failed transaction ends as
+// docs/design/milestone-1-engine-contract.md, "How a failure of the store ends", says; no attempt of the call starts
+// after its one deadline (StoreRecovery). EngineDatabase releases the session after the close barrier and the child
+// senders. Lock order: the turn first, then the write lock (parts.Writes), never the reverse.
 internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
     CancellationToken closing, UnsavedChanges unsaved, Action? waitingForTurn)
@@ -92,12 +93,15 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     public CancellationTokenSource Deadline() => new(timeout, time);
     public bool TimedOut(long start) => time.GetElapsedTime(start) >= timeout;
 
-    // The confirmed state decides what may be reported as expired. A candidate
-    // that refuses more must be committed first.
-    public bool Accepts(long generation) => _state.Accepts(generation);
-    public AdmissionState Candidate() => _state.Advance(Now, _state.Retention);
+    // Under the write lock (parts.Writes): the state at the time now, which keeps the generation of every active attempt
+    // (AdmissionState.Advance). A write made here takes its new ID and registers its attempt in one step under that lock
+    // (WriteCoordinator.AdmitDurableAsync), so a candidate sees the attempt, or is taken before the ID is made. A
+    // candidate that refuses more must be committed before an expiry is reported (AdvanceAsync).
+    public AdmissionState Candidate() => Candidate(Now);
 
-    // Before reporting an expiry, persist the evidence for that decision.
+    private AdmissionState Candidate(long floor) => _state.Advance(floor, _state.Retention, Admissions.Pinned);
+
+    // Under the turn. Before reporting an expiry, persist the evidence for that decision.
     // A restart after a UTC correction must not make the ID usable again.
     public async ValueTask AdvanceAsync(long floor)
     {
@@ -106,7 +110,12 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             return;
         }
 
-        var candidate = _state.Advance(floor, _state.Retention);
+        AdmissionState candidate;
+        lock (parts.Writes)
+        {
+            candidate = Candidate(floor);
+        }
+
         await CommitAsync(candidate, LastRootId, ReadOnlyMemory<LatticePersistenceDecision>.Empty).ConfigureAwait(false);
     }
 
@@ -114,7 +123,12 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     // any of their receipts is removed (RemoveRetiredAsync).
     public async ValueTask MarkRetiredAsync()
     {
-        var candidate = Candidate();
+        AdmissionState candidate;
+        lock (parts.Writes)
+        {
+            candidate = Candidate();
+        }
+
         if (candidate.Retirable > _state.Retired)
         {
             await CommitAsync(candidate.Retire(candidate.Retirable), LastRootId, ReadOnlyMemory<LatticePersistenceDecision>.Empty)
@@ -278,7 +292,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         {
             // Task.Delay with a TimeProvider truncates to whole milliseconds: a rest below one would end at once, and
             // a rotation due in less than a millisecond would loop without a timer until that time.
-            await Task.Delay(PositionClock.TimerDelay(delay), clock, closing).ConfigureAwait(false);
+            await Task.Delay(PeerDeadline.TimerDelay(delay), clock, closing).ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException)
@@ -446,7 +460,12 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             }
         }
 
-        var candidate = Candidate();
+        AdmissionState candidate;
+        lock (parts.Writes)
+        {
+            candidate = Candidate();
+        }
+
         var expired = false;
         foreach (var attempt in attempts)
         {

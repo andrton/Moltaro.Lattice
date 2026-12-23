@@ -424,12 +424,12 @@ Only a fully applied transaction advances its applied position. If the shortage
 persists, the master can disconnect the child. The child keeps its last applied
 state for local reads. To resume replication, open a new child. Automatic
 reconnection and reload are planned.</p>
-<p>After opening, a child waits up to <code>MasterSilenceTimeout</code> for each
-complete frame from its master. The default is 30 seconds. An idle
+<p>After opening, a child waits up to <code>MasterSilenceTimeout</code> for the next
+byte from its master. The default is 30 seconds. An idle
 master sends a heartbeat every 10 seconds by default. A heartbeat says
 nothing about freshness and needs no acknowledgement. A child that
-cannot obtain a frame in time reports <code>Disconnected</code> with <code>MasterTimeout</code>.
-This can happen even when data awaits a busy receiver. The
+reads no byte for that time reports <code>Disconnected</code> with <code>MasterTimeout</code>.
+Bytes that wait for a busy receiver count as arrived. The
 <a href="milestone-1-engine-contract.md#following-the-master">receive deadline</a>
 excludes time spent applying changes or waiting for local space.</p>
 <figure class="diagram" aria-labelledby="replication-caption">

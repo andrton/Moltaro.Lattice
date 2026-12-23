@@ -718,7 +718,7 @@ internal sealed class ChildConnection
         {
             // An idle link still needs the next generation before this one closes. A sender whose child holds another
             // generation than the current one, or a due one, tries again a second later.
-            var delay = PositionClock.TimerDelay(remaining);
+            var delay = PeerDeadline.TimerDelay(remaining);
             var bound = _writes.Coordinator.HasAdvertised(_generation) ? WriteCoordinator.GenerationDuration : DueGenerationRetry;
             if (delay > bound)
             {
@@ -751,7 +751,7 @@ internal sealed class ChildConnection
         while (true)
         {
             requests.EndPauseOnceRead();
-            var frame = await _connection.ReceiveAsync(timeout: null, cancellationToken).ConfigureAwait(false);
+            var frame = await _connection.ReceiveAsync(reading: null, cancellationToken).ConfigureAwait(false);
 
             switch (frame.Kind)
             {
@@ -791,7 +791,7 @@ internal sealed class ChildConnection
                         var recording = _lockReplies.RecordAsync(answer, credited);
                         if (!credited)
                         {
-                            var timeout = PositionClock.TimerDelay(_capture.Tail.PeerTimeout);
+                            var timeout = PeerDeadline.TimerDelay(_capture.Tail.PeerTimeout);
                             await recording.WaitAsync(timeout, _capture.Tail.Time, cancellationToken).ConfigureAwait(false);
                         }
                     }

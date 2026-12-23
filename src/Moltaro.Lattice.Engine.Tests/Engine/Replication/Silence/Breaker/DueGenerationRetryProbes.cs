@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
+using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.ForwardingDeadline;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.MasterSilence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -125,6 +126,30 @@ public sealed class DueGenerationRetryProbes
                 "A child did not hold the next generation a second after the due time.");
             Assert.Equal(1, link.Received(FrameKindEnum.Generation));
         }
+    }
+
+    // A heartbeat every three minutes. The sender's idle wake falls a tick before the due time, so its next falls a tick
+    // before the close, and until then its child holds the first generation. A fresh write that the child forwards just
+    // before that wake waits for the lock behind a write while the first generation closes.
+    [Fact]
+    public async Task A_fresh_write_that_an_idle_child_forwards_just_before_the_close_is_admitted_also_when_its_senders_idle_wake_fell_just_before_the_due_time()
+    {
+        await using var nodes = await IdleNodes.OpenAsync(durable: false, children: 1, TimeSpan.FromMinutes(9));
+        nodes.Sending.Advance(Tick);
+        await nodes.StepAsync(Generation - Tick, wakes: 1);
+        await nodes.StepAsync(Generation - Tick, wakes: 0);
+        Assert.Equal(0, nodes.Links[0].Received(FrameKindEnum.Generation));
+
+        Task<LatticeWriteResult> forwarding;
+        using (HeldWrites.Start(nodes.Writes))
+        {
+            forwarding = nodes.Links[0].Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4)).AsTask();
+            nodes.Operation.Advance(2 * Tick);
+        }
+
+        var forwarded = await forwarding.WaitAsync(Bound);
+
+        Assert.True(forwarded.Changed);
     }
 
     // The store rotates the generation on its own clock, which the test delivers only once the holder lets go.

@@ -20,8 +20,8 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // lock when returning a body. The budget never calls back under that lock.
 // Publish outcomes and cancel the link outside the lock. Only the sender
 // releases its current request, even if a deadline ends the caller first.
-// The receive clock is independent. It shares this lock so that observing
-// expiry, stopping admission and freezing delivery evidence are one decision.
+// A ready child that read no byte for its MasterSilenceTimeout ends the link here
+// (ExpireReceive): stopping admission and freezing delivery evidence are one decision.
 internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget budget, TimeSpan interval, EngineTestInputs? inputs)
 {
     private readonly Lock _lock = new();
@@ -33,11 +33,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
     // The start of the part of a send in the socket, and the timer of its deadline (ArmSend).
     private long? _partStarted;
     private ITimer? _sendTimer;
-    private readonly TimeProvider _silenceTime = inputs?.SilenceTime ?? TimeProvider.System;
     private readonly Action<CancellationToken>? _afterMasterTimeout = inputs?.AfterMasterTimeout;
-    private ITimer? _receiveTimer;
-    private TimeSpan _receiveTimeout;
-    private long? _receiveStarted;
     private ForwardedCall? _first;
     private ForwardedCall? _last;
     private ForwardedCall? _queued;
@@ -126,27 +122,15 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         _reported = _endReason;
     }
 
-    // Called only for an unbuffered frame after the child becomes ready.
-    // The timer is reused and does not run during local application.
-    public void BeginReceive(TimeSpan timeout)
+    // For a ready child whose reader read no byte from its master for MasterSilenceTimeout (Replication.ReadProgress):
+    // the link ends with MasterTimeout, unless it has ended already.
+    public void ExpireReceive()
     {
         ForwardedCall? failed;
         lock (_lock)
         {
             if (_ended)
             {
-                throw new OperationCanceledException("The connection to the master has ended.");
-            }
-
-            var start = _silenceTime.GetTimestamp();
-            _receiveTimer ??= PeerDeadline.CreateTimer(_silenceTime,
-                static state => ((PendingRequests)state!).CheckReceive(complete: false, timer: true), this);
-            _receiveTimeout = timeout;
-            _receiveStarted = start;
-            var remaining = timeout - _silenceTime.GetElapsedTime(start);
-            if (remaining > TimeSpan.Zero)
-            {
-                ArmReceive(remaining);
                 return;
             }
 
@@ -154,60 +138,6 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         }
 
         StopExpired(failed, receive: true);
-        throw new OperationCanceledException("The connection to the master has ended.");
-    }
-
-    public void Received(bool complete)
-    {
-        if (!CheckReceive(complete, timer: false))
-        {
-            throw new OperationCanceledException("The connection to the master has ended.");
-        }
-    }
-
-    // A queued notification from an earlier wait can arrive during this
-    // one. Check the current start, even when dispatch was delayed. A short
-    // socket read never changes the start or retires the timer.
-    private bool CheckReceive(bool complete, bool timer)
-    {
-        ForwardedCall? failed;
-        lock (_lock)
-        {
-            if (_ended || _receiveStarted is not { } start)
-            {
-                return false;
-            }
-
-            var remaining = _receiveTimeout - _silenceTime.GetElapsedTime(start);
-            if (remaining > TimeSpan.Zero)
-            {
-                if (complete)
-                {
-                    _receiveStarted = null;
-                    _receiveTimer!.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-                }
-                else if (timer)
-                {
-                    ArmReceive(remaining);
-                }
-
-                return true;
-            }
-
-            failed = StopTaken(LatticeStatusReasonEnum.MasterTimeout);
-        }
-
-        StopExpired(failed, receive: true);
-        return false;
-    }
-
-    // System timers truncate sub-millisecond delays to zero. An early
-    // callback must not requeue itself immediately until time catches up.
-    // Only the notification is rounded, never the deadline.
-    private void ArmReceive(TimeSpan remaining)
-    {
-        var delay = remaining < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : remaining;
-        _receiveTimer!.Change(delay, Timeout.InfiniteTimeSpan);
     }
 
     public bool TryQueue(ForwardedCall call, CancellationToken token)
@@ -529,11 +459,6 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             await _timer.DisposeAsync().ConfigureAwait(false);
         }
 
-        if (_receiveTimer is not null)
-        {
-            await _receiveTimer.DisposeAsync().ConfigureAwait(false);
-        }
-
         if (_sendTimer is not null)
         {
             await _sendTimer.DisposeAsync().ConfigureAwait(false);
@@ -628,7 +553,6 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
         _ended = true;
         _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        _receiveTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _sendTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         ForwardedCall? failed = null;
         while (_first is { } call && call != _queued)
@@ -698,8 +622,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         if (head is not null)
         {
             var start = _waited is { } waited && waited.QueuedAt < head.QueuedAt ? waited.QueuedAt : head.QueuedAt;
-            var remaining = interval - _time.GetElapsedTime(start);
-            due = remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+            due = PeerDeadline.TimerDelay(interval - _time.GetElapsedTime(start));
         }
 
         _timer!.Change(due, Timeout.InfiniteTimeSpan);
@@ -714,8 +637,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         var due = Timeout.InfiniteTimeSpan;
         if (_partStarted is { } started && (_first is null || _first.QueuedAt > started))
         {
-            var remaining = interval - _time.GetElapsedTime(started);
-            due = remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+            due = PeerDeadline.TimerDelay(interval - _time.GetElapsedTime(started));
             _sendTimer ??= PeerDeadline.CreateTimer(_time, static state => ((PendingRequests)state!).ExpireSend(), this);
         }
 

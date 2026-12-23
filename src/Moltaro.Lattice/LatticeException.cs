@@ -21,9 +21,11 @@ public class LatticeException : Exception
     public LatticeErrorEnum Error { get; }
 
     /// <summary>
-    /// The write's ID when available. On <see cref="LatticeErrorEnum.IndeterminateOutcome"/>,
-    /// use this ID with <see cref="ILatticeDatabase.GetOperationStatusAsync"/>. A fresh
-    /// write could execute the same change twice.
+    /// The write's ID, or <see langword="null"/> when the write was refused before it got one;
+    /// such a write never executed and can be submitted again as a new write. On
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>, use this ID with
+    /// <see cref="ILatticeDatabase.GetOperationStatusAsync"/>. A fresh write could execute the same
+    /// change twice.
     /// </summary>
     public LatticeOperationId? OperationId { get; internal set; }
 

@@ -107,30 +107,37 @@ public sealed class LatticeDatabaseOptions
     public Uri? MasterUri { get; init; }
 
     /// <summary>
-    /// A Durable master has this long to open, including loading its saved base, journal replay and cleanup after failure. Expiry
-    /// fails the open with <see cref="LatticeErrorEnum.Unavailable"/>. Normal shutdown
-    /// gives the session a fresh budget of the same length.
-    /// A child has this long while opening to reach the master and be accepted
-    /// by it, and afterwards for the next part of the database to arrive. A load that keeps
-    /// arriving is not ended by this timeout, however long it takes; the cancellation token of the
-    /// open call bounds the whole open. A part is a frame of at most 64 KiB and a header of 32
-    /// bytes; it has to arrive whole within the timeout. 30 seconds by default; finite and positive. A master gives
-    /// a node that connects to it the same time to introduce itself, and disconnects one that
-    /// does not. A child that waits for a turn to load starts this time again each time a turn
-    /// frees (<see cref="ConcurrentChildLoadLimit"/>).
+    /// A Durable master has this long to open, including loading its saved base, journal replay and
+    /// cleanup after failure. Expiry fails the open with <see cref="LatticeErrorEnum.Unavailable"/>.
+    /// Normal shutdown gives the session a fresh budget of the same length.
+    /// A child has this long while opening to reach the master and be accepted by it, and afterwards,
+    /// while it loads, to receive the next byte of the database: the load ends when the child waits
+    /// this long and no byte arrives. A load that keeps arriving is not ended by this timeout, however
+    /// slowly or long it arrives; the cancellation token of the open call bounds the whole open. Time
+    /// the child spends on what it has received is not part of the wait, and a byte has arrived once
+    /// it reaches the child's machine, even when the child is too busy to read it in time. 30 seconds
+    /// by default; finite and positive. A master gives a node that connects to it the same time to
+    /// introduce itself, and disconnects one that does not. A child that waits for a turn to load
+    /// starts this time again each time a turn frees (<see cref="ConcurrentChildLoadLimit"/>).
     /// </summary>
     /// <remarks>
     /// <para>
     /// While the master cannot be reached, the child keeps trying until the time is up, so a child
-    /// may be started before its master. When the master cannot be reached, or nothing arrives
-    /// from it, for this time, the open fails with <see cref="LatticeErrorEnum.Unavailable"/> and
-    /// the instance is closed. A failure that another attempt cannot mend ends the open at once
-    /// with <see cref="LatticeErrorEnum.Unavailable"/>, without waiting for the time: the master
+    /// may be started before its master. When the master cannot be reached, or no byte arrives
+    /// from it while the child waits, for this time, the open fails with
+    /// <see cref="LatticeErrorEnum.Unavailable"/> and the instance is closed. A failure that
+    /// another attempt cannot mend ends the open at once with
+    /// <see cref="LatticeErrorEnum.Unavailable"/>, without waiting for the time: the master
     /// refuses the child, what the master sent is not valid, or the <see cref="MemoryLimit"/> of
     /// the child cannot hold the database. The message names the reason. A master with another
     /// <see cref="DatabaseName"/> ends the open at once as well, with
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/>, and so does a Durable store created under
     /// another name.
+    /// </para>
+    /// <para>
+    /// On a child, raise it for a slow or distant network, or when children that start together
+    /// wait longer than this for a turn to load. A child whose master is gone then takes as long to
+    /// fail its open.
     /// </para>
     /// <para>
     /// Ending a call to the store of a Durable master can take the provider longer than this time; its
@@ -335,6 +342,16 @@ public sealed class LatticeDatabaseOptions
     /// to resume replication.
     /// </para>
     /// <para>
+    /// A write through a child needs the window of its ID to hold the sum of three times: two
+    /// minutes, for which a child gives new IDs of one generation; the master's value, how far
+    /// behind its master the stream of a child can be; and the child's value, how long its write
+    /// can take to reach the master. Keep that sum within the master's
+    /// <see cref="OperationRetention"/>: three minutes against fifteen with the defaults. Raise
+    /// <see cref="OperationRetention"/> with either value. Beyond it, a write through a child can
+    /// reach the master after the window of its ID has ended; it is then refused with
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> and never executed.
+    /// </para>
+    /// <para>
     /// <see cref="Validate"/> rejects a value outside the range from one tick through
     /// one day with <see cref="LatticeErrorEnum.InvalidConfiguration"/> on either role.
     /// </para>
@@ -380,21 +397,22 @@ public sealed class LatticeDatabaseOptions
     public int ConcurrentChildLoadLimit { get; init; } = 10;
 
     /// <summary>
-    /// How long a ready child waits for the next complete frame from its master.
+    /// How long a ready child waits for the next byte from its master.
     /// The default is 30 seconds. Only the child uses this setting.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The master sends a heartbeat when idle for one third of this interval,
-    /// rounded down to whole milliseconds. Each complete frame allows a fresh wait.
-    /// Partial bytes do not extend a wait. Time spent applying changes or waiting
-    /// for local memory does not count. Opening uses <see cref="OpenTimeout"/>.
+    /// rounded down to whole milliseconds. Every byte that arrives starts the wait again, even in
+    /// the middle of a frame. A byte has arrived once it reaches the child's machine, even when the
+    /// child is too busy to read it. Time spent applying changes or waiting for local memory is not
+    /// part of the wait. Opening uses <see cref="OpenTimeout"/>.
     /// A heartbeat does not extend a write's <see cref="SlowPeerTimeout"/> or a
     /// wait under <see cref="SynchronizationTimeout"/>.
     /// </para>
     /// <para>
     /// A shorter interval detects a stalled stream sooner but can disconnect a
-    /// healthy child if it is too busy to process incoming data in time. Scheduling
+    /// child whose master or network pauses for longer than it. Scheduling
     /// can delay detection. At expiry
     /// the child disconnects with <see cref="LatticeStatusReasonEnum.MasterTimeout"/>.
     /// Local reads remain available at the last applied position and can be stale.
@@ -440,12 +458,25 @@ public sealed class LatticeDatabaseOptions
     /// starting at first admission. The default is 15 minutes. Repeats never extend it.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// A new ID is admitted until this window has ended, also when its write reaches the master
+    /// late. The window counts from the start of the ID's generation, a minute the master issued:
+    /// up to two minutes before the ID was made, more on a child that is behind its master. A write
+    /// that has been admitted is never refused as expired before its outcome, however long it
+    /// waits. A write through a child is admitted within its deadlines while the sum of the child's
+    /// <see cref="SlowPeerTimeout"/>, the master's and two minutes stays within this window, as
+    /// <see cref="SlowPeerTimeout"/> explains; raise this window with either. Beyond it, a write
+    /// that reaches the master after the window of its ID is refused with
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> and never executed.
+    /// </para>
+    /// <para>
     /// Extend this window when a caller needs more time to recover a lost reply. A longer
     /// window keeps more receipts in the master's <see cref="MemoryLimit"/> in MemoryOnly
     /// mode. Closing that master ends recovery. Durable receipts survive reopening with
     /// their original expiry, even if the configured window changes. Only the master's
     /// setting governs retention.
     /// <see cref="Validate"/> accepts one tick through one day on either role.
+    /// </para>
     /// </remarks>
     public TimeSpan OperationRetention { get; init; } = TimeSpan.FromMinutes(15);
 
@@ -456,8 +487,10 @@ public sealed class LatticeDatabaseOptions
     /// </summary>
     /// <remarks>
     /// Allow more time if a longer <see cref="OperationRetention"/> delays release of the
-    /// last receipt slot. On timeout, a write that could not start reports
-    /// <see cref="LatticeErrorEnum.Unavailable"/>. A repeat still waiting for the original
+    /// last receipt slot, or to ride out a longer burst of writes; callers then wait that long to
+    /// learn that the master is full. On timeout, a write that could not start reports
+    /// <see cref="LatticeErrorEnum.Unavailable"/>; a new write has no ID then and never executed, so
+    /// submit it again as a new write. A repeat still waiting for the original
     /// attempt reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/> and leaves it
     /// running. Transport and synchronization deadlines remain independent.
     /// <see cref="Validate"/> accepts one tick through one day on either role.
@@ -465,16 +498,37 @@ public sealed class LatticeDatabaseOptions
     public TimeSpan OperationAdmissionTimeout { get; init; } = TimeSpan.FromMinutes(20);
 
     /// <summary>
-    /// Optional callback to save the operation ID before submission. Every write has an ID
-    /// even when this callback is omitted.
+    /// Optional callback to save the operation ID of a new write before the write can execute.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Runs once on the calling node for each new write or whole batch, outside engine
-    /// locks. Explicit repeats reuse the saved ID without invoking this callback.
-    /// Concurrent calls may overlap. If it throws, the write fails through its returned
-    /// task before submission. To recover after a caller restart, store the ID with
-    /// the request it belongs to before returning. Lookup needs only the ID. Repeating
-    /// a write also needs the original inputs.
+    /// locks, before the write can execute. On a child it runs as soon as the write is submitted,
+    /// before the write is sent to the master, so a refusal that follows carries the ID. On a
+    /// master, a write that first waits for room to start, on a Durable master that has as many
+    /// writes under way as it takes at once or a delete when memory is full, gets its ID and runs
+    /// the callback once it has that room. A write refused before then has no ID: the
+    /// <see cref="LatticeException.OperationId"/> of its exception is <see langword="null"/>, it
+    /// never runs the callback and never executes, so a caller that saved no ID resubmits it
+    /// safely as a new write. Explicit repeats reuse the saved ID without invoking this callback.
+    /// Concurrent calls may overlap. To recover after a caller restart, store the ID with the
+    /// request it belongs to before returning. Lookup needs only the ID. Repeating a write also
+    /// needs the original inputs.
+    /// </para>
+    /// <para>
+    /// If it throws, the write fails through its returned task with that exception, unchanged, and
+    /// has not executed, unless a repeat made inside the callback executed it on a MemoryOnly
+    /// master. A repeat of the ID made from inside the callback executes as the write on a
+    /// MemoryOnly master. On a Durable master it joins the write: if the callback then throws, the
+    /// repeat fails with it, and a callback that waits for that repeat blocks until
+    /// <see cref="OperationAdmissionTimeout"/>, because the repeat joins the write that waits for
+    /// the callback; the repeat then reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>.
+    /// Either way the write executes at most once. On a MemoryOnly master, a write whose callback
+    /// runs past the window of its new ID (<see cref="OperationRetention"/>) is refused with
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> and never executes. On a Durable master, a
+    /// callback that does not return keeps its write's slot and holds back the retirement of
+    /// receipts while it runs.
+    /// </para>
     /// </remarks>
     public Action<LatticeOperationId>? OperationSubmitting { get; init; }
 

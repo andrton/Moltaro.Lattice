@@ -55,7 +55,7 @@ internal static class ChildLoad
             "This child cannot hold the state of its master within its available capacity.", exception),
         LatticeException { Error: LatticeErrorEnum.ValidationFailed or LatticeErrorEnum.InvalidSchema } invalid =>
             new LatticeException(LatticeErrorEnum.Unavailable, $"What the master at {masterUri} sent is not valid: {invalid.Message}", invalid),
-        TimeoutException => new LatticeException(LatticeErrorEnum.Unavailable, $"Nothing arrived from the master at {masterUri} for the open timeout of {openTimeout}.", exception),
+        TimeoutException => new LatticeException(LatticeErrorEnum.Unavailable, $"No byte was read from the master at {masterUri} for the open timeout of {openTimeout}.", exception),
         IOException or SocketException => new LatticeException(LatticeErrorEnum.Unavailable, $"The connection to the master at {masterUri} ended before the load was complete.", exception),
         _ => exception,
     };

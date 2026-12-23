@@ -64,16 +64,26 @@ internal sealed class EngineTestInputs
     // timer delivery, independently of the publishing thread. Null: TimeProvider.System.
     public TimeProvider? PositionWaitTime { get; init; }
 
-    // The clock of pending delivery, master sends, durable open, shutdown and forwarding on a child.
+    // The clock of pending delivery, master sends, durable open, shutdown, the open of a child (its load and catch-up
+    // included) and forwarding on a child.
     public TimeProvider? DeliveryTime { get; init; }
 
     // Independent of write and delivery deadlines. Controls idle sends on a
-    // master and complete-frame waits on a ready child. Null uses system time.
+    // master and the waits of a ready child for bytes. Null uses system time.
     public TimeProvider? SilenceTime { get; init; }
 
     // Outside locks, after a socket read on a ready child and before consuming
-    // the bytes. A test can delay the receive continuation past the deadline.
+    // the bytes. A test can delay the receive continuation past the deadline: that time does not count.
     public Func<CancellationToken, ValueTask>? BeforeChildReceiveCompletion { get; init; }
+
+    // Outside locks, on a child after its handshake, before each socket read of what its master sends: in the load,
+    // the catch-up and once ready. Any timer of that wait is armed before this call, and the wait counts from before
+    // it, so a test that moves the clock after it moves it within the wait: the exact ticks of the tests rely on that.
+    public Action? BeforeChildSocketRead { get; init; }
+
+    // Outside locks, on a ready child, once its receive deadline has ended the posted receive and before the reader
+    // decides whether bytes arrived; given the child's socket, so that a test can make bytes wait in it.
+    public Func<Socket, ValueTask>? BeforeChildReceiveDecision { get; init; }
 
     // Outside locks, after freezing delivery evidence at receive expiry and
     // before notifying callers or cancelling either loop.

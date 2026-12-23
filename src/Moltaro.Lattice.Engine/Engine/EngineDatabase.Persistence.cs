@@ -64,6 +64,8 @@ internal sealed partial class EngineDatabase
     {
         var time = _testInputs?.DeliveryTime ?? TimeProvider.System;
         var started = time.GetTimestamp();
+
+        // Armed once, the deadline reads no clock when it ends, so on the system clock it may end up to a millisecond early.
         using var deadline = new CancellationTokenSource(_options.OpenTimeout, time);
         using var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token, deadline.Token);
         var token = opening.Token;
@@ -214,7 +216,8 @@ internal sealed partial class EngineDatabase
         });
     }
 
-    // Releases the leadership within OpenTimeout, and discards the connection that held it after that.
+    // Releases the leadership within OpenTimeout, and discards the connection that held it after that; on the system clock
+    // the deadline, armed once, may end up to a millisecond early.
     private async Task CloseSessionAsync(ILatticePersistenceSession session)
     {
         using var deadline = new CancellationTokenSource(_options.OpenTimeout, _testInputs?.DeliveryTime ?? TimeProvider.System);

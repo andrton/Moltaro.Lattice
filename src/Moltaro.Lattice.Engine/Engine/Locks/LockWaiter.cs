@@ -1,4 +1,4 @@
-using Moltaro.Lattice.Engine.Positions;
+using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Locks;
 
@@ -6,8 +6,6 @@ namespace Moltaro.Lattice.Engine.Locks;
 // Remove both before completing. Neither cleanup waits for a running callback.
 internal sealed class LockWaiter
 {
-    private static readonly TimeSpan ShortestDelay = TimeSpan.FromMilliseconds(1);
-
     private readonly AdvisoryLocks _owner;
     private readonly TimeProvider _time;
     private readonly long _started;
@@ -46,8 +44,7 @@ internal sealed class LockWaiter
 
     public void Arm(TimeSpan remaining)
     {
-        var delay = PositionClock.TimerDelay(remaining);
-        _timer.Change(delay < ShortestDelay ? ShortestDelay : delay, Timeout.InfiniteTimeSpan);
+        _timer.Change(PeerDeadline.TimerDelay(remaining), Timeout.InfiniteTimeSpan);
     }
 
     private static void Notify(object? state)

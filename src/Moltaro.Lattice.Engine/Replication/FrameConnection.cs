@@ -283,30 +283,34 @@ internal sealed class FrameConnection : IDisposable
         _outgoing.ResetWrittenCount();
     }
 
-    // Receives the next frame, waiting at most the timeout, or with none until the peer sends or ends the
-    // connection. IOException when the peer ended the connection before a whole frame came; LatticeException
-    // with ValidationFailed for a frame that is not valid (FrameCodec.TryRead) or out of its order;
-    // TimeoutException when no whole frame came within the timeout; OperationCanceledException for the token;
-    // a failure of the socket as the socket reports it.
-    public ValueTask<ReceivedFrame> ReceiveAsync(TimeSpan? timeout, CancellationToken cancellationToken) =>
-        ReceiveAsync(timeout, null, null, cancellationToken);
+    // The handshake of a master: receives the next frame within the timeout, TimeoutException when none came in it. The
+    // deadline is armed once and reads no clock when it ends, so it may end up to a millisecond early.
+    public async ValueTask<ReceivedFrame> ReceiveAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(PeerDeadline.TimerDelay(timeout));
 
-    // A following child decides its own deadline at each socket completion,
-    // including the last one even if the corresponding timer has yet to run.
-    // The callback takes true when this read ends the wait, whether with
-    // a whole frame or with a validation error.
-    public async ValueTask<ReceivedFrame> ReceiveAsync(TimeSpan? timeout, Action<bool>? received,
-        Func<CancellationToken, ValueTask>? beforeCompletion, CancellationToken cancellationToken)
+        try
+        {
+            return await ReceiveAsync(reading: null, deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"No frame arrived from the peer within {timeout}.");
+        }
+    }
+
+    // Receives the next frame. With a reading, TimeoutException once no byte was read from the peer for its timeout
+    // (ReadProgress); without one, it waits until the peer sends or ends the connection. IOException when the peer
+    // ended the connection before a whole frame came; LatticeException with ValidationFailed for a frame that is not
+    // valid (FrameCodec.TryRead) or out of its order; OperationCanceledException for the token, which is the token the
+    // reading ends with; a failure of the socket as the socket reports it.
+    public async ValueTask<ReceivedFrame> ReceiveAsync(ReadProgress? reading, CancellationToken cancellationToken)
     {
         if (TryTake(out var frame))
         {
             return frame;
         }
-
-        // The deadline is made only when the frame has to be waited for, and covers every read of it.
-        using var deadline = timeout is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-
-        deadline?.CancelAfter(timeout!.Value);
 
         try
         {
@@ -319,42 +323,44 @@ internal sealed class FrameConnection : IDisposable
                     throw Protocol.Invalid("A frame larger than those of the handshake came before the connection took its full buffers.");
                 }
 
-                var read = await _socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, deadline?.Token ?? cancellationToken).ConfigureAwait(false);
+                var token = reading is null ? cancellationToken : reading.Wait();
+                int read;
+
+                try
+                {
+                    read = await _socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (reading is not null && !cancellationToken.IsCancellationRequested)
+                {
+                    if (await reading.ReadsOnAsync(_socket).ConfigureAwait(false))
+                    {
+                        continue;
+                    }
+
+                    throw new TimeoutException("No byte was read from the peer for the timeout.");
+                }
 
                 if (read == 0)
                 {
                     throw new IOException("The peer ended the connection.");
                 }
 
-                if (beforeCompletion is not null)
+                if (reading is not null)
                 {
-                    await beforeCompletion(cancellationToken).ConfigureAwait(false);
+                    await reading.ArrivedAsync().ConfigureAwait(false);
                 }
 
                 _end += read;
-                bool complete;
-                try
-                {
-                    complete = TryTake(out frame);
-                }
-                catch (LatticeException)
-                {
-                    // Invalid bytes end this wait too. Check for expiry before
-                    // reporting the protocol error, even if the timer ran late.
-                    received?.Invoke(true);
-                    throw;
-                }
 
-                received?.Invoke(complete);
-                if (complete)
+                if (TryTake(out frame))
                 {
                     return frame;
                 }
             }
         }
-        catch (OperationCanceledException) when (deadline is not null && !cancellationToken.IsCancellationRequested)
+        finally
         {
-            throw new TimeoutException($"No frame arrived from the peer within {timeout}.");
+            reading?.Stop();
         }
     }
 

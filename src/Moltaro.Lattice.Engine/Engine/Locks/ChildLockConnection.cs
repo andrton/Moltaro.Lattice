@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Positions;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Storage.Budgeting;
 
@@ -233,7 +234,7 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
 
                 try
                 {
-                    await exchange.Signal.Task.WaitAsync(PositionClock.TimerDelay(remaining), time, cancellationToken).ConfigureAwait(false);
+                    await exchange.Signal.Task.WaitAsync(PeerDeadline.TimerDelay(remaining), time, cancellationToken).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {

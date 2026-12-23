@@ -17,11 +17,21 @@ internal sealed partial class WriteCoordinator
     {
         var admissions = store.Admissions;
         var entered = waited || admissions.TryEnter();
+        var minted = !id.IsValid;
+        if (minted && !entered)
+        {
+            return WaitForCapacityAsync(store, submission, id, started, repeatOf, scope, false, cancellationToken);
+        }
+
         var hold = default(Hold);
         PendingWrite? write = null;
         ValueTask<OperationAnswer>? duplicate = null;
         var join = false;
         var waitForDelete = false;
+        var submitting = false;
+
+        // Set when a write made here waits for a due rotation first: whether its reserve passes to that wait with its slot.
+        bool? rotation = null;
         try
         {
             // A retry can still join an active attempt when all slots are
@@ -40,27 +50,54 @@ internal sealed partial class WriteCoordinator
                 }
             }
 
+            // The fingerprint and the random part of the ID are made outside the lock; a write made here reads the
+            // generation of its ID under the lock below.
             var operation = Identity(submission, id);
+            var fresh = minted ? Guid.NewGuid() : default;
             lock (_writes)
             {
                 CheckDurableAdmission(waited, cancellationToken);
-                if (admissions.Find(id) is { } existing)
+                if (minted && store.RotationDue)
                 {
+                    rotation = reserved;
+                    entered = false;
+                    reserved = false;
+                }
+                else if (!minted && admissions.Find(id) is { } existing)
+                {
+                    // An attempt never expires before its outcome: a matching repeat joins it, a different request is
+                    // refused once the receipt of the attempt would have expired.
                     var now = store.Now;
-                    if (existing.Expires != 0 && existing.Expires <= now)
+                    join = existing.CanJoin(operation);
+                    if (!join && existing.Expires != 0 && existing.Expires <= now)
                     {
                         return RejectExpiredAsync(store, now, id, submission.Forwarded, scope, cancellationToken);
                     }
 
-                    join = existing.CanJoin(operation);
                     duplicate = existing.Join();
                 }
                 else if (entered)
                 {
-                    write = StartAdmission(store, submission, repeatOf, scope, operation, reserved, ref hold, cancellationToken);
-                    // Either the active attempt or the wait for the single
-                    // delete reserve now owns the slot.
+                    // A write made here takes its new ID once it has its slot, in a generation this master has confirmed,
+                    // read in the same hold of the lock that registers its attempt: the turns read the pin under this
+                    // lock (DurableStore.Candidate), so none lets the generation go before the attempt holds it.
+                    if (minted)
+                    {
+                        id = new LatticeOperationId(_clock.History, Generation, fresh);
+                        operation = operation with { Id = id };
+                    }
+
+                    submitting = minted && _capture is not null;
+                    write = StartAdmission(store, submission, repeatOf, scope, operation, reserved, submitting, ref hold, cancellationToken);
+
+                    // Either the active attempt or the wait for the single delete reserve now owns the slot; a new ID
+                    // is minted again after that wait, since none was given.
                     waitForDelete = write is null;
+                    if (waitForDelete && minted)
+                    {
+                        id = default;
+                    }
+
                     entered = false;
                     reserved = false;
                 }
@@ -79,6 +116,11 @@ internal sealed partial class WriteCoordinator
             }
         }
 
+        if (rotation is { } handsOverReserve)
+        {
+            return AdmitAfterRotationAsync(store, submission, started, scope, handsOverReserve, cancellationToken);
+        }
+
         if (duplicate is { } answer)
         {
             return join
@@ -90,6 +132,42 @@ internal sealed partial class WriteCoordinator
         {
             // The active ID may have settled while we checked the fingerprint.
             return WaitForCapacityAsync(store, submission, id, started, repeatOf, scope, waitForDelete, cancellationToken);
+        }
+
+        CarryOutDecisions(ref hold);
+        return submitting ? Submit(store, write, scope) : WaitForOutcome(write, resolveHere: false);
+    }
+
+    // With a slot, once the attempt of a new ID is registered, so that a repeat of the ID joins it: OperationSubmitting
+    // gives the ID, and the write starts only after the callback returns (FinishAdmission).
+    private ValueTask<LatticeWriteResult> Submit(DurableStore store, PendingWrite write, CloseBarrier.Scope scope)
+    {
+        Exception? failure = null;
+        try
+        {
+            Capture(write.OperationId, ref scope);
+        }
+        catch (Exception error)
+        {
+            failure = error;
+        }
+
+        var hold = default(Hold);
+        lock (_writes)
+        {
+            var attempt = store.Admissions.Find(write.OperationId)!;
+            write.HoldScope(ref scope);
+            if (failure is null)
+            {
+                attempt.Submitting = false;
+            }
+            else
+            {
+                attempt.Failure = failure;
+            }
+
+            FinishAdmission(attempt, ref hold);
+            StartReadyAndCommit(ref hold);
         }
 
         CarryOutDecisions(ref hold);
@@ -121,9 +199,10 @@ internal sealed partial class WriteCoordinator
     // Under Writes. A single delete whose estimate the budget refuses here waits for the separate delete
     // reserve instead. Any other write reserves its estimate at its first try, and a refusal goes to the
     // resolution, as on a MemoryOnly master (MemoryRefusal). A fresh ID has no receipt to read, so its write
-    // starts now; the commit of its group is its durable admission.
+    // starts now, or once its OperationSubmitting has run (Submit); the commit of its group is its durable admission.
     private PendingWrite? StartAdmission(DurableStore store, in WriteSubmission submission, LatticeOperationId repeatOf,
-        CloseBarrier.Scope scope, OperationIdentity operation, bool reserved, ref Hold hold, CancellationToken cancellationToken)
+        CloseBarrier.Scope scope, OperationIdentity operation, bool reserved, bool submitting, ref Hold hold,
+        CancellationToken cancellationToken)
     {
         // The record of the outcomes of the commands of an update is made with the estimate (TryReserveEstimate).
         var write = new PendingWrite(this);
@@ -134,9 +213,15 @@ internal sealed partial class WriteCoordinator
         }
 
         var lookup = submission.Forwarded is not null || repeatOf.IsValid;
-        write.HoldScope(ref scope);
-        store.Admissions.Add(new DurableAttempt(write, operation, lookup), reserved);
+        store.Admissions.Add(new DurableAttempt(write, operation, lookup) { Submitting = submitting }, reserved);
         _queued++;
+        if (submitting)
+        {
+            write.State = PendingWriteStateEnum.Admitting;
+            return write;
+        }
+
+        write.HoldScope(ref scope);
         if (lookup)
         {
             write.State = PendingWriteStateEnum.AwaitingAdmission;
@@ -683,24 +768,39 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // A write without an ID, so no repeat, whose new ID waits for the next generation.
-    private async ValueTask<LatticeWriteResult> AdmitAfterRotationAsync(WriteSubmission submission, long started,
-        CloseBarrier.Scope scope, CancellationToken cancellationToken)
+    // With a slot, for a write made here: its new ID waits for the due generation to rotate. A refusal carries no ID.
+    private async ValueTask<LatticeWriteResult> AdmitAfterRotationAsync(DurableStore store, WriteSubmission submission,
+        long started, CloseBarrier.Scope scope, bool reserved, CancellationToken cancellationToken)
     {
         try
         {
             await GenerationAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
         }
-        catch
+        catch (Exception failure)
         {
-            scope.Dispose();
-            throw;
+            if (reserved)
+            {
+                store.Admissions.ReleaseReservation();
+            }
+
+            store.Admissions.Leave();
+            return await RefuseBeforeAdmission(submission.Forwarded, scope, default, failure).ConfigureAwait(false);
         }
 
-        var result = Identify(submission, default, started, false, default, scope, cancellationToken);
+        ValueTask<LatticeWriteResult> outcome;
+        try
+        {
+            outcome = AdmitDurableAsync(store, submission, default, started, default, scope, true, reserved, cancellationToken);
+        }
+        catch (Exception failure)
+        {
+            // The admission gave back its slot and its reserve.
+            outcome = RefuseBeforeAdmission(submission.Forwarded, scope, default, failure);
+        }
+
         submission = default;
-        return await result.ConfigureAwait(false);
+        return await outcome.ConfigureAwait(false);
     }
 
     // For the receiver of a child, behind an uncharged reply: whether a forwarded request of the id is answered from
@@ -762,7 +862,12 @@ internal sealed partial class WriteCoordinator
         }
 
         var receipt = await store.FindAsync(id).ConfigureAwait(false);
-        var state = store.Candidate();
+        AdmissionState state;
+        lock (_writes)
+        {
+            state = store.Candidate();
+        }
+
         if (store.TimedOut(started))
         {
             return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);

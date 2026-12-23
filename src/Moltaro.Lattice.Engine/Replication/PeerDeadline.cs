@@ -7,10 +7,25 @@ namespace Moltaro.Lattice.Replication;
 // under the lock and reset outside it.
 internal sealed class PeerDeadline(TimeProvider time, TimeSpan interval, Action reset, Func<long, bool>? graceExpired = null) : IDisposable
 {
+    private static readonly TimeSpan ShortestDelay = TimeSpan.FromMilliseconds(1);
+
     private readonly Lock _gate = new();
     private ITimer? _timer;
     private long _start;
     private bool _pending;
+
+    // The delay of a timer, a timed wait or a token for the time left to a deadline: zero once the deadline has passed,
+    // otherwise the time left and at least a millisecond. A timer may still wake early, by up to a millisecond on the
+    // system clock, so whatever it wakes reads the clock and arms again by this rule; it never loops on zero waits.
+    public static TimeSpan TimerDelay(TimeSpan left)
+    {
+        if (left <= TimeSpan.Zero)
+        {
+            return TimeSpan.Zero;
+        }
+
+        return left < ShortestDelay ? ShortestDelay : left;
+    }
 
     // Neither a publication nor the start of shutdown should retain the caller's
     // execution context while a peer is slow.
@@ -39,7 +54,7 @@ internal sealed class PeerDeadline(TimeProvider time, TimeSpan interval, Action 
     private void Arm()
     {
         var left = interval - time.GetElapsedTime(_start);
-        _timer!.Change(left > TimeSpan.Zero ? left : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+        _timer!.Change(TimerDelay(left), Timeout.InfiniteTimeSpan);
     }
 
     // Check admission after any suspension and before handing bytes to the socket.
@@ -91,7 +106,7 @@ internal sealed class PeerDeadline(TimeProvider time, TimeSpan interval, Action 
             var left = interval - time.GetElapsedTime(_start);
             if (left > TimeSpan.Zero)
             {
-                _timer!.Change(left, Timeout.InfiniteTimeSpan);
+                _timer!.Change(TimerDelay(left), Timeout.InfiniteTimeSpan);
                 return;
             }
 

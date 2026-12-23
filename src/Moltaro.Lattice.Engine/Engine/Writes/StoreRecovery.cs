@@ -14,7 +14,8 @@ internal sealed class StoreRecovery(TimeSpan wait, TimeProvider time) : IDisposa
     private CancellationTokenSource? _deadline;
     private TimeSpan _pause;
 
-    // Cancelled once the wait has passed; never cancelled before the first failure.
+    // Cancelled once the wait has passed; never cancelled before the first failure. Armed once, it reads no clock when it
+    // ends, so on the system clock it may end up to a millisecond early.
     public CancellationToken Deadline => _deadline?.Token ?? CancellationToken.None;
 
     // At a failure: starts the deadline, at the first one only.

@@ -14,117 +14,94 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 public sealed class SilenceDuringWritesTests
 {
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Receive_expiry_stops_take_and_final_byte_admission_before_completing_calls_or_cancelling_io(
-        bool timer, bool finalByte)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Receive_expiry_stops_take_and_final_byte_admission_before_completing_calls_or_cancelling_io(bool finalByte)
     {
-        var time = new ControlledTime();
-        var delivery = new ControlledTime();
-        var frozen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var release = new ManualResetEventSlim();
-        using var held = new HeldEngineCallback();
-        var calls = new List<ForwardedCall>();
-        var attempts = 0;
-        var retry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
-        await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
-            frame.Kind == FrameKindEnum.WriteReply ? [] : [frame]);
-        await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
-        {
-            SilenceTime = time,
-            DeliveryTime = delivery,
-            BeforeChildWriteAdmission = (_, call) => calls.Add(call),
-            ChildSocketSend = SendAsync,
-            BeforeChildSendAdmission = bytes =>
-            {
-                if (bytes.Length == 1)
-                {
-                    retry.TrySetResult();
-                    held.Hold();
-                }
-            },
-            AfterMasterTimeout = token =>
-            {
-                using var cancellation = token.Register(release.Set);
-                frozen.TrySetResult();
-                release.Wait(Bound);
-            },
-        });
-        await AwaitReceiveAsync(time);
-        var original = child.Position;
-        var pieces = child.Set<PieceSchema.Piece>();
-        var first = pieces.InsertAsync(PieceSchema.Of(1, 8)).AsTask();
-        Task? notifying = null;
-        Task queued;
+        await using var writes = await WritesInFlight.StartAsync(finalByte);
+        Task notifying;
         try
         {
-            await held.ReachedAsync(first);
-            queued = pieces.InsertAsync(PieceSchema.Of(2, 8)).AsTask();
-            Assert.Equal(1, child.GetLocalStatus().QueuedWrites);
-            Assert.Equal(1, delivery.ArmedTimers);
-            time.Advance(DefaultTimeout);
-            if (timer)
-            {
-                notifying = Task.Run(time.DeliverDueTimers);
-            }
-            else
-            {
-                await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, 8));
-            }
+            writes.Time.Advance(DefaultTimeout);
+            notifying = Task.Run(writes.Time.DeliverDueTimers);
 
-            await frozen.Task.WaitAsync(Bound);
-            Assert.False(held.HasContinued);
-            Assert.True(calls[0].Sender.Ended);
-            Assert.False(first.IsCompleted);
-            Assert.False(queued.IsCompleted);
-            await ExpectFailureAsync(pieces.InsertAsync(PieceSchema.Of(4, 8)).AsTask(), LatticeErrorEnum.Unavailable);
-            held.Release();
-            await Eventually.HoldsAsync(() => calls[0].Request is null, "The sender did not release its first request.");
-            Assert.Equal(0UL, calls[1].CorrelationId);
+            await writes.Frozen.Task.WaitAsync(Bound);
+            Assert.False(writes.Held.HasContinued);
+            Assert.True(writes.Calls[0].Sender.Ended);
+            Assert.False(writes.First.IsCompleted);
+            Assert.False(writes.Queued.IsCompleted);
+            await ExpectFailureAsync(writes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(4, 8)).AsTask(), LatticeErrorEnum.Unavailable);
+            writes.Held.Release();
+            await Eventually.HoldsAsync(() => writes.Calls[0].Request is null, "The sender did not release its first request.");
+            Assert.Equal(0UL, writes.Calls[1].CorrelationId);
         }
         finally
         {
-            release.Set();
-            held.Release();
+            writes.Release();
         }
 
-        if (notifying is not null)
+        await notifying.WaitAsync(Bound);
+
+        await ExpectFailureAsync(writes.First, finalByte ? LatticeErrorEnum.Unavailable : LatticeErrorEnum.IndeterminateOutcome);
+        await ExpectFailureAsync(writes.Queued, LatticeErrorEnum.Unavailable);
+        await ExpectLossAsync(writes.Child, writes.Time, writes.Original);
+        Assert.Equal(0, writes.Delivery.LiveTimers);
+        Assert.Equal(0UL, writes.Calls[1].CorrelationId);
+        Assert.Equal(1, writes.Attempts);
+        Assert.Equal(finalByte, writes.Retry.Task.IsCompleted);
+        Assert.Null(writes.Master.Set<PieceSchema.Piece>().Get(1L));
+        Assert.Null(writes.Master.Set<PieceSchema.Piece>().Get(2L));
+    }
+
+    // A byte that comes before the reader decides is an arrival, also once the deadline has passed by the clock: the
+    // link stays and the change is applied. The writes in flight end at their own deadline, which ends the link before
+    // the held send goes on, and neither reaches the master; the relay drops every WriteReply.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_byte_at_the_receive_deadline_keeps_the_link_and_the_writes_in_flight_end_unexecuted_at_their_own_deadline(bool finalByte)
+    {
+        await using var writes = await WritesInFlight.StartAsync(finalByte);
+        try
         {
-            await notifying.WaitAsync(Bound);
+            var waits = writes.Time.ArmCount;
+            writes.Time.Advance(DefaultTimeout);
+            await writes.Master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, 8));
+
+            await writes.Child.WaitForPositionAsync(writes.Master.Position).AsTask().WaitAsync(Bound);
+            await AwaitReceiveAsync(writes.Time, waits);
+            Assert.Equal(0, writes.Time.DeliverDueTimers());
+            Assert.False(writes.Frozen.Task.IsCompleted);
+            Assert.Equal(LatticeConnectionStateEnum.Connected, writes.Child.GetLocalStatus().Connection);
+            Assert.False(writes.Calls[0].Sender.Ended);
+            Assert.False(writes.First.IsCompleted);
+            Assert.False(writes.Queued.IsCompleted);
+
+            writes.Delivery.Advance(Interval);
+            writes.Delivery.DeliverDueTimers();
+            await ExpectFailureAsync(writes.First, finalByte ? LatticeErrorEnum.Unavailable : LatticeErrorEnum.IndeterminateOutcome);
+            await ExpectFailureAsync(writes.Queued, LatticeErrorEnum.Unavailable);
+            Assert.False(writes.Held.HasContinued);
         }
-
-        await ExpectFailureAsync(first, finalByte ? LatticeErrorEnum.Unavailable : LatticeErrorEnum.IndeterminateOutcome);
-        await ExpectFailureAsync(queued, LatticeErrorEnum.Unavailable);
-        await ExpectLossAsync(child, time, original);
-        Assert.Equal(0, delivery.LiveTimers);
-        Assert.Equal(0UL, calls[1].CorrelationId);
-        Assert.Equal(1, attempts);
-        Assert.Equal(finalByte, retry.Task.IsCompleted);
-        Assert.Null(master.Set<PieceSchema.Piece>().Get(1L));
-        Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));
-
-        async ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken token)
+        finally
         {
-            if (bytes.Length != 1 && !WireFrame.TakeAll(bytes.Span).Any(frame => frame.Kind == FrameKindEnum.WriteRequest))
-            {
-                return await socket.SendAsync(bytes, SocketFlags.None, token);
-            }
-
-            Interlocked.Increment(ref attempts);
-            if (finalByte)
-            {
-                await LoopbackLink.SendAsync(socket, bytes[..^1], token);
-                return bytes.Length - 1;
-            }
-
-            // Report completion without forwarding this request. A socket's
-            // successful count leaves delivery possible even on a silent link.
-            await held.HoldAsync().WaitAsync(token);
-            return bytes.Length;
+            writes.Release();
         }
+
+        await Eventually.HoldsAsync(() => writes.Calls[0].Request is null, "The sender did not release its first request.");
+        await writes.Child.FollowingTask!.WaitAsync(Bound);
+        var status = writes.Child.GetLocalStatus();
+        Assert.Equal(LatticeConnectionStateEnum.Disconnected, status.Connection);
+        Assert.Equal(LatticeStatusReasonEnum.WriteTimeout, status.Reason);
+        Assert.Equal(writes.Master.Position, status.Position);
+        Assert.Equal(0, status.QueuedWrites);
+        Assert.Equal(0, writes.Delivery.LiveTimers);
+        Assert.Equal(0, writes.Time.LiveTimers);
+        Assert.Equal(0UL, writes.Calls[1].CorrelationId);
+        Assert.Equal(1, writes.Attempts);
+        Assert.Equal(finalByte, writes.Retry.Task.IsCompleted);
+        Assert.Null(writes.Master.Set<PieceSchema.Piece>().Get(1L));
+        Assert.Null(writes.Master.Set<PieceSchema.Piece>().Get(2L));
     }
 
     [Fact]

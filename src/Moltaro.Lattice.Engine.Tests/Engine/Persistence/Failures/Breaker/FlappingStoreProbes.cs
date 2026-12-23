@@ -16,6 +16,9 @@ public sealed class FlappingStoreProbes
     private const int Writers = 6;
     private const int WritesBeforeTheClose = 40;
 
+    // The interval of the check of the leadership, and the longest pause between two confirmations.
+    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
@@ -30,22 +33,16 @@ public sealed class FlappingStoreProbes
         var provider = new ControlledProvider();
         var leadership = new ControlledTime();
         var master = await OpenAsync(provider, attempt: Bound, leadership: leadership, recovery: TimeSpan.FromHours(1),
-            interval: TimeSpan.FromSeconds(1));
+            interval: Interval);
         Fail(provider, new Random(seed));
 
         var reports = new ConcurrentQueue<Report>();
         using var stop = new CancellationTokenSource();
-        var clock = OwnThread.Run(() =>
-        {
-            while (!stop.IsCancellationRequested)
-            {
-                leadership.Advance(TimeSpan.FromMilliseconds(100));
-                leadership.DeliverDueTimers();
-                Thread.Yield();
-            }
 
-            return true;
-        });
+        // The clock of the leadership moves an interval each time the master arms a timer on it, from the first one on.
+        // The hour of the recovery wait then passes only after thousands of failed confirmations, never while a thread
+        // of the master pauses.
+        var clock = DriveAsync(leadership, arms: 0, Task.Delay(Timeout.Infinite, stop.Token), Interval);
         var checkpoints = Task.Run(async () =>
         {
             while (!stop.IsCancellationRequested && master.State == LatticeDatabaseStateEnum.Ready)

@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Children;
 
@@ -345,11 +346,11 @@ internal sealed class LoadTurn : IDisposable
     }
 
     // Waits for the task until the time given has passed on the clock of delivery, whichever comes first;
-    // the caller reads the clock to tell which. The timer is armed for the exact time: Task.WaitAsync would
-    // cut it to whole milliseconds and end the wait early. OperationCanceledException for the token.
+    // the caller reads the clock to tell which, and waits again while time is left. The timer is armed for the time left
+    // (PeerDeadline.TimerDelay): Task.WaitAsync would cut it to whole milliseconds. OperationCanceledException for the token.
     private async Task WaitAtMostAsync(Task wait, TimeSpan left, CancellationToken cancellationToken)
     {
-        using var timeLeft = new CancellationTokenSource(left, _turns.Time);
+        using var timeLeft = new CancellationTokenSource(PeerDeadline.TimerDelay(left), _turns.Time);
         using var ends = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeLeft.Token);
 
         try

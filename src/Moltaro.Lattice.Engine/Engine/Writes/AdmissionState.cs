@@ -94,7 +94,11 @@ internal sealed class AdmissionState
         return Read(head.AdmissionState.Span).Advance(now, retention);
     }
 
-    public AdmissionState Advance(long now, long retention)
+    // The state at the floor given: due generations rotate, and the generations at the front of each range that no longer
+    // admit and whose window and promises have passed go, except every generation from the pinned one on, the oldest of
+    // an attempt still active, in every range: each active attempt is at or above it, so its admission finds its range
+    // (Admit). A range never takes back a generation it has let go.
+    public AdmissionState Advance(long now, long retention, long pinned = long.MaxValue)
     {
         var floor = Math.Max(Floor, now);
         var current = _ranges[^1];
@@ -112,9 +116,13 @@ internal sealed class AdmissionState
         var ranges = new List<Range>();
         foreach (var range in _ranges)
         {
-            // The generations at the front that no longer admit and whose window and promises have passed go.
             var kept = floor - range.Start - Math.Max(range.Retention, range.Promise);
             var first = kept < 0 ? range.First : Math.Min(range.First + (kept / Period) + 1, firstOpen);
+            if (pinned < first)
+            {
+                first = Math.Max(pinned, range.First);
+            }
+
             if (first <= range.Last)
             {
                 ranges.Add(range with { First = first, Start = range.StartOf(first) });
@@ -141,11 +149,20 @@ internal sealed class AdmissionState
     public AdmissionState Retire(long through) =>
         new(Floor, _firstOpen, Math.Max(Retired, through), (Range[])_ranges.Clone());
 
-    // Only for a generation that Accepts.
+    // For an active attempt, whose generation the state keeps (Advance): a turn reads the pin under the write lock, under
+    // which a new ID is made and its attempt registered in one step (DurableStore.Candidate). Should a generation still
+    // be missing, as a UTC clock set back between the two could make it, the write is refused as expired, never a fault
+    // of the store, and has not executed.
     public LatticePersistenceAdmission Admit(OperationIdentity operation)
     {
         var generation = operation.Id.Generation;
-        ref var range = ref _ranges[IndexOf(generation)];
+        var index = IndexOf(generation);
+        if (index < 0)
+        {
+            throw OperationReceipts.Expired(operation.Id);
+        }
+
+        ref var range = ref _ranges[index];
         var admitted = new DateTimeOffset(Floor, TimeSpan.Zero);
         var expires = admitted.AddTicks(range.Retention);
         range = range with { Promise = Math.Max(range.Promise, expires.UtcTicks - range.StartOf(generation)) };

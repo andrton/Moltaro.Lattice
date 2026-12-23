@@ -45,7 +45,8 @@ internal enum PendingWriteStateEnum
     WaitingForWrite = 9,
 
     // A durable retry or forwarded request waiting for its receipt lookup can be withdrawn
-    // immediately. One whose lookup runs sees its cancellation when the lookup returns.
+    // immediately. One whose lookup runs, or a new write whose OperationSubmitting runs, sees its
+    // cancellation when that returns.
     AwaitingAdmission = 10,
     Admitting = 11,
 }

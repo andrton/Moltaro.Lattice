@@ -131,7 +131,9 @@ in the same way before it checks its operation ID.
 
 If the server is still unreachable when that wait ends, a write that may have committed gets
 `IndeterminateOutcome`, every other waiting write gets `Unavailable`, and the master becomes
-Faulted. Close it and reopen the same store once the server is back. Look the operation ID of
+Faulted. An `Unavailable` without an `OperationId` is a write that waited for room to start
+and never got an ID: it never executed, so submit it again as a new write after the reopen.
+Close the master and reopen the same store once the server is back. Look the operation ID of
 an `IndeterminateOutcome` up after reopening instead of submitting a new write, which could
 apply the change twice ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)).
 You need not close a faulted master first for another one to open the store: it releases the

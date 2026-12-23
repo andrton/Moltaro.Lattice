@@ -54,7 +54,7 @@ public sealed class DurableWaiterTests
     }
 
     [Fact]
-    public async Task An_expired_retry_cannot_join_or_conflict_with_a_commit_already_dispatched()
+    public async Task A_matching_retry_after_the_retention_joins_a_commit_already_dispatched_and_a_different_request_is_expired()
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
@@ -73,8 +73,9 @@ public sealed class DurableWaiterTests
         Assert.False(original.IsCompleted);
         held.Release();
 
-        Assert.Equal(id, (await original.WaitAsync(Bound)).OperationId);
-        await FailureAsync(matching, LatticeErrorEnum.OperationExpired, id);
+        var result = await original.WaitAsync(Bound);
+        Assert.Equal(id, result.OperationId);
+        Assert.Equal(result, await matching.WaitAsync(Bound));
         await FailureAsync(different, LatticeErrorEnum.OperationExpired, id);
         Assert.Single(provider.Journal);
         await master.CloseAsync();
