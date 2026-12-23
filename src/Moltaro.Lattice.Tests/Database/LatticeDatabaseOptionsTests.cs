@@ -355,8 +355,8 @@ public sealed class LatticeDatabaseOptionsTests
     };
 
     // The open timeout (LatticeDatabaseOptions.OpenTimeout): 30 seconds by default, finite and positive, and
-    // checked by Validate for every role: a child waits for its master by it, and a master gives a
-    // connecting node the same time to introduce itself.
+    // checked by Validate for every role: a child waits for its master by it, and a master bounds by it its
+    // own open, the lookup of its host name and the wait of a connected child for its turn to load.
     [Fact]
     public void Open_timeout_is_30_seconds_by_default_and_any_finite_positive_value_is_valid()
     {

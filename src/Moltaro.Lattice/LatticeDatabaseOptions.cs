@@ -85,13 +85,16 @@ public sealed class LatticeDatabaseOptions
     /// has none of them, or the master cannot listen at one it has, because the port is already in
     /// use there for example, the open fails with <see cref="LatticeErrorEnum.InvalidConfiguration"/>.
     /// The message names the address and gives the reason the system reports, and the instance is
-    /// closed. A name is looked up within <see cref="OpenTimeout"/>.
+    /// closed. A name the system cannot resolve fails the open with the same code. A name not
+    /// resolved within <see cref="OpenTimeout"/> fails it with
+    /// <see cref="LatticeErrorEnum.Unavailable"/>.
     /// </para>
     /// <para>
     /// The engine does not authenticate peers. Anyone who can reach this address can load
     /// the whole database and submit writes. Restrict access to the nodes of this database.
-    /// A name opens the port at every address it resolves to, a public one included; one IP
-    /// address opens it there alone.
+    /// A name, <c>0.0.0.0</c> and <c>[::]</c> open the port at every address they stand for, a
+    /// public one included, and the machine's own host name can stand for all of its addresses.
+    /// One IP address opens it there alone.
     /// <see cref="DatabaseName"/> keeps a child from loading another database through a wrong
     /// address; it is no protection against a peer that lies.
     /// </para>
@@ -723,8 +726,8 @@ public sealed class LatticeDatabaseOptions
             throw Invalid($"{nameof(LockAcquisitionTimeout)} must be positive and at most one day.");
         }
 
-        // Checked for every role: a child waits for its master by it, and a master gives a
-        // connecting node the same time to introduce itself.
+        // Checked for every role: a child waits for its master by it, and a master bounds by it its own
+        // open, the lookup of its host name and the wait of a connected child for its turn to load.
         if (!IsFiniteTimeout(OpenTimeout))
         {
             throw Invalid($"{nameof(OpenTimeout)} must be finite and positive.");
