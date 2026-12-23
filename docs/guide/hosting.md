@@ -300,12 +300,15 @@ port from it, and the host from the last column of the table.
 **Connections that say nothing.** A port scanner, or a client that connects and never speaks, does
 not hold its place for long. A child introduces itself as soon as it is connected; the master closes
 a connection that has not done so within a third of its `SlowPeerTimeout`, 10 seconds by default.
-Children connect and open meanwhile.
+Children connect and open meanwhile. Most applications need nothing more.
 
-On Linux, each connection takes a file descriptor, and the system limits how many a process may have
-open. If the port can be reached by a client that connects over and over, give the process a hard
-limit well above 20,000: in a measurement, one such client held almost 20,000 connections at once. For
-a container, set it where you start the container, for example in a Compose file:
+On Linux, every open file and connection of a process takes a file descriptor, and the system limits
+how many it may have. If a client that connects over and over can reach the port, check that the
+limit is at least 65,536: it is the second number of the line `Max open files` in
+`/proc/<pid>/limits`, with the process ID of your application. In a measurement, one such client held
+almost 20,000 connections at once, and several hold more. If your limit is higher, leave it. If it is
+lower, raise it where the process is started: with `LimitNOFILE=65536` in the unit of a systemd
+service, or, for a container, in a Compose file for example:
 
 ```yaml
 services:
@@ -316,16 +319,15 @@ services:
         hard: 65536
 ```
 
-If descriptors run short all the same, connections that say nothing cannot take the last quarter of
-them. The master then accepts the next connection only after the silent one before it has introduced
-itself or ended. Children are not refused, but they wait in line: an open that takes longer than the
-child's `OpenTimeout` fails with `Unavailable`, and you can open again once the silent connections
-have ended.
+If descriptors run short all the same, the master keeps the last quarter of them free of connections
+that say nothing, by accepting new ones one at a time. A child then waits its turn, and its open
+fails with `Unavailable` if that takes longer than its `OpenTimeout`. Keep the client away from the
+port, then open the child again.
 
-This does not cover everything:
+This does not cover:
 
-- **The other ports of your application.** Any .NET process that has no descriptor left ends, with or
-  without Lattice. The limit has to leave room for them too.
+- **The other ports of your application.** Their connections take descriptors of the same process. Any
+  .NET process that has none left ends, with "Out of memory." although memory may be free.
 - **A client that knows the protocol.** It can introduce itself and stay, as a child does. The master
   authenticates nobody, so its port belongs in a
   [private network](replication.md#security-of-the-replication-port).
