@@ -923,7 +923,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         try
         {
             var resolve = _testInputs?.ResolveListenHostAsync ?? Dns.GetHostAddressesAsync;
-            var addresses = await resolve(host, opening).WaitAsync(opening).ConfigureAwait(false);
+            var addresses = await resolve(host, opening).WaitOrLeaveAsync(opening).ConfigureAwait(false);
 
             return addresses.Length > 0 ? [.. addresses.Distinct()] : throw new SocketException((int)SocketError.HostNotFound);
         }
