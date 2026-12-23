@@ -14,8 +14,10 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Persistence;
 // awaits each insert before the next, so that every write waits for a commit of its own. After a warm-up of
 // WarmUp inserts, Timed inserts are each timed alone, from the call to the end of its await, and the scenario
 // reports p50, p90, p99 and the maximum of a write, with their count. The background checkpoint runs as by
-// default, so a write that meets it is in the figures. A second series repeats this on a master of its own
-// with an OperationSubmitting that does nothing, the cost of a write whose ID the application saves.
+// default, so a write that meets it is in the figures. Two more series repeat this, each on a master of its
+// own: one with an OperationSubmitting that does nothing, the cost of a write whose ID the application saves;
+// one beside a second caller that asks GetOperationStatusAsync for the last write of the warm-up, one request
+// after another, which reports the time of a request too.
 //
 // The database is the one LATTICE_MEASURE_POSTGRES names, which the caller provides and discards; each series
 // writes into a PostgreSQL schema of its own and drops it at the end.
@@ -43,14 +45,15 @@ internal static class DurableWriteScenario
             $"Fixture: the first {ReadSeries.Number(users.Count)} users of the scalar form without its Unique marks, seed {ReferenceFixture.Seed}",
         };
 
-        report.AddRange(await SeriesAsync(connectionString, schema, users, "Durable insert", null));
-        report.AddRange(await SeriesAsync(connectionString, schema, users, "Durable insert with OperationSubmitting set", _ => { }));
+        report.AddRange(await SeriesAsync(connectionString, schema, users, "Durable insert", null, polled: false));
+        report.AddRange(await SeriesAsync(connectionString, schema, users, "Durable insert with OperationSubmitting set", _ => { }, polled: false));
+        report.AddRange(await SeriesAsync(connectionString, schema, users, "Durable insert beside a caller of GetOperationStatusAsync", null, polled: true));
 
         return report;
     }
 
     private static async Task<IReadOnlyList<string>> SeriesAsync(string connectionString, LatticeSchema schema,
-        IReadOnlyList<LatticeRecord> users, string label, Action<LatticeOperationId>? submitting)
+        IReadOnlyList<LatticeRecord> users, string label, Action<LatticeOperationId>? submitting, bool polled)
     {
         var store = $"lattice_write_{Guid.NewGuid():N}";
         var times = new long[Timed];
@@ -66,12 +69,15 @@ internal static class DurableWriteScenario
             });
 
             var byName = master.Set("User");
+            var lastOfWarmUp = default(LatticeOperationId);
 
             for (var index = 0; index < WarmUp; index++)
             {
-                await byName.InsertAsync(users[index]);
+                lastOfWarmUp = (await byName.InsertAsync(users[index])).OperationId;
             }
 
+            using var writesDone = new CancellationTokenSource();
+            var polls = polled ? PollAsync(master, lastOfWarmUp, writesDone.Token) : Task.FromResult(new List<long>());
             var series = Stopwatch.StartNew();
 
             for (var index = 0; index < Timed; index++)
@@ -83,15 +89,24 @@ internal static class DurableWriteScenario
             }
 
             series.Stop();
+            await writesDone.CancelAsync();
+            var pollTimes = (await polls).ToArray();
             Array.Sort(times);
+            Array.Sort(pollTimes);
 
-            return
-            [
+            var lines = new List<string>
+            {
                 $"{label}, 1 caller, each awaited before the next: {ReadSeries.Number(Timed)} writes after a warm-up of {ReadSeries.Number(WarmUp)}, " +
                     $"in {series.Elapsed.TotalSeconds.ToString("F3", CultureInfo.InvariantCulture)} s",
-                $"Per write: p50 {Microseconds(Percentile(times, 0.50))}, p90 {Microseconds(Percentile(times, 0.90))}, " +
-                    $"p99 {Microseconds(Percentile(times, 0.99))}, max {Microseconds(times[^1])}",
-            ];
+                $"Per write: {Figures(times)}",
+            };
+
+            if (polled)
+            {
+                lines.Add($"Per status request, {ReadSeries.Number(pollTimes.Length)} made: {Figures(pollTimes)}");
+            }
+
+            return lines;
         }
         finally
         {
@@ -101,6 +116,27 @@ internal static class DurableWriteScenario
             await drop.ExecuteNonQueryAsync();
         }
     }
+
+    // One request after another until the writes are done, each timed from the call to the end of its await.
+    private static async Task<List<long>> PollAsync(ILatticeDatabase master, LatticeOperationId id, CancellationToken writesDone)
+    {
+        await Task.Yield();
+        var times = new List<long>();
+
+        while (!writesDone.IsCancellationRequested)
+        {
+            var started = Stopwatch.GetTimestamp();
+
+            await master.GetOperationStatusAsync(id);
+            times.Add(Stopwatch.GetTimestamp() - started);
+        }
+
+        return times;
+    }
+
+    private static string Figures(long[] sorted) =>
+        $"p50 {Microseconds(Percentile(sorted, 0.50))}, p90 {Microseconds(Percentile(sorted, 0.90))}, " +
+        $"p99 {Microseconds(Percentile(sorted, 0.99))}, max {Microseconds(sorted[^1])}";
 
     // The nearest-rank percentile of sorted times.
     private static long Percentile(long[] sorted, double fraction) =>
