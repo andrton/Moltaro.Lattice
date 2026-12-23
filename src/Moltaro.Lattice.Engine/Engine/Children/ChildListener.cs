@@ -193,6 +193,8 @@ internal sealed class ChildListener
                 continue;
             }
 
+            _testInputs?.DescriptorNumber?.Invoke(accepted);
+
             if (!Serve(accepted))
             {
                 return;

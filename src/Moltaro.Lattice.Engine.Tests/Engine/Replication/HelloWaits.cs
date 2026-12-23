@@ -14,10 +14,13 @@ internal sealed class HelloWaits
 
     public void ObserveRead() => Interlocked.Increment(ref _reads);
 
-    public async Task<Peer> ConnectAsync(EngineDatabase master)
+    public Task<Peer> ConnectAsync(EngineDatabase master) => ConnectAsync(master.ListenUri!);
+
+    // At one of the addresses the master listens at.
+    public async Task<Peer> ConnectAsync(Uri address)
     {
         var before = Volatile.Read(ref _reads);
-        var peer = await Peer.ConnectAsync(master.ListenUri!);
+        var peer = await Peer.ConnectAsync(address);
         await ReadsAsync(before + 1);
         return peer;
     }

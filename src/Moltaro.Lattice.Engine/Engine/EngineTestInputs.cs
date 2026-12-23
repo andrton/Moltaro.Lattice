@@ -113,6 +113,14 @@ internal sealed class EngineTestInputs
     // before the master decides whether bytes arrived; given the socket, so that a test can make bytes wait in it.
     public Func<Socket, ValueTask>? BeforeHelloDecision { get; init; }
 
+    // The limit of open descriptors a master compares its accepted sockets with, null for no limit, in place of what the
+    // system says of the process (Children.DescriptorLimit).
+    public Func<long?>? DescriptorLimit { get; init; }
+
+    // Outside locks, on the task that accepts, once for each socket a master accepted and before it serves it: the number
+    // of the descriptor of the socket, in place of its handle.
+    public Func<Socket, long>? DescriptorNumber { get; init; }
+
     // Before either loop of the child starts, outside the state lock.
     public Action? BeforeChildFollowing { get; init; }
 
