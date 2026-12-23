@@ -59,6 +59,8 @@ internal sealed class ChildConnection
     // A reset interrupts even a pending send in a draining stream.
     private readonly CancellationTokenSource _ending = new();
 
+    private readonly TaskCompletionSource _introduced = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     // Registration and reset share the lock of the writes. A peer can time out
     // before the Hello has arrived or while it is still copying the load.
     private DeliveryCursor? _cursor;
@@ -92,6 +94,10 @@ internal sealed class ChildConnection
         _lockReplies = new LockReplies(capture.Tail, writes.Budget, testInputs?.BeforeMasterLockReply);
         _replies = new RecordedReplies(capture.Tail, writes.Budget) { Locks = _lockReplies };
     }
+
+    // Completes once the peer has said its Hello or, when it never does, once the connection has ended and its
+    // descriptor is free.
+    public Task Introduced => _introduced.Task;
 
     // The place of the connection among the turns, from its Hello until its capture or the connection ends, and in
     // the line of memory afterwards, where a piece of a request waits (RequestReceiver).
@@ -180,6 +186,7 @@ internal sealed class ChildConnection
                 return;
             }
 
+            _introduced.TrySetResult();
             var peer = FrameCodec.ReadHelloBody(new(hello.Payload));
 
             var refusal = HelloCheck.RefusalOfChild(_capture.Hello, peer, out var otherName);
@@ -251,6 +258,7 @@ internal sealed class ChildConnection
             // is back.
             ReleaseBacking();
             End(inOrder);
+            _introduced.TrySetResult();
             _turn?.Dispose();
         }
     }

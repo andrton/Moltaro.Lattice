@@ -905,6 +905,23 @@ fails its open after its own OpenTimeout, and nothing else reports it, because t
 no diagnostics of the listener yet. A fault that keeps the master from accounting for every
 outcome aborts all connections at once.
 
+**The reserve of descriptors.** Connections that say nothing leave the last quarter of the
+descriptors of the process free, because the .NET runtime ends a process that has none left.
+A new descriptor gets the lowest free number, so the number of an accepted socket says how
+full the table of the whole process is at least, whoever opened the others: another instance
+or the application. When it lies in the last quarter of the limit, the task of that socket
+accepts no other connection until this one has said its Hello or has ended; the close ends
+it too. The task waits for that very connection: waiting for any silent one would take one
+descriptor more than was freed, each time. Nothing is refused. The others wait in the queue
+of the system, the other sockets of the listener accept as before, and a child that has said
+its Hello is neither counted nor limited, so children can fill the reserve.
+
+The limit is the soft limit of open files in `/proc/self/limits`, read when the listener
+starts; the runtime has raised it to the hard limit by then. A limit that is unlimited or
+cannot be read is no bound. Windows has no such limit, and on macOS there is no bound. The
+quarter is no option: the limit belongs to whoever runs the process and is set there, and a
+child sees the wait only as a master that is slow to accept, within its own OpenTimeout.
+
 ### A connection on the master
 
 `Engine/Children/ChildConnection.cs`: one connection that a master accepted, and the node

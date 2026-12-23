@@ -300,7 +300,35 @@ port from it, and the host from the last column of the table.
 **Connections that say nothing.** A port scanner, or a client that connects and never speaks, does
 not hold its place for long. A child introduces itself as soon as it is connected; the master closes
 a connection that has not done so within a third of its `SlowPeerTimeout`, 10 seconds by default.
-Children connect and open meanwhile. You need not set anything for this.
+Children connect and open meanwhile.
+
+On Linux, each connection takes a file descriptor, and the system limits how many a process may have
+open. If the port can be reached by a client that connects over and over, give the process a hard
+limit well above 20,000: in a measurement, one such client held almost 20,000 connections at once. For
+a container, set it where you start the container, for example in a Compose file:
+
+```yaml
+services:
+  orders-master:
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+```
+
+If descriptors run short all the same, connections that say nothing cannot take the last quarter of
+them. The master then accepts the next connection only after the silent one before it has introduced
+itself or ended. Children are not refused, but they wait in line: an open that takes longer than the
+child's `OpenTimeout` fails with `Unavailable`, and you can open again once the silent connections
+have ended.
+
+This does not cover everything:
+
+- **The other ports of your application.** Any .NET process that has no descriptor left ends, with or
+  without Lattice. The limit has to leave room for them too.
+- **A client that knows the protocol.** It can introduce itself and stay, as a child does. The master
+  authenticates nobody, so its port belongs in a
+  [private network](replication.md#security-of-the-replication-port).
 
 ## Memory
 

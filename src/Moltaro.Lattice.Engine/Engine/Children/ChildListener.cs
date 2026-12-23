@@ -16,7 +16,16 @@ internal sealed class ChildListener
     // the system, which no application can tell from the network, so it is no option.
     private static readonly TimeSpan AcceptPause = TimeSpan.FromMilliseconds(100);
 
+    // Connections that say nothing leave one part in this many of the descriptors free, because the .NET runtime ends a
+    // process that has none left: a storm of 40 s at a hard limit of 1,024 ended the process of the master in 19 of 21
+    // runs without this reserve and in none of 20 with it.
+    private const int ReservedPart = 4;
+
     private readonly Socket[] _sockets;
+
+    // The first number of a descriptor in the reserve. A new descriptor gets the lowest free number, so number N means
+    // that N others are open at least, whoever in the process opened them: a lower bound of their count, not the count.
+    private readonly long _reserveStart;
 
     private readonly Capture _capture;
 
@@ -46,6 +55,8 @@ internal sealed class ChildListener
         _writes = writes;
         _testInputs = testInputs;
         Address = address;
+        var limit = testInputs?.DescriptorLimit is { } given ? given() : DescriptorLimit.OfThisProcess();
+        _reserveStart = limit is { } descriptors ? descriptors - descriptors / ReservedPart : long.MaxValue;
         Turns = new LoadTurns(loadLimit, openTimeout, capture.Tail.Time, writes.Budget, testInputs?.BeforeChildLoadReservation,
             testInputs?.BeforeForwardedPieceReservation);
     }
@@ -158,7 +169,9 @@ internal sealed class ChildListener
         }
     }
 
-    // Accepts at one of the sockets until the listener stops.
+    // Accepts at one of the sockets until the listener stops. After a connection whose descriptor lies in the reserve it
+    // accepts no other until that very one has introduced itself or ended: waiting for any silent one would take a
+    // descriptor more than was freed, each time. The close ends every connection, and with it this wait.
     private async Task AcceptAsync(Socket listening)
     {
         while (true)
@@ -193,19 +206,24 @@ internal sealed class ChildListener
                 continue;
             }
 
-            _testInputs?.DescriptorNumber?.Invoke(accepted);
+            var number = _testInputs?.DescriptorNumber?.Invoke(accepted) ?? accepted.Handle;
 
-            if (!Serve(accepted))
+            if (Serve(accepted) is not { } introduced)
             {
                 return;
+            }
+
+            if (number >= _reserveStart)
+            {
+                await introduced.ConfigureAwait(false);
             }
         }
     }
 
-    // Starts a connection for the accepted socket: false when the listener stops, and the connection is
-    // reset. A socket whose connection cannot be set up, one the peer has reset already for one, is
-    // disposed, and the listener goes on.
-    private bool Serve(Socket accepted)
+    // Starts a connection for the accepted socket and returns its ChildConnection.Introduced: null when the
+    // listener stops, and the connection is reset. A socket whose connection cannot be set up, one the peer
+    // has reset already for one, is disposed, and the listener goes on.
+    private Task? Serve(Socket accepted)
     {
         ChildConnection connection;
 
@@ -217,26 +235,24 @@ internal sealed class ChildListener
         {
             accepted.Dispose();
 
-            return true;
+            return Task.CompletedTask;
         }
 
-        bool keepsAccepting;
         lock (_lock)
         {
-            keepsAccepting = !_stopping;
-            if (keepsAccepting)
+            if (!_stopping)
             {
                 // StopAsync finds every running connection. RunAsync yields before any connection work,
                 // so nothing of the connection runs under the lock.
                 _connections.Add(connection, RunAsync(connection));
-                return true;
+                return connection.Introduced;
             }
         }
 
         connection.Reset();
         connection.ReleaseBacking();
 
-        return keepsAccepting;
+        return null;
     }
 
     // Runs one connection and forgets it when it has ended.
