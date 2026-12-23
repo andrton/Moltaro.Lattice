@@ -43,7 +43,7 @@ internal sealed class TakenPorts(IPAddress address, int count) : IDisposable
             return;
         }
 
-        var listener = new TcpListener(address, port);
+        var listener = new TcpListener(address, port) { ExclusiveAddressUse = true };
         listener.Start();
         _listeners.Add(port, listener);
     }

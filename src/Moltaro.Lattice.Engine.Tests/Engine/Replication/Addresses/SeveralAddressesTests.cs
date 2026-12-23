@@ -117,6 +117,22 @@ public sealed class SeveralAddressesTests
         ExpectFree(second, [port]);
     }
 
+    // Windows refuses ::1 with AccessDenied, not with AddressAlreadyInUse, where another program has the port exclusively at
+    // every IPv6 address.
+    [Fact]
+    public async Task With_port_0_a_port_another_program_has_at_every_IPv6_address_is_chosen_again()
+    {
+        Assert.SkipUnless(IPv6Loopback.Exists, IPv6Loopback.Missing);
+        var first = SeparateAddress();
+        using var ports = new TakenPorts(IPAddress.IPv6Any, count: 1);
+        await using var master = await ReplicationNodes.OpenMasterAsync(Options(port: 0),
+            Resolving([first, IPAddress.IPv6Loopback], afterFirst: ports.OnChoice));
+
+        Assert.Equal(2, ports.Choices.Count);
+        await ExpectLoadsAsync(master, first);
+        await ExpectLoadsAsync(master, IPAddress.IPv6Loopback);
+    }
+
     // A socket that still listens there, and on Windows one that is only bound, makes this listen fail.
     private static void ExpectFree(IPAddress address, IEnumerable<int> ports)
     {
