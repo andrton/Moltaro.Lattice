@@ -525,7 +525,9 @@ public sealed class LatticeDatabaseOptions
     /// the callback; the repeat then reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>.
     /// Either way the write executes at most once. On a MemoryOnly master, a write whose callback
     /// runs past the window of its new ID (<see cref="OperationRetention"/>) is refused with
-    /// <see cref="LatticeErrorEnum.OperationExpired"/> and never executes.
+    /// <see cref="LatticeErrorEnum.OperationExpired"/> and never executes. On a Durable master, a
+    /// callback that does not return keeps its write's slot and holds back the retirement of
+    /// receipts while it runs.
     /// </para>
     /// </remarks>
     public Action<LatticeOperationId>? OperationSubmitting { get; init; }
