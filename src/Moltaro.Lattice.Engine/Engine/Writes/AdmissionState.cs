@@ -149,9 +149,10 @@ internal sealed class AdmissionState
     public AdmissionState Retire(long through) =>
         new(Floor, _firstOpen, Math.Max(Retired, through), (Range[])_ranges.Clone());
 
-    // For an active attempt, whose generation the state keeps (Advance). A generation it no longer holds is one a turn let
-    // go before the attempt of a new ID in it was registered, at least a generation duration after the ID was made: that
-    // write is refused as expired, and has not executed.
+    // For an active attempt, whose generation the state keeps (Advance): a turn reads the pin under the write lock, under
+    // which a new ID is made and its attempt registered in one step (DurableStore.Candidate). Should a generation still
+    // be missing, as a UTC clock set back between the two could make it, the write is refused as expired, never a fault
+    // of the store, and has not executed.
     public LatticePersistenceAdmission Admit(OperationIdentity operation)
     {
         var generation = operation.Id.Generation;

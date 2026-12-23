@@ -17,22 +17,10 @@ internal sealed partial class WriteCoordinator
     {
         var admissions = store.Admissions;
         var entered = waited || admissions.TryEnter();
-
-        // A write made here takes its new ID once it has its slot, in a generation this master has confirmed.
         var minted = !id.IsValid;
-        if (minted)
+        if (minted && !entered)
         {
-            if (!entered)
-            {
-                return WaitForCapacityAsync(store, submission, id, started, repeatOf, scope, false, cancellationToken);
-            }
-
-            if (store.RotationDue)
-            {
-                return AdmitAfterRotationAsync(store, submission, started, scope, reserved, cancellationToken);
-            }
-
-            id = new LatticeOperationId(_clock.History, Generation, Guid.NewGuid());
+            return WaitForCapacityAsync(store, submission, id, started, repeatOf, scope, false, cancellationToken);
         }
 
         var hold = default(Hold);
@@ -41,6 +29,9 @@ internal sealed partial class WriteCoordinator
         var join = false;
         var waitForDelete = false;
         var submitting = false;
+
+        // Set when a write made here waits for a due rotation first: whether its reserve passes to that wait with its slot.
+        bool? rotation = null;
         try
         {
             // A retry can still join an active attempt when all slots are
@@ -59,11 +50,18 @@ internal sealed partial class WriteCoordinator
                 }
             }
 
+            // The fingerprint does not depend on the ID, which a write made here takes under the lock below.
             var operation = Identity(submission, id);
             lock (_writes)
             {
                 CheckDurableAdmission(waited, cancellationToken);
-                if (admissions.Find(id) is { } existing)
+                if (minted && store.RotationDue)
+                {
+                    rotation = reserved;
+                    entered = false;
+                    reserved = false;
+                }
+                else if (!minted && admissions.Find(id) is { } existing)
                 {
                     // An attempt never expires before its outcome: a matching repeat joins it, a different request is
                     // refused once the receipt of the attempt would have expired.
@@ -78,6 +76,15 @@ internal sealed partial class WriteCoordinator
                 }
                 else if (entered)
                 {
+                    // A write made here takes its new ID once it has its slot, in a generation this master has confirmed,
+                    // and registers its attempt in the same step: the turns read the pin under this lock
+                    // (DurableStore.Candidate), so none lets the generation go before the attempt holds it.
+                    if (minted)
+                    {
+                        id = new LatticeOperationId(_clock.History, Generation, Guid.NewGuid());
+                        operation = operation with { Id = id };
+                    }
+
                     submitting = minted && _capture is not null;
                     write = StartAdmission(store, submission, repeatOf, scope, operation, reserved, submitting, ref hold, cancellationToken);
 
@@ -105,6 +112,11 @@ internal sealed partial class WriteCoordinator
             {
                 admissions.Leave();
             }
+        }
+
+        if (rotation is { } handsOverReserve)
+        {
+            return AdmitAfterRotationAsync(store, submission, started, scope, handsOverReserve, cancellationToken);
         }
 
         if (duplicate is { } answer)
@@ -848,7 +860,12 @@ internal sealed partial class WriteCoordinator
         }
 
         var receipt = await store.FindAsync(id).ConfigureAwait(false);
-        var state = store.Candidate();
+        AdmissionState state;
+        lock (_writes)
+        {
+            state = store.Candidate();
+        }
+
         if (store.TimedOut(started))
         {
             return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);

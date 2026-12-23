@@ -93,11 +93,15 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     public CancellationTokenSource Deadline() => new(timeout, time);
     public bool TimedOut(long start) => time.GetElapsedTime(start) >= timeout;
 
-    // The state at the time now, which keeps the generation of every active attempt (AdmissionState.Advance). A candidate
-    // that refuses more must be committed before an expiry is reported (AdvanceAsync).
-    public AdmissionState Candidate() => _state.Advance(Now, _state.Retention, Admissions.Pinned);
+    // Under the write lock (parts.Writes): the state at the time now, which keeps the generation of every active attempt
+    // (AdmissionState.Advance). A write made here takes its new ID and registers its attempt in one step under that lock
+    // (WriteCoordinator.AdmitDurableAsync), so a candidate sees the attempt, or is taken before the ID is made. A
+    // candidate that refuses more must be committed before an expiry is reported (AdvanceAsync).
+    public AdmissionState Candidate() => Candidate(Now);
 
-    // Before reporting an expiry, persist the evidence for that decision.
+    private AdmissionState Candidate(long floor) => _state.Advance(floor, _state.Retention, Admissions.Pinned);
+
+    // Under the turn. Before reporting an expiry, persist the evidence for that decision.
     // A restart after a UTC correction must not make the ID usable again.
     public async ValueTask AdvanceAsync(long floor)
     {
@@ -106,7 +110,12 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             return;
         }
 
-        var candidate = _state.Advance(floor, _state.Retention, Admissions.Pinned);
+        AdmissionState candidate;
+        lock (parts.Writes)
+        {
+            candidate = Candidate(floor);
+        }
+
         await CommitAsync(candidate, LastRootId, ReadOnlyMemory<LatticePersistenceDecision>.Empty).ConfigureAwait(false);
     }
 
@@ -114,7 +123,12 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     // any of their receipts is removed (RemoveRetiredAsync).
     public async ValueTask MarkRetiredAsync()
     {
-        var candidate = Candidate();
+        AdmissionState candidate;
+        lock (parts.Writes)
+        {
+            candidate = Candidate();
+        }
+
         if (candidate.Retirable > _state.Retired)
         {
             await CommitAsync(candidate.Retire(candidate.Retirable), LastRootId, ReadOnlyMemory<LatticePersistenceDecision>.Empty)
@@ -446,7 +460,12 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             }
         }
 
-        var candidate = Candidate();
+        AdmissionState candidate;
+        lock (parts.Writes)
+        {
+            candidate = Candidate();
+        }
+
         var expired = false;
         foreach (var attempt in attempts)
         {
