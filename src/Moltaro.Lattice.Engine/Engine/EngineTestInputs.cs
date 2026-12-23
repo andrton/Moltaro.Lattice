@@ -101,6 +101,18 @@ internal sealed class EngineTestInputs
     // Null: the master binds the address of ListenUri.
     public Socket? Listener { get; init; }
 
+    // Outside locks, each time a master given a name of several addresses has bound the first address it can, with the
+    // port it has there, and before it binds the others: a test can take that port at another address.
+    public Action<int>? AfterFirstListenAddress { get; init; }
+
+    // Outside locks, on a connection a master accepted, when it is about to read the socket for the Hello of the node:
+    // its wait for the Hello has begun, so a clock that a test moves after this call moves within that wait.
+    public Action? BeforeHelloRead { get; init; }
+
+    // Outside locks, on a connection a master accepted, once the deadline of the Hello has ended the posted receive and
+    // before the master decides whether bytes arrived; given the socket, so that a test can make bytes wait in it.
+    public Func<Socket, ValueTask>? BeforeHelloDecision { get; init; }
+
     // Before either loop of the child starts, outside the state lock.
     public Action? BeforeChildFollowing { get; init; }
 

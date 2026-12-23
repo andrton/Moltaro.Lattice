@@ -176,6 +176,7 @@ internal sealed class ChildConnection
 
         try
         {
+            _inputs?.BeforeHelloRead?.Invoke();
             var hello = await _connection.ReceiveAsync(_helloTimeout, finishing).ConfigureAwait(false);
 
             if (hello.Kind != FrameKindEnum.Hello)
