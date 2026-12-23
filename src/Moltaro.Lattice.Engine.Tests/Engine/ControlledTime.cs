@@ -5,11 +5,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine;
 // Run callbacks outside it so they can dispose the timer or take an engine lock.
 // Asynchronous disposal joins running callbacks before their owner releases
 // resources they use, just as a system timer does.
-internal sealed class ControlledTime(Action? afterFirstTimestamp = null, Action? afterFirstTimer = null) : TimeProvider
+internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvider
 {
     private readonly Lock _gate = new();
     private readonly HashSet<Expiry> _timers = [];
-    private Action? _afterNextTimestamp = afterFirstTimestamp;
+    private Action? _afterNextTimestamp;
     private Action? _afterFirstTimer = afterFirstTimer;
     private long _timestamp;
     private long _utcAdjustment;

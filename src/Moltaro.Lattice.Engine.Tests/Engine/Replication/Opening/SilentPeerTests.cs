@@ -18,14 +18,17 @@ public sealed class SilentPeerTests
 
     private static readonly TimeSpan DefaultDeadline = TimeSpan.FromSeconds(10);
 
+    // The OpenTimeout lies far beyond the deadline, or is shorter than it and does not bound the wait.
     [Theory]
-    [InlineData(null, 10)]
-    [InlineData(45, 15)]
+    [InlineData(null, 10, null)]
+    [InlineData(45, 15, 5)]
     public async Task A_peer_that_sends_nothing_is_ended_a_third_of_the_SlowPeerTimeout_after_it_connected_and_a_child_opens_meanwhile(
-        int? slowPeerSeconds, int deadlineSeconds)
+        int? slowPeerSeconds, int deadlineSeconds, int? openSeconds)
     {
         var waits = new HelloWaits();
-        await using var master = await OpenAsync(waits, slowPeerTimeout: slowPeerSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null);
+        await using var master = await OpenAsync(waits,
+            slowPeerTimeout: slowPeerSeconds is { } slowPeer ? TimeSpan.FromSeconds(slowPeer) : null,
+            openTimeout: openSeconds is { } open ? TimeSpan.FromSeconds(open) : null);
         using var silent = await waits.ConnectAsync(master);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
 
@@ -36,6 +39,9 @@ public sealed class SilentPeerTests
         Assert.Equal(1, waits.Time.DeliverDueTimers());
         Assert.Empty(await waits.EndAsync(silent));
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
+
+        await using var later = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        Assert.Equal(master.Position, later.Position);
     }
 
     // The baseline is taken after a first child has done what the child beside the storm does, so that whatever the
@@ -72,6 +78,12 @@ public sealed class SilentPeerTests
 
                 Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
                 await WriteAndDeleteAsync(child, master);
+            }
+
+            await ConnectionProbe.NoneAsync(master);
+            await using (var later = await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+            {
+                Assert.Equal(master.Position, later.Position);
             }
 
             await ConnectionProbe.NoneAsync(master);
@@ -124,15 +136,16 @@ public sealed class SilentPeerTests
         Assert.Equal(before.DeliveryCapacityBytes, after.DeliveryCapacityBytes);
     }
 
-    // A master whose OpenTimeout lies far beyond the bound, with the SlowPeerTimeout given or the default.
-    private static Task<EngineDatabase> OpenAsync(HelloWaits waits, CountingNativeAllocator? allocator = null, TimeSpan? slowPeerTimeout = null) =>
+    // A master with the SlowPeerTimeout given or the default, whose OpenTimeout lies far beyond the bound unless one is given.
+    private static Task<EngineDatabase> OpenAsync(HelloWaits waits, CountingNativeAllocator? allocator = null, TimeSpan? slowPeerTimeout = null,
+        TimeSpan? openTimeout = null) =>
         ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
             ListenUri = MasterAndChild.Loopback,
-            OpenTimeout = ReplicationNodes.BeyondTheBound,
+            OpenTimeout = openTimeout ?? ReplicationNodes.BeyondTheBound,
             SlowPeerTimeout = slowPeerTimeout ?? new LatticeDatabaseOptions().SlowPeerTimeout,
         }, new EngineTestInputs
         {
