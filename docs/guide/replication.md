@@ -13,6 +13,9 @@ database name, database identity, history, schema and format), not who it is, an
 no shared secret and no TLS. The database name is not a secret either: it keeps a child from
 loading another database through a wrong address, not from a peer that gives a false name.
 Whoever reaches the port can load the whole database and write to it as a child does.
+A host name in `ListenUri` opens the port at every address of the master's machine that the name
+resolves to, a public one included. To open it at one address alone, give that IP address
+([where a master listens](hosting.md#where-a-master-listens)).
 A child also trusts the endpoint at `MasterUri`: control who can change that address and its
 name resolution. Use a trusted network, or provide authenticated encryption at the deployment
 boundary. The reasons are in
@@ -64,8 +67,11 @@ created with, so give its children that name; see
 
 ## Starting a child
 
-An address is `lattice://host:port`. With port 0 the system chooses a free port, and the open
-master reports it in its `ListenUri`, which is the address to give its children. Use matching
+An address is `lattice://host:port`. Give the children the address that the open master reports in
+its `ListenUri`: the host you gave it, with the port the system chose if you gave port 0. A master
+that listens at `0.0.0.0` or `[::]` reports that, which names no machine: give the children the
+name or an address of the master's machine with the same port.
+[Where a master listens](hosting.md#where-a-master-listens) says what each host means. Use matching
 builds on both ends.
 
 A child keeps trying to reach its master for `OpenTimeout`, 30 seconds by default, so it may
@@ -119,7 +125,8 @@ disconnects a child you want to keep, or when children that start together fail 
   hold more memory outside `MemoryLimit`; the history is shared by all children.
 - `SlowPeerTimeout`, 30 seconds by default, is how long a child has to confirm each change
   from its publication, even while loading. It also limits a stalled send, and gives all
-  connections together that long to finish when the master closes. Increase it for a long
+  connections together that long to finish when the master closes. A new connection has a third
+  of it to introduce itself. Increase it for a long
   load under writes if the extra retention and longer shutdown are acceptable. Raise
   `OperationRetention` with it, so that a write through a child still reaches the master
   within the window of its ID; otherwise such a write can be refused with `OperationExpired`

@@ -1,7 +1,7 @@
 # Hosting a database
 
-How to keep a master's data in PostgreSQL, size its memory, close it, and register it in an
-application with dependency injection.
+How to keep a master's data in PostgreSQL, choose where it listens for its children, size its
+memory, close it, and register it in an application with dependency injection.
 
 ## Keeping data in PostgreSQL
 
@@ -46,7 +46,8 @@ When an open fails, the message of the exception says which of these causes it w
 | `InvalidConfiguration` | An option breaks its rule, such as a missing `DatabaseName`. | Correct the option. |
 | `InvalidConfiguration` | The store does not exist and no Lattice schema was supplied. | Supply the schema to create the store, or correct the schema name of the provider. |
 | `InvalidConfiguration` | The store was created under another `DatabaseName`. | Correct the schema name of the provider or `DatabaseName`, as above. |
-| `InvalidConfiguration` | The master cannot listen at its `ListenUri`. | Choose an address this machine can listen at; the message gives the reason the system reports. |
+| `InvalidConfiguration` | The master cannot listen at its `ListenUri`. | Read the address and the reason in the message, and see [where a master listens](#where-a-master-listens). |
+| `Unavailable` | The host name in `ListenUri` was not resolved in time. | Check the machine's name server, or give an IP address, which needs no lookup. |
 | `InvalidConfiguration` | The connection string, or the `PGOPTIONS` environment variable, sets a server setting the provider fixes. | Remove the setting there ([connection settings](#connection-settings)). |
 | `Unavailable` | Another master holds the store. | Stop that master first. After its machine was lost, try again for a short while. |
 | `Unavailable` | The server could not be reached or refused the connection. | Read the driver's reason in `InnerException`, and check the connection string. |
@@ -219,6 +220,77 @@ value, such as `Options=-c statement_timeout=5000` or `Search Path=public`, the 
 refused earlier, when you create the provider, with an `ArgumentException` that names it. If your
 own queries need `Command Timeout` or one of these settings, give the provider a copy of the
 connection string without it.
+
+## Where a master listens
+
+Suppose the database `orders` has its master on the machine `orders-master`, and two web servers
+each hold a child of it. The children have to find the master, so it gets an address to listen at,
+`ListenUri`, and each child gets that address as its `MasterUri`:
+
+```csharp
+// In the options of the master, on orders-master:
+ListenUri = new Uri("lattice://orders-master:7400"),
+
+// In the options of the child, on each web server:
+MasterUri = new Uri("lattice://orders-master:7400"),
+```
+
+A master without `ListenUri` opens no port and has no children.
+
+**What to give.** The host in `ListenUri` decides where the port is open:
+
+| Host in `ListenUri` | Where the master listens | What to give the children |
+| --- | --- | --- |
+| A name, such as `orders-master` | At every address of its machine that the name resolves to | The same address |
+| `localhost` | On its own machine only | The same address, for children on that machine |
+| An IP address, such as `10.0.0.5` | At that address alone | The same address, or a name that resolves to it |
+| `0.0.0.0` | At every IPv4 address of its machine | The name or an address of the master's machine |
+| `[::]` | At every address of its machine, IPv4 and IPv6 | The name or an address of the master's machine |
+
+**The port has no authentication.** Whoever reaches it can load the whole database and write to
+it. A name opens the port at every address it resolves to, and if one of them is public, the port
+is open there too. To listen at one address alone, such as that of your private network, give that
+IP address. [Security of the replication port](replication.md#security-of-the-replication-port)
+says what else to protect.
+
+**What the master reports.** Once it is open, `master.ListenUri` is the host you gave and the port
+it listens at. This matters when you give port 0, which lets the system choose a free port, as a
+test does:
+
+```csharp
+await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+{
+    DatabaseName = "orders",
+    PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+    Schema = schema,
+    ListenUri = new Uri("lattice://localhost:0"),
+});
+
+Console.WriteLine(master.ListenUri); // For example lattice://localhost:52814/
+```
+
+Give that address to the children. With `0.0.0.0` or `[::]` it names no machine, so take only the
+port from it, and the host from the last column of the table.
+
+**An address the machine does not have.** A name can resolve to an address that is not, or no
+longer, one of the master's machine: an old entry in DNS, or the IPv6 address of `localhost` on a
+machine with IPv6 turned off. The master leaves such an address out and listens at the others.
+
+**When the master cannot listen.** It listens at all the other addresses or its open fails, so that
+a master that opened is not silently missing at one of them:
+
+| Error on open | Cause | What to do |
+| --- | --- | --- |
+| `InvalidConfiguration` | The port is in use at one of the addresses, or the system does not permit it. | The message names the address and the reason. Stop the other program, or choose another port or address. |
+| `InvalidConfiguration` | The system does not know the name, or the machine has none of its addresses. | Correct the name, or its entry in DNS or in the hosts file. |
+| `Unavailable` | The name was not resolved within `OpenTimeout`, 30 seconds by default. | Check the machine's name server, or give an IP address, which needs no lookup. |
+
+**Connections that say nothing.** A port scanner, or a client that connects and never speaks, does
+not hold its place for long. A child introduces itself as soon as it is connected; the master closes
+a connection that has not done so within a third of its `SlowPeerTimeout`, 10 seconds by default.
+Children connect and open meanwhile. You need not set anything for this. If your network is so slow
+that children are cut off before they have introduced themselves, raise `SlowPeerTimeout` on the
+master; [delivery settings](replication.md#delivery-settings-on-the-master) says what that costs.
 
 ## Memory
 
