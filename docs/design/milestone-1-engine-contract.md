@@ -887,10 +887,13 @@ address the system says the machine does not have is left out, because no child 
 the master there, and `localhost` can resolve to `::1` on a system without IPv6; a name with
 no address of the machine fails the open. Any other failure fails it too, with
 `InvalidConfiguration`, the address and the reason of the system. For port 0 the system
-chooses the port at the first address bound; when another address has it in use, the master
-closes what it opened and chooses again, ten choices in all. `0.0.0.0` is every IPv4
-address and `[::]` every address of both families. `ListenUri` reports the host as given with
-the port: the master cannot know which of its addresses a child reaches.
+chooses the port at the first address bound; when another program has it at one of the
+addresses, the master closes what it opened and chooses again, ten choices in all. `0.0.0.0`
+is every IPv4 address and `[::]` every address of both families. `ListenUri` reports the host
+as given with the port: the master cannot know which of its addresses a child reaches. The
+sockets are exclusive (`ExclusiveAddressUse`), as they always are on Linux: Windows would
+otherwise let a master listen at a wildcard while another program has the port at one
+address, and the children that connect there would reach that program.
 
 **Accepting.** Each socket has a task of its own that accepts until the close. A failure
 that concerns one connection, reset by its peer before it was accepted or not set up, ends

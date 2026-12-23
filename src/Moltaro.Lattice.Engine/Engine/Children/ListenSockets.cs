@@ -22,9 +22,10 @@ internal static class ListenSockets
                 return OpenAll(listenUri, addresses, afterFirst);
             }
             catch (LatticeException exception) when (listenUri.Port == 0 && choice < PortChoices &&
-                exception.InnerException is SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse })
+                exception.InnerException is SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse or SocketError.AccessDenied })
             {
-                // Another address has the port the system chose at the first one: it chooses again.
+                // Another program has the port the system chose at one of the addresses, which Windows can report as
+                // AccessDenied: the system chooses again.
             }
         }
     }
@@ -94,6 +95,10 @@ internal static class ListenSockets
 
         try
         {
+            // Windows alone would otherwise let a wildcard share the port with a program that has it at one address, and
+            // the children that connect there would reach that program.
+            socket.ExclusiveAddressUse = true;
+
             if (address.Equals(IPAddress.IPv6Any))
             {
                 // [::] is every address of both families; without this it takes IPv6 alone.
