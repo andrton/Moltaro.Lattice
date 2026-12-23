@@ -873,14 +873,67 @@ How the types of the engine make the transport and the loading above, for a read
 code. The head of each type keeps what it is for, what it guarantees and what protects its
 state; this section walks through it.
 
+### The listener of a master
+
+`Engine/Children/ChildListener.cs` accepts the children, `Engine/Children/ListenSockets.cs`
+opens the sockets it listens with. The engine authenticates nobody there: whoever reaches
+the port can load the whole database.
+
+**Where it listens.** A host name is resolved while the open waits, before the master
+listens, within its OpenTimeout, the caller's token and the close. The master then listens
+with one socket at each distinct address the name resolves to, all at one port, or its open
+fails: by the first address alone a master could be Ready where no child reaches it. An
+address the system says the machine does not have is left out, because no child could reach
+the master there, and `localhost` can resolve to `::1` on a system without IPv6; a name with
+no address of the machine fails the open. Any other failure fails it too, with
+`InvalidConfiguration`, the address and the reason of the system. For port 0 the system
+chooses the port at the first address bound; when another program has it at one of the
+addresses, the master closes what it opened and chooses again, ten choices in all. `0.0.0.0`
+is every IPv4 address and `[::]` every address of both families. `ListenUri` reports the host
+as given with the port: the master cannot know which of its addresses a child reaches. The
+sockets are exclusive (`ExclusiveAddressUse`), as they always are on Linux: Windows would
+otherwise let a master listen at a wildcard while another program has the port at one
+address, and the children that connect there would reach that program.
+
+**Accepting.** Each socket has a task of its own that accepts until the close. A failure
+that concerns one connection, reset by its peer before it was accepted or not set up, ends
+that connection, and the next is accepted at once. After any other failure of a socket, such
+as the system running out of sockets or buffers for a moment, its task pauses 100 ms and
+tries again, so that a failure that lasts keeps no processor busy. A connection that comes
+meanwhile waits in the queue of the system. The master stays Ready; a child it cannot accept
+fails its open after its own OpenTimeout, and nothing else reports it, because the engine has
+no diagnostics of the listener yet. A fault that keeps the master from accounting for every
+outcome aborts all connections at once.
+
+**The reserve of descriptors.** Connections that say nothing leave the last quarter of the
+descriptors of the process free, because the .NET runtime ends a process that has none left.
+A new descriptor gets the lowest free number, so the number of an accepted socket says how
+full the table of the whole process is at least, whoever opened the others: another instance
+or the application. When it lies in the last quarter of the limit, the task of that socket
+accepts no other connection until this one has said its Hello or has ended; the close ends
+it too. The task waits for that very connection: waiting for any silent one would take one
+descriptor more than was freed, each time. The master refuses nothing: the others wait in the
+queue of the system, and only once that queue is full can a connect fail. The other sockets of
+the listener accept as before, and a child that has said its Hello is neither counted nor
+limited, so children can fill the reserve.
+
+The limit is the soft limit of open files in `/proc/self/limits`, read when the listener
+starts; the runtime has raised it to the hard limit by then. A limit that is unlimited or
+cannot be read is no bound. Windows has no such limit, and on macOS there is no bound. The
+quarter is no option: the limit belongs to whoever runs the process and is set there, and a
+child sees the wait only as a master that is slow to accept, within its own OpenTimeout.
+
 ### A connection on the master
 
 `Engine/Children/ChildConnection.cs`: one connection that a master accepted, and the node
 at its other end, from its Hello to the end of the connection. In its order:
 
-1. The Hello. The peer has the OpenTimeout of the master to send a valid one; a peer that
-   sends nothing, a frame that is not valid or not a Hello is disconnected, and nothing is
-   sent to it.
+1. The Hello. The peer has a third of the master's SlowPeerTimeout to send a valid one, on
+   the clock of delivery; a peer that sends nothing, a frame that is not valid or not a
+   Hello is disconnected, and nothing is sent to it. The time is for the whole Hello: it
+   counts from the first read until the frame is there, and a byte does not start it again
+   (ReadProgress). Bytes that have arrived when it ends are read before the master decides,
+   so a master too busy to read ends no child whose Hello has come.
 2. The check (Replication.HelloCheck). A peer the master does not accept is sent a Refuse
    with the reason and nothing else, and the connection is closed. Nothing has been
    registered for it. A child whose Hello names another database is sent the master's
@@ -961,8 +1014,10 @@ failure leaves [retirement integrity uncertain](arena-protocol.md#reclamation-an
 the master ends replication without sending Closed. The child cannot infer
 nonexecution from the absence of a reply.
 
-**The waits.** OpenTimeout bounds the Hello, the wait for a turn and the wait for the memory
-of a load (step 3). SlowPeerTimeout bounds a
+**The waits.** A third of SlowPeerTimeout bounds the Hello. A child sends it as soon as it
+has connected; OpenTimeout, raised for a long recovery or for children that wait for a turn,
+would give a silent connection as long. OpenTimeout bounds the wait for a turn and the wait
+for the memory of a load (step 3). SlowPeerTimeout bounds a
 master's stalled send, including a refusal, schema, base data or a reply
 when no change is pending. A positive socket send restarts that interval.
 It cannot extend the time to confirm application. An idle child owes
@@ -986,9 +1041,10 @@ close deadline before each socket submission, including a partial send
 or a final Closed. Previously admitted bytes can still arrive. A sender
 reads the shared oldest timestamp and checks registration. Only possible
 expiry requires the writes lock to recheck age and revoke claims, and a
-sender takes it only when it is free: a write that holds it revokes
-expired claims at its publication, or the timer does after it, so no
-send waits for a write. Revocation needs that lock either way.
+sender takes it only when it is free, so no send waits for a write or
+for a turn of the maintenance. A write that holds it revokes expired
+claims at its publication; after any other holder the timer or the
+next send does. Revocation needs that lock either way.
 Acknowledgement at or past the deadline cannot renew a claim.
 
 **How the connection ends.** In order, when the master refuses the peer, when the child ended
@@ -1893,10 +1949,10 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
 | Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps the pieces of the buffer of transactions of several frames, as many as the largest transaction it applied took, charged to the child until it needs memory for its stream or for a write, a lookup or a lock request of its own (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
-| Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
+| Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, a third of it the Hello of a new connection there, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
 | Ready child receive deadline | `MasterSilenceTimeout`, 30 s by default, three milliseconds through one day inclusive. Only a child uses it. Both roles validate it. |
 | Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |
-| Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits |
+| Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits. A master accepts again 100 ms after its listening socket failed, a constant |
 
 An internal group or a batch of base application takes a transaction
 larger than its limit alone. For pending replication the agreed bound

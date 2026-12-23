@@ -54,8 +54,8 @@ internal static class ReplicationNodes
         return master;
     }
 
-    // A master that gives a node that connects to it an open timeout far beyond the bound to introduce
-    // itself, so that within the bound only a check of what the node sent ends its connection.
+    // A master whose SlowPeerTimeout, a third of which a node that connects to it has to introduce itself, lies so far
+    // beyond the bound that within the bound only a check of what the node sent ends its connection.
     public static async Task<EngineDatabase> OpenPatientMasterAsync(LatticeSchema schema)
     {
         var options = new LatticeDatabaseOptions
@@ -64,7 +64,7 @@ internal static class ReplicationNodes
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
             ListenUri = MasterAndChild.Loopback,
-            OpenTimeout = BeyondTheBound,
+            SlowPeerTimeout = BeyondTheBound,
         };
         var master = (EngineDatabase)LatticeDatabase.Create(options);
 

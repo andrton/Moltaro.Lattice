@@ -120,8 +120,6 @@
     Left, with its place: the first test of `ChildCloseTests` depends on the receive
     buffer of the engine's own child and has a margin of two over the largest window of
     Windows (16 MiB); S33 gives it a form that does not rest on it.
-  - Known and left: `SilentPeerTests` asserts only that the master does not give up
-    before its timeout; its upper limit is the bound of one minute.
   - The evidence for the rewritten tests is the margin of each wait and the forcing
     experiments, not a failure reproduced and then cured, except where it says
     "deterministic".

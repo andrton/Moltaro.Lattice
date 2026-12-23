@@ -97,9 +97,29 @@ internal sealed class EngineTestInputs
     public Func<string, CancellationToken, Task<IPAddress[]>>? ResolveListenHostAsync { get; init; }
 
     // A socket the test has bound at the port of ListenUri, which the master takes and listens on in
-    // place of binding one, so that no other socket can take the port between the test and the master.
-    // Null: the master binds the address of ListenUri.
+    // place of binding its own, so that no other socket can take the port between the test and the master.
+    // Null: the master listens at the addresses of ListenUri.
     public Socket? Listener { get; init; }
+
+    // Outside locks, each time a master given a name of several addresses has bound the first address it can, with the
+    // port it has there, and before it binds the others: a test can take that port at another address.
+    public Action<int>? AfterFirstListenAddress { get; init; }
+
+    // Outside locks, on a connection a master accepted, before each socket read for the Hello of the node, once its wait
+    // counts: a clock that a test moves after this call moves within that wait.
+    public Action? BeforeHelloRead { get; init; }
+
+    // Outside locks, on a connection a master accepted, once the deadline of the Hello has ended the posted receive and
+    // before the master decides whether bytes arrived; given the socket, so that a test can make bytes wait in it.
+    public Func<Socket, ValueTask>? BeforeHelloDecision { get; init; }
+
+    // The limit of open descriptors a master compares its accepted sockets with, null for no limit, in place of what the
+    // system says of the process (Children.DescriptorLimit).
+    public Func<long?>? DescriptorLimit { get; init; }
+
+    // Outside locks, on the task that accepts, once for each socket a master accepted and before it serves it: the number
+    // of the descriptor of the socket, in place of its handle.
+    public Func<Socket, long>? DescriptorNumber { get; init; }
 
     // Before either loop of the child starts, outside the state lock.
     public Action? BeforeChildFollowing { get; init; }

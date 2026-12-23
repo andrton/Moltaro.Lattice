@@ -13,6 +13,9 @@ database name, database identity, history, schema and format), not who it is, an
 no shared secret and no TLS. The database name is not a secret either: it keeps a child from
 loading another database through a wrong address, not from a peer that gives a false name.
 Whoever reaches the port can load the whole database and write to it as a child does.
+A host name in `ListenUri`, `0.0.0.0` or `[::]` can open the port at several addresses of the
+master's machine, a public one included. To open it at one address alone, give that IP address
+([where a master listens](hosting.md#where-a-master-listens)).
 A child also trusts the endpoint at `MasterUri`: control who can change that address and its
 name resolution. Use a trusted network, or provide authenticated encryption at the deployment
 boundary. The reasons are in
@@ -64,9 +67,10 @@ created with, so give its children that name; see
 
 ## Starting a child
 
-An address is `lattice://host:port`. With port 0 the system chooses a free port, and the open
-master reports it in its `ListenUri`, which is the address to give its children. Use matching
-builds on both ends.
+An address is `lattice://host:port`. Give the children the address that the open master reports in
+its `ListenUri`. If the master listens at `0.0.0.0` or `[::]`, give them the name or an address of
+its machine instead, with the same port
+([where a master listens](hosting.md#where-a-master-listens)). Use matching builds on both ends.
 
 A child keeps trying to reach its master for `OpenTimeout`, 30 seconds by default, so it may
 be started first. If it reaches nothing or receives nothing in that time, opening fails with
@@ -119,10 +123,11 @@ disconnects a child you want to keep, or when children that start together fail 
   hold more memory outside `MemoryLimit`; the history is shared by all children.
 - `SlowPeerTimeout`, 30 seconds by default, is how long a child has to confirm each change
   from its publication, even while loading. It also limits a stalled send, and gives all
-  connections together that long to finish when the master closes. Increase it for a long
-  load under writes if the extra retention and longer shutdown are acceptable. Raise
-  `OperationRetention` with it, so that a write through a child still reaches the master
-  within the window of its ID; otherwise such a write can be refused with `OperationExpired`
+  connections together that long to finish when the master closes. A new connection has a third
+  of it to introduce itself. Increase `SlowPeerTimeout` for a long load under writes if the
+  extra retention and longer shutdown are acceptable. Raise `OperationRetention` with it, so
+  that a write through a child still reaches the master within the window of its ID; otherwise
+  such a write can be refused with `OperationExpired`
   ([writes through a child](writes-and-outcomes.md#writes-through-a-child)).
 - `ConcurrentChildLoadLimit`, 10 by default, is how many children the master loads at once.
   A child beyond the limit waits for a turn; if no turn frees within its own `OpenTimeout` or

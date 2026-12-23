@@ -39,8 +39,6 @@ internal sealed class ChildConnection
 
     private readonly LoadTurns _turns;
 
-    private readonly TimeSpan _helloTimeout;
-
     private readonly TimeProvider _silenceTime;
     private TimeSpan _heartbeatInterval;
 
@@ -61,6 +59,8 @@ internal sealed class ChildConnection
     // A reset interrupts even a pending send in a draining stream.
     private readonly CancellationTokenSource _ending = new();
 
+    private readonly TaskCompletionSource _introduced = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     // Registration and reset share the lock of the writes. A peer can time out
     // before the Hello has arrived or while it is still copying the load.
     private DeliveryCursor? _cursor;
@@ -75,15 +75,14 @@ internal sealed class ChildConnection
 
     private readonly Action<ulong>? _beforeAcknowledgement;
 
-    public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, LoadTurns turns, TimeSpan helloTimeout,
-        Func<long, bool> graceExpired, EngineTestInputs? testInputs)
+    public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, LoadTurns turns, Func<long, bool> graceExpired,
+        EngineTestInputs? testInputs)
     {
         _capture = capture;
         _writes = writes;
         _loadBytes = FrameConnection.FullBufferBytes + BlockImport.ScratchBytes + BlockImport.StartsBytes(writes.Tables.MostDescriptors) +
             RootFramer.PayloadBytes + TransferBuffer.FirstPieceBytes;
         _turns = turns;
-        _helloTimeout = helloTimeout;
         _silenceTime = testInputs?.SilenceTime ?? TimeProvider.System;
         _inputs = testInputs;
         _beforeReplyDrain = testInputs?.BeforeMasterReplyDrain;
@@ -95,6 +94,10 @@ internal sealed class ChildConnection
         _lockReplies = new LockReplies(capture.Tail, writes.Budget, testInputs?.BeforeMasterLockReply);
         _replies = new RecordedReplies(capture.Tail, writes.Budget) { Locks = _lockReplies };
     }
+
+    // Completes once the peer has said its Hello or, when it never does, once the connection has ended and its
+    // descriptor is free.
+    public Task Introduced => _introduced.Task;
 
     // The place of the connection among the turns, from its Hello until its capture or the connection ends, and in
     // the line of memory afterwards, where a piece of a request waits (RequestReceiver).
@@ -176,13 +179,14 @@ internal sealed class ChildConnection
 
         try
         {
-            var hello = await _connection.ReceiveAsync(_helloTimeout, finishing).ConfigureAwait(false);
+            var hello = await ReceiveHelloAsync(finishing).ConfigureAwait(false);
 
             if (hello.Kind != FrameKindEnum.Hello)
             {
                 return;
             }
 
+            _introduced.TrySetResult();
             var peer = FrameCodec.ReadHelloBody(new(hello.Payload));
 
             var refusal = HelloCheck.RefusalOfChild(_capture.Hello, peer, out var otherName);
@@ -254,8 +258,19 @@ internal sealed class ChildConnection
             // is back.
             ReleaseBacking();
             End(inOrder);
+            _introduced.TrySetResult();
             _turn?.Dispose();
         }
+    }
+
+    // The first frame of the peer. A child sends its Hello as soon as it has connected, so a third of the
+    // SlowPeerTimeout is for the whole frame.
+    private async ValueTask<ReceivedFrame> ReceiveHelloAsync(CancellationToken finishing)
+    {
+        await using var reading = new ReadProgress(_capture.Tail.Time, _capture.Tail.PeerTimeout / 3, finishing,
+            _inputs?.BeforeHelloRead, beforeDecision: _inputs?.BeforeHelloDecision, wholeFrame: true);
+
+        return await _connection.ReceiveAsync(reading, finishing).ConfigureAwait(false);
     }
 
     // Joins the line of the turns (LoadTurns) and tells the child of every turn that frees for another

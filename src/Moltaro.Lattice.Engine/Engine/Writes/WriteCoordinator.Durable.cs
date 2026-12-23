@@ -727,12 +727,7 @@ internal sealed partial class WriteCoordinator
     {
         await store.EnterAsync(cancellationToken).ConfigureAwait(false);
 
-        var running = RunInTurnAsync(store, work);
-
-        // Observes a failure of work its caller has left, which would reach TaskScheduler.UnobservedTaskException.
-        _ = running.ContinueWith(static ended => _ = ended.Exception, CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        return await running.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await RunInTurnAsync(store, work).WaitOrLeaveAsync(cancellationToken).ConfigureAwait(false);
     }
 
     // Under the turn, which it leaves once the work has ended. The turn may be held through a recovery of the store,

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -115,6 +116,7 @@ internal sealed class Peer : IDisposable
     {
         var frames = new List<WireFrame>();
         var buffer = new byte[64 * 1024];
+        var began = Stopwatch.GetTimestamp();
 
         while (true)
         {
@@ -123,7 +125,7 @@ internal sealed class Peer : IDisposable
                 return frames;
             }
 
-            var read = await _socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None).AsTask().WaitAsync(Bound);
+            var read = await ReceiveAsync(buffer, began);
 
             Assert.True(read > 0, "The master ended the connection before the frame the test waits for.");
             _received.AddRange(buffer.AsSpan(0, read));
@@ -137,6 +139,7 @@ internal sealed class Peer : IDisposable
     {
         var frames = new List<WireFrame>();
         var buffer = new byte[64 * 1024];
+        var began = Stopwatch.GetTimestamp();
 
         while (true)
         {
@@ -149,7 +152,7 @@ internal sealed class Peer : IDisposable
 
             try
             {
-                read = await _socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None).AsTask().WaitAsync(Bound);
+                read = await ReceiveAsync(buffer, began);
             }
             catch (SocketException exception) when (exception.SocketErrorCode == SocketError.ConnectionReset)
             {
@@ -172,6 +175,7 @@ internal sealed class Peer : IDisposable
     {
         var received = new List<byte>(_received);
         var buffer = new byte[64 * 1024];
+        var began = Stopwatch.GetTimestamp();
 
         _received.Clear();
 
@@ -179,7 +183,7 @@ internal sealed class Peer : IDisposable
         {
             while (true)
             {
-                var read = await _socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None).AsTask().WaitAsync(Bound);
+                var read = await ReceiveAsync(buffer, began);
 
                 if (read == 0)
                 {
@@ -200,10 +204,11 @@ internal sealed class Peer : IDisposable
     public async Task<bool> EndedInOrderAsync()
     {
         var buffer = new byte[64 * 1024];
+        var began = Stopwatch.GetTimestamp();
 
         try
         {
-            while (await _socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None).AsTask().WaitAsync(Bound) > 0)
+            while (await ReceiveAsync(buffer, began) > 0)
             {
             }
 
@@ -221,6 +226,7 @@ internal sealed class Peer : IDisposable
     {
         var received = new List<byte>(_received);
         var buffer = new byte[64 * 1024];
+        var began = Stopwatch.GetTimestamp();
 
         _received.Clear();
 
@@ -228,7 +234,7 @@ internal sealed class Peer : IDisposable
         {
             while (true)
             {
-                var read = await _socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None).AsTask().WaitAsync(Bound);
+                var read = await ReceiveAsync(buffer, began);
 
                 if (read == 0)
                 {
@@ -256,6 +262,20 @@ internal sealed class Peer : IDisposable
     }
 
     public void Dispose() => _socket.Dispose();
+
+    // One read of a wait that began at the instant given. The bound is for the whole wait: a master that goes on sending
+    // heartbeats would keep a wait whose reads are bounded one by one from ever ending.
+    private async Task<int> ReceiveAsync(byte[] buffer, long began)
+    {
+        var left = Bound - Stopwatch.GetElapsedTime(began);
+
+        if (left <= TimeSpan.Zero)
+        {
+            throw new TimeoutException($"The master went on sending, but not what the test waits for, within {Bound}.");
+        }
+
+        return await _socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None).AsTask().WaitAsync(left);
+    }
 
     // Moves the whole frames received into frames, up to and with the first one the condition holds for, and says
     // whether that one came. One pass over what was received, however many frames it holds.

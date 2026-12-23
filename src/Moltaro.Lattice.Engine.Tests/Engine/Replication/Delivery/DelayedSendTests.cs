@@ -20,8 +20,15 @@ public sealed class DelayedSendTests
         var kind = loading ? FrameKindEnum.Blocks : FrameKindEnum.Transaction;
         var held = new HeldMasterSend(kind, () => time.Advance(Interval));
         EngineDatabase? listening = null;
-        await using var master = await DeliveryMaster.OpenAsync(timeout: 3 * Interval,
-            inputs: new EngineTestInputs { DeliveryTime = time, BeforeMasterSend = BeforeSendAsync });
+
+        // A send does not look for expired history while something holds the lock of the writes (DeliveryTail.EnsureCanSend).
+        // The background maintenance would do that at times.
+        await using var master = await DeliveryMaster.OpenAsync(timeout: 3 * Interval, inputs: new EngineTestInputs
+        {
+            DeliveryTime = time,
+            BeforeMasterSend = BeforeSendAsync,
+            DisableBackgroundMaintenance = true,
+        });
         listening = master;
         var pieces = master.Set<PieceSchema.Piece>();
         if (loading)
@@ -79,11 +86,17 @@ public sealed class DelayedSendTests
     [Fact]
     public async Task Registering_the_first_send_timer_does_not_restart_the_interval()
     {
-        ControlledTime? time = null;
-        time = new ControlledTime(afterFirstTimestamp: () => time!.Advance(Interval));
+        var time = new ControlledTime();
         var held = new HeldMasterSend(FrameKindEnum.HelloReply);
-        await using var master = await DeliveryMaster.OpenAsync(timeout: Interval,
-            inputs: new EngineTestInputs { DeliveryTime = time, BeforeMasterSend = held.WaitAsync });
+        await using var master = await DeliveryMaster.OpenAsync(timeout: Interval, inputs: new EngineTestInputs
+        {
+            DeliveryTime = time,
+            BeforeMasterSend = held.WaitAsync,
+
+            // The next timestamp the master takes is that of its first send. The wait for the Hello, which reads the
+            // clock as well, has ended.
+            BeforeChildLoadReservation = _ => time.OnNextTimestamp(() => time.Advance(Interval)),
+        });
         // A child retries a disconnect before HelloReply. The relay accepts exactly
         // one connection so a subsequent attempt cannot hide the expired first one.
         await using var relay = FrameRelay.Start(master.ListenUri!);

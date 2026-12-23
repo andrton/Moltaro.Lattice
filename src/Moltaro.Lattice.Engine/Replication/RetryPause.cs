@@ -1,12 +1,9 @@
 namespace Moltaro.Lattice.Replication;
 
-// The pauses between two attempts of the transport that failed (milestone contract, "Initial bounded
-// settings", the row "Reconnect / applier failure pauses"): 100 ms, doubling after each, at most 5 s.
-// They are the pace of the attempts, not a timeout or a limit: what bounds how long a node goes on
-// trying is said where it tries — the OpenTimeout of a child that tries to reach its master
-// (Engine.Child.MasterLink), the close of a master whose accepting failed (Engine.Children.ChildListener).
-// They are constants in the code: the engine does not reconnect yet, and they become options with
-// reconnection (exception X6).
+// The pauses between two attempts of a child that failed: 100 ms, doubling after each, at most 5 s. They are the pace
+// of the attempts, not a timeout or a limit: what bounds how long a child goes on trying is said where it tries, as its
+// OpenTimeout where it tries to reach its master (Engine.Child.MasterLink). They are constants in the code: the engine
+// does not reconnect yet, and they become options with reconnection (exception X6).
 //
 // A value, one for each place that retries, used by the one task that retries there.
 internal struct RetryPause
@@ -27,7 +24,4 @@ internal struct RetryPause
 
         return pause;
     }
-
-    // After an attempt that succeeded: the next failure waits the first pause again.
-    public void Reset() => _next = default;
 }

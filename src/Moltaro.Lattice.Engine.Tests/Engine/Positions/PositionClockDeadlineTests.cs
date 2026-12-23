@@ -127,7 +127,8 @@ public sealed class PositionClockDeadlineTests
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var time = new ControlledTime(() =>
+        var time = new ControlledTime();
+        time.OnNextTimestamp(() =>
         {
             started.SetResult();
             resume.Task.WaitAsync(Bound).GetAwaiter().GetResult();

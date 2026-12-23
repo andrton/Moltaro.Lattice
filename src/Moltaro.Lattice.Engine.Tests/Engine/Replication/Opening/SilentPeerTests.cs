@@ -1,63 +1,159 @@
-using System.Diagnostics;
-using System.Net;
-using System.Net.Sockets;
+using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
+using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.TestSupport.Replication;
+using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.ForwardingDeadline;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 
-// A master gives a node that connects to it the time of its own OpenTimeout to introduce itself (the
-// documentation of LatticeDatabaseOptions.OpenTimeout): a peer that connects and sends nothing is
-// disconnected by the master once that time has passed, and not before. The peer is a raw TCP connection of
-// the test, which sends no byte and reads until the master ends the connection. The master goes on serving:
-// a child loads from it afterwards, and its Hello has to arrive within the same timeout, which is therefore
-// one that a loaded machine keeps (ReplicationNodes.ShortOpenTimeout).
+// Peers that connect to a master and never say who they are (docs/design/milestone-1-engine-contract.md, "A connection
+// on the master"): the master ends each a third of its SlowPeerTimeout after the wait for its Hello began, on its clock
+// of delivery, whatever its OpenTimeout, and serves its children meanwhile. HelloDeadlineTests states what a Hello that
+// comes near that deadline meets.
 public sealed class SilentPeerTests
 {
-    private static readonly TimeSpan OpenTimeout = ReplicationNodes.ShortOpenTimeout;
+    private const int Storm = 500;
 
-    // A timer of the system may fire a tick early.
-    private static readonly TimeSpan Tolerance = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan DefaultDeadline = TimeSpan.FromSeconds(10);
+
+    // The OpenTimeout lies far beyond the deadline, or is shorter than it and does not bound the wait.
+    [Theory]
+    [InlineData(null, 10, null)]
+    [InlineData(45, 15, 5)]
+    public async Task A_peer_that_sends_nothing_is_ended_a_third_of_the_SlowPeerTimeout_after_it_connected_and_a_child_opens_meanwhile(
+        int? slowPeerSeconds, int deadlineSeconds, int? openSeconds)
+    {
+        var waits = new HelloWaits();
+        await using var master = await OpenAsync(waits,
+            slowPeerTimeout: slowPeerSeconds is { } slowPeer ? TimeSpan.FromSeconds(slowPeer) : null,
+            openTimeout: openSeconds is { } open ? TimeSpan.FromSeconds(open) : null);
+        using var silent = await waits.ConnectAsync(master);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+
+        waits.Time.Advance(TimeSpan.FromSeconds(deadlineSeconds) - Tick);
+        Assert.Equal(0, waits.Time.DeliverDueTimers());
+
+        waits.Time.Advance(Tick);
+        Assert.Equal(1, waits.Time.DeliverDueTimers());
+        Assert.Empty(await waits.EndAsync(silent));
+        Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
+
+        await using var later = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        Assert.Equal(master.Position, later.Position);
+    }
+
+    // The baseline is taken after a first child has done what the child beside the storm does, so that whatever the
+    // master keeps for a child's writes it holds before the storm as well.
+    [Fact]
+    public async Task Five_hundred_silent_connections_stop_no_child_and_leave_the_master_holding_exactly_what_it_held_before()
+    {
+        var allocator = new CountingNativeAllocator();
+        var waits = new HelloWaits();
+        await using var master = await OpenAsync(waits, allocator);
+        await using (var first = await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+        {
+            await WriteAndDeleteAsync(first, master);
+        }
+
+        await ConnectionProbe.NoneAsync(master);
+        var before = HeldInventory.ExpectAtRest(master, allocator);
+        var timers = waits.Time.LiveTimers;
+        var peers = new Peer[Storm];
+
+        try
+        {
+            await waits.ConnectAsync(master, peers);
+            await using (var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+            {
+                await WriteAndDeleteAsync(child, master);
+
+                waits.Time.Advance(DefaultDeadline);
+                Assert.Equal(Storm, waits.Time.DeliverDueTimers());
+                foreach (var peer in peers)
+                {
+                    Assert.Empty(await peer.ReceiveUntilTheEndAsync());
+                }
+
+                Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+                await WriteAndDeleteAsync(child, master);
+            }
+
+            await ConnectionProbe.NoneAsync(master);
+            await using (var later = await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+            {
+                Assert.Equal(master.Position, later.Position);
+            }
+
+            await ConnectionProbe.NoneAsync(master);
+            ExpectSameHeld(before, HeldInventory.ExpectAtRest(master, allocator));
+            Assert.Equal(timers, waits.Time.LiveTimers);
+        }
+        finally
+        {
+            foreach (var peer in peers)
+            {
+                peer?.Dispose();
+            }
+        }
+    }
 
     [Fact]
-    public async Task Master_disconnects_a_peer_that_sends_nothing_once_its_OpenTimeout_has_passed()
+    public async Task A_close_ends_the_connections_that_have_not_introduced_themselves_at_once_while_the_clock_stands_still()
     {
-        var options = new LatticeDatabaseOptions
+        var allocator = new CountingNativeAllocator();
+        var waits = new HelloWaits();
+        await using var master = await OpenAsync(waits, allocator);
+        var handshake = await Handshake.RecordSettledAsync(master);
+        using var silent = await waits.ConnectAsync(master);
+        using var partial = await waits.ConnectAsync(master);
+        await partial.SendBytesAsync(handshake.Hello.Bytes.AsMemory(..^1), completedFrames: 0);
+
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
+
+        Assert.Empty(await silent.ReceiveUntilTheEndAsync());
+        Assert.Empty(await partial.ReceiveUntilTheEndAsync());
+        Assert.Equal(0, waits.Time.LiveTimers);
+        allocator.ExpectEverythingReturned();
+    }
+
+    // A write through the child and one on the master that the child applies, which leave the rows as they were.
+    private static async Task WriteAndDeleteAsync(EngineDatabase child, EngineDatabase master)
+    {
+        await child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask().WaitAsync(Bound);
+        var deleted = await master.Set<PieceSchema.Piece>().DeleteAsync(1L).AsTask().WaitAsync(Bound);
+        await child.WaitForPositionAsync(deleted.Position).AsTask().WaitAsync(Bound);
+        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+    }
+
+    private static void ExpectSameHeld(HeldMemory before, HeldMemory after)
+    {
+        Assert.Empty(HeldInventory.Added(after.Arrays, before.Arrays));
+        Assert.Empty(HeldInventory.Added(before.Arrays, after.Arrays));
+        Assert.Equal(before.Charged, after.Charged);
+        Assert.Equal(before.GrantedSegments, after.GrantedSegments);
+        Assert.Equal(before.DeliveryCapacityBytes, after.DeliveryCapacityBytes);
+    }
+
+    // A master with the SlowPeerTimeout given or the default, whose OpenTimeout lies far beyond the bound unless one is given.
+    // It has no limit of descriptors, so that no silent connection holds another up (DescriptorReserveTests).
+    private static Task<EngineDatabase> OpenAsync(HelloWaits waits, CountingNativeAllocator? allocator = null, TimeSpan? slowPeerTimeout = null,
+        TimeSpan? openTimeout = null) =>
+        ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
             ListenUri = MasterAndChild.Loopback,
-            OpenTimeout = OpenTimeout,
-        };
-        await using var master = (EngineDatabase)LatticeDatabase.Create(options);
-        await master.OpenAsync();
-        using var peer = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        var waited = Stopwatch.StartNew();
-
-        await peer.ConnectAsync(new IPEndPoint(IPAddress.Loopback, master.ListenUri!.Port));
-        await ReadUntilTheEndAsync(peer).WaitAsync(Bound);
-
-        Assert.True(waited.Elapsed >= OpenTimeout - Tolerance, $"The master disconnected the peer after {waited.Elapsed}, before its timeout of {OpenTimeout}.");
-
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri);
-        Assert.Equal(master.Position, child.Position);
-    }
-
-    // Reads, and throws away, whatever the master sends until it ends the connection, closed or reset.
-    private static async Task ReadUntilTheEndAsync(Socket peer)
-    {
-        var buffer = new byte[1024];
-
-        try
+            OpenTimeout = openTimeout ?? ReplicationNodes.BeyondTheBound,
+            SlowPeerTimeout = slowPeerTimeout ?? new LatticeDatabaseOptions().SlowPeerTimeout,
+        }, new EngineTestInputs
         {
-            while (await peer.ReceiveAsync(buffer, SocketFlags.None) > 0)
-            {
-            }
-        }
-        catch (SocketException exception) when (exception.SocketErrorCode == SocketError.ConnectionReset)
-        {
-            // A reset ends the connection as well.
-        }
-    }
+            Allocator = allocator,
+            DisableBackgroundMaintenance = true,
+            DeliveryTime = waits.Time,
+            BeforeHelloRead = waits.ObserveRead,
+            DescriptorLimit = () => null,
+        });
 }

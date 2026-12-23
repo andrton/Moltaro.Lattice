@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Persistence;
@@ -29,36 +27,6 @@ internal sealed partial class EngineDatabase
     // After a fault of a Durable master that was Ready: the release of its store (ReleaseAfterFault), which owns the
     // session from then on; the close waits for it in place of closing the session. Set under the state lock.
     private Task? _releasing;
-
-    private async ValueTask OpenDurableAsync(ILatticePersistenceProvider provider, CancellationToken cancellationToken)
-    {
-        try
-        {
-            if (!_barrier.TryEnter(out var scope))
-            {
-                throw new OperationCanceledException(_closing.Token);
-            }
-
-            using (scope)
-            {
-                await AcquireMasterAsync(provider, cancellationToken).ConfigureAwait(false);
-            }
-        }
-        catch
-        {
-            try
-            {
-                await CloseAsync().ConfigureAwait(false);
-            }
-            catch
-            {
-                // Shared close reports its own failure to close waiters. The open must
-                // preserve the earlier failure that prevented startup.
-            }
-
-            throw;
-        }
-    }
 
     private async ValueTask AcquireMasterAsync(ILatticePersistenceProvider provider, CancellationToken cancellationToken)
     {
@@ -110,9 +78,9 @@ internal sealed partial class EngineDatabase
                 _options.PersistenceAttemptTimeout, _testInputs?.CheckpointBatchRoots, _testInputs?.BeforeCheckpointCopy,
                 _testInputs?.BeforeCheckpointRemovals);
             CheckDeadline();
-            var resolved = await ResolveListenerAsync(token).ConfigureAwait(false);
+            var addresses = await ResolveListenerAsync(token, cancellationToken).ConfigureAwait(false);
             CheckDeadline();
-            StartListener(parts, catalog.Id, resolved);
+            StartListener(parts, catalog.Id, addresses);
             lock (_stateLock)
             {
                 CheckDeadline();
@@ -222,25 +190,5 @@ internal sealed partial class EngineDatabase
     {
         using var deadline = new CancellationTokenSource(_options.OpenTimeout, _testInputs?.DeliveryTime ?? TimeProvider.System);
         await session.CloseAsync(deadline.Token).ConfigureAwait(false);
-    }
-
-    // Only the Durable path has a deadline for the whole open. Resolve a host name
-    // before binding so the provider's leadership is never held across an unbounded lookup.
-    private async ValueTask<IPAddress[]?> ResolveListenerAsync(CancellationToken cancellationToken)
-    {
-        if (_options.ListenUri is not { } address || IPAddress.TryParse(address.DnsSafeHost, out _))
-        {
-            return null;
-        }
-
-        try
-        {
-            var resolve = _testInputs?.ResolveListenHostAsync ?? Dns.GetHostAddressesAsync;
-            return await resolve(address.DnsSafeHost, cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (SocketException exception)
-        {
-            throw ListenFailure(address, exception);
-        }
     }
 }

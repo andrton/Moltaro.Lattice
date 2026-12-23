@@ -119,14 +119,15 @@ public sealed class MasterTurnTimeoutTests
     }
 
     // A connection of the test sends the Hello and joins the line as the waiter of the number given; the
-    // master has armed its wait on its clock of delivery when this returns.
+    // master has armed its wait on its clock of delivery when this returns. Waiters that join at one instant
+    // are due together, so their timers are counted.
     private static async Task<Peer> JoinAsync(EngineDatabase master, ControlledTime time, Handshake handshake, int waiting)
     {
-        var arms = time.ArmCount;
+        var due = time.TimersDueIn(OpenTimeout);
         var peer = await Peer.ConnectAsync(master.ListenUri!);
 
         await peer.SendAsync(handshake.Hello);
-        await Eventually.HoldsAsync(() => master.LoadTurns!.Waiting == waiting && time.ArmCount > arms,
+        await Eventually.HoldsAsync(() => master.LoadTurns!.Waiting == waiting && time.TimersDueIn(OpenTimeout) > due,
             $"The connection did not join the line as waiter {waiting} with its wait armed.");
         return peer;
     }

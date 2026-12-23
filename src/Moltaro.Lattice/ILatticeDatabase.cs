@@ -91,9 +91,11 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <see cref="LatticeDatabaseOptions.ListenUri"/> and for a child.
     /// </summary>
     /// <remarks>
-    /// It is the host of <see cref="LatticeDatabaseOptions.ListenUri"/> with the port the master
-    /// listens at. A child of this master is given this address as
-    /// <see cref="LatticeDatabaseOptions.MasterUri"/>. It does not change after the open.
+    /// It is the host of <see cref="LatticeDatabaseOptions.ListenUri"/> as it was given, with the port
+    /// the master listens at. A child of this master is given this address as
+    /// <see cref="LatticeDatabaseOptions.MasterUri"/>. The hosts <c>0.0.0.0</c> and <c>[::]</c> name no
+    /// machine: a child is then given the name or an address of the master's machine, with this
+    /// port. It does not change after the open.
     /// </remarks>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/>: the database is not ready.
@@ -162,7 +164,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <para>
     /// With
     /// <see cref="LatticeDatabaseOptions.ListenUri"/> it also accepts children at that address,
-    /// and <see cref="ListenUri"/> reports the port it listens at.
+    /// and <see cref="ListenUri"/> reports the port it listens at. A host name there is looked up
+    /// while the call waits, within <see cref="LatticeDatabaseOptions.OpenTimeout"/>. Without a name
+    /// to look up, a MemoryOnly master is open when the call returns.
     /// </para>
     /// <para>
     /// A child connects to the master at <see cref="LatticeDatabaseOptions.MasterUri"/>, loads
@@ -202,7 +206,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> if a new store needs a schema
     /// or a master could not listen at its
     /// <see cref="LatticeDatabaseOptions.ListenUri"/>, because the address is already in use for
-    /// example; the message gives the reason the system reports, and the instance is closed. The
+    /// example; the message names the address and gives the reason the system reports, and the
+    /// instance is closed. The
     /// same code if a child's master, or the store of a Durable master, has another
     /// <see cref="LatticeDatabaseOptions.DatabaseName"/>; the message names both names, and the
     /// instance is closed.
@@ -214,7 +219,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// loaded within the instance's memory budget or the total
     /// <see cref="LatticeDatabaseOptions.OpenTimeout"/> expires. An occupied store is
     /// refused immediately. Cleanup uses the remaining time and preserves the original
-    /// failure. The same code applies if a child could not reach its master, or received
+    /// failure. The same code applies if the host name of a master's
+    /// <see cref="LatticeDatabaseOptions.ListenUri"/> was not resolved within that time, or if a
+    /// child could not reach its master, or received
     /// nothing from it, for <see cref="LatticeDatabaseOptions.OpenTimeout"/>, or a failure that
     /// another attempt cannot mend ended its open at once, as
     /// <see cref="LatticeDatabaseOptions.OpenTimeout"/> says; the message names the reason, and the

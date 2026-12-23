@@ -293,7 +293,9 @@ a delete then deletes nothing.
 
 Each server of the application can hold a child of the Identity database, after you have read
 [where the secrets travel](#where-the-secrets-travel). The master opens the replication port at its
-`ListenUri`, on the network interface that the host name resolves to:
+`ListenUri`, here at every address of its machine that the host name resolves to. To open it on one
+network alone, give the master's IP address there instead of the name
+([where a master listens](hosting.md#where-a-master-listens)):
 
 ```csharp
 builder.Services.AddLattice(new LatticeDatabaseOptions

@@ -97,11 +97,10 @@ public sealed class MemoryWaitProbes
         await ConnectionProbe.NoneAsync(master);
         var recorded = reservations.Count;
         using var room = LoadRoom.Leave(master, loadBytes - 2);
-        var arms = time.ArmCount;
 
         using var waiting = await Peer.ConnectAsync(master.ListenUri!);
         await waiting.SendAsync(handshake.Hello);
-        await Eventually.HoldsAsync(() => reservations.Count == recorded + 1 && master.LoadTurns!.Held == 1 && time.ArmCount > arms,
+        await Eventually.HoldsAsync(() => reservations.Count == recorded + 1 && master.LoadTurns!.Held == 1 && time.HasTimerDueIn(OpenTimeout),
             "The connection did not come to its memory wait.");
 
         time.Advance(TimeSpan.FromTicks(ticks));
@@ -163,14 +162,13 @@ public sealed class MemoryWaitProbes
         await ConnectionProbe.NoneAsync(master);
         var recorded = reservations.Count;
         using var room = LoadRoom.Leave(master, loadBytes - 2);
-        var arms = time.ArmCount;
         var takenBack = false;
 
         try
         {
             using var waiting = await Peer.ConnectAsync(master.ListenUri!);
             await waiting.SendAsync(handshake.Hello);
-            await Eventually.HoldsAsync(() => reservations.Count == recorded + 1 && master.LoadTurns!.Held == 1 && time.ArmCount > arms,
+            await Eventually.HoldsAsync(() => reservations.Count == recorded + 1 && master.LoadTurns!.Held == 1 && time.HasTimerDueIn(OpenTimeout),
                 "The connection did not come to its memory wait.");
             var armed = time.ArmCount;
 
@@ -226,13 +224,12 @@ public sealed class MemoryWaitProbes
         await ConnectionProbe.NoneAsync(master);
         var recorded = reservations.Count;
         var room = LoadRoom.Leave(master, loadBytes - 1);
-        var arms = time.ArmCount;
 
         try
         {
             using var expiring = await Peer.ConnectAsync(master.ListenUri!);
             await expiring.SendAsync(handshake.Hello);
-            await Eventually.HoldsAsync(() => reservations.Count == recorded + 1 && master.LoadTurns!.Held == 1 && time.ArmCount > arms,
+            await Eventually.HoldsAsync(() => reservations.Count == recorded + 1 && master.LoadTurns!.Held == 1 && time.HasTimerDueIn(OpenTimeout),
                 "The connection did not come to its memory wait.");
 
             time.Advance(OpenTimeout);

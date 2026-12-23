@@ -60,10 +60,10 @@ public sealed class FrameConnectionTests
             connection.Add(FrameKindEnum.WriteRequest, Protocol.EndsABody, correlationId: 1, new byte[Protocol.MaxDataPayload]);
             var sending = connection.SendAsync(CancellationToken.None).AsTask();
 
-            var applied = await peer.ReceiveAsync(Bound, CancellationToken.None);
+            var applied = await peer.ReceiveAsync(reading: null, CancellationToken.None).AsTask().WaitAsync(Bound);
             Assert.Equal(FrameKindEnum.Applied, applied.Kind);
 
-            var request = await peer.ReceiveAsync(Bound, CancellationToken.None);
+            var request = await peer.ReceiveAsync(reading: null, CancellationToken.None).AsTask().WaitAsync(Bound);
             Assert.Equal(FrameKindEnum.WriteRequest, request.Kind);
             Assert.Equal(Protocol.MaxDataPayload, request.Payload.Length);
 

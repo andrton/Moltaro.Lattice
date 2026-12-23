@@ -166,10 +166,9 @@ public sealed class ChildOpenBudgetTests
         using (LeaveAbout(master, connected + copyBuffer + payload / 2, out _))
         {
             var holding = master.InspectHeld().Charged;
-            var arms = time.ArmCount;
             using var peer = await Peer.ConnectAsync(master.ListenUri!);
             await peer.SendAsync(handshake.Hello);
-            await Eventually.HoldsAsync(() => master.LoadTurns!.Held == 1 && time.ArmCount > arms,
+            await Eventually.HoldsAsync(() => master.LoadTurns!.Held == 1 && time.HasTimerDueIn(openTimeout),
                 "The connection did not take its turn and wait for the memory of its load.");
             Assert.Equal(holding, master.Budget.Charged);
             Assert.Equal(0, master.Counters.ActiveCaptures);

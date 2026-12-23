@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -19,26 +18,14 @@ public sealed class AbandonedCallTests
         var provider = new ControlledProvider();
         await using var master = await OpenAsync(provider);
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
-        var unobserved = new ConcurrentQueue<Exception>();
-        void Note(object? sender, UnobservedTaskExceptionEventArgs args) => unobserved.Enqueue(args.Exception);
 
-        TaskScheduler.UnobservedTaskException += Note;
-        try
+        await UnobservedFailures.ExpectNoneAsync(Failure, async () =>
         {
             await AbandonAsync(master, provider, written.OperationId);
 
             // The turn is free again, so the call its caller left has ended.
             Assert.Equal(LatticeOperationStateEnum.Committed, (await master.GetOperationStatusAsync(written.OperationId)).State);
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-        }
-        finally
-        {
-            TaskScheduler.UnobservedTaskException -= Note;
-        }
-
-        Assert.DoesNotContain(unobserved, error => error.ToString().Contains(Failure, StringComparison.Ordinal));
+        });
     }
 
     private static async Task AbandonAsync(EngineDatabase master, ControlledProvider provider, LatticeOperationId id)

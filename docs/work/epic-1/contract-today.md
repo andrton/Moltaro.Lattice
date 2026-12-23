@@ -111,6 +111,10 @@ master that keeps sending, however slowly, is never lost. An operation ID is adm
 generation is open or until the retention that generation began with has passed since its start,
 and an admitted write never expires before its outcome; a Durable master gives the ID of a write
 made on it once the write has its slot.
+Since [S34L](sprints/s34l.md) a master looks up the host name of its `ListenUri` while its open
+waits, within `OpenTimeout`, and listens at every address of its machine that the name resolves
+to, all at one port, or its open fails; `ListenUri` reports the host as given. A connection has a
+third of the master's `SlowPeerTimeout` to send its Hello.
 A child that lost its master serves reads at its position and
 refuses writes; it does not connect again until S34. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes

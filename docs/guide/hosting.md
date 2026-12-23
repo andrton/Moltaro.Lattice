@@ -1,7 +1,7 @@
 # Hosting a database
 
-How to keep a master's data in PostgreSQL, size its memory, close it, and register it in an
-application with dependency injection.
+How to keep a master's data in PostgreSQL, choose where it listens for its children, size its
+memory, close it, and register it in an application with dependency injection.
 
 ## Keeping data in PostgreSQL
 
@@ -46,7 +46,7 @@ When an open fails, the message of the exception says which of these causes it w
 | `InvalidConfiguration` | An option breaks its rule, such as a missing `DatabaseName`. | Correct the option. |
 | `InvalidConfiguration` | The store does not exist and no Lattice schema was supplied. | Supply the schema to create the store, or correct the schema name of the provider. |
 | `InvalidConfiguration` | The store was created under another `DatabaseName`. | Correct the schema name of the provider or `DatabaseName`, as above. |
-| `InvalidConfiguration` | The master cannot listen at its `ListenUri`. | Choose an address this machine can listen at; the message gives the reason the system reports. |
+| `InvalidConfiguration` or `Unavailable` | The master cannot listen at its `ListenUri`; the message says so. | See [where a master listens](#where-a-master-listens). |
 | `InvalidConfiguration` | The connection string, or the `PGOPTIONS` environment variable, sets a server setting the provider fixes. | Remove the setting there ([connection settings](#connection-settings)). |
 | `Unavailable` | Another master holds the store. | Stop that master first. After its machine was lost, try again for a short while. |
 | `Unavailable` | The server could not be reached or refused the connection. | Read the driver's reason in `InnerException`, and check the connection string. |
@@ -219,6 +219,118 @@ value, such as `Options=-c statement_timeout=5000` or `Search Path=public`, the 
 refused earlier, when you create the provider, with an `ArgumentException` that names it. If your
 own queries need `Command Timeout` or one of these settings, give the provider a copy of the
 connection string without it.
+
+## Where a master listens
+
+Suppose the database `orders` has its master on the machine `orders-master`, and two web servers
+each hold a child of it. The children have to find the master, so it gets an address to listen at,
+`ListenUri`, and each child gets that address as its `MasterUri`:
+
+```csharp
+// In the options of the master, on orders-master:
+ListenUri = new Uri("lattice://orders-master:7400"),
+
+// In the options of the child, on each web server:
+MasterUri = new Uri("lattice://orders-master:7400"),
+```
+
+A master without `ListenUri` opens no port and has no children.
+
+**What to give.** The host in `ListenUri` decides where the port is open. The master looks a name up
+on its own machine:
+
+| Host in `ListenUri` | Where the master listens | What to give the children |
+| --- | --- | --- |
+| A name, such as `orders-master` | At every address of its machine that the name resolves to there | The same address |
+| `localhost` | On its own machine only; in a container, inside that container only | The same address, for children on that machine |
+| An IP address, such as `10.0.0.5` | At that address alone | The same address, or a name that resolves to it |
+| `0.0.0.0` | At every IPv4 address of its machine | The name or an address of the master's machine |
+| `[::]` | At every address of its machine, IPv4 and IPv6 | The name or an address of the master's machine |
+
+**In a container.** Give `0.0.0.0`, and give the children the name by which they reach the
+container, such as its service name. That name may belong to a load balancer or a gateway in front
+of the container, as a Kubernetes service or the public name of a cloud machine does. The master's
+machine does not have that address, so the same name in `ListenUri` would fail the open.
+
+**The port has no authentication.** Whoever reaches it can load the whole database and write to it.
+A name, `0.0.0.0` and `[::]` open it at every address they stand for, a public one included. The
+machine's own host name can stand for all of its addresses, even if DNS lists only a private one. To
+listen at one address alone, such as that of your private network, give that IP address. Publishing
+a container's port, as `docker run -p` does, opens it on the host as well.
+[Security of the replication port](replication.md#security-of-the-replication-port) says what else
+to protect.
+
+**When the master cannot listen.** Its open fails if it cannot listen at one of the addresses, and
+the message gives the address or the name, and the reason:
+
+| Error on open | Cause | What to do |
+| --- | --- | --- |
+| `InvalidConfiguration` | The port is in use at one of the addresses, or the system does not permit it. | Stop the other program, or choose another port or address. |
+| `InvalidConfiguration` | The machine has none of the addresses of the name. | Correct the entry in DNS or in the hosts file. If the name belongs to a service or a gateway, give `0.0.0.0`. |
+| `InvalidConfiguration` | The system could not resolve the name: it is unknown, or the name server did not answer. | Correct the name, or check the machine's name server and open again. |
+| `Unavailable` | The name was not resolved within `OpenTimeout`, 30 seconds by default. | Check the machine's name server, or give an IP address, which needs no lookup. |
+
+Only an address that the machine does not have is left out, such as an old entry in DNS, and only
+while the machine has another address of the name.
+
+**When the master is open and a child cannot reach it.** The child's open fails with `Unavailable`
+after its `OpenTimeout`. Look the name up on the master's machine. On some Linux systems
+`/etc/hosts` gives `127.0.1.1` for the machine's full name, such as `orders-master.example.com`. The
+master then listens where no other machine reaches it: give it its IP address or `0.0.0.0` instead.
+If the name is right, check the firewall between the two machines.
+
+**A port the system chooses.** With port 0 the system chooses a free port, which suits a test. The
+open master reports it in `master.ListenUri`, with the host you gave:
+
+```csharp
+await using var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+{
+    DatabaseName = "orders",
+    PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+    Schema = schema,
+    ListenUri = new Uri("lattice://localhost:0"),
+});
+
+Console.WriteLine(master.ListenUri); // For example lattice://localhost:52814/
+```
+
+Give that address to the children. With `0.0.0.0` or `[::]` it names no machine, so take only the
+port from it, and the host from the last column of the table.
+
+**Connections that say nothing.** A port scanner, or a client that connects and never speaks, does
+not hold its place for long. A child introduces itself as soon as it is connected; the master closes
+a connection that has not done so within a third of its `SlowPeerTimeout`, 10 seconds by default.
+Children connect and open meanwhile. Most applications need nothing more.
+
+On Linux, every open file and connection of a process takes a file descriptor, and the system limits
+how many it may have. If a client that connects over and over can reach the port, check that the
+limit is at least 65,536: it is the second number of the line `Max open files` in
+`/proc/<pid>/limits`, with the process ID of your application. In a measurement, one such client held
+almost 20,000 connections at once, and several hold more. If your limit is higher, leave it. If it is
+lower, raise it where the process is started: with `LimitNOFILE=65536` in the unit of a systemd
+service, or, for a container, in a Compose file for example:
+
+```yaml
+services:
+  orders-master:
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+```
+
+If descriptors run short all the same, the master keeps the last quarter of them free of connections
+that say nothing, by accepting new ones one at a time. A child then waits its turn, and its open
+fails with `Unavailable` if that takes longer than its `OpenTimeout`. Keep the client away from the
+port, then open the child again.
+
+This does not cover:
+
+- **The other ports of your application.** Their connections take descriptors of the same process. Any
+  .NET process that has none left ends, with "Out of memory." although memory may be free.
+- **A client that knows the protocol.** It can introduce itself and stay, as a child does. The master
+  authenticates nobody, so its port belongs in a
+  [private network](replication.md#security-of-the-replication-port).
 
 ## Memory
 

@@ -2,15 +2,16 @@ using System.Net.Sockets;
 
 namespace Moltaro.Lattice.Replication;
 
-// How long a reader may wait for the next byte from its peer (docs/design/milestone-1-engine-contract.md, "Waiting"):
-// the time counts only while it waits for bytes, and each byte read starts it again. At the timeout the timer cancels
-// the posted receive, and the reader decides when that receive ends (ReadsOnAsync). The lock guards the wait and the
-// source the timer cancels; a source is cancelled outside it, and holds no timer, so it is never disposed.
+// How long a reader may wait for its peer (docs/design/milestone-1-engine-contract.md, "Waiting"): for the next byte, so
+// that the time counts only while it waits and each byte read starts it again, or for one whole frame, so that the time
+// counts from its first read until the frame is there. At the timeout the timer cancels the posted receive, and the
+// reader decides when that receive ends (ReadsOnAsync). The lock guards the wait and the source the timer cancels.
 internal sealed class ReadProgress : IAsyncDisposable
 {
     private readonly Lock _gate = new();
     private readonly TimeProvider _time;
     private readonly TimeSpan _timeout;
+    private readonly bool _wholeFrame;
     private readonly CancellationToken _ending;
     private readonly Action? _beforeRead;
     private readonly Func<CancellationToken, ValueTask>? _beforeTake;
@@ -19,20 +20,23 @@ internal sealed class ReadProgress : IAsyncDisposable
     private readonly CancellationTokenRegistration _endingRegistration;
 
     // The source of the posted receive: the timeout and the end of the reading cancel it. A wait after a timeout the
-    // reader read on from takes a new one.
+    // reader read on from takes a new one. It is cancelled outside the lock, and holds no timer, so it is never disposed.
     private CancellationTokenSource _receive = new();
 
     // Since when the current wait counts, while the reader waits for bytes.
     private long _since;
     private bool _waiting;
 
-    // A reading on the clock given, until the token ends. The hooks are for the tests of the engine: before each socket
-    // read, after a read that returned bytes and before they are taken, and before the decision at the timeout.
+    // A reading on the clock given, until the token ends, for the next byte or for one whole frame. The hooks are for
+    // the tests of the engine: before each socket read, after a read that returned bytes and before they are taken, and
+    // before the decision at the timeout.
     public ReadProgress(TimeProvider time, TimeSpan timeout, CancellationToken ending, Action? beforeRead = null,
-        Func<CancellationToken, ValueTask>? beforeTake = null, Func<Socket, ValueTask>? beforeDecision = null)
+        Func<CancellationToken, ValueTask>? beforeTake = null, Func<Socket, ValueTask>? beforeDecision = null,
+        bool wholeFrame = false)
     {
         _time = time;
         _timeout = timeout;
+        _wholeFrame = wholeFrame;
         _ending = ending;
         _beforeRead = beforeRead;
         _beforeTake = beforeTake;
@@ -70,20 +74,19 @@ internal sealed class ReadProgress : IAsyncDisposable
         return token;
     }
 
-    // After a socket receive that returned bytes, before the reader takes them: the wait ends, so the time until the
-    // next one does not count.
+    // After a socket receive that returned bytes, before the reader takes them.
     public ValueTask ArrivedAsync()
     {
         lock (_gate)
         {
-            _waiting = false;
+            BytesCame();
         }
 
         return _beforeTake?.Invoke(_ending) ?? ValueTask.CompletedTask;
     }
 
     // Once the timeout has ended the posted receive: true when the reader reads on, because bytes wait in the system
-    // or the receive was a later wait than the one that timed out; false when no byte was read for the timeout. On
+    // or the receive was a later wait than the one that timed out; false when the time of its wait is up. On
     // Windows Available does not see bytes moved into a posted receive; the receive itself returns those.
     public async ValueTask<bool> ReadsOnAsync(Socket socket)
     {
@@ -98,7 +101,7 @@ internal sealed class ReadProgress : IAsyncDisposable
         {
             if (bytesWait)
             {
-                _waiting = false;
+                BytesCame();
 
                 return true;
             }
@@ -121,6 +124,16 @@ internal sealed class ReadProgress : IAsyncDisposable
     {
         await _endingRegistration.DisposeAsync().ConfigureAwait(false);
         await _timer.DisposeAsync().ConfigureAwait(false);
+    }
+
+    // Under the lock: the wait for a byte ends, so the time until the next one does not count. The wait for a whole frame
+    // goes on until Stop, whatever part of the frame came.
+    private void BytesCame()
+    {
+        if (!_wholeFrame)
+        {
+            _waiting = false;
+        }
     }
 
     // The timer may wake early or for an earlier wait: the clock decides, and what is left arms it again.
