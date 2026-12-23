@@ -1,6 +1,6 @@
 # Epic 1: Core
 
-**State of `main` · 22 December 2026.** Done through [S33E](sprints/s33e.md#record): a durable
+**State of `main` · 23 December 2026.** Done through [S34B](sprints/s34b.md#record): a durable
 master in PostgreSQL that starts fast from a saved base and recovers under failure
 ([S29](sprints/s29.md#record)), bounded delivery to children ([S33](sprints/s33.md#record)),
 advisory locks ([S34A](sprints/s34a.md#record)), the refactoring after them, and the fixes of the review of
@@ -12,12 +12,14 @@ with a master whose sends to its children never wait for a write ([S33FL](sprint
 the write coordinator and the journal regrouped after [the review](decisions.md#the-review-of-18-december-2026)
 ([S33FR](sprints/s33fr.md#record)), the documents and the release workflow after the review of
 21 December ([S33C](sprints/s33c.md#record)), an end to every wait that review found at the store, at
-a peer and in a search ([S33S](sprints/s33s.md#record)), and an end to every read under writes that
-never pause, with a pass that returns what was present at its start ([S33E](sprints/s33e.md#record)).
+a peer and in a search ([S33S](sprints/s33s.md#record)), an end to every read under writes that
+never pause, with a pass that returns what was present at its start ([S33E](sprints/s33e.md#record)),
+and a write that its own deadline admits, with receives that end only after a time without a byte
+([S34B](sprints/s34b.md#record)).
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. Next, in the order the owner approved
 after [the review of 21 December 2026](decisions.md#the-review-of-21-december-2026):
-[S34B](sprints/s34b.md), [S34L](sprints/s34l.md), [S34](sprints/s34.md) and [S34T](sprints/s34t.md).
+[S34L](sprints/s34l.md), [S34](sprints/s34.md) and [S34T](sprints/s34t.md).
 
 ## Goal
 
@@ -250,7 +252,7 @@ Why this order:
 | [S33C](sprints/s33c.md) | Documents and the release workflow after the review of 21 December 2026 | Light | Done on 21 December 2026. [Record](sprints/s33c.md#record); a ruleset, the environment `release` and its binding on nuget.org wait for the owner |
 | [S33S](sprints/s33s.md) | No wait without an end at the store, at a peer or in a search | Full, critical | Done on 22 December 2026. [Record](sprints/s33s.md#record) |
 | [S33E](sprints/s33e.md) | Every read ends under writes that never pause ([Q102](../open-questions-answered.md)) | Full, critical | Done on 22 December 2026. [Record](sprints/s33e.md#record) |
-| [S34B](sprints/s34b.md) | A write's deadline decides its admission ([Q94](../open-questions-answered.md)); re-armed timers; receive deadlines | Full, critical | Not started |
+| [S34B](sprints/s34b.md) | A write's deadline decides its admission ([Q94](../open-questions-answered.md)); re-armed timers; receive deadlines | Full, critical | Done on 23 December 2026. [Record](sprints/s34b.md#record) |
 | [S34L](sprints/s34l.md) | The listener and the deadline of a handshake | Full | Not started |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | Not started. The owner answered its questions and approved its Acceptance on 21 December 2026 |
 | [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Not started |
