@@ -20,8 +20,15 @@ public sealed class DelayedSendTests
         var kind = loading ? FrameKindEnum.Blocks : FrameKindEnum.Transaction;
         var held = new HeldMasterSend(kind, () => time.Advance(Interval));
         EngineDatabase? listening = null;
-        await using var master = await DeliveryMaster.OpenAsync(timeout: 3 * Interval,
-            inputs: new EngineTestInputs { DeliveryTime = time, BeforeMasterSend = BeforeSendAsync });
+
+        // A send does not look for expired history while something holds the lock of the writes (DeliveryTail.EnsureCanSend).
+        // The background maintenance would do that at times.
+        await using var master = await DeliveryMaster.OpenAsync(timeout: 3 * Interval, inputs: new EngineTestInputs
+        {
+            DeliveryTime = time,
+            BeforeMasterSend = BeforeSendAsync,
+            DisableBackgroundMaintenance = true,
+        });
         listening = master;
         var pieces = master.Set<PieceSchema.Piece>();
         if (loading)
