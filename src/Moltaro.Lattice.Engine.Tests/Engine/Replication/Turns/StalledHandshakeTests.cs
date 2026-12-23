@@ -28,7 +28,7 @@ public sealed class StalledHandshakeTests
 
         using var silent = await waits.ConnectAsync(master);
         using var partial = await waits.ConnectAsync(master);
-        await partial.SendAsync(new WireFrame(handshake.Hello.Bytes[..^1]));
+        await waits.SendPartAsync(partial, handshake.Hello.Bytes.AsMemory(..^1));
         await using var healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
         await healthy.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, name: 8)).AsTask().WaitAsync(Bound);
         await ReplicationNodes.WaitForAcknowledgementAsync(master);
@@ -59,7 +59,7 @@ public sealed class StalledHandshakeTests
 
         using var silent = await waits.ConnectAsync(master);
         using var partial = await waits.ConnectAsync(master);
-        await partial.SendAsync(new WireFrame(handshake.Hello.Bytes[..^1]));
+        await waits.SendPartAsync(partial, handshake.Hello.Bytes.AsMemory(..^1));
 
         waits.Time.Advance(Deadline);
         Assert.Equal(2, waits.Time.DeliverDueTimers());
