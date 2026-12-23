@@ -1,5 +1,3 @@
-using System.Net.Sockets;
-
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Addresses;
 
 // A master given a wildcard listens at every address of its machine, for [::] of both families, and its ListenUri has
@@ -12,7 +10,7 @@ public sealed class WildcardAddressTests
     [InlineData("[::]", new[] { "[::1]", "127.0.0.1" })]
     public async Task A_wildcard_is_reported_as_given_with_the_port_and_a_child_loads_through_each_loopback_address(string wildcard, string[] reached)
     {
-        Assert.SkipUnless(wildcard == "0.0.0.0" || Socket.OSSupportsIPv6, "The system has no IPv6.");
+        Assert.SkipUnless(wildcard == "0.0.0.0" || IPv6Loopback.Exists, IPv6Loopback.Missing);
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new Uri($"lattice://{wildcard}:0"));
         var address = master.ListenUri!;
         Assert.Equal(wildcard, address.Host);

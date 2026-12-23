@@ -27,7 +27,7 @@ public sealed class SeveralAddressesTests
     [InlineData(false, true)]
     public async Task A_master_listens_at_every_address_of_its_name_at_one_port_and_a_child_loads_through_each(bool durable, bool bothFamilies)
     {
-        Assert.SkipUnless(!bothFamilies || Socket.OSSupportsIPv6, "The system has no IPv6.");
+        Assert.SkipUnless(!bothFamilies || IPv6Loopback.Exists, IPv6Loopback.Missing);
         var first = bothFamilies ? IPAddress.IPv6Loopback : SeparateAddress();
         var second = bothFamilies ? IPAddress.Loopback : SeparateAddress();
         await using var master = await ReplicationNodes.OpenMasterAsync(Options(port: 0, durable), Resolving([first, second, first]));
@@ -78,12 +78,15 @@ public sealed class SeveralAddressesTests
 
         await ExpectInUseAsync(master, second);
         allocator.ExpectEverythingReturned();
-        using var again = new TcpListener(bound, port);
-        again.Start();
+        if (!absent)
+        {
+            ExpectFree(bound, [port]);
+        }
     }
 
-    // Each time the master has bound the port the system chose at the first address, the test takes it at the second,
-    // the given number of times. A port the system chooses again after the last of them is given back.
+    // Each of the first choices of the system, the given number of them, is taken at the second address once the master has
+    // bound it at the first (TakenPorts). A choice the master gave up is free at the first address again: Windows is the
+    // guard of that, since Linux lets the test listen beside a socket that is bound and does not listen.
     [Theory]
     [InlineData(Choices - 1)]
     [InlineData(Choices)]
@@ -91,46 +94,36 @@ public sealed class SeveralAddressesTests
     {
         var first = SeparateAddress();
         var second = SeparateAddress();
-        var choices = 0;
-        var holders = new Dictionary<int, TcpListener>();
-        await using var master = EngineDatabase.Create(Options(port: 0), Resolving([first, second], afterFirst: port =>
-        {
-            if (++choices > taken)
-            {
-                if (holders.Remove(port, out var held))
-                {
-                    held.Dispose();
-                }
-            }
-            else if (!holders.ContainsKey(port))
-            {
-                var holder = new TcpListener(second, port);
-                holder.Start();
-                holders.Add(port, holder);
-            }
-        }));
+        using var ports = new TakenPorts(second, taken);
+        await using var master = EngineDatabase.Create(Options(port: 0), Resolving([first, second], afterFirst: ports.OnChoice));
 
-        try
+        if (taken == Choices)
         {
-            if (taken == Choices)
-            {
-                await ExpectInUseAsync(master, second);
-            }
-            else
-            {
-                await master.OpenAsync().AsTask().WaitAsync(Bound);
-                await ExpectLoadsAsync(master, first);
-                await ExpectLoadsAsync(master, second);
-            }
-
-            Assert.Equal(Choices, choices);
+            await ExpectInUseAsync(master, second);
+            Assert.Equal(Choices, ports.Choices.Count);
+            ExpectFree(first, ports.Choices);
+            return;
         }
-        finally
+
+        await master.OpenAsync().AsTask().WaitAsync(Bound);
+        await ExpectLoadsAsync(master, first);
+        await ExpectLoadsAsync(master, second);
+        Assert.Equal(Choices, ports.Choices.Count);
+        var port = master.ListenUri!.Port;
+        ExpectFree(first, ports.Choices.Where(choice => choice != port));
+
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
+        ExpectFree(first, [port]);
+        ExpectFree(second, [port]);
+    }
+
+    // A socket that still listens there, and on Windows one that is only bound, makes this listen fail.
+    private static void ExpectFree(IPAddress address, IEnumerable<int> ports)
+    {
+        foreach (var port in ports.Distinct())
         {
-            foreach (var holder in holders.Values)
-            {
-                holder.Dispose();
-            }
+            using var listener = new TcpListener(address, port);
+            listener.Start();
         }
     }
 
