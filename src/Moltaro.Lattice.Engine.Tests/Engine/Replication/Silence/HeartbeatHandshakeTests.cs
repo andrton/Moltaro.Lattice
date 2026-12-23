@@ -44,7 +44,6 @@ public sealed class HeartbeatHandshakeTests
         }
     }
 
-    // The Hello and the HelloReply carry the current protocol version.
     [Theory]
     [InlineData(30_000, 1)]
     [InlineData(30_001, 1)]
@@ -52,7 +51,7 @@ public sealed class HeartbeatHandshakeTests
     [InlineData(90_000, 3)]
     [InlineData(TimeSpan.TicksPerDay - 1, 28_799_999)]
     [InlineData(TimeSpan.TicksPerDay, 28_800_000)]
-    public async Task The_child_requests_one_third_of_its_timeout_in_whole_milliseconds_and_the_master_sends_zero(long ticks, int milliseconds)
+    public async Task The_child_requests_one_third_of_its_timeout_in_whole_milliseconds(long ticks, int milliseconds)
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!);
@@ -70,7 +69,6 @@ public sealed class HeartbeatHandshakeTests
         await using var child = await ReplicationNodes.OpenChildAsync(options, new EngineTestInputs { SilenceTime = time });
         await AwaitReceiveAsync(time);
         Assert.Equal(milliseconds, ReadInterval(relay.FromChild[0]));
-        Assert.Equal(0, ReadInterval(relay.FromMaster[0]));
         var original = child.Position;
         time.Advance(timeout - TimeSpan.FromTicks(1));
         Assert.Equal(0, time.DeliverDueTimers());
@@ -78,13 +76,56 @@ public sealed class HeartbeatHandshakeTests
         time.Advance(TimeSpan.FromTicks(1));
         Assert.Equal(1, time.DeliverDueTimers());
         await ExpectLossAsync(child, time, original);
+    }
 
-        static int ReadInterval(WireFrame frame)
-        {
-            Assert.Equal(5, frame.ProtocolVersion);
-            Assert.Equal(140, frame.Payload.Length);
-            return BinaryPrimitives.ReadInt32LittleEndian(frame.Payload.AsSpan(72));
-        }
+    // The Hello and the HelloReply carry the current protocol version. The child has a timeout of its own.
+    [Theory(Skip = ChildSilence.Pending)]
+    [InlineData(30_000, 1)]
+    [InlineData(30_001, 1)]
+    [InlineData(89_999, 2)]
+    [InlineData(30 * TimeSpan.TicksPerSecond, 10_000)]
+    [InlineData(TimeSpan.TicksPerDay - 1, 28_799_999)]
+    [InlineData(TimeSpan.TicksPerDay, 28_800_000)]
+    public async Task The_master_requests_one_third_of_its_timeout_in_whole_milliseconds_from_every_child(long ticks, int milliseconds)
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(ChildSilence.MasterOptions(PieceSchema.Schema, TimeSpan.FromTicks(ticks)),
+            new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(ChildSilence.ChildOptions(relay.Address, TimeSpan.FromSeconds(12)),
+            new EngineTestInputs { SilenceTime = new ControlledTime() });
+
+        Assert.Equal(milliseconds, ReadInterval(relay.FromMaster[0]));
+        Assert.Equal(4_000, ReadInterval(relay.FromChild[0]));
+        Assert.Equal(6, relay.FromMaster[0].ProtocolVersion);
+        Assert.Equal(6, relay.FromChild[0].ProtocolVersion);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0, Skip = ChildSilence.Pending)]
+    [InlineData(28_800_001)]
+    public async Task A_child_refuses_a_reply_whose_interval_no_master_can_ask_for(int interval)
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var relay = FrameRelay.Start(master.ListenUri!, frame => [WithReplyInterval(frame, interval)]);
+        await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.BeyondTheBound));
+
+        var error = await Assert.ThrowsAsync<LatticeException>(() => child.OpenAsync().AsTask().WaitAsync(Bound));
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
+    }
+
+    [Theory(Skip = ChildSilence.Pending)]
+    [InlineData(1)]
+    [InlineData(28_800_000)]
+    public async Task A_child_takes_the_shortest_and_the_longest_interval_a_master_can_ask_for(int interval)
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var relay = FrameRelay.Start(master.ListenUri!, frame => [WithReplyInterval(frame, interval)]);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
+
+        Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
     }
 
     [Theory]
@@ -110,31 +151,20 @@ public sealed class HeartbeatHandshakeTests
         await NothingRegistered.ExpectAsync(master, 100);
     }
 
-    [Theory]
-    [InlineData("old version")]
-    [InlineData("wrong direction")]
-    public async Task The_master_rejects_an_old_header_or_a_heartbeat_from_a_child(string damage)
+    [Fact]
+    public async Task The_master_rejects_the_header_of_another_protocol_version()
     {
         await using var master = await ReplicationNodes.OpenPatientMasterAsync(PieceSchema.Schema);
         var handshake = await Handshake.RecordAsync(master);
         using var peer = await Peer.ConnectAsync(master.ListenUri!);
-        if (damage == "old version")
-        {
-            await peer.SendAsync(handshake.Hello.WithProtocolVersion(1));
-        }
-        else
-        {
-            await peer.SendAsync(handshake.Hello);
-            await peer.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.LoadEnd);
-            await peer.SendAsync(Heartbeat(peer.NextStreamSequence));
-        }
+
+        await peer.SendAsync(handshake.Hello.WithProtocolVersion(1));
 
         Assert.Empty(await peer.ReceiveUntilTheEndAsync().WaitAsync(Bound));
         await NothingRegistered.ExpectAsync(master, 100);
     }
 
     [Theory]
-    [InlineData("reply interval")]
     [InlineData("old version")]
     [InlineData("before load end")]
     [InlineData("before readiness")]
@@ -147,13 +177,6 @@ public sealed class HeartbeatHandshakeTests
             if (frame.Kind == FrameKindEnum.HelloReply && damage == "old version")
             {
                 return [frame.WithProtocolVersion(1)];
-            }
-
-            if (frame.Kind == FrameKindEnum.HelloReply && damage == "reply interval")
-            {
-                var body = frame.Payload;
-                BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(72), 1);
-                return [frame.WithPayload(body)];
             }
 
             if (frame.Kind == FrameKindEnum.LoadEnd)
@@ -177,5 +200,23 @@ public sealed class HeartbeatHandshakeTests
         var error = await Assert.ThrowsAsync<LatticeException>(() => child.OpenAsync().AsTask().WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
         Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
+    }
+
+    private static int ReadInterval(WireFrame frame)
+    {
+        Assert.Equal(140, frame.Payload.Length);
+        return BinaryPrimitives.ReadInt32LittleEndian(frame.Payload.AsSpan(72));
+    }
+
+    private static WireFrame WithReplyInterval(WireFrame frame, int interval)
+    {
+        if (frame.Kind != FrameKindEnum.HelloReply)
+        {
+            return frame;
+        }
+
+        var body = frame.Payload;
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(72), interval);
+        return frame.WithPayload(body);
     }
 }
