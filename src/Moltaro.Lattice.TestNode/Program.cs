@@ -19,6 +19,12 @@ internal static class Program
             return;
         }
 
+        if (args is ["lock-watcher", var watched])
+        {
+            await WatchLockAsync(new Uri(watched));
+            return;
+        }
+
         if (args is ["memory"])
         {
             await using var memory = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
@@ -79,6 +85,24 @@ internal static class Program
             items.Get(PrimaryKey.Create(1, 1))!["Quantity"],
             items.Get(PrimaryKey.Create(1, 2))!["Quantity"],
         }));
+    }
+
+    // Holds the lock until it is lost, then reports whether the loss token was set and how the child is connected.
+    private static async Task WatchLockAsync(Uri address)
+    {
+        await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        {
+            DatabaseName = TestOptions.DatabaseName,
+            Role = LatticeRoleEnum.Child,
+            MasterUri = address,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+        });
+        await using var held = await child.Locks.AcquireExclusiveAsync("warehouse:1", TestWait.Bound);
+        Console.WriteLine(JsonSerializer.Serialize(true));
+        Console.WriteLine(JsonSerializer.Serialize(held.LockLostToken.WaitHandle.WaitOne(TestWait.Bound)));
+        SpinWait.SpinUntil(() => child.GetLocalStatus().Connection == LatticeConnectionStateEnum.Disconnected, TestWait.Bound);
+        Console.WriteLine(JsonSerializer.Serialize(child.GetLocalStatus().Connection));
+        Console.ReadLine();
     }
 
     private static async Task RunMasterAsync(string command, string store)

@@ -45,6 +45,11 @@ internal sealed class Node : IAsyncDisposable
 
     public void CloseInput() => _process.StandardInput.Close();
 
+    // Stops the whole process where it is, and lets it go on. A frozen process can still be killed.
+    public void Freeze() => ProcessPause.Begin(_process);
+
+    public void GoOn() => ProcessPause.End(_process);
+
     public async Task KillAsync()
     {
         _process.Kill();
