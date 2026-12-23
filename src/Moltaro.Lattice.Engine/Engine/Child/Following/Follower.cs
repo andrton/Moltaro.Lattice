@@ -103,7 +103,7 @@ internal sealed class Follower
         _changes = changes;
         _assembler = new TransactionAssembler(budget.Limit, budget);
         budget.KeepIdle(_assembler.ReturnIdlePieces);
-        _silenceTimeout = options.MasterSilenceTimeout;
+        _silenceTimeout = options.PeerSilenceTimeout;
         _budget = budget;
         _inputs = inputs;
     }
@@ -272,7 +272,7 @@ internal sealed class Follower
             }
             catch (TimeoutException) when (acknowledges)
             {
-                // No byte was read from the master for MasterSilenceTimeout.
+                // No byte was read from the master for PeerSilenceTimeout.
                 _pending.ExpireReceive();
                 throw;
             }

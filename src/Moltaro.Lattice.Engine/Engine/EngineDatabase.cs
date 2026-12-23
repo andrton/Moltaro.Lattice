@@ -1013,7 +1013,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             // A child holds nothing before it loads: an empty identity, history zero, an empty
             // fingerprint; it names the database it was given (Replication.HelloBody).
-            var heartbeat = (int)(_options.MasterSilenceTimeout.Ticks / (3 * TimeSpan.TicksPerMillisecond));
+            var heartbeat = (int)(_options.PeerSilenceTimeout.Ticks / (3 * TimeSpan.TicksPerMillisecond));
             var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, heartbeat, _options.DatabaseName!);
             var master = await MasterLink.ConnectAsync(masterUri, _options.OpenTimeout, hello, _budget,
                 _testInputs?.DeliveryTime ?? TimeProvider.System, _testInputs?.BeforeChildSocketRead, token).ConfigureAwait(false);

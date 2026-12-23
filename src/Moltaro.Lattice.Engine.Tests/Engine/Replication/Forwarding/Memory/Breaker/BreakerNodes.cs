@@ -81,7 +81,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
                 MasterUri = nodes._relay?.Address ?? nodes.Master.ListenUri,
                 MemoryLimit = childLimit ?? limit,
                 SlowPeerTimeout = ForwardingNodes.TimeLeft,
-                MasterSilenceTimeout = TimeSpan.FromDays(1),
+                PeerSilenceTimeout = TimeSpan.FromDays(1),
                 SynchronizationTimeout = Bound,
             }, new EngineTestInputs
             {
@@ -136,7 +136,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
             MasterUri = Master.ListenUri,
             MemoryLimit = Master.Counters.MemoryLimit,
             SlowPeerTimeout = ForwardingNodes.TimeLeft,
-            MasterSilenceTimeout = TimeSpan.FromDays(1),
+            PeerSilenceTimeout = TimeSpan.FromDays(1),
             SynchronizationTimeout = Bound,
         }, new EngineTestInputs
         {

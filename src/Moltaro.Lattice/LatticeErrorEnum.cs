@@ -76,7 +76,7 @@ public enum LatticeErrorEnum
     /// entire request even if the send reported an error. If the child closes or the
     /// connection ends before the child can establish the outcome, check what happened
     /// before submitting another write. This includes expiry of the receive deadline
-    /// <see cref="LatticeDatabaseOptions.MasterSilenceTimeout"/> or a dispatched
+    /// <see cref="LatticeDatabaseOptions.PeerSilenceTimeout"/> or a dispatched
     /// write's <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/>.
     /// </remarks>
     IndeterminateOutcome = 8,

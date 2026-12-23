@@ -21,7 +21,7 @@ internal sealed class IdleLink : IAsyncDisposable
 
     public ControlledTime Receiving { get; }
 
-    public static async Task<IdleLink> OpenAsync(EngineDatabase master, TimeSpan masterSilenceTimeout)
+    public static async Task<IdleLink> OpenAsync(EngineDatabase master, TimeSpan silenceTimeout)
     {
         var receiving = new ControlledTime();
         var relay = FrameRelay.Start(master.ListenUri!);
@@ -34,7 +34,7 @@ internal sealed class IdleLink : IAsyncDisposable
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 MasterUri = relay.Address,
                 SynchronizationTimeout = Bound,
-                MasterSilenceTimeout = masterSilenceTimeout,
+                PeerSilenceTimeout = silenceTimeout,
             }, new EngineTestInputs { SilenceTime = receiving });
             await AwaitReceiveAsync(receiving);
             return new IdleLink(relay, child, receiving);

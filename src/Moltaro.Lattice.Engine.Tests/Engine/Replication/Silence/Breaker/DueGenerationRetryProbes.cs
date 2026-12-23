@@ -203,7 +203,7 @@ public sealed class DueGenerationRetryProbes
 
         public Lock Writes => Master.Parts!.Delivery.Writes;
 
-        public static async Task<IdleNodes> OpenAsync(bool durable, int children, TimeSpan masterSilenceTimeout)
+        public static async Task<IdleNodes> OpenAsync(bool durable, int children, TimeSpan silenceTimeout)
         {
             var operation = new ControlledTime();
             var sending = new ControlledTime();
@@ -230,7 +230,7 @@ public sealed class DueGenerationRetryProbes
                 nodes.First = await nodes.Master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
                 for (var index = 0; index < children; index++)
                 {
-                    nodes._links.Add(await IdleLink.OpenAsync(nodes.Master, masterSilenceTimeout));
+                    nodes._links.Add(await IdleLink.OpenAsync(nodes.Master, silenceTimeout));
                 }
 
                 await Eventually.HoldsAsync(() => sending.ArmedTimers == children, "The connections never went idle.");

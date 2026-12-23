@@ -94,7 +94,7 @@ internal static class MasterAndChildSample
 
         // Inspecting the child never contacts the master. A connected child can still lag.
         // After opening, the child allows 30 seconds by default without a byte from its master
-        // (MasterSilenceTimeout). An idle master sends a heartbeat every 10 seconds.
+        // (PeerSilenceTimeout). An idle master sends a heartbeat every 10 seconds.
         var live = child.GetLocalStatus();
         Console.WriteLine($"At {live.ObservedAtUtc:u} the {live.Role} was {live.Connection} at {live.Position}.");
 
@@ -112,7 +112,7 @@ internal static class MasterAndChildSample
         Console.WriteLine($"The child is {local.State} and {local.Connection} ({local.Reason}).");
         if (local.Reason == LatticeStatusReasonEnum.MasterTimeout)
         {
-            Console.WriteLine("The child read no byte from its master within its MasterSilenceTimeout.");
+            Console.WriteLine("The child read no byte from its master within its PeerSilenceTimeout.");
         }
 
         if (local.State != LatticeDatabaseStateEnum.Ready)

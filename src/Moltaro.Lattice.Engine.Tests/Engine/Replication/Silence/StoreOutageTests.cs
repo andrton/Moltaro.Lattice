@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 
 // A durable master advances its admission generation as its own work, apart from the check of its leadership; delivery
 // to a child and its load read only the generation confirmed last (docs/design/operation-retry-protocol.md). So a
-// store away across a due rotation, longer than the child's MasterSilenceTimeout and shorter than
+// store away across a due rotation, longer than the child's PeerSilenceTimeout and shorter than
 // PersistenceRecoveryTimeout, or refusing the advance as a full disk does, neither silences nor ends a child's
 // connection. The test owns the clocks of the operations, the leadership and the silence on both sides.
 public sealed class StoreOutageTests
@@ -41,7 +41,7 @@ public sealed class StoreOutageTests
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = relay.Address,
-            MasterSilenceTimeout = SilenceTimeout,
+            PeerSilenceTimeout = SilenceTimeout,
             SynchronizationTimeout = Bound,
         }, new EngineTestInputs { SilenceTime = receiving });
         await child.WaitForPositionAsync(first.Position, Bound);

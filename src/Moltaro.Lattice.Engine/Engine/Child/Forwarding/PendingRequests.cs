@@ -20,7 +20,7 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // lock when returning a body. The budget never calls back under that lock.
 // Publish outcomes and cancel the link outside the lock. Only the sender
 // releases its current request, even if a deadline ends the caller first.
-// A ready child that read no byte for its MasterSilenceTimeout ends the link here
+// A ready child that read no byte for its PeerSilenceTimeout ends the link here
 // (ExpireReceive): stopping admission and freezing delivery evidence are one decision.
 internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget budget, TimeSpan interval, EngineTestInputs? inputs)
 {
@@ -122,7 +122,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         _reported = _endReason;
     }
 
-    // For a ready child whose reader read no byte from its master for MasterSilenceTimeout (Replication.ReadProgress):
+    // For a ready child whose reader read no byte from its master for PeerSilenceTimeout (Replication.ReadProgress):
     // the link ends with MasterTimeout, unless it has ended already.
     public void ExpireReceive()
     {

@@ -12,7 +12,7 @@ public sealed class HeartbeatHandshakeTests
     [Fact]
     public void A_child_by_default_allows_thirty_seconds_for_a_complete_frame()
     {
-        Assert.Equal(DefaultTimeout, new LatticeDatabaseOptions().MasterSilenceTimeout);
+        Assert.Equal(DefaultTimeout, new LatticeDatabaseOptions().PeerSilenceTimeout);
         Assert.Equal(8, (int)LatticeStatusReasonEnum.MasterTimeout);
         Assert.Equal(13, (int)FrameKindEnum.Heartbeat);
     }
@@ -31,7 +31,7 @@ public sealed class HeartbeatHandshakeTests
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 Schema = child ? null : PieceSchema.Schema,
                 MasterUri = child ? new Uri("lattice://127.0.0.1:1") : null,
-                MasterSilenceTimeout = TimeSpan.FromTicks(ticks),
+                PeerSilenceTimeout = TimeSpan.FromTicks(ticks),
             };
             ExpectInvalid(Assert.Throws<LatticeException>(options.Validate));
             ExpectInvalid(await Assert.ThrowsAsync<LatticeException>(() => LatticeDatabase.OpenAsync(options).AsTask().WaitAsync(Bound)));
@@ -40,7 +40,7 @@ public sealed class HeartbeatHandshakeTests
         static void ExpectInvalid(LatticeException failure)
         {
             Assert.Equal(LatticeErrorEnum.InvalidConfiguration, failure.Error);
-            Assert.Contains(nameof(LatticeDatabaseOptions.MasterSilenceTimeout), failure.Message);
+            Assert.Contains(nameof(LatticeDatabaseOptions.PeerSilenceTimeout), failure.Message);
         }
     }
 
@@ -63,7 +63,7 @@ public sealed class HeartbeatHandshakeTests
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = relay.Address,
-            MasterSilenceTimeout = timeout,
+            PeerSilenceTimeout = timeout,
         };
         options.Validate();
         var time = new ControlledTime();

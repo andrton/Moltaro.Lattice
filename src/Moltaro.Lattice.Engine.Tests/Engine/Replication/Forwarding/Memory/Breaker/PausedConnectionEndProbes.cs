@@ -16,7 +16,7 @@ public sealed class PausedConnectionEndProbes
     // Far beyond what the end of a connection on loopback takes, far below the bound of the tests.
     private static readonly TimeSpan Prompt = TimeSpan.FromSeconds(10);
 
-    // A third of the MasterSilenceTimeout of the child (BreakerNodes).
+    // A third of the PeerSilenceTimeout of the child (BreakerNodes).
     private static readonly TimeSpan Heartbeat = TimeSpan.FromDays(1) / 3;
 
     [Theory]
@@ -58,7 +58,7 @@ public sealed class PausedConnectionEndProbes
 
             ended = await WithinAsync(() => closing.IsCompleted && (end == "close" || (nodes.HoldsNoConnection() && !master.Budget.HasWaiter)));
 
-            // What ends it otherwise: the heartbeats of the master, each a third of the child's MasterSilenceTimeout.
+            // What ends it otherwise: the heartbeats of the master, each a third of the child's PeerSilenceTimeout.
             heartbeats = 0;
             while (!ended && heartbeats < 2)
             {
