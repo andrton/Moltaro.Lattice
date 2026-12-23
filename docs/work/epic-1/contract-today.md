@@ -77,7 +77,7 @@ instance `Faulted`. Later close calls join the same operation. Since S33F, part 
 synchronous and takes no token; a key is given by name without a box. From S10 a master of the engine listens on its `ListenUri` and a child of the engine
 connects over TCP, loads the schema and every entity with its revision, and becomes Ready;
 a frame carries a CRC32C and no address travels; `OpenTimeout` bounds reaching the master
-and the time without a frame. From S11 the master keeps writing while children
+and the time without a byte. From S11 the master keeps writing while children
 load and follow: a child ends its load at a fixed position of the master and applies the
 master's changes in order, each whole, at the master's positions and revisions; the
 master releases a change when every participating child has confirmed application.
@@ -105,6 +105,12 @@ Since [S33H](sprints/s33h.md) every instance sets `DatabaseName`, the same on th
 its children, and both send it in the handshake (protocol version 5). A master answers a
 child of another name with its HelloReply alone, and the child's open fails at once with
 `InvalidConfiguration`, the address and both names in the message.
+Since [S34B](sprints/s34b.md) a child's receive deadline counts only while it waits for bytes:
+every byte starts `MasterSilenceTimeout` again, or `OpenTimeout` in a load and its catch-up, so a
+master that keeps sending, however slowly, is never lost. An operation ID is admitted while its
+generation is open or until the retention that generation began with has passed since its start,
+and an admitted write never expires before its outcome; a Durable master gives the ID of a write
+made on it once the write has its slot.
 A child that lost its master serves reads at its position and
 refuses writes; it does not connect again until S34. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes
