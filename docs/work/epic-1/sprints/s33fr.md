@@ -86,7 +86,7 @@ load Opus 5.5 high. One round of review and the coordinator's check of its fixes
 - **B10, not a refactoring.** With every re-armed timer rounded up to the whole millisecond,
   six engine tests failed, because they state exact deadlines under controlled time; no
   test was edited. The planner moved B10 to [S34](s34.md) as a behavior item
-  ([backlog](../../refactoring.md#after-the-last-review-round-of-s33f)). The patch and its
+  ([backlog](../../refactoring-archive.md#after-the-last-review-round-of-s33f)). The patch and its
   test output are kept outside the repository, in the folder `s33fr-b10` of the
   measurements.
 - **Measured.** JIT listings, Release: `WriteCoordinator.Commit` is the same after B1 and
