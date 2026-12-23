@@ -50,8 +50,10 @@ internal sealed partial class WriteCoordinator
                 }
             }
 
-            // The fingerprint does not depend on the ID, which a write made here takes under the lock below.
+            // The fingerprint and the random part of the ID are made outside the lock; a write made here reads the
+            // generation of its ID under the lock below.
             var operation = Identity(submission, id);
+            var fresh = minted ? Guid.NewGuid() : default;
             lock (_writes)
             {
                 CheckDurableAdmission(waited, cancellationToken);
@@ -77,11 +79,11 @@ internal sealed partial class WriteCoordinator
                 else if (entered)
                 {
                     // A write made here takes its new ID once it has its slot, in a generation this master has confirmed,
-                    // and registers its attempt in the same step: the turns read the pin under this lock
-                    // (DurableStore.Candidate), so none lets the generation go before the attempt holds it.
+                    // read in the same hold of the lock that registers its attempt: the turns read the pin under this
+                    // lock (DurableStore.Candidate), so none lets the generation go before the attempt holds it.
                     if (minted)
                     {
-                        id = new LatticeOperationId(_clock.History, Generation, Guid.NewGuid());
+                        id = new LatticeOperationId(_clock.History, Generation, fresh);
                         operation = operation with { Id = id };
                     }
 
