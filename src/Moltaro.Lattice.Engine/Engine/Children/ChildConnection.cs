@@ -39,8 +39,6 @@ internal sealed class ChildConnection
 
     private readonly LoadTurns _turns;
 
-    private readonly TimeSpan _helloTimeout;
-
     private readonly TimeProvider _silenceTime;
     private TimeSpan _heartbeatInterval;
 
@@ -75,15 +73,14 @@ internal sealed class ChildConnection
 
     private readonly Action<ulong>? _beforeAcknowledgement;
 
-    public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, LoadTurns turns, TimeSpan helloTimeout,
-        Func<long, bool> graceExpired, EngineTestInputs? testInputs)
+    public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, LoadTurns turns, Func<long, bool> graceExpired,
+        EngineTestInputs? testInputs)
     {
         _capture = capture;
         _writes = writes;
         _loadBytes = FrameConnection.FullBufferBytes + BlockImport.ScratchBytes + BlockImport.StartsBytes(writes.Tables.MostDescriptors) +
             RootFramer.PayloadBytes + TransferBuffer.FirstPieceBytes;
         _turns = turns;
-        _helloTimeout = helloTimeout;
         _silenceTime = testInputs?.SilenceTime ?? TimeProvider.System;
         _inputs = testInputs;
         _beforeReplyDrain = testInputs?.BeforeMasterReplyDrain;
@@ -176,8 +173,7 @@ internal sealed class ChildConnection
 
         try
         {
-            _inputs?.BeforeHelloRead?.Invoke();
-            var hello = await _connection.ReceiveAsync(_helloTimeout, finishing).ConfigureAwait(false);
+            var hello = await ReceiveHelloAsync(finishing).ConfigureAwait(false);
 
             if (hello.Kind != FrameKindEnum.Hello)
             {
@@ -257,6 +253,16 @@ internal sealed class ChildConnection
             End(inOrder);
             _turn?.Dispose();
         }
+    }
+
+    // The first frame of the peer. A child sends its Hello as soon as it has connected, so a third of the
+    // SlowPeerTimeout is for the whole frame.
+    private async ValueTask<ReceivedFrame> ReceiveHelloAsync(CancellationToken finishing)
+    {
+        await using var reading = new ReadProgress(_capture.Tail.Time, _capture.Tail.PeerTimeout / 3, finishing,
+            _inputs?.BeforeHelloRead, beforeDecision: _inputs?.BeforeHelloDecision, wholeFrame: true);
+
+        return await _connection.ReceiveAsync(reading, finishing).ConfigureAwait(false);
     }
 
     // Joins the line of the turns (LoadTurns) and tells the child of every turn that frees for another

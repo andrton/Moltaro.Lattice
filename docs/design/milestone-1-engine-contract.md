@@ -907,9 +907,12 @@ outcome aborts all connections at once.
 `Engine/Children/ChildConnection.cs`: one connection that a master accepted, and the node
 at its other end, from its Hello to the end of the connection. In its order:
 
-1. The Hello. The peer has the OpenTimeout of the master to send a valid one; a peer that
-   sends nothing, a frame that is not valid or not a Hello is disconnected, and nothing is
-   sent to it.
+1. The Hello. The peer has a third of the master's SlowPeerTimeout to send a valid one, on
+   the clock of delivery; a peer that sends nothing, a frame that is not valid or not a
+   Hello is disconnected, and nothing is sent to it. The time is for the whole Hello: it
+   counts from the first read until the frame is there, and a byte does not start it again
+   (ReadProgress). Bytes that have arrived when it ends are read before the master decides,
+   so a master too busy to read ends no child whose Hello has come.
 2. The check (Replication.HelloCheck). A peer the master does not accept is sent a Refuse
    with the reason and nothing else, and the connection is closed. Nothing has been
    registered for it. A child whose Hello names another database is sent the master's
@@ -990,8 +993,10 @@ failure leaves [retirement integrity uncertain](arena-protocol.md#reclamation-an
 the master ends replication without sending Closed. The child cannot infer
 nonexecution from the absence of a reply.
 
-**The waits.** OpenTimeout bounds the Hello, the wait for a turn and the wait for the memory
-of a load (step 3). SlowPeerTimeout bounds a
+**The waits.** A third of SlowPeerTimeout bounds the Hello. A child sends it as soon as it
+has connected; OpenTimeout, raised for a long recovery or for children that wait for a turn,
+would give a silent connection as long. OpenTimeout bounds the wait for a turn and the wait
+for the memory of a load (step 3). SlowPeerTimeout bounds a
 master's stalled send, including a refusal, schema, base data or a reply
 when no change is pending. A positive socket send restarts that interval.
 It cannot extend the time to confirm application. An idle child owes
@@ -1922,7 +1927,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
 | Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps the pieces of the buffer of transactions of several frames, as many as the largest transaction it applied took, charged to the child until it needs memory for its stream or for a write, a lookup or a lock request of its own (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
-| Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
+| Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, a third of it the Hello of a new connection there, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
 | Ready child receive deadline | `MasterSilenceTimeout`, 30 s by default, three milliseconds through one day inclusive. Only a child uses it. Both roles validate it. |
 | Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |
 | Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits. A master accepts again 100 ms after its listening socket failed, a constant |

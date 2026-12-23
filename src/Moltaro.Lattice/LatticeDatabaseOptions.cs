@@ -127,8 +127,7 @@ public sealed class LatticeDatabaseOptions
     /// slowly or long it arrives; the cancellation token of the open call bounds the whole open. Time
     /// the child spends on what it has received is not part of the wait, and a byte has arrived once
     /// it reaches the child's machine, even when the child is too busy to read it in time. 30 seconds
-    /// by default; finite and positive. A master gives a node that connects to it the same time to
-    /// introduce itself, and disconnects one that does not. A child that waits for a turn to load
+    /// by default; finite and positive. A child that waits for a turn to load
     /// starts this time again each time a turn frees (<see cref="ConcurrentChildLoadLimit"/>).
     /// </summary>
     /// <remarks>
@@ -345,6 +344,10 @@ public sealed class LatticeDatabaseOptions
     /// has not taken yet. Once its sends have waited for the child for this long in total
     /// during such pauses, it disconnects the child; time without such a wait is
     /// subtracted from that total.
+    /// </para>
+    /// <para>
+    /// A child introduces itself to its master as soon as it is connected. The master disconnects
+    /// a new connection that has not done so within a third of this time, 10 seconds by default.
     /// </para>
     /// <para>
     /// Allow more time if children regularly need longer to apply a large write. This

@@ -283,25 +283,8 @@ internal sealed class FrameConnection : IDisposable
         _outgoing.ResetWrittenCount();
     }
 
-    // The handshake of a master: receives the next frame within the timeout, TimeoutException when none came in it. The
-    // deadline is armed once and reads no clock when it ends, so it may end up to a millisecond early.
-    public async ValueTask<ReceivedFrame> ReceiveAsync(TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(PeerDeadline.TimerDelay(timeout));
-
-        try
-        {
-            return await ReceiveAsync(reading: null, deadline.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new TimeoutException($"No frame arrived from the peer within {timeout}.");
-        }
-    }
-
-    // Receives the next frame. With a reading, TimeoutException once no byte was read from the peer for its timeout
-    // (ReadProgress); without one, it waits until the peer sends or ends the connection. IOException when the peer
+    // Receives the next frame. With a reading, TimeoutException once the time of its wait is up (ReadProgress);
+    // without one, it waits until the peer sends or ends the connection. IOException when the peer
     // ended the connection before a whole frame came; LatticeException with ValidationFailed for a frame that is not
     // valid (FrameCodec.TryRead) or out of its order; OperationCanceledException for the token, which is the token the
     // reading ends with; a failure of the socket as the socket reports it.
@@ -337,7 +320,7 @@ internal sealed class FrameConnection : IDisposable
                         continue;
                     }
 
-                    throw new TimeoutException("No byte was read from the peer for the timeout.");
+                    throw new TimeoutException("The peer did not send within the timeout.");
                 }
 
                 if (read == 0)
