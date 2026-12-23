@@ -264,9 +264,10 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     }
 
     // Even bytes already copied into a frame need a live claim at the next socket call. Only a
-    // possibly expired head requires checking all claims, and only while no write holds Writes:
-    // that write revokes them at its publication, or the timer after it, so no send waits for a
-    // write. The same hold takes what it revoked.
+    // possibly expired head requires checking all claims, and only while nothing holds Writes, so
+    // that no send waits for a write or for a turn of the maintenance. A write revokes them at its
+    // publication; after any other holder the timer or the next send does. The same hold takes
+    // what it revoked.
     public void EnsureCanSend(DeliveryCursor cursor)
     {
         while (_pending && Time.GetElapsedTime(Volatile.Read(ref _oldest)) >= PeerTimeout && Writes.TryEnter())

@@ -21,4 +21,14 @@ public sealed class DescriptorLimitTests
     [Fact]
     public void A_file_that_does_not_exist_gives_no_limit() =>
         Assert.Null(DescriptorLimit.Read(Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"))));
+
+    // The system refuses to open a directory as a file, with the exception of a file that may not be read.
+    [Fact]
+    public void A_file_that_refuses_access_gives_no_limit()
+    {
+        var refusing = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+
+        Assert.Throws<UnauthorizedAccessException>(() => File.ReadAllText(refusing));
+        Assert.Null(DescriptorLimit.Read(refusing));
+    }
 }

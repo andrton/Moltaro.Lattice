@@ -137,6 +137,7 @@ public sealed class SilentPeerTests
     }
 
     // A master with the SlowPeerTimeout given or the default, whose OpenTimeout lies far beyond the bound unless one is given.
+    // It has no limit of descriptors, so that no silent connection holds another up (DescriptorReserveTests).
     private static Task<EngineDatabase> OpenAsync(HelloWaits waits, CountingNativeAllocator? allocator = null, TimeSpan? slowPeerTimeout = null,
         TimeSpan? openTimeout = null) =>
         ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
@@ -153,5 +154,6 @@ public sealed class SilentPeerTests
             DisableBackgroundMaintenance = true,
             DeliveryTime = waits.Time,
             BeforeHelloRead = waits.ObserveRead,
+            DescriptorLimit = () => null,
         });
 }

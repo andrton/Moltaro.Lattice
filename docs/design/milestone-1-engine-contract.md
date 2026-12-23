@@ -912,9 +912,10 @@ full the table of the whole process is at least, whoever opened the others: anot
 or the application. When it lies in the last quarter of the limit, the task of that socket
 accepts no other connection until this one has said its Hello or has ended; the close ends
 it too. The task waits for that very connection: waiting for any silent one would take one
-descriptor more than was freed, each time. Nothing is refused. The others wait in the queue
-of the system, the other sockets of the listener accept as before, and a child that has said
-its Hello is neither counted nor limited, so children can fill the reserve.
+descriptor more than was freed, each time. The master refuses nothing: the others wait in the
+queue of the system, and only once that queue is full can a connect fail. The other sockets of
+the listener accept as before, and a child that has said its Hello is neither counted nor
+limited, so children can fill the reserve.
 
 The limit is the soft limit of open files in `/proc/self/limits`, read when the listener
 starts; the runtime has raised it to the hard limit by then. A limit that is unlimited or
@@ -1040,9 +1041,10 @@ close deadline before each socket submission, including a partial send
 or a final Closed. Previously admitted bytes can still arrive. A sender
 reads the shared oldest timestamp and checks registration. Only possible
 expiry requires the writes lock to recheck age and revoke claims, and a
-sender takes it only when it is free: a write that holds it revokes
-expired claims at its publication, or the timer does after it, so no
-send waits for a write. Revocation needs that lock either way.
+sender takes it only when it is free, so no send waits for a write or
+for a turn of the maintenance. A write that holds it revokes expired
+claims at its publication; after any other holder the timer or the
+next send does. Revocation needs that lock either way.
 Acknowledgement at or past the deadline cannot renew a claim.
 
 **How the connection ends.** In order, when the master refuses the peer, when the child ended
