@@ -3,7 +3,6 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Batches;
@@ -264,8 +263,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     }
 
     // Opens the database. A master compiles the root layout of every entity type, makes the parts of an
-    // empty database, listens at its ListenUri when it has one, and becomes Ready. Only a Durable
-    // master waits for a provider before this work. A child loads the database of its
+    // empty database, listens at its ListenUri when it has one, and becomes Ready. A Durable
+    // master waits for its provider before this work, and every master for the lookup of a host name in
+    // its ListenUri; without either the open completes at the call. A child loads the database of its
     // master (OpenChildAsync). The root layout of every entity type is compiled before any data is
     // admitted. A fixed part larger than one block fails the open with InvalidSchema. A failure or cancellation closes the
     // instance, and the call completes once the close has. Before the open an operation is Unavailable.
@@ -301,34 +301,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             return new ValueTask(OpenChildAsync(cancellationToken));
         }
 
-        if (_options.PersistenceProvider is { } provider)
-        {
-            return OpenDurableAsync(provider, cancellationToken);
-        }
-
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            using (_barrier.Enter())
-            {
-                var parts = Build(_options.Schema!, DurableCatalog.NewHistory(), child: false);
-                StartListener(parts, databaseId: null);
-            }
-
-            lock (_stateLock)
-            {
-                ObjectDisposedException.ThrowIf(_lifecycle.Read().IsClosed, this);
-                BecomeReady();
-            }
-        }
-        catch (Exception exception)
-        {
-            var closing = CloseAsync(CancellationToken.None);
-
-            return closing.IsCompleted ? ValueTask.FromException(exception) : new ValueTask(FailAfterAsync(closing, exception));
-        }
-
-        return ValueTask.CompletedTask;
+        return OpenMasterAsync(cancellationToken);
     }
 
     public ILatticeSet<TEntity> Set<TEntity>()
@@ -860,18 +833,121 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
     }
 
-    // A failed open completes once the close it began has completed, so that the instance leaves nothing
-    // behind when the call fails.
-    private static async Task FailAfterAsync(ValueTask closing, Exception exception)
+    // The open of a master, one operation inside the barrier of the close. A failed open completes once the
+    // close it began has completed, so that the instance leaves nothing behind when the call fails.
+    private async ValueTask OpenMasterAsync(CancellationToken cancellationToken)
     {
-        await closing.ConfigureAwait(false);
+        try
+        {
+            if (!_barrier.TryEnter(out var scope))
+            {
+                throw new OperationCanceledException(_closing.Token);
+            }
 
-        ExceptionDispatchInfo.Throw(exception);
+            using (scope)
+            {
+                if (_options.PersistenceProvider is { } provider)
+                {
+                    await AcquireMasterAsync(provider, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await StartMemoryOnlyAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        catch
+        {
+            try
+            {
+                await CloseAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // Shared close reports its own failure to close waiters. The open must
+                // preserve the earlier failure that prevented startup.
+            }
+
+            throw;
+        }
+    }
+
+    private async ValueTask StartMemoryOnlyAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var addresses = await ResolveWithinOpenTimeoutAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            var parts = Build(_options.Schema!, DurableCatalog.NewHistory(), child: false);
+            StartListener(parts, databaseId: null, addresses);
+
+            lock (_stateLock)
+            {
+                ObjectDisposedException.ThrowIf(_lifecycle.Read().IsClosed, this);
+                BecomeReady();
+            }
+        }
+        catch (ObjectDisposedException) when (IsClosed)
+        {
+            throw new OperationCanceledException(_closing.Token);
+        }
+    }
+
+    // For a MemoryOnly master, whose open waits for nothing but this lookup. The open of a Durable master has
+    // one deadline for all its steps (AcquireMasterAsync).
+    private async ValueTask<IPAddress[]?> ResolveWithinOpenTimeoutAsync(CancellationToken cancellationToken)
+    {
+        using var deadline = new CancellationTokenSource(_options.OpenTimeout, _testInputs?.DeliveryTime ?? TimeProvider.System);
+        using var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token, deadline.Token);
+
+        return await ResolveListenerAsync(opening.Token, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The addresses the host of ListenUri names, each once: the address itself, at once, or those the system
+    // resolves a name to, at least one. Null without a ListenUri. The first token ends with the open: its deadline,
+    // the close and the token of the caller, which is the second.
+    private async ValueTask<IPAddress[]?> ResolveListenerAsync(CancellationToken opening, CancellationToken cancellationToken)
+    {
+        if (_options.ListenUri is not { } listenUri)
+        {
+            return null;
+        }
+
+        var host = listenUri.DnsSafeHost;
+        if (IPAddress.TryParse(host, out var address))
+        {
+            return [address];
+        }
+
+        try
+        {
+            var resolve = _testInputs?.ResolveListenHostAsync ?? Dns.GetHostAddressesAsync;
+            var addresses = await resolve(host, opening).WaitAsync(opening).ConfigureAwait(false);
+
+            return addresses.Length > 0 ? [.. addresses.Distinct()] : throw new SocketException((int)SocketError.HostNotFound);
+        }
+        catch (SocketException exception)
+        {
+            throw new LatticeException(LatticeErrorEnum.InvalidConfiguration,
+                $"The master cannot listen at {listenUri}: {exception.Message}", exception);
+        }
+        catch (OperationCanceledException exception)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (IsClosed)
+            {
+                throw new OperationCanceledException(_closing.Token);
+            }
+
+            throw new LatticeException(LatticeErrorEnum.Unavailable,
+                $"The host {listenUri.Host} at which the master listens was not resolved within {_options.OpenTimeout}.", exception);
+        }
     }
 
     // Inside the close barrier, so shutdown finds the listener even if it races startup.
     // A MemoryOnly master needs a new identity only if it accepts children.
-    private void StartListener(DatabaseParts parts, Guid? databaseId, IPAddress[]? resolved = null)
+    private void StartListener(DatabaseParts parts, Guid? databaseId, IPAddress[]? addresses)
     {
         var schema = parts.Schema;
         var history = parts.Clock.History;
@@ -881,7 +957,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var hello = HelloCheck.Of(databaseId ?? Guid.NewGuid(), history, schema.Fingerprint, LatticeRoleEnum.Master, 0, _options.DatabaseName!);
             var capture = new Capture(parts.Arena, parts.Roots, _epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
             var forwarded = new ForwardedWrites(parts.Coordinator, _lifecycle, parts.Tables, parts.Arena, _locks, parts.Clock);
-            var listener = Listen(listenUri, resolved, capture, forwarded);
+            var listener = ChildListener.Start(listenUri, addresses!, capture, forwarded, _options.OpenTimeout, _options.ConcurrentChildLoadLimit,
+                _testInputs);
 
             lock (_stateLock)
             {
@@ -891,25 +968,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         _testInputs?.BeforeMasterReady?.Invoke();
     }
-
-    // Starts the listener of a master at its address. A master that cannot listen there, because the
-    // address is in use for one, fails its open with InvalidConfiguration, whose message gives the reason
-    // the system reports.
-    private ChildListener Listen(Uri listenUri, IPAddress[]? resolved, Capture capture, ForwardedWrites forwarded)
-    {
-        try
-        {
-            return ChildListener.Start(listenUri, resolved, capture, forwarded, _options.OpenTimeout, _options.ConcurrentChildLoadLimit,
-                _testInputs);
-        }
-        catch (SocketException exception)
-        {
-            throw ListenFailure(listenUri, exception);
-        }
-    }
-
-    private static LatticeException ListenFailure(Uri listenUri, SocketException exception) =>
-        new(LatticeErrorEnum.InvalidConfiguration, $"The master cannot listen at {listenUri}: {exception.Message}", exception);
 
     // The open of a child (LoadFromMasterAsync). Every failure, a timeout and a cancellation close the
     // instance, and the call completes once the close has completed: no connection, no task and no memory

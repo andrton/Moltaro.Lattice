@@ -97,8 +97,8 @@ internal sealed class EngineTestInputs
     public Func<string, CancellationToken, Task<IPAddress[]>>? ResolveListenHostAsync { get; init; }
 
     // A socket the test has bound at the port of ListenUri, which the master takes and listens on in
-    // place of binding one, so that no other socket can take the port between the test and the master.
-    // Null: the master binds the address of ListenUri.
+    // place of binding its own, so that no other socket can take the port between the test and the master.
+    // Null: the master listens at the addresses of ListenUri.
     public Socket? Listener { get; init; }
 
     // Outside locks, each time a master given a name of several addresses has bound the first address it can, with the

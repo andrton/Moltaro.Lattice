@@ -72,17 +72,26 @@ public sealed class LatticeDatabaseOptions
     /// An address has the scheme <c>lattice</c>, a host and a TCP port, and nothing else:
     /// <c>lattice://host:7400</c>. <see cref="Validate"/> refuses an address with another scheme,
     /// without a host or a port, or with a path with <see cref="LatticeErrorEnum.InvalidConfiguration"/>.
-    /// The master listens over TCP on the network interface that the host names: an IP address,
-    /// or a name that the system resolves, whose first address is taken. Port 0 lets the system
-    /// choose a free port; the open master reports the address it listens at, with that port, in
+    /// The master listens over TCP at one IP address, or at every address of its machine that a
+    /// name resolves to, all with one port. <c>0.0.0.0</c> is every IPv4 address of the machine and
+    /// <c>[::]</c> every address, IPv4 and IPv6. Port 0 lets the system choose a free port.
+    /// The open master reports the host as it was given, with the port, in
     /// <see cref="ILatticeDatabase.ListenUri"/>, and that is the address its children connect to.
-    /// A master that cannot listen at its address, because the address is already in use for
-    /// example, fails its open with <see cref="LatticeErrorEnum.InvalidConfiguration"/>, whose
-    /// message gives the reason the system reports, and the instance is closed.
+    /// <c>0.0.0.0</c> and <c>[::]</c> name no machine: give the children the name or an address of
+    /// the master's machine instead, with the reported port.
+    /// </para>
+    /// <para>
+    /// An address the name resolves to and this machine does not have is left out. If the machine
+    /// has none of them, or the master cannot listen at one it has, because the port is already in
+    /// use there for example, the open fails with <see cref="LatticeErrorEnum.InvalidConfiguration"/>.
+    /// The message names the address and gives the reason the system reports, and the instance is
+    /// closed. A name is looked up within <see cref="OpenTimeout"/>.
     /// </para>
     /// <para>
     /// The engine does not authenticate peers. Anyone who can reach this address can load
     /// the whole database and submit writes. Restrict access to the nodes of this database.
+    /// A name opens the port at every address it resolves to, a public one included; one IP
+    /// address opens it there alone.
     /// <see cref="DatabaseName"/> keeps a child from loading another database through a wrong
     /// address; it is no protection against a peer that lies.
     /// </para>
@@ -95,7 +104,8 @@ public sealed class LatticeDatabaseOptions
     /// </summary>
     /// <remarks>
     /// It has the form of <see cref="ListenUri"/>, with the port at which the master listens: the
-    /// master's own <see cref="ListenUri"/>, unless that names port 0. <see cref="Validate"/>
+    /// master's own <see cref="ListenUri"/>, unless that names port 0 or the host <c>0.0.0.0</c> or
+    /// <c>[::]</c>. <see cref="Validate"/>
     /// refuses another form, and port 0, with <see cref="LatticeErrorEnum.InvalidConfiguration"/>.
     /// The child connects to its master at this address over TCP, loads the whole database, as
     /// <see cref="ILatticeDatabase.OpenAsync"/> says, and then follows the writes of the master.
@@ -109,7 +119,8 @@ public sealed class LatticeDatabaseOptions
     /// <summary>
     /// A Durable master has this long to open, including loading its saved base, journal replay and
     /// cleanup after failure. Expiry fails the open with <see cref="LatticeErrorEnum.Unavailable"/>.
-    /// Normal shutdown gives the session a fresh budget of the same length.
+    /// Normal shutdown gives the session a fresh budget of the same length. A MemoryOnly master has it
+    /// to look up the host name of its <see cref="ListenUri"/>, and fails its open in the same way.
     /// A child has this long while opening to reach the master and be accepted by it, and afterwards,
     /// while it loads, to receive the next byte of the database: the load ends when the child waits
     /// this long and no byte arrives. A load that keeps arriving is not ended by this timeout, however

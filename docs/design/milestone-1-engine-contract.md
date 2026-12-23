@@ -873,6 +873,35 @@ How the types of the engine make the transport and the loading above, for a read
 code. The head of each type keeps what it is for, what it guarantees and what protects its
 state; this section walks through it.
 
+### The listener of a master
+
+`Engine/Children/ChildListener.cs` accepts the children, `Engine/Children/ListenSockets.cs`
+opens the sockets it listens with. The engine authenticates nobody there: whoever reaches
+the port can load the whole database.
+
+**Where it listens.** A host name is resolved while the open waits, before the master
+listens, within its OpenTimeout, the caller's token and the close. The master then listens
+with one socket at each distinct address the name resolves to, all at one port, or its open
+fails: by the first address alone a master could be Ready where no child reaches it. An
+address the system says the machine does not have is left out, because no child could reach
+the master there, and `localhost` can resolve to `::1` on a system without IPv6; a name with
+no address of the machine fails the open. Any other failure fails it too, with
+`InvalidConfiguration`, the address and the reason of the system. For port 0 the system
+chooses the port at the first address bound; when another address has it in use, the master
+closes what it opened and chooses again, ten choices in all. `0.0.0.0` is every IPv4
+address and `[::]` every address of both families. `ListenUri` reports the host as given with
+the port: the master cannot know which of its addresses a child reaches.
+
+**Accepting.** Each socket has a task of its own that accepts until the close. A failure
+that concerns one connection, reset by its peer before it was accepted or not set up, ends
+that connection, and the next is accepted at once. After any other failure of a socket, such
+as the system running out of sockets or buffers for a moment, its task pauses 100 ms and
+tries again, so that a failure that lasts keeps no processor busy. A connection that comes
+meanwhile waits in the queue of the system. The master stays Ready; a child it cannot accept
+fails its open after its own OpenTimeout, and nothing else reports it, because the engine has
+no diagnostics of the listener yet. A fault that keeps the master from accounting for every
+outcome aborts all connections at once.
+
 ### A connection on the master
 
 `Engine/Children/ChildConnection.cs`: one connection that a master accepted, and the node
@@ -1896,7 +1925,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
 | Ready child receive deadline | `MasterSilenceTimeout`, 30 s by default, three milliseconds through one day inclusive. Only a child uses it. Both roles validate it. |
 | Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |
-| Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits |
+| Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits. A master accepts again 100 ms after its listening socket failed, a constant |
 
 An internal group or a batch of base application takes a transaction
 larger than its limit alone. For pending replication the agreed bound
