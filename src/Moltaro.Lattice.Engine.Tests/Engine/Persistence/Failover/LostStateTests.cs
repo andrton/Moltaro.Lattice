@@ -34,7 +34,7 @@ public sealed class LostStateTests
         }
     }
 
-    [Theory(Skip = NotBuiltYet.Revision)]
+    [Theory]
     [MemberData(nameof(Writes))]
     public async Task A_write_that_expects_the_state_of_a_lost_commit_conflicts(string token, string kind, bool inABatch, bool throughAChild)
     {

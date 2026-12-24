@@ -164,20 +164,20 @@ internal sealed class ReceivedChanges
     // whose rest the input holds, from its layout version on (RootPlacement), by the rule of a write refused
     // for memory (docs/design/milestone-1-engine-contract.md, "Applying what a child receives", "Memory"). The
     // roots received before it are counted for the reason of a root that cannot be held.
-    public void Place(EntityTable table, ulong lastMutation, uint member, SequenceReader<byte> rest, ulong received)
+    public void Place(EntityTable table, ulong lastMutation, uint memberMark, SequenceReader<byte> rest, ulong received)
     {
         using var scope = _barrier.Enter();
 
         try
         {
-            if (TryPlace(table, lastMutation, member, rest, topsUp: true))
+            if (TryPlace(table, lastMutation, memberMark, rest, topsUp: true))
             {
                 return;
             }
 
             FreeRetiredAndGiveBackReserves();
 
-            if (TryPlace(table, lastMutation, member, rest, topsUp: false))
+            if (TryPlace(table, lastMutation, memberMark, rest, topsUp: false))
             {
                 return;
             }
@@ -390,7 +390,7 @@ internal sealed class ReceivedChanges
     // (docs/design/milestone-1-engine-contract.md, "Applying what a child receives", "Memory"). False when the
     // arena refused it, with nothing of it left. The reader is a copy, so that every try reads the root from
     // its start.
-    private bool TryPlace(EntityTable table, ulong lastMutation, uint member, SequenceReader<byte> rest, bool topsUp)
+    private bool TryPlace(EntityTable table, ulong lastMutation, uint memberMark, SequenceReader<byte> rest, bool topsUp)
     {
         lock (_writes)
         {
@@ -399,7 +399,7 @@ internal sealed class ReceivedChanges
 
             try
             {
-                if (!TryPrepareWrite(table, lastMutation, member, ref rest) || !TryReserve())
+                if (!TryPrepareWrite(table, lastMutation, memberMark, ref rest) || !TryReserve())
                 {
                     GiveBack();
 
@@ -496,10 +496,10 @@ internal sealed class ReceivedChanges
     // carries the sequence of its transaction as its last mutation, which is the stamp of its publication.
     private bool TryPrepareEffect(ref SequenceReader<byte> reader, ulong sequence, uint effect, ref string? divergence)
     {
-        switch (TransactionFormat.ReadEffect(ref reader, sequence, out var typeId, out var lastMutation, out var member, out var root))
+        switch (TransactionFormat.ReadEffect(ref reader, sequence, out var typeId, out var lastMutation, out var memberMark, out var root))
         {
             case EffectKindEnum.Write:
-                _beforePreparationMember?.Invoke(member == 0 ? effect : member);
+                _beforePreparationMember?.Invoke(effect);
                 var written = TableOf(typeId, sequence);
 
                 if (lastMutation != sequence)
@@ -507,14 +507,14 @@ internal sealed class ReceivedChanges
                     throw Protocol.Invalid($"A Write of the transaction {sequence} carries a root of {written.EntityType.Name} whose last mutation is {lastMutation}.");
                 }
 
-                return TryPrepareWrite(written, sequence, member, ref root, validateOnly: divergence is not null);
+                return TryPrepareWrite(written, sequence, memberMark, ref root, validateOnly: divergence is not null);
 
             case EffectKindEnum.Update:
-                _beforePreparationMember?.Invoke(member == 0 ? effect : member);
-                return TryPrepareUpdate(TableOf(typeId, sequence), sequence, lastMutation, member, ref root, ref divergence);
+                _beforePreparationMember?.Invoke(effect);
+                return TryPrepareUpdate(TableOf(typeId, sequence), sequence, lastMutation, memberMark, ref root, ref divergence);
 
             case EffectKindEnum.Delete:
-                _beforePreparationMember?.Invoke(member == 0 ? effect : member);
+                _beforePreparationMember?.Invoke(effect);
                 var deleted = TableOf(typeId, sequence);
                 var key = deleted.Keys.ReadKey(ref reader);
 
@@ -538,7 +538,7 @@ internal sealed class ReceivedChanges
     // false when the arena refused its root, with nothing of it taken. ValidationFailed for a root that is
     // not valid and for a key an earlier effect of the same transaction names, prepared or skipped. The
     // changes prepared since the last Publish are the caller's to give back.
-    private bool TryPrepareWrite(EntityTable table, ulong lastMutation, uint member, ref SequenceReader<byte> rest, bool validateOnly = false)
+    private bool TryPrepareWrite(EntityTable table, ulong lastMutation, uint memberMark, ref SequenceReader<byte> rest, bool validateOnly = false)
     {
         var layout = table.Layout;
         var received = _import.Check(ref rest, layout);
@@ -566,7 +566,7 @@ internal sealed class ReceivedChanges
         var preparedCount = prepared.Count;
         if (preparedCount == prepared.Capacity)
         {
-            _beforeRootListGrowth?.Invoke(preparedCount, member, _arena, _roots);
+            _beforeRootListGrowth?.Invoke(preparedCount, memberMark, _arena, _roots);
             _arena.Budget.EnsureCapacity(prepared, preparedCount + 1);
         }
 
@@ -599,20 +599,20 @@ internal sealed class ReceivedChanges
             return false;
         }
 
-        prepared.Add(new PreparedChange(inserts ? ChangeKindEnum.Insert : ChangeKindEnum.Replace, table, key, handle, root, replaced) { Member = member });
+        prepared.Add(new PreparedChange(inserts ? ChangeKindEnum.Insert : ChangeKindEnum.Replace, table, key, handle, root, replaced) { Member = memberMark });
 
         return true;
     }
 
-    private bool TryPrepareUpdate(EntityTable table, ulong sequence, ulong predecessor, uint member,
+    private bool TryPrepareUpdate(EntityTable table, ulong sequence, ulong predecessor, uint memberMark,
         ref SequenceReader<byte> body, ref string? divergence)
     {
         var key = table.Keys.ReadKey(ref body);
         var commands = UpdateCommands.ReadEffect(table.Layout, ref body);
-        return TryPrepareUpdate(table, sequence, predecessor, member, key, commands, ref divergence);
+        return TryPrepareUpdate(table, sequence, predecessor, memberMark, key, commands, ref divergence);
     }
 
-    private bool TryPrepareUpdate(EntityTable table, ulong sequence, ulong predecessor, uint member,
+    private bool TryPrepareUpdate(EntityTable table, ulong sequence, ulong predecessor, uint memberMark,
         in EntityKey key, ResolvedCommand[] commands, ref string? divergence)
     {
         NameOnce(table, key);
@@ -664,7 +664,7 @@ internal sealed class ReceivedChanges
             return false;
         }
 
-        prepared.Add(new PreparedChange(ChangeKindEnum.Replace, table, key, handle, root, replaced) { Member = member });
+        prepared.Add(new PreparedChange(ChangeKindEnum.Replace, table, key, handle, root, replaced) { Member = memberMark });
         return true;
     }
 
@@ -744,7 +744,7 @@ internal sealed class ReceivedChanges
                 _publisher.TopUp(changes);
             }
 
-            _publisher.PublishBeforePosition(changes, stamp);
+            _publisher.PublishBeforePosition(changes, stamp, leadership: 0);
             _publisher.PublishPositionAndAfter(changes, stamp, publishesPosition);
             _missingUpdates?.Commit();
         }

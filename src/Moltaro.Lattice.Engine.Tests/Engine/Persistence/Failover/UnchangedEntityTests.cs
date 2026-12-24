@@ -1,4 +1,3 @@
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover.FailoverNodes;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
@@ -30,7 +29,7 @@ public sealed class UnchangedEntityTests(ManyLeaderships store) : IClassFixture<
     // The one exception. A repeat makes the version from its receipt, which keeps the number of the write and not its
     // leadership, and the line no longer says whose the number was. So the write on that version conflicts though nobody
     // changed the entity; one on the entity as it is read does not.
-    [Theory(Skip = NotBuiltYet.Revision)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_repeat_whose_leadership_was_cut_from_the_line_writes_back_versions_on_which_the_next_write_conflicts(bool throughAChild)

@@ -737,12 +737,13 @@ internal sealed class ChangePublisher
     // the stamp given (see the class): the stores before the position, the new entries of the secondary
     // indexes of every change first, then, in the order of the changes, the stores of each entity with the
     // stamp, Install, StoreReplace and StoreDelete, so that a read that meets any of them finds a stamp above
-    // the position and waits for it (EntityTable.TakeEntry). The caller makes the rest of the publication
-    // next, under the same hold of the lock (PublishPositionAndAfter). An entry an index refuses to add
+    // the position and waits for it (EntityTable.TakeEntry). The leadership is the one that wrote the changes, by
+    // which each state gets its member mark; 0 for a child, whose changes hold their marks. The caller makes the
+    // rest of the publication next, under the same hold of the lock (PublishPositionAndAfter). An entry an index refuses to add
     // (Indexes.OrderedTree.Insert) fails the publication with InvalidOperationException: on a master a defect,
     // on a child its stream contradicting its index, and the caller faults the database either way; so does
     // an exception of the switch of the tests.
-    public void PublishBeforePosition(ReadOnlySpan<PreparedChange> changes, ulong stamp)
+    public void PublishBeforePosition(ReadOnlySpan<PreparedChange> changes, ulong stamp, long leadership)
     {
         foreach (ref readonly var change in changes)
         {
@@ -757,15 +758,16 @@ internal sealed class ChangePublisher
         for (var place = 0; place < changes.Length; place++)
         {
             ref readonly var change = ref changes[place];
+            var memberMark = RevisionParts.MemberMarkOf(change.Member, leadership);
 
             switch (change.Kind)
             {
                 case ChangeKindEnum.Insert:
-                    Install(change.Table, change.Key, change.Handle, change.Root, change.Member, stamp);
+                    Install(change.Table, change.Key, change.Handle, change.Root, memberMark, stamp);
                     break;
 
                 case ChangeKindEnum.Replace:
-                    StoreReplace(change.Table.Layout, change.Handle, change.Root, change.Member, stamp);
+                    StoreReplace(change.Table.Layout, change.Handle, change.Root, memberMark, stamp);
                     break;
 
                 default:
@@ -784,8 +786,8 @@ internal sealed class ChangePublisher
 
     // Under the lock of the writes, while the indexes wait for their build, for changes reserved: the
     // publication of a run of roots a node loads, all inserts, each stored as PublishBeforePosition stores an
-    // insert but with a stamp of its own, the last mutation of its root, so that a run keeps the revision of
-    // every root. No position is published: the end of the load publishes it, and an insert after
+    // insert but with a stamp of its own, the last mutation of its root, and with the member mark its change
+    // holds, so that a run keeps the revision of every root. No position is published: the end of the load publishes it, and an insert after
     // PublishPositionAndAfter has nothing to remove.
     public void PublishLoaded(ReadOnlySpan<PreparedChange> changes, ReadOnlySpan<ulong> stamps)
     {
@@ -932,7 +934,7 @@ internal sealed class ChangePublisher
 
     // The stores of an insert before its position: the root becomes live, then the entry, its state last,
     // then the entry of the index, which publishes both to a read by key.
-    private void Install(EntityTable table, in EntityKey key, RootHandle handle, ArenaAddress root, uint member, ulong sequence)
+    private void Install(EntityTable table, in EntityKey key, RootHandle handle, ArenaAddress root, uint memberMark, ulong sequence)
     {
         RootStorage.Publish(_arena, table.Layout, root);
 
@@ -940,14 +942,14 @@ internal sealed class ChangePublisher
         // entry is the write's sequence, with no mark before it. The capture of a load reaches it by its
         // slot (Children.Capture), and takes more of it only once it loads the state Live with acquire
         // semantics, so that state is stored last, with release semantics: a capture that sees it sees
-        // the root, the sequence and the member of this lifetime, never those of an earlier one of the slot
+        // the root, the sequence and the member mark of this lifetime, never those of an earlier one of the slot
         // (EntityTable.TryTakeLive). x64 keeps stores in their order and
         // hides the difference; hardware that orders stores weakly does not.
         ref var entry = ref _roots.Entry(handle);
 
         entry.Root = root;
         entry.LastMutationSequence = sequence;
-        entry.Member = member;
+        entry.MemberMark = memberMark;
         entry.ReleaseState(RootStateEnum.Live);
 
         // The store that publishes the entry and the root to a read by key, with release semantics.
@@ -956,10 +958,10 @@ internal sealed class ChangePublisher
 
     // The stores of a replace before the position (see the class), each with release semantics: the mark
     // first; the release of the root's store keeps the mark before the root, as the release fence after the
-    // source's swap keeps it before the data; then the member, kept after the mark the same way; then the
-    // stamp, whose release keeps the root and the member before it, so a read that loads it sees both new,
-    // and which a read takes only once the position is published.
-    private void StoreReplace(RootLayout layout, RootHandle handle, ArenaAddress root, uint member, ulong sequence)
+    // source's swap keeps it before the data; then the member mark, kept after the first mark the same way; then
+    // the stamp, whose release keeps the root and the member mark before it, so a read that loads it sees both
+    // new, and which a read takes only once the position is published.
+    private void StoreReplace(RootLayout layout, RootHandle handle, ArenaAddress root, uint memberMark, ulong sequence)
     {
         RootStorage.Publish(_arena, layout, root);
 
@@ -968,13 +970,13 @@ internal sealed class ChangePublisher
         entry.ReleaseLastMutation(EntityTable.MutationInProgress);
         entry.ReleaseRoot(root);
 
-        // The member is part of the revision, in the word of the state, which a read loads between its two
-        // loads of the stamp (EntityTable.TakeEntry). It is stored after the mark, by a release: a read that
-        // loads the new member then loads the mark or the new stamp at its second load and takes the entry
-        // again. A plain store, or one before the mark, may become visible before the mark on hardware that
-        // orders stores weakly, and a read could pair the old stamp and the old root with the new member, a
-        // revision no state had (docs/design/arena-protocol.md, "The stamp of a root entry").
-        entry.ReleaseMember(member);
+        // The member mark is part of the revision, in the word of the state, which a read loads between its two
+        // loads of the stamp (EntityTable.TakeEntry). It is stored after MutationInProgress, by a release: a read
+        // that loads the new one then loads MutationInProgress or the new stamp at its second load and takes the
+        // entry again. A plain store, or one before it, may become visible before it on hardware that orders stores
+        // weakly, and a read could pair the old stamp and the old root with the new member mark, a revision no
+        // state had (docs/design/arena-protocol.md, "The stamp of a root entry").
+        entry.ReleaseMemberMark(memberMark);
         entry.ReleaseLastMutation(sequence);
     }
 
@@ -994,8 +996,8 @@ internal sealed class ChangePublisher
 
     // The stores of a delete before the position: the mark, then the state where a replace has the root,
     // then the stamp, which a read takes only once the position is published. The entry keeps the address
-    // of its root, which is retired, not freed, and the member of its last state: no read takes a revision
-    // of a deleted state, and the next lifetime of the slot stores its own member before it is Live.
+    // of its root, which is retired, not freed, and the member mark of its last state: no read takes a
+    // revision of a deleted state, and the next lifetime of the slot stores its own before it is Live.
     private void StoreDelete(RootHandle handle, ulong sequence)
     {
         ref var entry = ref _roots.Entry(handle);

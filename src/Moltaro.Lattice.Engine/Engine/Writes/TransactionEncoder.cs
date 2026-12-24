@@ -13,15 +13,15 @@ namespace Moltaro.Lattice.Engine.Writes;
 // initial loading"). A transaction is one write: one effect for each change it publishes, in their order,
 // the change of a single write or the changes of the members of a write batch. An insert, a full
 // replace or an upsert carries the root it publishes. A partial update carries its predecessor
-// and effective commands. Both carry the original member number. A delete carries its key. A write
-// without changes advances only its position. The first envelope and the header share one span;
+// and effective commands. Both carry the member mark of the state they make. A delete carries its
+// key. A write without changes advances only its position. The first envelope and the header share one span;
 // every later envelope also fits one span. Values and keys can continue across blocks. The caller
 // appends the encoded transaction after the stores of the write (DeliveryTail.Commit).
 internal static class TransactionEncoder
 {
-    // The changes and any sparse effects prepared by the write. The whole
+    // The changes and any sparse effects prepared by the write, and the leadership that writes them. The whole
     // roots used for full effects stay stable under the writing lock.
-    public static void Write(DeliveryTail tail, ulong sequence, ReadOnlySpan<PreparedChange> changes, Arena arena, PreparedUpdates? updates = null)
+    public static void Write(DeliveryTail tail, ulong sequence, long leadership, ReadOnlySpan<PreparedChange> changes, Arena arena, PreparedUpdates? updates = null)
     {
         var effects = 0L;
 
@@ -48,9 +48,11 @@ internal static class TransactionEncoder
 
         foreach (ref readonly var change in changes)
         {
+            var memberMark = RevisionParts.MemberMarkOf(change.Member, leadership);
+
             if (updates?.EffectOf(change.Member) is { } update)
             {
-                WriteUpdate(tail, sequence, effects, (uint)changes.Length, header, change, update);
+                WriteUpdate(tail, sequence, effects, (uint)changes.Length, header, change, memberMark, update);
             }
             else if (change.Kind == ChangeKindEnum.Delete)
             {
@@ -58,14 +60,14 @@ internal static class TransactionEncoder
             }
             else
             {
-                WriteRoot(tail, sequence, effects, (uint)changes.Length, header, change, arena);
+                WriteRoot(tail, sequence, effects, (uint)changes.Length, header, change, memberMark, arena);
             }
 
             header = 0;
         }
     }
 
-    private static void WriteUpdate(DeliveryTail tail, ulong sequence, long effects, uint count, int header, in PreparedChange change, in SparseChange update)
+    private static void WriteUpdate(DeliveryTail tail, ulong sequence, long effects, uint count, int header, in PreparedChange change, uint memberMark, in SparseChange update)
     {
         var start = header + TransactionFormat.UpdateEnvelopeSize;
         var bytes = tail.GetSpan(start);
@@ -76,14 +78,14 @@ internal static class TransactionEncoder
 
         var table = change.Table;
         var length = checked(TransactionFormat.UpdateHeadSize + table.Keys.KeyLength(change.Key) + update.CommandBytes);
-        TransactionFormat.WriteEnvelopeOfUpdate(bytes[header..], length, (uint)table.EntityType.Id, change.Member, update.BaseSequence);
+        TransactionFormat.WriteEnvelopeOfUpdate(bytes[header..], length, (uint)table.EntityType.Id, memberMark, update.BaseSequence);
         tail.Advance(start);
         table.Keys.WriteKey(change.Key, tail);
         UpdateCommands.Write(tail, table.Layout.Structure, update.Commands);
     }
 
     // A Write of the root of the change, after the header of the transaction when header is its size.
-    private static void WriteRoot(DeliveryTail tail, ulong sequence, long effects, uint count, int header, in PreparedChange change, Arena arena)
+    private static void WriteRoot(DeliveryTail tail, ulong sequence, long effects, uint count, int header, in PreparedChange change, uint memberMark, Arena arena)
     {
         var layout = change.Table.Layout;
         var start = header + TransactionFormat.WriteEnvelopeSize + RootEnvelope.Size;
@@ -96,7 +98,7 @@ internal static class TransactionEncoder
         }
 
         TransactionFormat.WriteEnvelopeOfWrite(envelope, RootLength(change, arena));
-        RootEnvelope.Write(envelope[TransactionFormat.WriteEnvelopeSize..], (uint)change.Table.EntityType.Id, sequence, change.Member);
+        RootEnvelope.Write(envelope[TransactionFormat.WriteEnvelopeSize..], (uint)change.Table.EntityType.Id, sequence, memberMark);
         tail.Advance(start);
 
         BlockExport.Write(tail, arena, layout, change.Root);

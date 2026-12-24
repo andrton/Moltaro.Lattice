@@ -94,7 +94,7 @@ public sealed class RootTableTests
             var handle = table.Add(TypeId);
             ref var entry = ref table.Entry(handle);
             entry.State = state;
-            entry.Member = 5;
+            entry.MemberMark = 5;
 
             table.Release(handle);
 
@@ -273,8 +273,8 @@ public sealed class RootTableTests
         Assert.True(Unsafe.AreSame(ref first, ref table.Entry(handles[0])));
         Assert.True(Unsafe.AreSame(ref last, ref table.Entry(handles[pages * RootTable.EntriesPerPage - 1])));
 
-        first.Member = 3;
-        Assert.Equal(3u, table.Entry(handles[0]).Member);
+        first.MemberMark = 3;
+        Assert.Equal(3u, table.Entry(handles[0]).MemberMark);
 
         table.Entry(handles[0]).LastMutationSequence = 99;
         Assert.Equal(99ul, first.LastMutationSequence);
@@ -319,7 +319,7 @@ public sealed class RootTableTests
         Assert.Equal(0ul, entry.LastMutationSequence);
         Assert.True(entry.KeyDescriptor.IsNull);
         Assert.Equal(0L, entry.StoredRootId);
-        Assert.Equal(0u, entry.Member);
+        Assert.Equal(0u, entry.MemberMark);
     }
 
     // Writes something other than zero into every field of the entry but its generation, which
@@ -332,6 +332,6 @@ public sealed class RootTableTests
         entry.StoredRootId = 9;
         entry.TypeId = 77;
         entry.State = RootStateEnum.Live;
-        entry.Member = 2;
+        entry.MemberMark = 2;
     }
 }

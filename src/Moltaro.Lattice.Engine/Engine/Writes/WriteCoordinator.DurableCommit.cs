@@ -168,8 +168,8 @@ internal sealed partial class WriteCoordinator
                     var answer = new OperationAnswer(result, write.Updates, default, null, null);
                     var outcome = DurableOutcome.Encode(answer);
                     var next = checked(sequence + 1);
-                    var effects = Journal.Encode(prepared, write.OperationId, next, store.SchemaVersion, store.Arena,
-                        store.Roots, ref lastRoot);
+                    var effects = Journal.Encode(prepared, write.OperationId, next, _clock.Leaderships.Current,
+                        store.SchemaVersion, store.Arena, store.Roots, ref lastRoot);
                     decisions[index] = new(admission, outcome, effects);
                     sequence = next;
                 }

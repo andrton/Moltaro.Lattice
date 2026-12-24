@@ -13,15 +13,15 @@ namespace Moltaro.Lattice.Replication.Transactions;
 // effects, one after another until that length; a child refuses as malformed a number of effects that
 // length cannot carry, before it reserves anything for them, and one that is not the number it reads:
 // - Write: its kind (EffectKindEnum, one byte), the length of its root (UInt64) and the root as a load
-//   sends it — type id (UInt32), last mutation sequence (UInt64), the number of its member of a write
-//   batch, 0 for a single write (UInt32) (Load.RootEnvelope), then what Load.BlockExport writes: layout
+//   sends it — type id (UInt32), last mutation sequence (UInt64), member mark (UInt32)
+//   (Load.RootEnvelope), then what Load.BlockExport writes: layout
 //   version, root payload, values out of line, in the byte order the Hello has checked. The last mutation
 //   of the root is the sequence of its transaction.
 // - Delete: its kind, the type id of the entity (UInt32), then the key, in the form of the entity type
 //   of the key (Engine.Entities.PrimaryKeys.WriteKey).
 // - Unchanged: its kind and nothing more.
 // - Update: its kind, the length of its body (UInt64), the type id (UInt32),
-//   original member (UInt32), predecessor sequence (UInt64), key and effective commands.
+//   member mark (UInt32), predecessor sequence (UInt64), key and effective commands.
 // It travels in Transaction frames (FrameKindEnum.Transaction) cut from those bytes in their order: a
 // transaction begins a frame of its own, each frame holds at most Protocol.MaxDataPayload bytes of it,
 // and its last frame carries Protocol.EndsABody. Its frames are its check: the check of each frame, the
@@ -76,13 +76,13 @@ internal static class TransactionFormat
         BinaryPrimitives.WriteUInt32LittleEndian(bytes[1..], typeId);
     }
 
-    public static void WriteEnvelopeOfUpdate(Span<byte> bytes, long bodyLength, uint typeId, uint member, ulong baseSequence)
+    public static void WriteEnvelopeOfUpdate(Span<byte> bytes, long bodyLength, uint typeId, uint memberMark, ulong baseSequence)
     {
         bytes[0] = (byte)EffectKindEnum.Update;
         BinaryPrimitives.WriteUInt64LittleEndian(bytes[1..], (ulong)bodyLength);
         var body = bytes[(1 + sizeof(ulong))..];
         BinaryPrimitives.WriteUInt32LittleEndian(body, typeId);
-        BinaryPrimitives.WriteUInt32LittleEndian(body[sizeof(uint)..], member);
+        BinaryPrimitives.WriteUInt32LittleEndian(body[sizeof(uint)..], memberMark);
         BinaryPrimitives.WriteUInt64LittleEndian(body[(2 * sizeof(uint))..], baseSequence);
     }
 
@@ -94,11 +94,11 @@ internal static class TransactionFormat
     // past it; for a Delete its type id, with the effects left at its key; for an Unchanged nothing more.
     // ValidationFailed for a Write whose bytes do not hold the root it announces, a Delete that ends before
     // its type id, and a kind that is none.
-    public static EffectKindEnum ReadEffect(ref SequenceReader<byte> effects, ulong sequence, out uint typeId, out ulong lastMutation, out uint member, out SequenceReader<byte> root)
+    public static EffectKindEnum ReadEffect(ref SequenceReader<byte> effects, ulong sequence, out uint typeId, out ulong lastMutation, out uint memberMark, out SequenceReader<byte> root)
     {
         typeId = 0;
         lastMutation = 0;
-        member = 0;
+        memberMark = 0;
         root = default;
 
         effects.TryRead(out var kind);
@@ -113,7 +113,7 @@ internal static class TransactionFormat
 
                 root = new SequenceReader<byte>(effects.UnreadSequence.Slice(0, rootLength));
                 effects.Advance(rootLength);
-                RootEnvelope.TryRead(ref root, out typeId, out lastMutation, out member);
+                RootEnvelope.TryRead(ref root, out typeId, out lastMutation, out memberMark);
 
                 return EffectKindEnum.Write;
 
@@ -126,10 +126,10 @@ internal static class TransactionFormat
                 root = new SequenceReader<byte>(effects.UnreadSequence.Slice(0, updateLength));
                 effects.Advance(updateLength);
                 root.TryReadLittleEndian(out int updatedId);
-                root.TryReadLittleEndian(out int updateMember);
+                root.TryReadLittleEndian(out int updateMark);
                 root.TryReadLittleEndian(out long predecessor);
                 typeId = (uint)updatedId;
-                member = (uint)updateMember;
+                memberMark = (uint)updateMark;
                 lastMutation = (ulong)predecessor;
                 if (lastMutation == 0 || lastMutation >= sequence)
                 {

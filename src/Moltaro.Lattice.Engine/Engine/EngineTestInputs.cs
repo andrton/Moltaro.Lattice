@@ -250,8 +250,8 @@ internal sealed class EngineTestInputs
     // retries. Tests can hold budgeted backing this connection did not need until that frame.
     public Action<ulong, int>? BeforeChildTransactionFrame { get; init; }
 
-    // Under Writes, before preparing a transaction member. Tests align the return of a
-    // real backing with the rollback of an already prepared transaction prefix.
+    // Under Writes, before preparing an effect of a transaction, with its place, from 1. Tests align the return
+    // of a real backing with the rollback of an already prepared transaction prefix.
     public Action<uint>? BeforeChildPreparationMember { get; init; }
 
     // On the receiving task, after a structurally valid forwarded frame has been

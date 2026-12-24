@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 // another state of the same entity by the commit of the same number.
 public sealed class LostStateTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    [Theory(Skip = NotBuiltYet.Revision)]
+    [PostgreSqlTheory]
     [InlineData("Int64", "replace")]
     [InlineData("String", "delete")]
     [InlineData("Revision", "update")]

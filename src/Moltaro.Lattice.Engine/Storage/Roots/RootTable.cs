@@ -124,7 +124,7 @@ internal sealed class RootTable
         entry.StoredRootId = _countsLifetimes ? NextNumber() : 0;
         entry.Generation = generation;
         entry.TypeId = typeId;
-        entry.Member = 0;
+        entry.MemberMark = 0;
 
         _counts.Count++;
 

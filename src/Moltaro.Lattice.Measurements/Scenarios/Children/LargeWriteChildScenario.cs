@@ -295,7 +295,7 @@ internal static class LargeWriteChildScenario
 
             lock (_tail.Writes)
             {
-                TransactionEncoder.Write(_tail, _sequence, new ReadOnlySpan<PreparedChange>(in change), arena);
+                TransactionEncoder.Write(_tail, _sequence, leadership: 0, new ReadOnlySpan<PreparedChange>(in change), arena);
                 _tail.Commit();
             }
 

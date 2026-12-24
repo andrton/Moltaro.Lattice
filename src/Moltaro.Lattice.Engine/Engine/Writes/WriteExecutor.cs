@@ -50,6 +50,9 @@ internal sealed class WriteExecutor
 
     private readonly PositionClock _clock;
 
+    // The leadership of this master, which makes the member mark of every state it writes (RevisionParts.MemberMarkOf).
+    private readonly long _leadership;
+
     private readonly ChangePublisher _changes;
 
     private readonly DeliveryTail _delivery;
@@ -80,6 +83,7 @@ internal sealed class WriteExecutor
         _roots = roots;
         _retired = retired;
         _clock = clock;
+        _leadership = clock.Leaderships.Current;
         _changes = changes;
         _delivery = delivery;
         _import = import;
@@ -359,7 +363,7 @@ internal sealed class WriteExecutor
     {
         ref var entry = ref _roots.Entry(handle);
 
-        return new RevisionParts(_clock.History, entry.LastMutationSequence, entry.Member);
+        return new RevisionParts(_clock.History, entry.LastMutationSequence, entry.MemberMark);
     }
 
     // The change of each preparation is written into the record of the write where it lies (WriteChange),
@@ -650,7 +654,7 @@ internal sealed class WriteExecutor
 
         var changes = prepared.Changes;
 
-        _changes.PublishBeforePosition(changes, sequence);
+        _changes.PublishBeforePosition(changes, sequence, _leadership);
 
         // The fault point inside the publication lies after the stores before the position, which a delete
         // of an absent key, with no change, does not make.
@@ -690,7 +694,7 @@ internal sealed class WriteExecutor
         }
         else
         {
-            TransactionEncoder.Write(_delivery, sequence, prepared.Changes, _arena, prepared.Updates);
+            TransactionEncoder.Write(_delivery, sequence, _leadership, prepared.Changes, _arena, prepared.Updates);
         }
     }
 

@@ -339,14 +339,14 @@ internal sealed class EntityTable
 
             ref var entry = ref _roots.EntryOfSlot(slot);
             _epochs.OfferReadSwitch(new RootHandle(entry.Generation, slot));
-            var stamp = TakeEntry(ref entry, _epochs, _clock, CancellationToken.None, out var rootState, out var root, out var member, out _);
+            var stamp = TakeEntry(ref entry, _epochs, _clock, CancellationToken.None, out var rootState, out var root, out var memberMark, out _);
             if (rootState != RootStateEnum.Live)
             {
                 result = default;
                 return false;
             }
 
-            var view = views.Root(Layout, root, new RevisionParts(_clock.History, stamp, member));
+            var view = views.Root(Layout, root, new RevisionParts(_clock.History, stamp, memberMark));
             try
             {
                 result = viewer(view, state);
@@ -672,7 +672,7 @@ internal sealed class EntityTable
                         // as they were before it and others as after
                         // (docs/design/ordered-index.md, "How a range is walked").
                         ref var rootEntry = ref _roots.EntryOfSlot(identity.Slot);
-                        var stamp = TakeEntry(ref rootEntry, _epochs, _clock, cancellationToken, out var state, out var root, out var member, out var at);
+                        var stamp = TakeEntry(ref rootEntry, _epochs, _clock, cancellationToken, out var state, out var root, out var memberMark, out var at);
 
                         if (state != RootStateEnum.Live)
                         {
@@ -744,7 +744,7 @@ internal sealed class EntityTable
                             progress.StageHeld(held);
                         }
 
-                        copy.Copy(reader, new RevisionParts(_clock.History, stamp, member));
+                        copy.Copy(reader, new RevisionParts(_clock.History, stamp, memberMark));
 
                         // The sequence the take read, at which the entity copied had the state copied
                         // (docs/design/ordered-index.md, "The search by a full key").
@@ -922,13 +922,13 @@ internal sealed class EntityTable
     // last mutation of the entry as one state, by the stamp of the entry (arena-protocol.md, "The stamp
     // of a root entry"), and copies a live root. False for a deleted root.
     //
-    // Why the triple, and the member read with the state, is never torn. Every load here has acquire
+    // Why the triple, and the member mark read with the state, is never torn. Every load here has acquire
     // semantics and every store of the publishing thread release semantics (ChangePublisher), so a load that
     // reads what a store wrote sees everything stored before that store, by the writes before it as well,
     // which the lock of the writes orders. Suppose both loads of the stamp give S.
-    // - A state, a member or a root older than those S was stored with: they were stored before S, and
+    // - A state, a member mark or a root older than those S was stored with: they were stored before S, and
     //   the first load read S, so the loads after it read S's or later ones.
-    // - A state, a member or a root of a write after S's: that write stored MutationInProgress before
+    // - A state, a member mark or a root of a write after S's: that write stored MutationInProgress before
     //   it, and the load that read it is an acquire, so the second load of the stamp reads
     //   MutationInProgress or the stamp of a later write, never S again: every write stores a sequence
     //   greater than the entry's.
@@ -939,7 +939,7 @@ internal sealed class EntityTable
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
-        var stamp = TakeEntry(ref entry, _epochs, _clock, cancellationToken, out var state, out var root, out var member, out _);
+        var stamp = TakeEntry(ref entry, _epochs, _clock, cancellationToken, out var state, out var root, out var memberMark, out _);
 
         if (state != RootStateEnum.Live)
         {
@@ -948,7 +948,7 @@ internal sealed class EntityTable
             return false;
         }
 
-        var read = new RevisionParts(_clock.History, stamp, member);
+        var read = new RevisionParts(_clock.History, stamp, memberMark);
         copy.Copy(new RootReader(_arena, Layout, root), read);
         revision = read.Revision;
 
@@ -977,18 +977,18 @@ internal sealed class EntityTable
     // live stays allocated, and its entry keeps its lifetime, until the caller leaves the protection. A
     // root of a publication whose position is not published yet is waited for, as a read waits; the token,
     // the close of the master, ends that wait.
-    public static bool TryTakeLive(ref RootEntry entry, ReadEpochs epochs, PositionClock clock, CancellationToken cancellationToken, out ArenaAddress root, out ulong lastMutation, out uint member)
+    public static bool TryTakeLive(ref RootEntry entry, ReadEpochs epochs, PositionClock clock, CancellationToken cancellationToken, out ArenaAddress root, out ulong lastMutation, out uint memberMark)
     {
         if (entry.AcquireState() != RootStateEnum.Live)
         {
             root = default;
             lastMutation = 0;
-            member = 0;
+            memberMark = 0;
 
             return false;
         }
 
-        lastMutation = TakeEntry(ref entry, epochs, clock, cancellationToken, out var state, out root, out member, out _);
+        lastMutation = TakeEntry(ref entry, epochs, clock, cancellationToken, out var state, out root, out memberMark, out _);
 
         return state == RootStateEnum.Live;
     }
@@ -1001,7 +1001,7 @@ internal sealed class EntityTable
     // before its position. The root entry of an insert whose root a publication has not
     // stored yet holds the mark, as its preparation left it (Storage.Roots.RootTable.Add), so it is waited
     // for as well. The token ends the wait, with OperationCanceledException.
-    private static ulong TakeEntry(ref RootEntry entry, ReadEpochs epochs, PositionClock clock, CancellationToken cancellationToken, out RootStateEnum state, out ArenaAddress root, out uint member, out ulong at)
+    private static ulong TakeEntry(ref RootEntry entry, ReadEpochs epochs, PositionClock clock, CancellationToken cancellationToken, out RootStateEnum state, out ArenaAddress root, out uint memberMark, out ulong at)
     {
         var backoff = default(SpinWait);
 
@@ -1040,7 +1040,7 @@ internal sealed class EntityTable
                 continue;
             }
 
-            state = entry.AcquireState(out member);
+            state = entry.AcquireState(out memberMark);
             root = entry.AcquireRoot();
 
             // Another stamp: a write stored between the two loads, so what they framed may be torn.

@@ -6,8 +6,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Revisions;
 
 // A single write keeps its revision bit for bit now that the number of a member of a write batch is part of
-// the revision (Storage.Roots.RootEntry.Member; Engine.Entities.EntityTable.RevisionOf): a single write has
-// the member 0, so the revision of its state is the history of the database and the sequence of the write,
+// the revision (Storage.Roots.RootEntry.MemberMark; Engine.Entities.EntityTable.RevisionOf): a single write of a
+// MemoryOnly master, whose leadership is 0, has the member mark 0, so the revision of its state is the history of the database and the sequence of the write,
 // as before, after an insert and after a replace, on the master and on a child that loaded the entity or
 // followed the write. The revision and the position are compared by the forms they show, the history and
 // the sequence in hexadecimal digits, as PositionSequence reads a position.

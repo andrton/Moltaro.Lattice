@@ -25,6 +25,9 @@ internal sealed class LeadershipLine
     // The leaderships kept, without 0.
     public ReadOnlySpan<LatticePersistenceLeadership> Kept => _leaderships.AsSpan(1);
 
+    // The leadership that writes now: the newest.
+    public long Current => _leaderships[^1].Number;
+
     // The bytes of its array; 0 for Empty, which every instance shares.
     public long Bytes => Kept.IsEmpty ? 0 : MemoryBudget.ArrayBytes<LatticePersistenceLeadership>(_leaderships.Length);
 
