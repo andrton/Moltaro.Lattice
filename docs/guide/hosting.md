@@ -206,12 +206,8 @@ that a failure is noticed later. The lookup of an outcome has one deadline of th
 wait included, and returns `Unknown` when it cannot finish in time. On a network that has gone
 silent, ending a call takes longer ([connection settings](#connection-settings)).
 
-**Known limit:** on a very slow network to PostgreSQL, a large value can fail although its data still moves.
-On Linux the last 4 MiB of a call can wait in the send buffer of the system, and nothing counts as progress
-until PostgreSQL has them. With the default timeout that needs about 0.8 MiB/s, by calculation. On a slower
-network the base cannot take a single value of several MiB: `CheckpointFailures` goes on counting and the journal
-grows, though no confirmed write is lost. If PostgreSQL refuses a large write there, the master can become
-Faulted. Increase the timeout on such a network.
+**Known limit:** if PostgreSQL refuses a large write on a very slow network, the master can become Faulted
+although PostgreSQL answers. Increase the timeout on such a network.
 
 ## Connection settings
 
@@ -229,6 +225,12 @@ The lookup depends on the resolver of your system, so use one that is reliable.
   to accept a connection can then not be opened.
 - If you do not use GSS (Kerberos) encryption, `GssEncryptionMode=Disable` halves the extra time.
   A server that requires it then refuses the connection.
+
+**How fast the base is saved.** The provider saves the base on a connection of its own, with a send
+buffer of 512 KiB. Without that limit, the end of a save on a slow network would look as if
+PostgreSQL had stopped answering. If PostgreSQL is far away and saves of the base are too slow,
+give a larger `Socket Send Buffer Size`, in bytes, in the connection string. The cost is that a save
+can fail on a slow network. The value then holds for every connection of the provider.
 
 An open that is cancelled or times out while it connects may keep its socket until `Timeout`
 expires. That connection never runs store commands or takes leadership, but rapid retries can

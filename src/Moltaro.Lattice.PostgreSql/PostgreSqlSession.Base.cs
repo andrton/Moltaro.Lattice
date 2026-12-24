@@ -40,6 +40,14 @@ internal sealed partial class PostgreSqlSession
     // partition, never a commit: no call of an application waits for that connection.
     private const string MaintenanceLockTimeout = "1s";
 
+    // The send buffer of the maintenance connection when the connection string gives none. A save is silent at its end
+    // until the store has taken what the system still holds of it, up to 4 MiB on Linux when nothing limits it. With this
+    // value the silence was 2.5 s at 0.4 MiB/s, the slowest path that carries a statement in the default
+    // PersistenceAttemptTimeout of 5 s.
+    private const int MaintenanceSendBuffer = 512 * 1024;
+
+    private readonly string _maintenanceConnectionString = WithSendBuffer(connectionString);
+
     private readonly SemaphoreSlim _maintaining = new(1, 1);
 
     // How long the creation of partitions in the background may take: the time the connection string gives a connection,
@@ -528,7 +536,7 @@ internal sealed partial class PostgreSqlSession
         NpgsqlConnection opened;
         try
         {
-            opened = await ConnectAsync(connectionString, $"SET lock_timeout = '{MaintenanceLockTimeout}';", cancellationToken)
+            opened = await ConnectAsync(_maintenanceConnectionString, $"SET lock_timeout = '{MaintenanceLockTimeout}';", cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception error)
@@ -567,6 +575,17 @@ internal sealed partial class PostgreSqlSession
             cancellationToken.ThrowIfCancellationRequested();
             throw Unavailable("Could not count the new connection for the PostgreSQL base.", error);
         }
+    }
+
+    private static string WithSendBuffer(string connectionString)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(connectionString);
+        if (settings.SocketSendBufferSize == 0)
+        {
+            settings.SocketSendBufferSize = MaintenanceSendBuffer;
+        }
+
+        return settings.ConnectionString;
     }
 
     // A failed save or move rolls back with its connection, which the next one replaces. Only an

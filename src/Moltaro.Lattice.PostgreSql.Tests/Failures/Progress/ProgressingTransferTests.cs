@@ -43,7 +43,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     // SendBufferBytes.
     private const int SlowestBytesPerSecond = 64 * 1024;
 
-    private const string EndNotMended = "The provider reports no progress while the system still holds the end of a large call.";
+    private const string EndNotMended = "The provider reads the rest of a call that the store refused to its end, without a deadline.";
 
     private static readonly TimeSpan DefaultAttempt = new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName }.PersistenceAttemptTimeout;
 
@@ -121,9 +121,9 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         await ExpectBaseAsync("slow_base", Transfer.ThreeTimeouts);
     }
 
-    // At the end of a transfer the store takes what the system still holds of it, while nothing more is sent. On Windows,
-    // which held about 0.5 MiB here, that takes less than the timeout.
-    [PostgreSqlFact(Skip = EndNotMended)]
+    // At the end of a transfer the store takes what the system still holds of it, while nothing more is sent. The provider
+    // limits what that is; without its limit this fails on Linux, while Windows held about 0.5 MiB here.
+    [PostgreSqlFact]
     public async Task A_base_image_is_saved_at_the_default_attempt_timeout_over_a_path_that_carries_a_statement_in_it()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);
