@@ -2160,13 +2160,16 @@ retirement, migration — reads that row under a shared lock and commits only wh
 number is still its own; the row is separate from the foreground control row, so the
 background applier still does not wait for commits. Base application also reads the count of
 commits in the control row, without a lock, and commits only when it is at least the count
-this master last saw confirmed: the number alone does not show that a failover lost a commit. The master also checks its
-leadership session at a configurable interval. When the session has ended, writes pause
+this master last saw confirmed; it counts its own transactions as well, and commits only when
+that count is the one last seen confirmed. The number alone does not show that a failover lost
+a commit or a transaction of the base. The master also checks its leadership session at a
+configurable interval. When the session has ended, writes pause
 as during any unavailability of the store, and the master tries to take the leadership
-again within the storage recovery wait. It goes on only when it holds the lock again and
-the leadership number is still its own; otherwise it becomes Faulted and a new instance
-has to be opened. No transaction of a master is committed after another master took the
-store. The activation of a restored store takes the leadership as an open does.
+again within the storage recovery wait. It goes on only when it holds the lock again, the
+leadership number is still its own and the store holds everything it saw confirmed;
+otherwise it becomes Faulted and a new instance has to be opened. No transaction of a master is
+committed after another master took the store. The activation of a restored store takes the
+leadership as an open does.
 The check runs every `LeadershipCheckInterval`, 5 seconds by default, under the same turn
 of the session as a commit; the wait is `PersistenceRecoveryTimeout`, 30 seconds by
 default.
@@ -2221,15 +2224,19 @@ write.
 - Each call to the store ends once `PersistenceAttemptTimeout` passes without progress,
   which the provider reports for each stretch of a large commit or save it sent and each
   statement of it that the store completed.
-- The master leads only a store that holds what it committed. A confirmation of the
+- The master leads only a store that holds everything it saw confirmed. A confirmation of the
   leadership also compares the counters of the store with those of the last commit the
   master saw confirmed, or of the one whose outcome is unknown: the sequence, the last root
   ID and the count of commits, which every commit advances, also one of refusals or of the
   admission state alone. Other counters mean that
   the store lost a commit the master acknowledged, as after a failover of PostgreSQL to an
   asynchronous standby that had not received it: the master becomes Faulted at its next
-  write or its next check, and commits nothing on that store. A save or a move of the base
-  that comes before is refused, by the count of commits.
+  write or its next check, and commits nothing on that store. The count of the transactions of
+  the base has to be at least the one the master last saw confirmed. It shows a failover that
+  lost only those, a checkpoint or a new partition of the journal: no write is lost, but the
+  next checkpoint would build on what is not there
+  ([checkpoint-and-load.md](checkpoint-and-load.md), Checkpoint, 4). A save or a move of the
+  base that comes before the check is refused by the same two counts.
 
 The PostgreSQL provider sorts the errors of its driver so. An error PostgreSQL reports
 for a statement, of severity ERROR, is a definite rejection: the provider ends the

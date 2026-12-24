@@ -15,13 +15,21 @@ namespace Moltaro.Lattice;
 /// Compare IDs exactly. Borrow inputs only until the call completes.
 /// The engine alone interprets admission state, outcomes, effects and saved roots. Each
 /// commit checks the session's leadership number under a shared lock held through commit,
-/// and so does every transaction that saves or moves the base. Such a transaction also
-/// checks that the store holds every commit this session had seen confirmed when the call
-/// began, and is refused with <see cref="LatticeErrorEnum.LeadershipLost"/> otherwise: a
-/// failover of the store can lose a commit, and with the states of a lost commit in its base
-/// the store no longer opens. Commits run meanwhile, so the store may hold more of them, and
-/// none may wait for this check.
+/// and so does every transaction that saves or moves the base.
 /// Access database control, generation state and receipts in that order.
+/// </para>
+/// <para>
+/// A session goes on only on a store that holds everything it saw confirmed: every commit,
+/// and every transaction of the base. A checkpoint copies only what changed since what was
+/// confirmed and forgets what it has saved, and a failover to a standby that was behind can
+/// lose either. On such a store the next checkpoint would pass over the changes that were
+/// lost, or save the states of a lost commit, and the store would return old values or no
+/// longer open. So a call that saves or moves the base ends with
+/// <see cref="LatticeErrorEnum.LeadershipLost"/> when the store no longer holds something this
+/// session had seen confirmed when the call began, and <see cref="ConfirmLeadershipAsync"/>
+/// returns false. The store may hold more: commits run beside a save, and a transaction whose
+/// reply was lost may stand. No commit waits for a transaction of the base or for this check.
+/// A connection that ended is no reason to refuse: what the store still holds is not repeated.
 /// </para>
 /// <para>
 /// A call that changes the store reports its failure as one of three kinds, and the engine
@@ -39,7 +47,7 @@ namespace Moltaro.Lattice;
 /// <item><description>The loss of leadership, <see cref="LatticeErrorEnum.LeadershipLost"/>:
 /// nothing of the call took effect, and the session no longer leads the store, because its
 /// connection ended, another master advanced the leadership number, or the store no longer
-/// holds what this session committed. The engine then calls
+/// holds everything this session saw confirmed. The engine then calls
 /// <see cref="ConfirmLeadershipAsync"/>.</description></item>
 /// </list>
 /// <para>
@@ -165,8 +173,10 @@ public interface ILatticePersistenceSession
     /// begun, that earlier transaction can no longer commit, even when the network delivers
     /// it to the store later, so a removal never misses a row an earlier save commits
     /// afterwards. Waiting for a transaction still open in the store is not enough: the store
-    /// has to refuse one it receives later, for example by a fencing token that each new
-    /// connection for the base advances and that every save and move checks.
+    /// has to refuse one it receives later. A count of the transactions of the base keeps this
+    /// rule and finds a lost one: a new connection for the base requires at least the count the
+    /// session last saw confirmed and advances it, and every save and move requires that very
+    /// count and advances it.
     /// </remarks>
     /// <param name="removedRootIds">Stored root IDs whose rows are removed. An ID without a row is ignored.</param>
     /// <param name="roots">Roots to store, with distinct root IDs, none of them among the removed ones.</param>
@@ -179,7 +189,8 @@ public interface ILatticePersistenceSession
     /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing changed.
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the transaction may have committed.
     /// <see cref="LatticeErrorEnum.LeadershipLost"/> when nothing changed because the session
-    /// no longer leads.
+    /// no longer leads, or the store no longer holds a commit or a transaction of the base that
+    /// this session saw confirmed.
     /// </exception>
     /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing changed.</exception>
     ValueTask SaveBaseAsync(
@@ -201,7 +212,8 @@ public interface ILatticePersistenceSession
     /// a position below the stored one or past the committed sequence.
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the move may have committed.
     /// <see cref="LatticeErrorEnum.LeadershipLost"/> when the position did not move because
-    /// the session no longer leads.
+    /// the session no longer leads, or the store no longer holds a commit or a transaction of the
+    /// base that this session saw confirmed.
     /// </exception>
     /// <exception cref="OperationCanceledException">Cancelled with certainty that the position did not move.</exception>
     ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken);
@@ -242,14 +254,17 @@ public interface ILatticePersistenceSession
     /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/>. Return true only when no
     /// transaction sent on an earlier connection of this session can still commit, so that the
     /// engine can settle an unknown outcome by reading the store, and only when the store holds
-    /// what this session committed: the counters of its last confirmed commit, or of the commit
-    /// whose outcome is unknown.
+    /// everything this session saw confirmed: the counters of its last confirmed commit, or of
+    /// the commit whose outcome is unknown, and every transaction of the base. The base is saved
+    /// beside this call: take what was confirmed before the store is read, since a save confirmed
+    /// after the store answered is not lost.
     /// </remarks>
     /// <param name="cancellationToken">Bounds this attempt.</param>
     /// <returns>
     /// True when the session leads the store. False when another master has advanced the
-    /// leadership number, or when the store lost a commit this session saw confirmed, as after a
-    /// failover to a standby that had not received it: the session can never lead again.
+    /// leadership number, or when the store lost a commit or a transaction of the base this
+    /// session saw confirmed, as after a failover to a standby that had not received it: the
+    /// session can never lead again.
     /// </returns>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> when the store cannot be reached or another

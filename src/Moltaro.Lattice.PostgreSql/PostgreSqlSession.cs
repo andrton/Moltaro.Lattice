@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.PostgreSql;
 // a failure of the store ends", says.
 internal sealed partial class PostgreSqlSession(
     NpgsqlConnection connection, string connectionString, string schema, byte[] catalog, long leadershipNumber,
-    LatticePersistenceHead head, long commits, HashSet<ulong> partitions) : ILatticePersistenceSession
+    LatticePersistenceHead head, long commits, long baseTransactions, HashSet<ulong> partitions) : ILatticePersistenceSession
 {
     // The first key of the advisory lock of a store: "LATT". The second is the OID of its schema.
     internal const int LockNamespace = 0x4C415454;
@@ -543,16 +543,16 @@ internal sealed partial class PostgreSqlSession(
         }
     }
 
-    // Whether the session leads the store it committed to: its number, and the counters of the last commit it
+    // Whether the session leads the store it committed to: its number, the counters of the last commit it
     // saw confirmed or of the one whose outcome it does not know, which the engine then settles by its
-    // operation ID. Other counters mean that the store lost a commit the session saw confirmed, as after a
-    // failover to a standby that had not received it: the session can never lead that store again. The count of
-    // commits finds a lost commit that changed neither the sequence nor the last root ID, such as one of refusals
-    // or of the admission state alone.
-    private bool Holds((long Number, ulong Sequence, long LastRootId, long Commits) held)
+    // operation ID, and every transaction of the base it saw confirmed. Otherwise the store lost something the
+    // session saw confirmed, as after a failover to a standby that had not received it: the session can never
+    // lead that store again. The count of commits finds a lost commit that changed neither the sequence nor the
+    // last root ID, such as one of refusals or of the admission state alone.
+    private bool Holds((long Number, ulong Sequence, long LastRootId, long Commits, bool Base) held)
     {
         var counters = (held.Sequence, held.LastRootId, held.Commits);
-        if (held.Number != leadershipNumber || (counters != _stored && counters != _sent))
+        if (held.Number != leadershipNumber || !held.Base || (counters != _stored && counters != _sent))
         {
             return false;
         }
@@ -569,23 +569,27 @@ internal sealed partial class PostgreSqlSession(
         Volatile.Write(ref _confirmedCommits, counters.Commits);
     }
 
-    // The leadership number and the counters of the control row. A missing row reads as the number 0, which no
-    // session holds: such a store is not the one the session led.
-    private async ValueTask<(long Number, ulong Sequence, long LastRootId, long Commits)> ReadHeldAsync(
+    // The leadership number, the counters of the control row, and whether the store holds every transaction of the base
+    // this session saw confirmed. A missing row reads as the number 0, which no session holds: such a store is not the one
+    // the session led. The base is saved beside this read, so its bound is taken before the statement is sent: a save
+    // confirmed after the store answered would otherwise look lost. The store may hold more, whose reply was lost.
+    private async ValueTask<(long Number, ulong Sequence, long LastRootId, long Commits, bool Base)> ReadHeldAsync(
         NpgsqlConnection target, CancellationToken cancellationToken)
     {
         await using var read = new NpgsqlCommand($"""
             SELECT (SELECT number FROM ONLY {schema}.leadership), (SELECT sequence FROM ONLY {schema}.control),
-                (SELECT last_root_id FROM ONLY {schema}.control), (SELECT commits FROM ONLY {schema}.control)
+                (SELECT last_root_id FROM ONLY {schema}.control), (SELECT commits FROM ONLY {schema}.control),
+                (SELECT generation FROM ONLY {schema}.base_position) >= $1
             """, target);
+        read.Parameters.AddWithValue(Volatile.Read(ref _confirmedBase));
         await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-        if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3))
+        if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3) || reader.IsDBNull(4))
         {
-            return (0, 0, 0, 0);
+            return (0, 0, 0, 0, false);
         }
 
-        return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2), reader.GetInt64(3));
+        return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetBoolean(4));
     }
 
     // A connection whose first command holds the statements of setup, each ended, and SessionSettings, in one round trip;

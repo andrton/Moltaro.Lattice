@@ -144,9 +144,10 @@ checks that it still holds its store, even when nobody writes. If its PostgreSQL
 ended, for example by an administrator, it takes the store back, unless another master has
 taken it in the meantime; then it becomes Faulted, stops answering and writes nothing more. A
 shorter interval notices sooner, at the cost of one small query each time. The same check finds
-a store that lost a commit the master already acknowledged, as after a failover of PostgreSQL
-to an asynchronous standby that had not received it: the master becomes Faulted at its next
-write or check and writes nothing more to that store.
+a store that lost something the master already saw confirmed, an acknowledged write or a save of
+its own in the background, as after a failover of PostgreSQL to an asynchronous standby that had
+not received it: the master becomes Faulted at its next write or check and writes nothing more to
+that store.
 
 **A standby that may be promoted is replicated synchronously.** By default PostgreSQL confirms
 a commit before a standby has it. If the server then fails and the standby takes over, the last
@@ -158,6 +159,15 @@ The cost: while no listed standby confirms, your writes wait. Listing two, as
 certain to be on only one of the two, so promote the one that has received more:
 `pg_last_wal_receive_lsn()` on each of them tells.
 
+**Let the master find the promoted standby.** Name every server that may lead in the connection
+string and ask for the primary: `Host=db1,db2;Target Session Attributes=primary`. After the
+promotion the master goes on there by itself, if it lost nothing and the promotion comes within
+`PersistenceRecoveryTimeout`. Do not leave the setting out: without it the master can take its
+store back on a standby that is not promoted yet, and a write whose reply was lost can then be
+reported as `Unavailable`, although it is there after the promotion. When one address follows the
+primary instead, move it only after the promotion; the driver accepts the setting for several
+hosts only.
+
 **Known limit:** today a write can be reported as successful after `PersistenceAttemptTimeout`,
 five seconds by default, although no standby has it. So do not promote a standby that was away
 until it has caught up.
@@ -167,6 +177,11 @@ again, and replace its children, which still hold the lost writes. A wait for th
 lost write then fails instead of returning other data
 ([reading your own writes](reading.md#reading-your-own-writes)); positions from before the loss
 stay valid. Read what the database holds now, and decide whether to make the writes again.
+
+A failover can also lose only what the master does in the background: a checkpoint, or the room
+it prepares for further writes. No write is lost then, yet the master becomes Faulted, because
+its next checkpoint would build on work that is no longer there. Close the master and open it
+again: everything is back.
 
 A failed background checkpoint does not affect writes. It is tried again after a pause
 that doubles from 100 ms up to `CheckpointAge`, and `CheckpointFailures` in the

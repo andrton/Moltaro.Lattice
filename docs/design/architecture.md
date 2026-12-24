@@ -222,8 +222,9 @@ group sent again within it may last longer while the store keeps taking it.
 When that wait passes, or another master has taken the store, writes that may
 have committed report `IndeterminateOutcome`, the others `Unavailable`, and the
 master faults. The receipt lookup of a retry waits for the store in the same way.
-A store that lost a commit the master acknowledged, as after a failover to an
-asynchronous standby, faults the master at its next write or leadership check.
+A store that lost a commit the master acknowledged, or only a checkpoint, as after
+a failover to an asynchronous standby, faults the master at its next write or
+leadership check.
 Reopen the same store and look up each operation ID. A journal size limit is
 planned.
 

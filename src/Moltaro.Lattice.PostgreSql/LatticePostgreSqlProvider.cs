@@ -275,7 +275,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         install.Parameters.AddWithValue(initialCatalog.Value);
         var catalog = (byte[])(await install.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
         var head = new LatticePersistenceHead(0, 0, default, new[] { first });
-        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, first.Number, head, 0, [0]);
+        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, first.Number, head, 0, 0, [0]);
     }
 
     private async Task<PostgreSqlSession> ReopenAsync(NpgsqlConnection connection, Action<ReadOnlyMemory<byte>> checkCatalog,
@@ -393,7 +393,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                         AND NOT i.inhdetachpending),
                 commits,
                 ARRAY(SELECT number FROM ONLY {_quotedSchema}.leaderships ORDER BY start_sequence),
-                ARRAY(SELECT start_sequence FROM ONLY {_quotedSchema}.leaderships ORDER BY start_sequence)
+                ARRAY(SELECT start_sequence FROM ONLY {_quotedSchema}.leaderships ORDER BY start_sequence),
+                (SELECT generation FROM ONLY {_quotedSchema}.base_position)
             FROM ONLY {_quotedSchema}.control
             """, connection);
         read.Parameters.AddWithValue(_schemaName);
@@ -410,6 +411,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             checked((ulong)reader.GetDecimal(5)), reader.GetFieldValue<byte[]>(6));
         var partitions = reader.GetFieldValue<decimal[]>(7).Select(lower => checked((ulong)lower)).ToHashSet();
         var commits = reader.GetInt64(8);
+        var baseTransactions = reader.GetInt64(11);
         // A store with only rejected operations still depends on the
         // original admission windows. A zero sequence alone cannot identify a new store.
         if (head.LastRootId < 0 || reader.GetBoolean(4) || head.BaseSequence > head.Sequence ||
@@ -419,7 +421,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             throw Incomplete();
         }
 
-        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, number, head, commits, partitions);
+        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, number, head, commits, baseTransactions, partitions);
     }
 
     private LatticeException Occupied() => new(LatticeErrorEnum.Unavailable,
