@@ -74,15 +74,7 @@ internal sealed class PositionClock
 
     // The last published position. The sequence is read first and the line after it: a line is set before the first
     // publication under it, so the one read holds the leadership of the sequence.
-    public LatticePosition Position
-    {
-        get
-        {
-            var sequence = Sequence;
-
-            return At(sequence);
-        }
-    }
+    public LatticePosition Position => At(Sequence);
 
     // The position of a sequence of this history, which names the leadership that wrote it.
     public LatticePosition At(ulong sequence) => Leaderships.PositionOf(History, sequence);

@@ -1036,7 +1036,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             var memoryLimit = _budget.Limit;
             var (schema, counts) = await ChildLoad.ReceiveSchemaAsync(master, masterUri, memoryLimit, token).ConfigureAwait(false);
-            var parts = Build(schema, master.Master.History, master.Master.Leaderships!, child: true);
+            var parts = Build(schema, master.Master.History, master.Master.Leaderships, child: true);
             var changes = new ReceivedChanges(parts.Arena, parts.Roots, parts.Retired, parts.Clock, _epochs, parts.Tables, parts.Publisher,
                 parts.Writes, _barrier, Fault, _testInputs?.BeforeReceivedRootListGrowth,
                 beforePreparationMember: _testInputs?.BeforeChildPreparationMember);

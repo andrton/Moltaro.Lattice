@@ -39,7 +39,7 @@ public sealed class SparseUpdateTests(ITestOutputHelper output)
         var full = await users.ReplaceAsync(replacement);
         await child.WaitForPositionAsync(full.Position, Bound);
         Assert.Equal(!active, child.Set("User").Get(id)!.Get<bool>("IsActive"));
-        Assert.Equal(11, Protocol.WireFormat);
+        Assert.Equal(10, Protocol.WireFormat);
 
         var sparseFrame = TransactionPayload.SingleFrameAt(relay, sparse.Position);
         var fullFrame = TransactionPayload.SingleFrameAt(relay, full.Position);

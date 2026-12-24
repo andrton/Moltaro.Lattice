@@ -46,7 +46,7 @@ public sealed class CompositeWireTests
     [Fact]
     public void Ordered_parts_consume_exactly_one_key_and_reject_bad_lengths_text_and_integers()
     {
-        Assert.Equal(11, Protocol.WireFormat);
+        Assert.Equal(10, Protocol.WireFormat);
         var schema = Schema();
         var keys = new PrimaryKeys(schema.EntityTypes[0], schema.StringEncoding, 0);
         var guid = Guid.NewGuid();

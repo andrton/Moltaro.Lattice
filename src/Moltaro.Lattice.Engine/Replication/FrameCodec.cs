@@ -129,7 +129,7 @@ internal static class FrameCodec
     {
         ArgumentNullException.ThrowIfNull(output);
 
-        var leaderships = hello.Leaderships!.Kept;
+        var leaderships = hello.Leaderships.Kept;
         var length = Protocol.HelloPayloadSize + (leaderships.Length * Protocol.LeadershipSize);
         var span = output.GetSpan(length)[..length];
 
@@ -155,8 +155,8 @@ internal static class FrameCodec
     }
 
     // Reads the payload of a Hello or a HelloReply, as WriteHelloBody writes it. ValidationFailed when it
-    // is not Protocol.HelloPayloadSize bytes and whole leaderships long or its name field does not have the form of one.
-    // Whether the values are acceptable, the name and the leaderships included, is HelloCheck's.
+    // is not Protocol.HelloPayloadSize bytes and whole leaderships long, its name field does not have the form of one or
+    // its leaderships are no line. Whether the values are acceptable, the name included, is HelloCheck's.
     public static HelloBody ReadHelloBody(ReadOnlySequence<byte> body)
     {
         if (body.Length < Protocol.HelloPayloadSize || (body.Length - Protocol.HelloPayloadSize) % Protocol.LeadershipSize != 0)
@@ -210,8 +210,7 @@ internal static class FrameCodec
         return Enum.IsDefined(reason) ? reason : throw Protocol.Invalid($"A Refuse names the reason {(ushort)reason}, which is none.");
     }
 
-    // The leaderships in the bytes, or null when they are no line.
-    private static LeadershipLine? ReadLeaderships(ReadOnlySequence<byte> bytes)
+    private static LeadershipLine ReadLeaderships(ReadOnlySequence<byte> bytes)
     {
         var leaderships = new LatticePersistenceLeadership[bytes.Length / Protocol.LeadershipSize];
         var reader = new SequenceReader<byte>(bytes);
@@ -222,7 +221,8 @@ internal static class FrameCodec
             leaderships[place] = new LatticePersistenceLeadership(number, (ulong)start);
         }
 
-        return LeadershipLine.TryCreate(leaderships);
+        return LeadershipLine.TryCreate(leaderships)
+            ?? throw Protocol.Invalid($"The leaderships of a HelloReply are more than {LeadershipLine.Longest} or not each above the one before it.");
     }
 
     // The fields of a header, checked as the class says.

@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-using System.Security.Cryptography;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Persistence;
@@ -57,7 +55,10 @@ internal sealed partial class EngineDatabase
             // that a refused open leaves the store as it was (ILatticePersistenceProvider.OpenAsync). A new store is not
             // checked: its catalog is the candidate this open installed.
             (Guid Id, ulong History, DatabaseLayout Layout)? stored = null;
-            var nonce = _testInputs?.LeadershipNonce?.Invoke() ?? DrawLeadershipNonce();
+
+            // The random half of the number of the leadership tells it from one that a failover lost and whose place in the
+            // order it takes again (docs/design/write-path.md).
+            var nonce = _testInputs?.LeadershipNonce?.Invoke() ?? (uint)DrawSeed();
             session = await provider.OpenAsync(candidate?.Bytes, bytes => stored = DurableCatalog.Read(bytes.Span, candidate, name),
                 nonce, call.Token).ConfigureAwait(false);
             CheckDeadline();
@@ -166,17 +167,6 @@ internal sealed partial class EngineDatabase
             token.ThrowIfCancellationRequested();
             cancellationToken.ThrowIfCancellationRequested();
         }
-    }
-
-    // The random half of the number of a leadership. It tells this one from a leadership that a failover lost and whose place
-    // in the order this one takes again (docs/design/write-path.md).
-    private static uint DrawLeadershipNonce()
-    {
-        Span<byte> bytes = stackalloc byte[sizeof(uint)];
-
-        RandomNumberGenerator.Fill(bytes);
-
-        return BinaryPrimitives.ReadUInt32LittleEndian(bytes);
     }
 
     // The leaderships a store gave with an open, checked before anything relies on them: Unavailable when they break the rule

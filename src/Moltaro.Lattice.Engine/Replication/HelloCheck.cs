@@ -19,8 +19,7 @@ namespace Moltaro.Lattice.Replication;
 //   empty fingerprint, and holds no data of another database; a child that holds a database has to hold
 //   the master's, in the master's history, with the master's schema. Every child opens empty, since the
 //   engine does not reconnect or reload yet, so a refusal for these comes only from a Hello a test makes.
-//   A child requires of its master that it names a database, a history and a schema, and that its leaderships are a line
-//   (LeadershipLine).
+//   A child requires of its master that it names a database, a history and a schema.
 internal static class HelloCheck
 {
     // The Hello of a node of this process: its identity and what it holds, with the formats of this
@@ -99,11 +98,6 @@ internal static class HelloCheck
         if (master.DatabaseId == Guid.Empty || master.History == 0 || master.SchemaFingerprint == default)
         {
             return "The master named no database, history or schema in its reply.";
-        }
-
-        if (master.Leaderships is null)
-        {
-            return $"The master replied with leaderships that are more than {LeadershipLine.Longest} or not each above the one before it.";
         }
 
         if (!AsksForHeartbeats(master))

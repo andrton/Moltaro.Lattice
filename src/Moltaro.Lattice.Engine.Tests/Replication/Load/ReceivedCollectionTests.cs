@@ -34,7 +34,7 @@ public sealed class ReceivedCollectionTests
     [Fact]
     public void Wire_ten_keeps_the_root_layout_at_version_two()
     {
-        Assert.Equal(11, Protocol.WireFormat);
+        Assert.Equal(10, Protocol.WireFormat);
         Assert.Equal(2u, RootLayout.Version);
     }
 
