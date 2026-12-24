@@ -26,8 +26,10 @@ Named by the implementer of [S34, part 2](epic-1/sprints/s34.md#record) as the p
 - **B22, joined to [S34D](epic-1/sprints/s34d.md).** What a session saw confirmed lies in four fields in two files: `_stored` and
   `_sent` in `PostgreSqlSession.cs`, `_confirmedBase` and `_confirmedCommits` in `PostgreSqlSession.Base.cs`. Some are compared for
   equality and others for "at least", and the reason is told in two places. One place should hold them with their rule.
-- **B23, open.** `LatticePostgreSqlProvider.ReopenAsync` is right only by the order of its statements, and the method
-  does not say which order matters where.
+- **B23, open.** `LatticePostgreSqlProvider.ReopenAsync` is right only by the order of its statements: the stored catalog is
+  checked before the number of the leadership advances, so that a refused open changes nothing, and the head is read in a
+  statement after that advance, which waits for an earlier master. Each step gives its own reason, spread over 140 lines
+  of SQL; no place states the order as a whole.
 
 ## Found in S34B, 23 December 2026
 
