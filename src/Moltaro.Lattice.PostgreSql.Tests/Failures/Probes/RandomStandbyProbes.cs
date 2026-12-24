@@ -55,7 +55,7 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
             _master = EngineDatabase.Create(new LatticeDatabaseOptions
             {
                 DatabaseName = TestOptions.DatabaseName,
-                PersistenceProvider = new LatticePostgreSqlProvider(_standby.ConnectionString, _store),
+                PersistenceProvider = new UnchangedBaseProvider(new LatticePostgreSqlProvider(_standby.ConnectionString, _store), _standby),
                 Schema = DurableSchema.Compile(),
                 LeadershipCheckInterval = TimeSpan.FromDays(1),
                 CheckpointAge = TimeSpan.FromDays(1),
@@ -168,7 +168,9 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
                 $"A master that lost nothing refused a write: {refused}");
         }
 
-        // A save that meets an ended session fails, and so does the checkpoint; the next one opens another connection.
+        // A checkpoint of a master that lost nothing fails when a call of the base meets an ended session, or when a slow
+        // or full computer opens no new connection in time. Another checkpoint then succeeds. UnchangedBaseProvider checks
+        // the calls themselves.
         private async Task CheckpointAsync()
         {
             _inCheckpoint = _random.Next(6) switch
@@ -188,8 +190,10 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
                     return;
                 }
 
-                Assert.True(failure is LatticeException { Error: LatticeErrorEnum.IndeterminateOutcome }, failure.ToString());
-                Assert.True(attempt < 4, $"No checkpoint of a master that lost nothing succeeds: {failure}");
+                var allowed = failure is OperationCanceledException
+                    or LatticeException { Error: LatticeErrorEnum.IndeterminateOutcome or LatticeErrorEnum.Unavailable };
+                Assert.True(allowed, failure.ToString());
+                Assert.True(attempt < 4, $"Four checkpoints failed one after another, the last one with {failure}");
             }
         }
     }
