@@ -104,7 +104,7 @@ internal static class DurableNaming
     private static async Task<LatticeException> RefusedAsync(ILatticePersistenceProvider store, byte[] catalog)
     {
         using var limit = new CancellationTokenSource(TestWait.Bound);
-        var installed = await store.OpenAsync(catalog, AnyCatalog.Accepted, limit.Token);
+        var installed = await store.OpenAsync(catalog, AnyCatalog.Accepted, 0, limit.Token);
         await installed.CloseAsync(limit.Token);
 
         var failure = await Assert.ThrowsAsync<LatticeException>(() => OpenAsync(store, TestOptions.DatabaseName, DurableSchema.Compile()));
@@ -116,7 +116,7 @@ internal static class DurableNaming
     private static async Task<byte[]> CatalogAsync(ILatticePersistenceProvider provider)
     {
         using var limit = new CancellationTokenSource(TestWait.Bound);
-        var session = await provider.OpenAsync(null, AnyCatalog.Accepted, limit.Token);
+        var session = await provider.OpenAsync(null, AnyCatalog.Accepted, 0, limit.Token);
         try
         {
             return session.Catalog.ToArray();

@@ -28,7 +28,7 @@ internal struct OperationReceipt
 
     public readonly OperationAnswer Answer(LatticeOperationId id)
     {
-        var position = Sequence == 0 ? default : new LatticePosition(id.History, Sequence);
+        var position = Sequence == 0 ? default : new LatticePosition(id.History, leadership: 0, Sequence);
         return new OperationAnswer(new LatticeWriteResult(position, Changed).WithOperation(id), Updates, Error, Member, IndexName);
     }
 }

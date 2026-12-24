@@ -150,7 +150,7 @@ internal static class LockCodec
 
         var history = BinaryPrimitives.ReadUInt64LittleEndian(payload[Header..]);
         var sequence = BinaryPrimitives.ReadUInt64LittleEndian(payload[(Header + sizeof(ulong))..]);
-        return history == 0 ? throw Invalid() : new LockReply(kind, id, new LatticePosition(history, sequence));
+        return history == 0 ? throw Invalid() : new LockReply(kind, id, new LatticePosition(history, leadership: 0, sequence));
     }
 
     private static void WriteHeader(Span<byte> destination, byte kind, ulong id)

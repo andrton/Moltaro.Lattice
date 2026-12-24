@@ -330,7 +330,7 @@ public sealed class VersionRaceProbes
     }
 
     private static LatticePosition PositionAfter(LatticePosition position, int writes) =>
-        new(position.History, position.Sequence + (ulong)writes);
+        new(position.History, position.Leadership, position.Sequence + (ulong)writes);
 
     private static async Task ExpectConvergedAsync(EngineDatabase master, EngineDatabase child, VersionForm form, params int[] numbers)
     {

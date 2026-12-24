@@ -73,7 +73,7 @@ public sealed class SilentStoreTests(PostgreSqlDatabase database) : IClassFixtur
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);
         var token = TestContext.Current.CancellationToken;
-        var session = await Provider(proxy, "left_read").OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, token);
+        var session = await Provider(proxy, "left_read").OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 0, token);
 
         // Far more than the sockets hold.
         var image = new byte[1024 * 1024];

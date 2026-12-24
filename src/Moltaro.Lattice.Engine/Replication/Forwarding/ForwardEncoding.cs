@@ -705,6 +705,6 @@ internal static class ForwardEncoding
             throw Protocol.Invalid($"A forwarded write or its reply gives {part} with the history 0, which is no position.");
         }
 
-        return new LatticePosition((ulong)history, (ulong)sequence);
+        return new LatticePosition((ulong)history, leadership: 0, (ulong)sequence);
     }
 }

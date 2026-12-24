@@ -345,7 +345,7 @@ public sealed class RelocatedCollectionMatrixTests(ITestOutputHelper output)
 
         var full = await replica.ReplaceAsync(Record(child, row, stamp: 2, salt: 2)).AsTask().WaitAsync(Bound);
         Assert.True(full.Changed);
-        Assert.Equal(new LatticePosition(position.History, position.Sequence + 1), full.Position);
+        Assert.Equal(new LatticePosition(position.History, position.Leadership, position.Sequence + 1), full.Position);
         var leftUpdated = ExpectedValues(master.Schema, row, salt: 2);
         var rightUpdated = ExpectedValues(child.Schema, row, salt: 2);
         var replaced = ExpectOwned(source, row, stamp: 2, leftUpdated);
@@ -374,7 +374,7 @@ public sealed class RelocatedCollectionMatrixTests(ITestOutputHelper output)
         Assert.All(collectionCommands, change => Assert.True(change.Changed));
         Assert.True(wideCommand?.Changed ?? true);
         Assert.True(partial.Changed);
-        Assert.Equal(new LatticePosition(position.History, position.Sequence + 2), partial.Position);
+        Assert.Equal(new LatticePosition(position.History, position.Leadership, position.Sequence + 2), partial.Position);
         Assert.Equal(partial.Position, master.Position);
         Assert.Equal(partial.Position, child.Position);
         var updated = ExpectOwned(source, row, stamp: 3, leftEdited);

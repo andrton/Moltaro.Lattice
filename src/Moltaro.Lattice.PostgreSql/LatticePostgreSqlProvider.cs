@@ -108,7 +108,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
 
     /// <inheritdoc />
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         NpgsqlConnection? connection = null;
@@ -379,7 +380,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         }
 
         var head = new LatticePersistenceHead(
-            checked((ulong)reader.GetDecimal(0)), reader.GetInt64(1), reader.GetFieldValue<byte[]>(2),
+            checked((ulong)reader.GetDecimal(0)), reader.GetInt64(1), reader.GetFieldValue<byte[]>(2), Leaderships: default,
             checked((ulong)reader.GetDecimal(5)), reader.GetFieldValue<byte[]>(6));
         var partitions = reader.GetFieldValue<decimal[]>(7).Select(lower => checked((ulong)lower)).ToHashSet();
         var commits = reader.GetInt64(8);

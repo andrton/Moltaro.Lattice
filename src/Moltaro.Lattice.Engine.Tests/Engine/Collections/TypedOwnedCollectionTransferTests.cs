@@ -153,7 +153,7 @@ public sealed class TypedOwnedCollectionTransferTests(ITestOutputHelper output)
 
         void ExpectPosition(LatticePosition before, LatticePosition after)
         {
-            Assert.Equal(new LatticePosition(before.History, before.Sequence + 1), after);
+            Assert.Equal(new LatticePosition(before.History, before.Leadership, before.Sequence + 1), after);
             Assert.Equal(after, master.Position);
             Assert.Equal(after, child.Position);
         }

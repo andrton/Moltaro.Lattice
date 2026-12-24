@@ -82,7 +82,7 @@ public sealed class ReplicatedCollectionEqualityTests
             var text = update.SetAdd("Text", EquivalentText);
             var map = update.MapSet("Options", EquivalentText, -2);
             var result = await update.CommitAsync(revision).AsTask().WaitAsync(Bound);
-            Assert.Equal(new LatticePosition(initial.Position.History, initial.Position.Sequence + 1), result.Position);
+            Assert.Equal(new LatticePosition(initial.Position.History, initial.Position.Leadership, initial.Position.Sequence + 1), result.Position);
             Assert.Equal(result.Position, master.Position);
             Assert.Equal(result.Position, child.Position);
             foreach (var unchanged in new[] { singleNaN, singleZero, doubleNaN, doubleZero, text })

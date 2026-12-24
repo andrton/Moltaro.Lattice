@@ -22,15 +22,23 @@ namespace Moltaro.Lattice;
 /// <see cref="TryParse"/> to carry a position between processes.
 /// </para>
 /// <para>
+/// A position also names the leadership that wrote it: a Durable master begins a new one each
+/// time it opens its store. A write keeps its position after a restart, and a repeat of it
+/// reports the same one. When a failover of the store lost commits, the next master writes
+/// other data in their place. The position of a lost commit is never taken for the new data: a
+/// wait for it fails. Positions from before the loss stay valid.
+/// </para>
+/// <para>
 /// The default value is not a position of any database; use a nullable
 /// <see cref="LatticePosition"/> to express "no position".
 /// </para>
 /// </remarks>
 public readonly struct LatticePosition : IEquatable<LatticePosition>
 {
-    internal LatticePosition(ulong history, ulong sequence)
+    internal LatticePosition(ulong history, long leadership, ulong sequence)
     {
         History = history;
+        Leadership = leadership;
         Sequence = sequence;
     }
 
@@ -42,6 +50,10 @@ public readonly struct LatticePosition : IEquatable<LatticePosition>
 
     // Identity of the database history. Never zero for a real position.
     internal ulong History { get; }
+
+    // Number of the leadership that wrote the sequence (LatticePersistenceLeadership). Zero is what lies before the
+    // first leadership kept: every position of a MemoryOnly master, and the empty database of a store.
+    internal long Leadership { get; }
 
     // Number of the last transaction included, within the history. Zero is the empty database.
     internal ulong Sequence { get; }
@@ -58,16 +70,19 @@ public readonly struct LatticePosition : IEquatable<LatticePosition>
             return false;
         }
 
-        var separator = text.IndexOf('-');
-        if (separator <= 0
-            || !ulong.TryParse(text.AsSpan(0, separator), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var history)
-            || !ulong.TryParse(text.AsSpan(separator + 1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var sequence)
-            || history == 0)
+        var first = text.IndexOf('-');
+        var last = text.LastIndexOf('-');
+        if (first == last
+            || !TryParsePart(text.AsSpan(0, first), out var history)
+            || !TryParsePart(text.AsSpan(first + 1, last - first - 1), out var leadership)
+            || !TryParsePart(text.AsSpan(last + 1), out var sequence)
+            || history == 0
+            || leadership > long.MaxValue)
         {
             return false;
         }
 
-        position = new LatticePosition(history, sequence);
+        position = new LatticePosition(history, (long)leadership, sequence);
         return true;
     }
 
@@ -78,23 +93,27 @@ public readonly struct LatticePosition : IEquatable<LatticePosition>
         TryParse(text, out var position) ? position : throw new FormatException("The text is not a Lattice position.");
 
     /// <inheritdoc />
-    public bool Equals(LatticePosition other) => History == other.History && Sequence == other.Sequence;
+    public bool Equals(LatticePosition other) =>
+        History == other.History && Leadership == other.Leadership && Sequence == other.Sequence;
 
     /// <inheritdoc />
     public override bool Equals(object? obj) => obj is LatticePosition other && Equals(other);
 
     /// <inheritdoc />
-    public override int GetHashCode() => HashCode.Combine(History, Sequence);
+    public override int GetHashCode() => HashCode.Combine(History, Leadership, Sequence);
 
     /// <summary>
     /// Returns the text form of the position, suitable for a header, a cookie or a message.
     /// <see cref="TryParse"/> reads it back. Empty for the default value.
     /// </summary>
-    public override string ToString() => IsValid ? $"{History:x16}-{Sequence:x}" : "";
+    public override string ToString() => IsValid ? $"{History:x16}-{Leadership:x}-{Sequence:x}" : "";
 
-    /// <summary>Tests whether two values are the same position of the same history.</summary>
+    /// <summary>Tests whether two values are the same position of the same history and leadership.</summary>
     public static bool operator ==(LatticePosition left, LatticePosition right) => left.Equals(right);
 
-    /// <summary>Tests whether two values differ in history or in position.</summary>
+    /// <summary>Tests whether two values differ in history, in leadership or in position.</summary>
     public static bool operator !=(LatticePosition left, LatticePosition right) => !left.Equals(right);
+
+    private static bool TryParsePart(ReadOnlySpan<char> text, out ulong part) =>
+        ulong.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out part);
 }

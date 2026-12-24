@@ -64,7 +64,7 @@ public sealed class DurableWriteTests
         Assert.True(operation.IsValid);
         Assert.Equal(operation, result.OperationId);
         Assert.True(result.Changed);
-        Assert.Equal(new LatticePosition(initial.History, 1), result.Position);
+        Assert.Equal(new LatticePosition(initial.History, result.Position.Leadership, 1), result.Position);
         Assert.Equal(result.Position, master.Position);
         Assert.Equal(result.Position, sender.Position);
         Assert.Equal(batch ? 2 : 1, records.Enumerate().Count());

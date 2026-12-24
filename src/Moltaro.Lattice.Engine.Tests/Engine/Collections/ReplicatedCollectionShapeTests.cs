@@ -308,7 +308,7 @@ public sealed class ReplicatedCollectionShapeTests(ITestOutputHelper output)
             var key = KeyOf(keyType, ordinal);
             var insert = await source.InsertAsync(Record(source, key, counts[ordinal], Initial, profile.Values(counts[ordinal], Initial)));
             Assert.True(insert.Changed);
-            Assert.Equal(new LatticePosition(initial.History, initial.Sequence + (ulong)ordinal + 1), insert.Position);
+            Assert.Equal(new LatticePosition(initial.History, initial.Leadership, initial.Sequence + (ulong)ordinal + 1), insert.Position);
         }
 
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { IndexSeed = 91 });
@@ -465,7 +465,7 @@ public sealed class ReplicatedCollectionShapeTests(ITestOutputHelper output)
 
     private static async Task ExpectPositionAsync(EngineDatabase master, EngineDatabase child, LatticePosition from, LatticePosition position)
     {
-        Assert.Equal(new LatticePosition(from.History, from.Sequence + 1), position);
+        Assert.Equal(new LatticePosition(from.History, from.Leadership, from.Sequence + 1), position);
         await child.WaitForPositionAsync(position, Bound);
         Assert.Equal(position, master.Position);
         Assert.Equal(position, child.Position);

@@ -70,7 +70,7 @@ internal sealed class PositionClock
     public LatticePosition Position => At(Sequence);
 
     // The position of a sequence of this history.
-    public LatticePosition At(ulong sequence) => new(History, sequence);
+    public LatticePosition At(ulong sequence) => new(History, leadership: 0, sequence);
 
     // HistoryMismatch for a position of another history than this database's, which no wait can reach.
     public void CheckHistory(LatticePosition position)

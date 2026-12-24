@@ -135,7 +135,7 @@ public sealed class DurableRetryTests
 
         var time = new ControlledTime();
         await using var next = await OpenAsync(provider, time);
-        var future = new LatticePosition(first.Position.History, first.Position.Sequence + 1);
+        var future = next.Parts!.Clock.At(first.Position.Sequence + 1);
         var waiting = next.WaitForPositionAsync(future, TimeSpan.FromSeconds(1)).AsTask();
         Assert.False(waiting.IsCompleted);
         time.Advance(TimeSpan.FromSeconds(1));

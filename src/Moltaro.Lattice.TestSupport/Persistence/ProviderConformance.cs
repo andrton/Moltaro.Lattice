@@ -10,12 +10,12 @@ internal static class ProviderConformance
     {
         using var limit = new CancellationTokenSource(TestWait.Bound);
         var token = limit.Token;
-        var missing = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, AnyCatalog.Accepted, token).AsTask());
+        var missing = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, AnyCatalog.Accepted, 0, token).AsTask());
         Assert.Equal(LatticeErrorEnum.InvalidConfiguration, missing.Error);
 
         byte[] original = [0, 1, 255, 0];
         var candidate = original.ToArray();
-        var session = await provider.OpenAsync(candidate, AnyCatalog.Accepted, token);
+        var session = await provider.OpenAsync(candidate, AnyCatalog.Accepted, 0, token);
         try
         {
             Array.Clear(candidate);
@@ -45,7 +45,7 @@ internal static class ProviderConformance
             Assert.Contains("master", refused.Error.Message, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(leader.Bytes, leader.Session!.Catalog.ToArray());
 
-            var again = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, AnyCatalog.Accepted, token).AsTask())
+            var again = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, AnyCatalog.Accepted, 0, token).AsTask())
                 .WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal(LatticeErrorEnum.Unavailable, again.Error);
             Assert.Contains(store, again.Message);
@@ -64,7 +64,7 @@ internal static class ProviderConformance
             byte[] bytes = [value];
             try
             {
-                return (bytes, await provider.OpenAsync(bytes, AnyCatalog.Accepted, token), null);
+                return (bytes, await provider.OpenAsync(bytes, AnyCatalog.Accepted, 0, token), null);
             }
             catch (LatticeException error)
             {
@@ -77,7 +77,7 @@ internal static class ProviderConformance
     {
         using var limit = new CancellationTokenSource(TestWait.Bound);
         byte[] catalog = [42];
-        var session = await provider.OpenAsync(catalog, AnyCatalog.Accepted, limit.Token);
+        var session = await provider.OpenAsync(catalog, AnyCatalog.Accepted, 0, limit.Token);
         try
         {
             await session.CloseAsync(new CancellationToken(canceled: true));
@@ -99,7 +99,7 @@ internal static class ProviderConformance
         var token = limit.Token;
         byte[] catalog = [7, 0, 255];
         var checks = new List<byte[]>();
-        var created = await provider.OpenAsync(catalog, stored => checks.Add(stored.ToArray()), token);
+        var created = await provider.OpenAsync(catalog, stored => checks.Add(stored.ToArray()), 0, token);
         try
         {
             Assert.Empty(checks);
@@ -117,7 +117,7 @@ internal static class ProviderConformance
         {
             checks.Add(stored.ToArray());
             throw refusal;
-        }, token).AsTask());
+        }, 0, token).AsTask());
 
         Assert.Same(refusal, refused);
         Assert.Equal(catalog, Assert.Single(checks));
@@ -127,7 +127,7 @@ internal static class ProviderConformance
         }
 
         checks.Clear();
-        var reopened = await provider.OpenAsync(null, stored => checks.Add(stored.ToArray()), token);
+        var reopened = await provider.OpenAsync(null, stored => checks.Add(stored.ToArray()), 0, token);
         try
         {
             Assert.Equal(catalog, Assert.Single(checks));
@@ -143,14 +143,14 @@ internal static class ProviderConformance
     public static async Task UnreachableAsync(ILatticePersistenceProvider provider)
     {
         using var limit = new CancellationTokenSource(TestWait.Bound);
-        var error = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, AnyCatalog.Accepted, limit.Token).AsTask());
+        var error = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, AnyCatalog.Accepted, 0, limit.Token).AsTask());
         Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
     }
 
     private static async Task<byte[]> ReadAsync(
         ILatticePersistenceProvider provider, ReadOnlyMemory<byte>? candidate, CancellationToken token)
     {
-        var session = await provider.OpenAsync(candidate, AnyCatalog.Accepted, token);
+        var session = await provider.OpenAsync(candidate, AnyCatalog.Accepted, 0, token);
         try
         {
             return session.Catalog.ToArray();

@@ -136,6 +136,14 @@ public enum LatticeErrorEnum
     /// database as it was before a restore. Positions of different histories are never
     /// compared; carry a position of the current history instead.
     /// </summary>
+    /// <remarks>
+    /// A position is also refused when it names a leadership of the master that ended before it:
+    /// a failover of the store lost the commit, and the position must not be taken for what was
+    /// written in its place. A store remembers the last 1,000 leaderships that wrote something. A
+    /// master refuses a position of an older one as well, though its write was not lost. A child
+    /// cannot tell a leadership it does not know from one it has yet to learn of: there the wait
+    /// lasts until its deadline and ends with <see cref="SynchronizationTimeout"/>.
+    /// </remarks>
     HistoryMismatch = 12,
 
     /// <summary>

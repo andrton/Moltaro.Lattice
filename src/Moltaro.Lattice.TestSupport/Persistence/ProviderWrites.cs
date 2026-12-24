@@ -270,7 +270,7 @@ internal static class ProviderWrites
     {
         using var limit = new CancellationTokenSource(TestWait.Bound);
         ReadOnlyMemory<byte>? catalog = create ? new ReadOnlyMemory<byte>(new byte[] { 1 }) : null;
-        var session = await provider.OpenAsync(catalog, AnyCatalog.Accepted, limit.Token);
+        var session = await provider.OpenAsync(catalog, AnyCatalog.Accepted, 0, limit.Token);
         try
         {
             await action(session, limit.Token);

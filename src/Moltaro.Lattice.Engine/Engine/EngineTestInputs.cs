@@ -38,6 +38,11 @@ internal sealed class EngineTestInputs
     // (IPersistence). Null: the persistence of MemoryOnly, which completes at once.
     public IPersistence? Persistence { get; init; }
 
+    // The random half of the leadership number, asked for once at each open of a Durable master
+    // (ILatticePersistenceProvider.OpenAsync), so that a test can name it, and give two masters the same one. Null: the
+    // engine's own.
+    public Func<uint>? LeadershipNonce { get; init; }
+
     // Seed the durable reservation counter after replay so a small fixture can
     // exercise exhaustion of stored root IDs without synthesizing the journal.
     public long? InitialStoredRootId { get; init; }

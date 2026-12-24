@@ -54,8 +54,8 @@ internal sealed partial class EngineDatabase
             // that a refused open leaves the store as it was (ILatticePersistenceProvider.OpenAsync). A new store is not
             // checked: its catalog is the candidate this open installed.
             (Guid Id, ulong History, DatabaseLayout Layout)? stored = null;
-            session = await provider.OpenAsync(candidate?.Bytes, bytes => stored = DurableCatalog.Read(bytes.Span, candidate, name), call.Token)
-                .ConfigureAwait(false);
+            session = await provider.OpenAsync(candidate?.Bytes, bytes => stored = DurableCatalog.Read(bytes.Span, candidate, name),
+                _testInputs?.LeadershipNonce?.Invoke() ?? 0, call.Token).ConfigureAwait(false);
             CheckDeadline();
             var catalog = stored ?? DurableCatalog.Read(session.Catalog.Span, candidate, name);
             CheckDeadline();

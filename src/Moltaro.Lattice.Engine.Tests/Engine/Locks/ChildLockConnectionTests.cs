@@ -177,7 +177,7 @@ public sealed class ChildLockConnectionTests
         var lost = other.LockLostToken;
         var waiting = peer.Request(tryOnly: true);
         Assert.Equal(Acquire(2), await peer.NextAsync());
-        peer.Client.Receive(new LockReply(LockReplyKindEnum.Granted, 2, new LatticePosition(13, 105)));
+        peer.Client.Receive(new LockReply(LockReplyKindEnum.Granted, 2, new LatticePosition(13, 0, 105)));
         Assert.Equal(Cancel(2), await peer.NextAsync());
         peer.Client.Receive(Retired(2));
         await ErrorAsync(waiting, LatticeErrorEnum.HistoryMismatch);

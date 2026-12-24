@@ -12,8 +12,8 @@ internal sealed class WatchedProvider(ILatticePersistenceProvider store, long la
     public Task<WatchedCall> First => _first.Task;
 
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken) =>
-        new Session(await store.OpenAsync(initialCatalog, checkCatalog, cancellationToken), this);
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce, CancellationToken cancellationToken) =>
+        new Session(await store.OpenAsync(initialCatalog, checkCatalog, leadershipNonce, cancellationToken), this);
 
     private WatchedCall? Watch(long bytes)
     {

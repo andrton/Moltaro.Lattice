@@ -162,7 +162,7 @@ public sealed class ConsistencyTests
         Assert.False(LatticePosition.TryParse(null, out _));
         Assert.False(LatticePosition.TryParse("", out _));
         Assert.False(LatticePosition.TryParse("not a position", out _));
-        Assert.False(LatticePosition.TryParse("0000000000000000-5", out _));
+        Assert.False(LatticePosition.TryParse("0000000000000000-0-5", out _));
         Assert.Throws<FormatException>(() => LatticePosition.Parse("12"));
     }
 

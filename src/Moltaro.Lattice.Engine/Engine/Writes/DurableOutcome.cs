@@ -61,7 +61,7 @@ internal static class DurableOutcome
                 throw Damaged();
             }
 
-            var position = new LatticePosition(id.History, receipt.Sequence.Value);
+            var position = new LatticePosition(id.History, leadership: 0, receipt.Sequence.Value);
             var result = new LatticeWriteResult(position, bytes[2] != 0).WithOperation(id);
             var updates = number == 0 ? default : new UpdateBitmap(number, payload.ToArray());
             return new OperationAnswer(result, updates, default, null, null);

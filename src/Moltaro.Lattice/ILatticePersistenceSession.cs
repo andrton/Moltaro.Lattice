@@ -52,7 +52,8 @@ public interface ILatticePersistenceSession
     ReadOnlyMemory<byte> Catalog { get; }
 
     /// <summary>
-    /// The committed state captured when taking leadership. The session keeps this
+    /// The committed state captured when taking leadership, with the leadership itself as the
+    /// last entry of <see cref="LatticePersistenceHead.Leaderships"/>. The session keeps this
     /// snapshot unchanged until close, even after subsequent writes.
     /// </summary>
     LatticePersistenceHead HeadAtOpen { get; }

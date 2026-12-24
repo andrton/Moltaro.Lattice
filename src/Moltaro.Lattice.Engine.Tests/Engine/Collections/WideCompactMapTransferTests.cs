@@ -99,7 +99,7 @@ public sealed class WideCompactMapTransferTests(ITestOutputHelper output)
             var write = await edit.CommitAsync(afterFull).AsTask().WaitAsync(Bound);
             Assert.True(stamp.Changed);
             Assert.True(mapChange?.Changed ?? true);
-            Assert.Equal(new LatticePosition(full.Position.History, full.Position.Sequence + 1), write.Position);
+            Assert.Equal(new LatticePosition(full.Position.History, full.Position.Leadership, full.Position.Sequence + 1), write.Position);
             Assert.Equal(write.Position, child.Position);
             Assert.Equal(write.Position, master.Position);
             Assert.NotEqual(afterFull, ExpectBoth(key, ordinal, replacement, stamp: 3));

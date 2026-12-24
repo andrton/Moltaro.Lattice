@@ -121,7 +121,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     }
 
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce, CancellationToken cancellationToken)
     {
         OpenCalls++;
         Candidate = initialCatalog?.ToArray();

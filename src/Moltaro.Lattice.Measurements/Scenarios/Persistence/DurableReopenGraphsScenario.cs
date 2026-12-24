@@ -256,7 +256,7 @@ internal static class DurableReopenGraphsScenario
 
         var allocated = GC.GetTotalAllocatedBytes(precise: true);
         var started = Stopwatch.GetTimestamp();
-        var session = await ((ILatticePersistenceProvider)provider).OpenAsync(null, AnyCatalog.Accepted, CancellationToken.None);
+        var session = await ((ILatticePersistenceProvider)provider).OpenAsync(null, AnyCatalog.Accepted, 0, CancellationToken.None);
         var rows = 0L;
         var bytes = 0L;
 

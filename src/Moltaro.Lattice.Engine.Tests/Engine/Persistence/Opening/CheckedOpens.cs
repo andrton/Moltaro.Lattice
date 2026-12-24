@@ -10,7 +10,7 @@ internal sealed class CheckedOpens(ILatticePersistenceProvider store) : ILattice
     public int Sessions { get; private set; }
 
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce, CancellationToken cancellationToken)
     {
         var session = await store.OpenAsync(initialCatalog, catalog =>
         {
@@ -23,7 +23,7 @@ internal sealed class CheckedOpens(ILatticePersistenceProvider store) : ILattice
                 Refusals.Add(refusal);
                 throw;
             }
-        }, cancellationToken);
+        }, leadershipNonce, cancellationToken);
 
         Sessions++;
         return session;

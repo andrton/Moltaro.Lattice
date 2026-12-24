@@ -548,7 +548,7 @@ public sealed class CompoundCollectionRelocationTests(ITestOutputHelper output)
         LatticeWriteResult result)
     {
         Assert.True(result.Changed);
-        Assert.Equal(new LatticePosition(previous.History, previous.Sequence + 1), result.Position);
+        Assert.Equal(new LatticePosition(previous.History, previous.Leadership, previous.Sequence + 1), result.Position);
         await loaded.WaitForPositionAsync(result.Position, Bound);
         Assert.Equal(result.Position, master.Position);
         Assert.Equal(result.Position, child.Position);
