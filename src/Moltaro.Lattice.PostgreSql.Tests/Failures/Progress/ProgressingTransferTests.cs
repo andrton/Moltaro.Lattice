@@ -12,6 +12,8 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 // A test whose write is the transfer lifts the rate after it, so that the close saves the base without it.
 public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
+    private const string KeysNotCounted = "A save of the base does not count the keys of its roots yet.";
+
     // What the end of an attempt may lag behind its bound, counted from its last progress. Generous, out of reach of a
     // loaded machine: the engine's tests state the exact point (Commits/AttemptProgressTests).
     private static readonly TimeSpan Lag = TimeSpan.FromSeconds(10);
@@ -131,6 +133,31 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         await ExpectBaseAsync("base_tail", TailBytes);
     }
 
+    // A save sends the key of a root beside its image, which holds the key as well. One key alone outlasts the timeout at
+    // this rate; the four are a large save only when the keys count.
+    [PostgreSqlTheory(Skip = KeysNotCounted)]
+    [InlineData("base_long_key", 1, 3 * 1024 * 1024)]
+    [InlineData("base_long_keys", 4, 450 * 1024)]
+    public async Task A_base_of_long_keys_is_saved_at_the_default_attempt_timeout_over_a_path_that_carries_a_statement_in_it(
+        string store, int entities, int characters)
+    {
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(proxy.ConnectionString, store), DefaultAttempt));
+        var names = master.Set("Named");
+        var batch = master.CreateWriteBatch();
+        for (var id = 1; id <= entities; id++)
+        {
+            batch.Insert(Named(names, id, characters));
+        }
+
+        await batch.CommitAsync();
+
+        proxy.BytesPerSecond = Transfer.BytesPerSecond;
+        await master.CloseAsync().AsTask().WaitAsync(Transfer.Bound);
+
+        await ExpectBaseAsync(store, entities * characters, entities);
+    }
+
     // A store that has refused a batch and answers is not lost, however long it takes the rest of the batch. The
     // connection asks for a large send buffer, so that every system holds that rest for longer than the timeout.
     [PostgreSqlFact]
@@ -223,8 +250,8 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         Assert.True(written.Changed);
     }
 
-    // The close has saved the one write of the store, whose value takes the bytes given.
-    private async Task ExpectBaseAsync(string store, int bytes)
+    // The close has saved every write of the store, one unless a test says more, whose values take the bytes given.
+    private async Task ExpectBaseAsync(string store, int bytes, long writes = 1)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
         await connection.OpenAsync(TestContext.Current.CancellationToken);
@@ -233,7 +260,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
             connection);
         await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
         Assert.True(await reader.ReadAsync(TestContext.Current.CancellationToken));
-        Assert.Equal(1L, reader.GetInt64(0));
+        Assert.Equal(writes, reader.GetInt64(0));
         Assert.True(reader.GetInt64(1) >= bytes, $"The base holds {reader.GetInt64(1)} bytes.");
     }
 }
