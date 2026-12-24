@@ -2240,20 +2240,34 @@ write.
   ([checkpoint-and-load.md](checkpoint-and-load.md), Checkpoint, 4). A save or a move of the
   base that comes before the check is refused by the same two counts.
 
-The PostgreSQL provider sorts the errors of its driver so. An error PostgreSQL reports
-for a statement, of severity ERROR, is a definite rejection, whatever ends the call after
-the provider has read it: the provider ends the aborted transaction and keeps its
-connection; when even the ROLLBACK fails, it discards the connection, which rolls the
-transaction back as well, and its next call reports the loss of the leadership. A commit
+The PostgreSQL provider sorts the errors of its driver so. An error of severity ERROR for
+which the driver names a statement of the transaction, the COMMIT included, is a definite
+rejection, whatever ends the call after the provider has read it: the provider ends the
+aborted transaction and keeps its connection; when even the ROLLBACK fails, it discards the
+connection, which rolls the transaction back as well, and its next call reports the loss of
+the leadership. An error that names no statement is an unknown outcome, whatever its code.
+
+That rests on the order in which PostgreSQL ends a COMMIT. An error before the commit is
+durable, as of a deferred trigger, rolls the transaction back and is the answer to the COMMIT.
+Between making the commit durable and answering it there is no plain ERROR: one raised there
+finds the transaction committed and becomes a PANIC, which ends the connection
+(`RecordTransactionAbort` in `xact.c`). After the answer there can be one that says nothing of
+the transaction. A cancel by an administrator that arrived while the commit was written stays
+pending, and a server that logs the duration of the statement raises it then
+(`exec_execute_message` in `postgres.c`). The driver has read the answer of the last statement
+by then and names none. Read in the source of PostgreSQL 18 and seen on it, with Npgsql 10.0.3.
+
+A commit
 checks the leadership number inside the update of its control row, and a failure of that
 statement is read again after the ROLLBACK: when the number is no longer its own, the
 counters are not those it last committed, or the connection has ended, the session no
-longer leads, and only otherwise did the check refuse the request itself. A transaction for the base checks the leadership in a statement of its
-own, which the driver names in the error; that statement says that another master leads by a
-failed cast, and any other error of it is a definite rejection. A connection known to have ended sends nothing
-and is a loss of the leadership, for a lookup as for a change. Every other failure — a lost connection, a FATAL error such as an
-administrator ending the session, a cancellation after sending — is an unknown outcome,
-and the connection is discarded. The provider takes the leadership back on a new
+longer leads, and only otherwise did the check refuse the request itself. A transaction for
+the base checks the leadership in a statement of its own, which the driver names in the error;
+that statement says that another master leads by a failed cast, and any other error of it is a
+definite rejection. A connection known to have ended sends nothing and is a loss of the
+leadership, for a lookup as for a change. Every other failure — a lost connection, a FATAL
+error such as an administrator ending the session, a cancellation after sending — is an unknown
+outcome, and the connection is discarded. The provider takes the leadership back on a new
 connection only when it acquires the advisory lock, which proves that the backend of
 every earlier connection has ended, and then reads the leadership number in a statement
 of its own, whose snapshot follows the lock.
@@ -2269,7 +2283,9 @@ shares its barrier with the check of the leadership, and behind each barrier a `
 comes first, which PostgreSQL refuses outside a transaction block and which makes it skip the
 statement up to the next barrier. The lock is the one the check already holds on the
 leadership table. Tried on PostgreSQL 14 and 18: as the first statement behind the barrier it
-is refused on both; as the second it passes on 18. The payload of such a group or save goes as
+is refused on both; as the second it passes on 18. The COMMIT has no barrier
+of its own either, only the synchronization that ends the batch: with one the driver would name
+the COMMIT for an error that follows its answer. The payload of such a group or save goes as
 streams that report progress as the driver sends them. So a group that the store refused keeps
 its attempt while the driver goes on sending the rest of it, and is still reported as refused on
 a slow link. The driver reads the answers after a refusal without heeding the token, so the

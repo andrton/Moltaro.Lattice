@@ -589,8 +589,8 @@ internal sealed partial class PostgreSqlSession
     }
 
     // A failed save or move rolls back with its connection, which the next one replaces. Only an
-    // error the server reported proves that nothing committed; after a lost connection or a
-    // cancellation the transaction may have reached its COMMIT. The maintenance connection holds
+    // error that names a statement proves that nothing committed (Rejection); after any other failure
+    // the transaction may have reached its COMMIT. The maintenance connection holds
     // no lock of the leadership: only the check of the number tells that another master leads.
     private async ValueTask ExecuteMaintenanceAsync(NpgsqlBatch batch, NpgsqlBatchCommand leader, string failure,
         Action? reportProgress, CancellationToken cancellationToken)

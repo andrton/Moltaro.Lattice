@@ -301,7 +301,7 @@ internal sealed partial class PostgreSqlSession(
         }
         catch (Exception failure) when (Rejection(failure) is { } error)
         {
-            // The error left the transaction aborted and skipped its COMMIT: nothing committed. Ending it keeps
+            // Nothing committed: a failed statement skips the COMMIT, and a failed COMMIT rolls back. Ending it keeps
             // the connection. If that fails, discarding the connection rolls the transaction back as well: the
             // group is refused all the same, and the next call reports the leadership that ended with the connection.
             try
@@ -323,8 +323,8 @@ internal sealed partial class PostgreSqlSession(
         }
         catch (Exception error)
         {
-            // Discarding the dedicated connection rolls back a transaction that did not reach its
-            // COMMIT; one that did may have committed, even if the driver observed cancellation.
+            // Discarding the dedicated connection rolls back a transaction that did not reach its COMMIT; one that
+            // did may have committed, even if the driver observed a cancellation or an error after it.
             await connection.DisposeAsync().ConfigureAwait(false);
             _sent = target;
             throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome,
@@ -366,10 +366,12 @@ internal sealed partial class PostgreSqlSession(
             return;
         }
 
-        // BEGIN has no barrier of its own: when it fails, the server skips the statement after it. Behind each barrier
-        // the guard stands first.
+        // BEGIN has no barrier of its own: when it fails, the server skips the statement after it. Nor has the COMMIT,
+        // behind which the batch ends with one: Npgsql would name the COMMIT for an error that follows its answer
+        // (Rejection). Behind each barrier the guard stands first.
         batch.EnableErrorBarriers = true;
         batch.BatchCommands[0].AppendErrorBarrier = false;
+        batch.BatchCommands[^1].AppendErrorBarrier = false;
         for (var statement = 2; statement < batch.BatchCommands.Count; statement += 2)
         {
             batch.BatchCommands.Insert(statement, Guard());
@@ -391,15 +393,15 @@ internal sealed partial class PostgreSqlSession(
     private NpgsqlBatchCommand Guard() =>
         new($"LOCK TABLE ONLY {schema}.leadership IN ROW SHARE MODE") { AppendErrorBarrier = false };
 
-    // The error PostgreSQL reported for a statement, which aborted the transaction: thrown alone, or, behind error
-    // barriers, first of the errors that Npgsql gathers from the statements after it.
-    private static PostgresException? Rejection(Exception failure) => failure switch
+    // The error by which PostgreSQL rolled the transaction back: thrown alone, or, behind error barriers, first of the
+    // errors that Npgsql gathers from the statements after it. It has to name a statement, the COMMIT included: PostgreSQL
+    // raises no plain ERROR between making the commit durable and answering it, and one that comes later names none
+    // (docs/design/milestone-1-engine-contract.md, How a failure of the store ends).
+    private static PostgresException? Rejection(Exception failure)
     {
-        PostgresException { InvariantSeverity: "ERROR" } error => error,
-        NpgsqlException { InnerException: AggregateException { InnerExceptions: [PostgresException { InvariantSeverity: "ERROR" } error, ..] } } =>
-            error,
-        _ => null,
-    };
+        var error = failure is NpgsqlException { InnerException: AggregateException { InnerExceptions: [var first, ..] } } ? first : failure;
+        return error is PostgresException { InvariantSeverity: "ERROR", BatchCommand: not null } rejection ? rejection : null;
+    }
 
     // The payload of a large group or save goes as streams that report progress as they are sent, also once the store
     // has refused a statement before them.

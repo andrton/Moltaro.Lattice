@@ -19,12 +19,9 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
     // A cancel that comes before that moment or after it proves nothing, so a round is made again on a new store.
     private const int Rounds = 20;
 
-    private const string Broken =
-        "The provider takes every error of a COMMIT for a rollback, also the error 57014 that follows a commit that stood.";
-
     [PostgreSqlTheory]
-    [InlineData("admin_small", 1, true, Skip = Broken)]
-    [InlineData("admin_large", 5, true, Skip = Broken)]
+    [InlineData("admin_small", 1, true)]
+    [InlineData("admin_large", 5, true)]
     [InlineData("token_small", 1, false)]
     [InlineData("token_large", 5, false)]
     public async Task A_commit_cancelled_while_it_is_written_to_the_disk_never_reports_Unavailable(string name, int halfStatements, bool administrator)
@@ -58,9 +55,9 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
 
     // The checkpoint tries again after either answer, but Unavailable is the store's word that nothing changed here too.
     [PostgreSqlTheory]
-    [InlineData("save", 1, Skip = Broken)]
-    [InlineData("save", 5, Skip = Broken)]
-    [InlineData("move", 0, Skip = Broken)]
+    [InlineData("save", 1)]
+    [InlineData("save", 5)]
+    [InlineData("move", 0)]
     public async Task A_save_or_a_move_of_the_base_cancelled_while_it_is_written_to_the_disk_never_reports_Unavailable(string call, int halfStatements)
     {
         await using var gate = await GateAsync();
@@ -87,7 +84,7 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
         Assert.Fail($"No cancel met a {call} on its way to the disk in {Rounds} rounds.");
     }
 
-    [PostgreSqlFact(Skip = Broken)]
+    [PostgreSqlFact]
     public async Task A_write_that_reported_Unavailable_after_an_administrator_cancelled_its_commit_is_not_there_after_the_next_open()
     {
         await using var gate = await GateAsync();
