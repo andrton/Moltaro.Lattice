@@ -420,16 +420,17 @@ A request is served, or it is refused in one of three ways:
   browser sends its next request without the cookie, so the user is not locked out, but that request
   does not wait for the user's last save.
 - **`503`, and the cookie stays.** This server has not reached the position within the
-  `SynchronizationTimeout` of its child, 10 seconds by default. A retry waits again. In one case no
-  retry succeeds: PostgreSQL lost the save in a failover, and this server's child never knew the
-  master that wrote it. That is why the cookie has a `MaxAge` of ten minutes. Without it the browser
-  would be refused until it is closed. The cookie is needed only for as long as a server can be
-  behind the save, normally far less than ten minutes, and each response starts the time again.
-- **`503`, and the cookie is deleted.** The database this server has does not hold that save. The
-  master was replaced, for example a MemoryOnly master that restarted, or PostgreSQL failed over to
-  a standby that had not received the save. The next request is served from the database this server
-  has: the current one when the cookie was the older, the replaced one when this server's child still
-  follows the old master, until that server is restarted (see "When a child loses its master" below).
+  `SynchronizationTimeout` of its child, 10 seconds by default. A retry waits again. No retry
+  succeeds when this server's child never knew the master that wrote the save: it still follows a
+  master that was replaced since, or PostgreSQL lost the save in a failover. That is why the cookie
+  has a `MaxAge` of ten minutes. Without it the browser would be refused until it is closed. The
+  cookie is needed only for as long as a server can be behind the save, normally far less than ten
+  minutes, and each response starts the time again.
+- **`503`, and the cookie is deleted.** The database this server has does not hold that save. A
+  MemoryOnly master restarted, or PostgreSQL failed over to a standby that had not received the
+  save. The next request is served from the database this server has: the current one when the cookie
+  was the older, the replaced one when this server's child still follows the old master, until that
+  server is restarted (see "When a child loses its master" below).
 
 The servers must share the keys of Data Protection, as they already must for the cookies of Identity.
 
@@ -442,9 +443,9 @@ the same time.
 ([when a child falls behind or disconnects](replication.md#when-a-child-falls-behind-or-disconnects)).
 It still answers reads, but registrations and every other save on that server fail, and a request
 whose cookie carries a position the child has not reached gets `503`, at once when the child knows
-it has lost its master, and the cookie stays. If the master was replaced, that request gets `503`
-at once and its cookie is deleted, and the requests after it are served from the replaced data.
-Restart the process of that server: it opens a new child, which loads the current data.
+it has lost its master, and the cookie stays. After a restart of a MemoryOnly master the cookie is
+deleted instead, and the requests after it are served from the replaced data. Restart the process
+of that server: it opens a new child, which loads the current data.
 
 The [Identity sample](../../src/Moltaro.Lattice.Samples/Hosting/IdentitySample.cs) registers a user,
 checks a password, and adds a role, an external login and a passkey.

@@ -428,7 +428,7 @@ holds nothing for any of this.
 **The headroom.** The small fixed bookkeeping that the budget does not charge object by
 object — the fixed owner objects of the structures, weak references, fixed directories, the
 headers of each entity type and each index — is covered by a headroom computed from the
-schema and the options (`Engine/Headroom`):
+schema and the options (`Engine/Headroom`), with the bytes of the leaderships of the store:
 
 | Part | Bytes |
 | --- | ---: |

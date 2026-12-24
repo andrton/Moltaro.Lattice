@@ -729,7 +729,7 @@ published clock does not show yet. `LoadEnd` carries S, R, the number of
 roots sent and the operation generation the master confirmed last, which it reads without
 waiting for the store ([expiry, cleanup and crash ordering](operation-retry-protocol.md#expiry-cleanup-and-crash-ordering)).
 
-Wire format 11 forwards a write with its operation ID and its expectation, a revision or
+Wire format 10 forwards a write with its operation ID and its expectation, a revision or
 an `Int64` version, and carries status lookups and replay; a forwarded write carries no
 position ([the requests of a child](#the-requests-of-a-child-on-the-master)). It keeps the existing frame envelope and whole-root layout
 version 2. Lookup keys travel in schema order. Each integer uses eight
@@ -2052,9 +2052,9 @@ roots its children forward and the members of its batches, with the starts of th
 descriptors ([storage and maintenance](storage-and-maintenance.md#the-memory-budget), "The
 import of a master", gives its bytes). Small fixed bookkeeping — the owner objects of the
 structures, weak references, fixed directories, the headers of each entity type and each
-index — is not charged object by object: a headroom computed from the schema, the options
-and the read slots of the host when the instance opens covers it and is reported as its
-own figure ([storage and maintenance](storage-and-maintenance.md#the-memory-budget) explains
+index — is not charged object by object: a headroom computed from the schema, the options,
+the leaderships of the store and the read slots of the host when the instance opens covers it
+and is reported as its own figure ([storage and maintenance](storage-and-maintenance.md#the-memory-budget) explains
 each part). Every write unit — an ordinary write, a batch, a child transaction, a write a
 child forwards and the request it arrives as on the master — reserves one estimate by one
 rule: a base for the unit, a constant for each member, and the lengths of what the unit

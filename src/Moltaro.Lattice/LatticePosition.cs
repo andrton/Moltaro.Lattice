@@ -26,7 +26,7 @@ namespace Moltaro.Lattice;
 /// time it opens its store. A write keeps its position after a restart, and a repeat of it
 /// reports the same one. When a failover of the store lost commits, the next master writes
 /// other data in their place. The position of a lost commit is never taken for the new data: a
-/// wait for it fails. Positions from before the loss stay valid.
+/// wait for it fails on a node that holds the new data. Positions from before the loss stay valid.
 /// </para>
 /// <para>
 /// This holds for the last 1,000 leaderships that wrote something. A position of an older one is
