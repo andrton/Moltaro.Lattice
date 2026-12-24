@@ -2179,10 +2179,12 @@ as one of three kinds (`ILatticePersistenceSession`): a definite rejection, an u
 outcome, or the loss of the leadership. The engine alone decides what each means for a
 write.
 
-- A definite rejection: the store rolled the transaction back and the session still
-  leads. The writes of the group end with `Unavailable`. Nothing of the group is
+- A definite rejection: the store said that it rolled the transaction back. The writes of
+  the group end with `Unavailable`, and the group is not sent again. Nothing of it is
   published, every reservation and claim it held is given back, no receipt is stored,
-  and the master stays Ready, so the next write runs as usual.
+  and the master stays Ready, so the next write runs as usual. When the connection ended
+  after the rejection, the next call reports the loss of the leadership, and the master
+  takes it back as below.
 - An unknown outcome, or the loss of the leadership: the master takes the leadership
   back as above and then settles the group by its identity. When the store holds the
   receipt of its first operation, the group committed and is published; when it does
@@ -2239,13 +2241,14 @@ write.
   base that comes before the check is refused by the same two counts.
 
 The PostgreSQL provider sorts the errors of its driver so. An error PostgreSQL reports
-for a statement, of severity ERROR, is a definite rejection: the provider ends the
-aborted transaction and keeps its connection; when even the ROLLBACK fails, the connection
-is discarded and the leadership is lost. A commit checks the leadership number inside the
-update of its control row, and a failure of that statement is read again after the
-ROLLBACK: when the number is no longer its own, or the counters are not those it last
-committed, the session no longer leads, and only otherwise did the check refuse the
-request itself. A transaction for the base checks the leadership in a statement of its
+for a statement, of severity ERROR, is a definite rejection, whatever ends the call after
+the provider has read it: the provider ends the aborted transaction and keeps its
+connection; when even the ROLLBACK fails, it discards the connection, which rolls the
+transaction back as well, and its next call reports the loss of the leadership. A commit
+checks the leadership number inside the update of its control row, and a failure of that
+statement is read again after the ROLLBACK: when the number is no longer its own, the
+counters are not those it last committed, or the connection has ended, the session no
+longer leads, and only otherwise did the check refuse the request itself. A transaction for the base checks the leadership in a statement of its
 own, which the driver names in the error; that statement says that another master leads by a
 failed cast, and any other error of it is a definite rejection. A connection known to have ended sends nothing
 and is a loss of the leadership, for a lookup as for a change. Every other failure — a lost connection, a FATAL error such as an
@@ -2268,9 +2271,15 @@ statement up to the next barrier. The lock is the one the check already holds on
 leadership table. Tried on PostgreSQL 14 and 18: as the first statement behind the barrier it
 is refused on both; as the second it passes on 18. The payload of such a group or save goes as
 streams that report progress as the driver sends them. So a group that the store refused keeps
-its attempt while the driver sends the rest of it, which nothing can stop, and is still
-reported as refused on a slow link. An ordinary group is
-sent as before, with one synchronization at its end.
+its attempt while the driver goes on sending the rest of it, and is still reported as refused on
+a slow link. The driver reads the answers after a refusal without heeding the token, so the
+provider cancels the batch itself when the token fires: a refused call that makes no more progress
+ends as any other does. An ordinary group is sent as before, with one synchronization at its end.
+
+The end of a call is silent while the store takes what the system still holds of it, up to 4 MiB
+in the send buffer on Linux. In a commit the answers of the statements break that silence, so it
+lasts for one statement at most; a save can end with one large value. The connection of the base
+therefore has a send buffer of 512 KiB, unless the connection string gives a size.
 
 Npgsql ends a cancelled call by sending a cancel request to the server on a new connection, inside
 the token's callback and so on the thread that cancels the token, before it breaks the connection.

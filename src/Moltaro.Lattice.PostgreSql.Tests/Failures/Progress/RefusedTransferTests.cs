@@ -27,7 +27,7 @@ public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFi
     // A second for each statement, so that most of a call is still on its way when the refusal of its first is read.
     private const int BytesPerSecond = Transfer.LargeGroupBytes;
 
-    [PostgreSqlFact(Skip = StoreRefusal.EndNotMended)]
+    [PostgreSqlFact]
     public async Task A_large_write_batch_the_store_refused_before_the_network_went_silent_ends_with_Unavailable_and_is_not_sent_again()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);
@@ -51,7 +51,7 @@ public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFi
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
     }
 
-    [PostgreSqlFact(Skip = StoreRefusal.EndNotMended)]
+    [PostgreSqlFact]
     public async Task A_large_save_of_the_base_the_store_refused_before_the_network_went_silent_ends_and_the_next_write_and_save_succeed()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);
@@ -77,7 +77,7 @@ public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFi
 
     // The token fires at the moment the driver has read the refusal, while it still has the rest to read.
     [PostgreSqlTheory]
-    [InlineData("commit", Skip = StoreRefusal.EndNotMended)]
+    [InlineData("commit")]
     [InlineData("save")]
     public async Task A_large_call_whose_token_fires_just_after_its_refusal_is_read_reports_Unavailable(string call)
     {

@@ -40,8 +40,11 @@ namespace Moltaro.Lattice;
 /// <list type="bullet">
 /// <item><description>A definite rejection, <see cref="LatticeException"/> with
 /// <see cref="LatticeErrorEnum.Unavailable"/>, or <see cref="OperationCanceledException"/>:
-/// nothing of the call took effect and the session still leads the store. Report it only when
-/// the store itself said that the transaction rolled back, or when nothing was sent.</description></item>
+/// nothing of the call took effect. The session still leads the store, or it has lost its
+/// connection, and then its next call reports <see cref="LatticeErrorEnum.LeadershipLost"/>.
+/// Report it only when the store itself said that the transaction rolled back, whatever became
+/// of the connection after that, or when nothing was sent. A token that ended the call says
+/// nothing of the transaction.</description></item>
 /// <item><description>An unknown outcome, <see cref="LatticeErrorEnum.IndeterminateOutcome"/>:
 /// the transaction may have committed, for example when the connection ended or the deadline
 /// passed after it was sent. The engine settles it by its operation ID once
@@ -103,8 +106,8 @@ public interface ILatticePersistenceSession
     /// The group contains the same ID twice or a fingerprint does not contain exactly 32 bytes.
     /// </exception>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing committed and the session still
-    /// leads, including an existing receipt, a failed check, a counter rewind or an overflow.
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the group was refused and nothing
+    /// committed, including an existing receipt, a failed check, a counter rewind or an overflow.
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the commit is uncertain, even
     /// when cancelled. <see cref="LatticeErrorEnum.LeadershipLost"/> when nothing committed and
     /// the session no longer leads, including when the counters failed their check because the

@@ -6,9 +6,6 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 // raises an error that names the store.
 internal sealed class StoreRefusal
 {
-    // Why a test of a call refused halfway is skipped.
-    public const string EndNotMended = "The provider reads the rest of a large call that the store refused without a deadline, and takes a lost connection after it for a lost leadership.";
-
     private readonly string _connectionString;
     private readonly string _table;
 

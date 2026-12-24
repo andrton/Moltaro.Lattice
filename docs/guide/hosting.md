@@ -206,8 +206,10 @@ that a failure is noticed later. The lookup of an outcome has one deadline of th
 wait included, and returns `Unknown` when it cannot finish in time. On a network that has gone
 silent, ending a call takes longer ([connection settings](#connection-settings)).
 
-**Known limit:** if PostgreSQL refuses a large write on a very slow network, the master can become Faulted
-although PostgreSQL answers. Increase the timeout on such a network.
+**Known limit:** on a network that cannot take 2 MiB in that time, the write after a refused or timed out
+one can wait: PostgreSQL holds the store for the old connection until the data already sent has arrived. If
+that takes longer than `PersistenceRecoveryTimeout`, 30 seconds by default, the master becomes Faulted.
+Increase `PersistenceAttemptTimeout` on such a network.
 
 ## Connection settings
 

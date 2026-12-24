@@ -133,7 +133,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
 
     // A store that has refused a batch and answers is not lost, however long it takes the rest of the batch. The
     // connection asks for a large send buffer, so that every system holds that rest for longer than the timeout.
-    [PostgreSqlFact(Skip = StoreRefusal.EndNotMended)]
+    [PostgreSqlFact]
     public async Task A_large_write_batch_the_store_refuses_leaves_the_master_Ready_at_the_default_attempt_timeout_however_slow_the_path()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);

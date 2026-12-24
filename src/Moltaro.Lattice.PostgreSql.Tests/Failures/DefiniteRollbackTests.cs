@@ -35,7 +35,7 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
 
     // The connection ends once the refusal is read, before the provider has rolled the transaction back.
     [PostgreSqlTheory]
-    [InlineData("commit", Skip = StoreRefusal.EndNotMended)]
+    [InlineData("commit")]
     [InlineData("save")]
     [InlineData("move")]
     public async Task A_change_refused_as_its_connection_ended_reports_Unavailable_and_the_session_makes_it_once_it_leads(string change)

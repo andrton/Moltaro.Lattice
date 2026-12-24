@@ -302,8 +302,8 @@ internal sealed partial class PostgreSqlSession(
         catch (Exception failure) when (Rejection(failure) is { } error)
         {
             // The error left the transaction aborted and skipped its COMMIT: nothing committed. Ending it keeps
-            // the connection. If that fails, discarding the connection rolls the transaction back as well, and
-            // the leadership ends with the connection.
+            // the connection. If that fails, discarding the connection rolls the transaction back as well: the
+            // group is refused all the same, and the next call reports the leadership that ended with the connection.
             try
             {
                 await using var rollback = new NpgsqlCommand("ROLLBACK", connection);
@@ -312,7 +312,6 @@ internal sealed partial class PostgreSqlSession(
             catch (Exception)
             {
                 await connection.DisposeAsync().ConfigureAwait(false);
-                throw LeadershipLost(error);
             }
 
             if (ReferenceEquals(error.BatchCommand, control) && !await StillLeadsAsync(token).ConfigureAwait(false))
@@ -337,7 +336,8 @@ internal sealed partial class PostgreSqlSession(
     // is still the session's own and the store holds what this session last committed, so that the check refused
     // the request itself. Otherwise another master advanced the number, or the store changed under the session,
     // as a failover to a standby that lacks a commit does. Numbers only grow and nothing else changes the control
-    // row, so a read after the failure tells which. A read that fails ends the connection.
+    // row, so a read after the failure tells which. A read that fails ends the connection, and one on a connection
+    // that has ended tells nothing: the leadership is lost then.
     private async ValueTask<bool> StillLeadsAsync(CancellationToken token)
     {
         try
@@ -356,7 +356,8 @@ internal sealed partial class PostgreSqlSession(
     // error barrier, so that the server answers it once it completed; the reader stops at each statement that returns
     // rows, as every statement that carries data does, and reports progress. After a statement that failed the others
     // fail as an aborted transaction, which the caller ends (Rejection). Npgsql reads those failures without a word to
-    // the caller and cannot stop sending; the streams of the payload go on reporting meanwhile (Sent).
+    // the caller and cannot stop sending; the streams of the payload go on reporting meanwhile (Sent). It also reads them
+    // without heeding the token, so the token cancels the batch itself; what the store refused before stays known.
     private async ValueTask SendAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
     {
         if (reportProgress is null)
@@ -374,6 +375,7 @@ internal sealed partial class PostgreSqlSession(
             batch.BatchCommands.Insert(statement, Guard());
         }
 
+        await using var ending = token.Register(batch.Cancel);
         await using var reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false);
         do
         {

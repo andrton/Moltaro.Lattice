@@ -369,7 +369,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             : new LatticeException(LatticeErrorEnum.Unavailable, reason);
     }
 
-    // Nothing of the call took effect, and the session still leads.
+    // Nothing of the call took effect. The session still leads, or its next call reports that it does not.
     internal static bool Definite(Exception error) =>
         error is OperationCanceledException or LatticeException { Error: LatticeErrorEnum.Unavailable };
 
