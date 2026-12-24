@@ -14,7 +14,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 // test moves them, so that nothing but the master's wait for the silent child can end its connection.
 public sealed class SilentChildLockTests
 {
-    [Fact(Skip = ChildSilence.Pending)]
+    [Fact]
     public async Task The_exclusive_lock_of_a_child_whose_bytes_stop_passes_to_a_waiting_child_at_the_timeout_and_not_a_tick_before()
     {
         var silence = new ControlledTime();
@@ -50,7 +50,7 @@ public sealed class SilentChildLockTests
 
     // The child is made by hand: it holds the lock and stops in the middle of a request, with its last whole frame or
     // with a part of the next one.
-    [Theory(Skip = ChildSilence.Pending)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_child_that_stops_in_the_middle_of_a_request_loses_its_lock_at_the_timeout_and_what_it_was_charged_returns(bool insideAFrame)
@@ -112,7 +112,7 @@ public sealed class SilentChildLockTests
 
     // The child stands still as a process does that the system has stopped: its reader before the socket read after its
     // grant, and its sender with a sign of life at hand. It cannot learn of its loss until it goes on.
-    [Fact(Skip = ChildSilence.Pending)]
+    [Fact]
     public async Task A_child_that_goes_on_after_the_timeout_finds_its_lock_lost_and_itself_disconnected()
     {
         var silence = new ControlledTime();
@@ -190,7 +190,7 @@ public sealed class SilentChildLockTests
         }
     }
 
-    [Fact(Skip = ChildSilence.Pending)]
+    [Fact]
     public async Task The_lock_of_a_silent_child_waits_for_its_accepted_write_and_the_next_child_reads_what_it_wrote()
     {
         var silence = new ControlledTime();

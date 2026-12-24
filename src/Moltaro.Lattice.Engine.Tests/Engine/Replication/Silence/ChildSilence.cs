@@ -13,9 +13,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 // children. The children bear the silence of their master for a day, on the clock of the machine.
 internal static class ChildSilence
 {
-    // Shared by the tests that wait for the master's deadline, for the heartbeat of a child or for what they change in the handshake.
-    internal const string Pending = "A master does not end a silent child yet, and an idle child sends no heartbeat.";
-
     // Not the default of 30 s, which is also that of SlowPeerTimeout: a master that reads the wrong option fails.
     internal static readonly TimeSpan SilenceTimeout = TimeSpan.FromSeconds(21);
 

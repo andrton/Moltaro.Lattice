@@ -43,7 +43,8 @@ internal enum FrameKindEnum : ushort
     // was not executed and will not be. It has no payload, and its correlation id is 0.
     Closed = 12,
 
-    // From an idle master between complete transactions and replies. No acknowledgement is due.
+    // From either node once it has sent nothing for the interval its peer asked for, between complete messages. It
+    // confirms nothing, and no acknowledgement is due.
     Heartbeat = 13,
 
     // A new admission generation for fresh writes, between complete messages.

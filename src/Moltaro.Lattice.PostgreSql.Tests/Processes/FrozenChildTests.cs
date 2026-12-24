@@ -13,7 +13,7 @@ public sealed class FrozenChildTests
     // The patience of the waiting child. Below SlowPeerTimeout, so that no other deadline hands the lock on within it.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
-    [Fact(Skip = "A master does not end a silent child yet, and an idle child sends no heartbeat.")]
+    [Fact]
     public async Task A_child_process_that_the_system_stops_loses_its_lock_to_a_waiting_child_and_learns_of_it_when_it_goes_on()
     {
         Assert.SkipUnless(ProcessPause.Exists, ProcessPause.Missing);

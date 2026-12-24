@@ -16,7 +16,7 @@ public sealed class ChildHeartbeatTests
     // The child's own timeout makes a shorter or a longer interval than the master's; it only tells the master what to do.
     // The interval measured to the tick begins with a heartbeat: what wakes a child within one makes it set its timer anew,
     // to the millisecond.
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(12)]
     [InlineData(86_400)]
     public async Task An_idle_child_sends_one_heartbeat_at_the_interval_its_master_asks_for_and_nothing_a_tick_before(int ownTimeoutInSeconds)
@@ -50,7 +50,7 @@ public sealed class ChildHeartbeatTests
 
     // A tick before the interval the child sends something else; almost another interval later it still waits, for a tick,
     // which its timer rounds to a millisecond.
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("acknowledgement")]
     [InlineData("request")]
     public async Task Whatever_a_child_sends_starts_its_interval_again(string sending)
@@ -85,7 +85,7 @@ public sealed class ChildHeartbeatTests
 
     // An interval passes in the send of each frame but the last, and another between it and the next frame, once the
     // child has noted the time of the send.
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_child_whose_request_takes_longer_than_the_interval_puts_no_heartbeat_between_its_frames()
     {
         var signs = new SignsOfLife();
@@ -123,7 +123,7 @@ public sealed class ChildHeartbeatTests
     }
 
     // Five timeouts of the master.
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task An_idle_child_outlives_many_timeouts_and_keeps_its_exclusive_lock_and_its_heartbeats_move_no_position_and_repeat_no_acknowledgement()
     {
         var silence = new ControlledTime();
@@ -152,7 +152,7 @@ public sealed class ChildHeartbeatTests
 
     // Two timeouts of the master pass while the child holds back a change it received. The master's clock of delivery
     // stands still, so the age of that change does not end the child.
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData("suspension")]
     [InlineData("memory")]
     public async Task A_child_that_cannot_apply_a_change_yet_stays_connected_by_its_heartbeats_and_applies_it_later(string pause)
@@ -189,7 +189,7 @@ public sealed class ChildHeartbeatTests
     }
 
     // The suspended child is alive, and its change grows as old as a child may leave it.
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_heartbeat_gives_a_child_no_more_time_to_confirm_a_change()
     {
         var silence = new ControlledTime();

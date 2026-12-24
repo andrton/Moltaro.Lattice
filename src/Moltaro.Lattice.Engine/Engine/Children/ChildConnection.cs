@@ -39,8 +39,12 @@ internal sealed class ChildConnection
 
     private readonly LoadTurns _turns;
 
+    // The heartbeats of this node: their clock and the interval the child asked for.
     private readonly TimeProvider _silenceTime;
     private TimeSpan _heartbeatInterval;
+
+    // How long this node waits for the next byte of the child in the stream.
+    private readonly TimeSpan _silenceTimeout;
 
     // The replies owed to the child, which the sender sends.
     private readonly RecordedReplies _replies;
@@ -76,7 +80,7 @@ internal sealed class ChildConnection
     private readonly Action<ulong>? _beforeAcknowledgement;
 
     public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, LoadTurns turns, Func<long, bool> graceExpired,
-        EngineTestInputs? testInputs)
+        TimeSpan silenceTimeout, EngineTestInputs? testInputs)
     {
         _capture = capture;
         _writes = writes;
@@ -84,6 +88,7 @@ internal sealed class ChildConnection
             RootFramer.PayloadBytes + TransferBuffer.FirstPieceBytes;
         _turns = turns;
         _silenceTime = testInputs?.SilenceTime ?? TimeProvider.System;
+        _silenceTimeout = silenceTimeout;
         _inputs = testInputs;
         _beforeReplyDrain = testInputs?.BeforeMasterReplyDrain;
         _beforeAcknowledgement = testInputs?.BeforeMasterAcknowledgement;
@@ -752,9 +757,10 @@ internal sealed class ChildConnection
         }
     }
 
-    // Receives Applied and the frames of forwarded writes until the connection ends; any other frame or one not valid
-    // ends it (docs/design/milestone-1-engine-contract.md, "A connection on the master", "Acknowledgements"). A piece
-    // of a request the budget cannot hold stops the reading (RequestReceiver.AcceptAsync).
+    // Receives what the child sends until the connection ends; a frame that is not valid or not a child's ends it, and so
+    // does a child that sends no byte for the timeout (docs/design/milestone-1-engine-contract.md, "A connection on the
+    // master", "Acknowledgements", "Waiting"). A piece of a request the budget cannot hold stops the reading
+    // (RequestReceiver.AcceptAsync).
     private async Task ReceiveAsync(DeliveryCursor cursor, ulong readiness, CancellationToken cancellationToken)
     {
         var requests = _requests!;
@@ -763,11 +769,14 @@ internal sealed class ChildConnection
         var applied = readiness;
         var unacknowledged = false;
 
+        await using var reading = new ReadProgress(_inputs?.ChildSilenceTime ?? TimeProvider.System, _silenceTimeout, cancellationToken,
+            beforeDecision: _inputs?.BeforeMasterReceiveDecision);
+
+        // A child sends nothing until it is Ready, so the wait for its first frame has no timeout.
+        var frame = await _connection.ReceiveAsync(reading: null, cancellationToken).ConfigureAwait(false);
+
         while (true)
         {
-            requests.EndPauseOnceRead();
-            var frame = await _connection.ReceiveAsync(reading: null, cancellationToken).ConfigureAwait(false);
-
             switch (frame.Kind)
             {
                 case FrameKindEnum.Applied:
@@ -813,6 +822,15 @@ internal sealed class ChildConnection
 
                     break;
 
+                case FrameKindEnum.Heartbeat:
+                    // Once Closed is sent the rest of a request is dropped, and it stays unfinished.
+                    if (!_closed && requests.InProgress)
+                    {
+                        throw Protocol.Invalid("A heartbeat cannot split a forwarded write.");
+                    }
+
+                    break;
+
                 default:
                     throw Protocol.Invalid($"A child sent a {frame.Kind} frame where an acknowledgement or a request belongs.");
             }
@@ -821,6 +839,9 @@ internal sealed class ChildConnection
             {
                 Acknowledge(cursor, applied, ref unacknowledged);
             }
+
+            requests.EndPauseOnceRead();
+            frame = await _connection.ReceiveAsync(reading, cancellationToken).ConfigureAwait(false);
         }
     }
 

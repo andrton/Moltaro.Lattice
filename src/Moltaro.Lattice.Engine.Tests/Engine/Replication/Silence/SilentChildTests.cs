@@ -16,7 +16,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 public sealed class SilentChildTests
 {
     // A child sends nothing from its Hello until it is ready. The peer has the whole load and sends its first frame late.
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_child_is_waited_for_from_its_first_frame_after_the_load_and_reset_a_timeout_after_its_last_one()
     {
         var silence = new ControlledTime();
@@ -39,7 +39,7 @@ public sealed class SilentChildTests
     }
 
     // The frame takes almost four timeouts, and every part comes a tick before the one after the part before has passed.
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_frame_whose_parts_come_less_than_the_timeout_apart_is_taken_although_it_takes_longer_than_the_timeout()
     {
         var silence = new ControlledTime();
@@ -64,7 +64,7 @@ public sealed class SilentChildTests
 
     // The link holds a lock request of the child. It lets it go once the deadline has ended the receive and before the
     // master decides, and the master decides once the request waits in its socket.
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task Bytes_that_wait_in_the_system_when_the_timeout_ends_the_receive_are_read_first_and_the_child_keeps_its_connection()
     {
         var silence = new ControlledTime();
@@ -108,7 +108,7 @@ public sealed class SilentChildTests
     // The request of the child waits for the memory of the master, which reads nothing of its child meanwhile. The other
     // clocks of the master stand still, so that only this one could end the wait, and the child, made by hand, sends
     // nothing after its request that would begin another.
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_pause_of_the_masters_own_reading_longer_than_the_timeout_costs_the_child_nothing_and_the_wait_after_it_is_a_whole_one()
     {
         var silence = new ControlledTime();
@@ -144,7 +144,7 @@ public sealed class SilentChildTests
         Assert.False(await loaded.Peer.EndedInOrderAsync(), "The master ended the silent child in order, not by a reset.");
     }
 
-    [Theory(Skip = Pending)]
+    [Theory]
     [InlineData(LatticeRoleEnum.Master)]
     [InlineData(LatticeRoleEnum.Child)]
     public async Task Once_either_node_has_closed_no_timer_of_the_silence_lives_on_either_side(LatticeRoleEnum closes)
@@ -171,7 +171,7 @@ public sealed class SilentChildTests
     }
 
     // The heartbeat and the request after it reach the master together.
-    [Fact(Skip = Pending)]
+    [Fact]
     public async Task A_heartbeat_of_a_child_passes_between_two_whole_requests()
     {
         await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
