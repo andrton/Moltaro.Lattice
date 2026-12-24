@@ -939,7 +939,7 @@ their explicit expected revision.
 
   A MemoryOnly master has no leadership, so its revisions are as they were, and so are its
   `Int64` versions up to 65,535 members in a batch. A repeat whose leadership the store no longer
-  keeps, 1,000 later ones having written since, writes back a version that matches no state: the
+  keeps, about 1,000 later ones having written since, writes back a version that matches no state: the
   next conditional write of that object is refused with a conflict although nobody changed the
   entity. It can only refuse, never overwrite.
 
