@@ -16,10 +16,11 @@ internal static class ChildSilence
     // Shared by the tests that wait for the master's deadline, for the heartbeat of a child or for what they change in the handshake.
     internal const string Pending = "A master does not end a silent child yet, and an idle child sends no heartbeat.";
 
-    // The default, and what it makes of the interval.
-    internal static readonly TimeSpan SilenceTimeout = TimeSpan.FromSeconds(30);
+    // Not the default of 30 s, which is also that of SlowPeerTimeout: a master that reads the wrong option fails.
+    internal static readonly TimeSpan SilenceTimeout = TimeSpan.FromSeconds(21);
 
-    internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
+    // A third of the timeout.
+    internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(7);
 
     internal static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
