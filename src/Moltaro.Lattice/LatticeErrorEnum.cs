@@ -195,8 +195,8 @@ public enum LatticeErrorEnum
     /// <summary>
     /// A persistence provider reports that its session no longer leads the store: the connection
     /// that held the leadership has ended, another master advanced the store's leadership
-    /// number, or the store no longer holds what the session committed. Nothing the call would
-    /// have changed took effect.
+    /// number, or the store no longer holds everything the session saw confirmed. Nothing the
+    /// call would have changed took effect.
     /// </summary>
     /// <remarks>
     /// Only an <see cref="ILatticePersistenceSession"/> reports this error, to the engine. An

@@ -29,7 +29,9 @@ namespace Moltaro.Lattice;
 /// session had seen confirmed when the call began, and <see cref="ConfirmLeadershipAsync"/>
 /// returns false. The store may hold more: commits run beside a save, and a transaction whose
 /// reply was lost may stand. No commit waits for a transaction of the base or for this check.
-/// A connection that ended is no reason to refuse: what the store still holds is not repeated.
+/// A connection that ended is no reason to refuse: with nothing lost, the next call may go on
+/// over a new one. A call that meets the ended connection fails, and the next checkpoint
+/// saves again what changed since the last confirmed position.
 /// </para>
 /// <para>
 /// A call that changes the store reports its failure as one of three kinds, and the engine
@@ -141,6 +143,9 @@ public interface ILatticePersistenceSession
     /// </remarks>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> if the interval cannot be read in full.
+    /// <see cref="LatticeErrorEnum.LeadershipLost"/> if a connection opened for the read finds
+    /// that the session no longer leads the store, or that the store no longer holds everything
+    /// this session saw confirmed.
     /// </exception>
     /// <exception cref="OperationCanceledException">Reading was cancelled.</exception>
     IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(

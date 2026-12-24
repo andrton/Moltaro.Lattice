@@ -160,13 +160,23 @@ certain to be on only one of the two, so promote the one that has received more:
 `pg_last_wal_receive_lsn()` on each of them tells.
 
 **Let the master find the promoted standby.** Name every server that may lead in the connection
-string and ask for the primary: `Host=db1,db2;Target Session Attributes=primary`. After the
-promotion the master goes on there by itself, if it lost nothing and the promotion comes within
-`PersistenceRecoveryTimeout`. Do not leave the setting out: without it the master can take its
-store back on a standby that is not promoted yet, and a write whose reply was lost can then be
-reported as `Unavailable`, although it is there after the promotion. When one address follows the
-primary instead, move it only after the promotion; the driver accepts the setting for several
-hosts only.
+string and ask for the primary: `Host=db1,db2;Target Session Attributes=primary;Timeout=3`. After
+the promotion the master goes on there by itself, if it lost nothing and the promotion comes within
+`PersistenceRecoveryTimeout`.
+
+Keep both settings. Without `Target Session Attributes=primary` the master can take its store back
+on a standby that is not promoted yet, and a write whose reply was lost can then be reported as
+`Unavailable`, although it is there after the promotion. With a longer `Timeout` a server that goes
+silent, as after a power loss, keeps the master from the promoted one: the driver has to give up on
+the silent server and try the next before `PersistenceAttemptTimeout`, five seconds by default,
+ends the attempt. Otherwise the master becomes Faulted although the promotion was quick.
+
+Before the old server runs again, rebuild it as a standby of the new one. Started as it was, it
+still calls itself the primary. A master that opens the store there gets it without the writes made
+since, and no error says so.
+
+When one address follows the primary instead, move it only after the promotion; the driver accepts
+`Target Session Attributes=primary` for several hosts only.
 
 **Known limit:** today a write can be reported as successful after `PersistenceAttemptTimeout`,
 five seconds by default, although no standby has it. So do not promote a standby that was away
@@ -206,8 +216,10 @@ call can take up to twice the connection string's `Timeout` more, 30 seconds wit
 15, plus the lookup of the host name. That holds for an open, a close and a save of the base too.
 The lookup depends on the resolver of your system, so use one that is reliable.
 
-- If your callers need an answer sooner, set `Timeout=5`. A server that needs longer than that to
-  accept a connection can then not be opened.
+- If your callers need an answer sooner, set `Timeout=5` for a connection string that names one
+  server. One that names several needs `Timeout=3`, so that the master finds the promoted standby
+  ([keeping data in PostgreSQL](#keeping-data-in-postgresql)). A server that needs longer than that
+  to accept a connection can then not be opened.
 - If you do not use GSS (Kerberos) encryption, `GssEncryptionMode=Disable` halves the extra time.
   A server that requires it then refuses the connection.
 
