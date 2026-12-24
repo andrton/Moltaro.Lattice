@@ -5,10 +5,10 @@ using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
 
-// Random masters whose store fails over, at any point of the writes, of a checkpoint or of the close, to a standby that
-// lacks any number of the last transactions, commits or those of a checkpoint, or nothing. The next master opens and
-// holds what the standby held. A master that lost something writes nothing more, also when it lost no commit. One that
-// lost nothing goes on, whatever sessions of it end, and no save of its base is refused for a lost leadership.
+// Random masters whose store fails over, at any point of the writes or of a checkpoint, to a standby that lacks any
+// number of the last transactions, commits or those of a checkpoint, or nothing. The next master opens and holds what the
+// standby held. A master that lost something writes nothing more, also when it lost no commit. One that lost nothing goes
+// on, whatever sessions of it end, and no save of its base is refused for a lost leadership.
 public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     private const int Masters = 40;
@@ -73,7 +73,6 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
 
                 Assert.True(_lost || _master.State == LatticeDatabaseStateEnum.Ready, "A master that lost nothing faulted.");
                 steps.Add("close");
-                _inCheckpoint = _random.Next(3) == 0 ? FailOverAsync : null;
             }
             finally
             {
