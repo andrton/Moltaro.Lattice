@@ -94,7 +94,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
     {
         const string store = "two_at_once";
         var position = await CreateAsync(store);
-        var opens = await database.LeadershipNumberAsync(store) >> 32;
+        var number = await database.LeadershipNumberAsync(store);
 
         for (var round = 0; round < Rounds; round++)
         {
@@ -114,7 +114,9 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
             {
                 await using var master = await right;
                 Assert.Equal(position, master.Position);
-                opens++;
+                var taken = await database.LeadershipNumberAsync(store);
+                Assert.Equal((number >> 32) + 1, taken >> 32);
+                number = taken;
             }
             catch (LatticeException error) when (error.Error == LatticeErrorEnum.Unavailable)
             {
@@ -123,7 +125,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
 
             var refusal = await Assert.ThrowsAsync<LatticeException>(() => wrong);
             Assert.True(refusal.Error is LatticeErrorEnum.InvalidConfiguration or LatticeErrorEnum.Unavailable, refusal.ToString());
-            Assert.Equal(opens, await database.LeadershipNumberAsync(store) >> 32);
+            Assert.Equal(number, await database.LeadershipNumberAsync(store));
         }
     }
 
