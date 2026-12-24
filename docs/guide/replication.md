@@ -108,6 +108,7 @@ and you [open a new child](#when-a-child-falls-behind-or-disconnects) to go on.
 | Its machine died | The master notices after its `PeerSilenceTimeout`. |
 | It is cut off from the network, but still runs | Each end notices by itself, after its own `PeerSilenceTimeout`. Until then the child believes that it is connected. |
 | Its process was frozen, in a debugger or a suspended virtual machine | A pause of less than two thirds of the timeout, 20 seconds by default, usually changes nothing. After a longer one the child can find itself disconnected. |
+| It runs, but blocking calls, such as `Task.Wait`, hold every thread of its thread pool | It sends no heartbeats until a thread is free, so the same holds as for a frozen process. |
 | It is busy with a large change, or waits for memory | It still sends heartbeats, so it is not silent. But the master disconnects it if it has not applied a change within the master's `SlowPeerTimeout`. |
 
 The default suits most applications. If you change it, change it on the node that waits:

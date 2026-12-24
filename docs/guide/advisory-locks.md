@@ -125,8 +125,9 @@ longer while PostgreSQL is unavailable.
 
 A child that still runs can lose its lock in the same way:
 
-- **Its process was frozen,** in a debugger or a suspended virtual machine. It
-  learns of the loss soon after it runs again.
+- **Its process was frozen,** in a debugger or a suspended virtual machine, or
+  blocking calls held every thread of its thread pool for as long. It learns of
+  the loss soon after it runs again.
 - **It is cut off from the network.** It goes on running, and learns of the loss
   only after its own `PeerSilenceTimeout`. With the defaults, that can be up to
   about 10 seconds after the next caller got the lock, because the master may
