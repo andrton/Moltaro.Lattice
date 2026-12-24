@@ -16,8 +16,8 @@ internal sealed class Standby(string connectionString, string store)
     public string ConnectionString { get; } =
         new NpgsqlConnectionStringBuilder(connectionString) { ApplicationName = store, Pooling = false }.ConnectionString;
 
-    // The commits the standby holds, and the position of its base.
-    public (long Commits, decimal Base) Kept { get; private set; }
+    // The commits and the transactions of the base the standby holds.
+    public (long Commits, long Base) Kept { get; private set; }
 
     public async Task KeepAsync()
     {
@@ -39,16 +39,16 @@ internal sealed class Standby(string connectionString, string store)
         await ExecuteAsync($"BEGIN; {string.Concat(copies)} COMMIT");
     }
 
-    // The commits the store holds, and the position of its base.
-    public async Task<(long Commits, decimal Base)> ReadAsync()
+    // The commits and the transactions of the base the store holds.
+    public async Task<(long Commits, long Base)> ReadAsync()
     {
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync();
         await using var read = new NpgsqlCommand(
-            $"SELECT commits, (SELECT sequence FROM {store}.base_position) FROM {store}.control", connection);
+            $"SELECT commits, (SELECT generation FROM {store}.base_position) FROM {store}.control", connection);
         await using var reader = await read.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
-        return (reader.GetInt64(0), reader.GetDecimal(1));
+        return (reader.GetInt64(0), reader.GetInt64(1));
     }
 
     public Task EndSessionsAsync() => ExecuteAsync($"""

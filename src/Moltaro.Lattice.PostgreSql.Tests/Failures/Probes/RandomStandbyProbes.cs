@@ -6,15 +6,15 @@ using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
 
 // Random masters whose store fails over, at any point of the writes, of a checkpoint or of the close, to a standby that
-// lacks any number of the last commits, or nothing. The next master opens and holds what the standby held. A master
-// that lost nothing goes on, whatever sessions of it end, and no save of its base is refused for a lost leadership. No
-// standby here holds every commit and lacks only transactions of a finished checkpoint.
+// lacks any number of the last transactions, commits or those of a checkpoint, or nothing. The next master opens and
+// holds what the standby held. A master that lost something writes nothing more, also when it lost no commit. One that
+// lost nothing goes on, whatever sessions of it end, and no save of its base is refused for a lost leadership.
 public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     private const int Masters = 40;
 
     [PostgreSqlFact]
-    public async Task The_next_master_holds_what_the_store_held_after_a_failover_that_lost_commits_at_any_point()
+    public async Task The_next_master_holds_what_the_store_held_after_a_failover_that_lost_transactions_at_any_point()
     {
         var first = Random.Shared.Next(1_000_000);
         await Parallel.ForEachAsync(Enumerable.Range(first, Masters), new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (seed, _) =>
@@ -44,7 +44,7 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
 
         private bool _failedOver;
 
-        private bool _lostCommits;
+        private bool _lost;
 
         private int _quantity;
 
@@ -60,6 +60,7 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
             }, new EngineTestInputs
             {
                 CheckpointBatchRoots = _random.Next(1, 4),
+                DisableBackgroundMaintenance = true,
                 BeforeCheckpointRemovals = _ => Interlocked.Exchange(ref _inCheckpoint, null)?.Invoke() ?? Task.CompletedTask,
             });
             try
@@ -70,7 +71,7 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
                     await StepAsync(_random.Next(10));
                 }
 
-                Assert.True(_lostCommits || _master.State == LatticeDatabaseStateEnum.Ready, "A master that lost nothing faulted.");
+                Assert.True(_lost || _master.State == LatticeDatabaseStateEnum.Ready, "A master that lost nothing faulted.");
                 steps.Add("close");
                 _inCheckpoint = _random.Next(3) == 0 ? FailOverAsync : null;
             }
@@ -117,19 +118,10 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
             }
 
             var held = await _standby.ReadAsync();
-            var lostCommits = held.Commits != _standby.Kept.Commits;
-            if (!lostCommits && held.Base != _standby.Kept.Base)
-            {
-                return;
-            }
-
             steps.Add($"fail over from {held} to {_standby.Kept}");
             await _standby.FailOverAsync();
-            (_failedOver, _lostCommits) = (true, lostCommits);
-            if (lostCommits)
-            {
-                _model = _kept;
-            }
+            (_failedOver, _lost) = (true, held != _standby.Kept);
+            _model = _kept;
         }
 
         private async Task WriteAsync()
@@ -165,13 +157,13 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
             var refused = await Record.ExceptionAsync(() => batch.CommitAsync().AsTask());
             if (refused is null)
             {
-                Assert.False(_lostCommits, "A master wrote to a store that lost a commit.");
+                Assert.False(_lost, "A master wrote to a store that lost what it saw confirmed.");
                 _model = next;
                 return;
             }
 
             var error = Assert.IsType<LatticeException>(refused).Error;
-            Assert.True(_lostCommits || (duplicate && error == LatticeErrorEnum.DuplicateKey),
+            Assert.True(_lost || (duplicate && error == LatticeErrorEnum.DuplicateKey),
                 $"A master that lost nothing refused a write: {refused}");
         }
 
@@ -190,7 +182,7 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
             {
                 steps.Add("checkpoint");
                 var failure = await Record.ExceptionAsync(() => _master.CheckpointAsync());
-                if (failure is null || (_lostCommits && failure is LatticeException))
+                if (failure is null || (_lost && failure is LatticeException))
                 {
                     return;
                 }
