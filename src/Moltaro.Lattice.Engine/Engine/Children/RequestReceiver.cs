@@ -329,8 +329,8 @@ internal sealed class RequestReceiver : IDisposable
 
     // During such a wait the connection is watched: what the child sends meanwhile is received into the room of
     // its buffer, unread, and the end of the child's stream or a reset of the connection cancels departed. A child that
-    // has filled the room is there: an end behind that is found once the reading goes on, at the bound of the wait at
-    // the latest.
+    // has filled the room is there: an end or a reset behind that is found once the reading goes on, at the bound of
+    // the wait at the latest.
     private async Task WatchAsync(CancellationTokenSource departed, CancellationToken stop)
     {
         try

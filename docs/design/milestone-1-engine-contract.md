@@ -1276,14 +1276,16 @@ the Applied frames of the child are not read during the pause, and once the tran
 child has not acknowledged pass `PendingDeliveryByteLimit`, or the oldest of them is
 SlowPeerTimeout old, the master ends its connection, as for any child that falls behind ([the
 tail of the children](#the-tail-of-the-children)). A change already unacknowledged for half of
-SlowPeerTimeout when the pause began may so reach that age within the pause.
+SlowPeerTimeout when the pause began may so reach that age within the pause. So may a younger one
+when one pause follows another, each up to its own bound, before the Applied of the child is read:
+memory has then been short for about the whole of SlowPeerTimeout, and a healthy child is ended.
 
 A piece waits behind those ahead of it in the line of memory, as long as the one at the head
 waits, up to that one's bound. During a wait within the bound the connection is watched: what
 the child sends meanwhile is received into the room the buffer of the connection has, and the
 end of the child's stream or a reset of the connection ends the wait and the connection at once.
-A child that has filled that room is there: an end behind it is found once the reading goes on, at
-the bound of the wait at the latest.
+A child that has filled that room is there: an end or a reset behind it is found once the reading
+goes on, at the bound of the wait at the latest.
 
 ### The tail of the children
 
