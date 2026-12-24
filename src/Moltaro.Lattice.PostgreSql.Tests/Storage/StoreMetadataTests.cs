@@ -1,4 +1,5 @@
 using System.Transactions;
+using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
 
@@ -152,6 +153,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     [InlineData("unbound_id", "ALTER TABLE unbound_id.receipts DROP CONSTRAINT receipts_pkey")]
     [InlineData("unbound_entry", "ALTER TABLE unbound_entry.journal DROP CONSTRAINT journal_pkey")]
     [InlineData("wrong_comparison", "ALTER TABLE wrong_comparison.receipts ALTER COLUMN operation_id TYPE text COLLATE \"POSIX\"")]
+    [InlineData("missing_leaderships", "DROP TABLE IF EXISTS missing_leaderships.leaderships", Skip = NotBuiltYet.Leadership)]
     public Task Damaged_durable_metadata_cannot_be_replaced_on_reopen(string name, string damage) =>
         CheckDamageAsync(name, damage);
 
