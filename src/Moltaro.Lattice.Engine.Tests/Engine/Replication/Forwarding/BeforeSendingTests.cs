@@ -14,7 +14,7 @@ public sealed class BeforeSendingTests
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
 
         // Name holds a surrogate without its pair.
         var exception = await Assert.ThrowsAsync<LatticeException>(async () => await child.Set<PieceSchema.Piece>().InsertAsync(new PieceSchema.Piece { Id = 1, Name = "a\uD83Db" }));

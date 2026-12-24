@@ -218,7 +218,7 @@ public sealed class ChildWritePrecedenceTests
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var link = HeldChildLink.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(link.Address);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { DeliveryTime = new ControlledTime() });
         using var cancellation = new CancellationTokenSource();
         await link.HoldOnceAcknowledgedAsync();
 
@@ -239,7 +239,7 @@ public sealed class ChildWritePrecedenceTests
 
         try
         {
-            await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+            await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { DeliveryTime = new ControlledTime() });
             using var cancellation = new CancellationTokenSource();
 
             storage.Hold();
@@ -264,7 +264,7 @@ public sealed class ChildWritePrecedenceTests
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var link = HeldChildLink.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(link.Address);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { DeliveryTime = new ControlledTime() });
         using var cancellation = new CancellationTokenSource();
         await link.HoldOnceAcknowledgedAsync();
 
@@ -398,7 +398,7 @@ public sealed class ChildWritePrecedenceTests
             }
 
             admission.Hold();
-        });
+        }, time: new ControlledTime());
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address, inputs);

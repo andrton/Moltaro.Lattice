@@ -13,7 +13,7 @@ public sealed class ReplicationStatusTests
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var first = await ReplicationNodes.OpenChildAsync(relay.Address);
+        await using var first = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
         await using var second = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
         await Eventually.HoldsAsync(() => relay.FromChild.Any(frame => frame.Kind == FrameKindEnum.Applied),
             "The first child did not acknowledge readiness.");

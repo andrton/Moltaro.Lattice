@@ -945,6 +945,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
     }
 
+    // How often this node asks its peer for a sign of life: a third of the timeout, so that a late one does not end it.
+    private int HeartbeatIntervalMilliseconds => (int)(_options.PeerSilenceTimeout.Ticks / (3 * TimeSpan.TicksPerMillisecond));
+
     // Inside the close barrier, so shutdown finds the listener even if it races startup.
     // A MemoryOnly master needs a new identity only if it accepts children.
     private void StartListener(DatabaseParts parts, Guid? databaseId, IPAddress[]? addresses)
@@ -954,11 +957,11 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         if (_options.ListenUri is { } listenUri)
         {
-            var hello = HelloCheck.Of(databaseId ?? Guid.NewGuid(), history, schema.Fingerprint, LatticeRoleEnum.Master, 0, _options.DatabaseName!);
+            var hello = HelloCheck.Of(databaseId ?? Guid.NewGuid(), history, schema.Fingerprint, LatticeRoleEnum.Master, HeartbeatIntervalMilliseconds, _options.DatabaseName!);
             var capture = new Capture(parts.Arena, parts.Roots, _epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
             var forwarded = new ForwardedWrites(parts.Coordinator, _lifecycle, parts.Tables, parts.Arena, _locks, parts.Clock);
             var listener = ChildListener.Start(listenUri, addresses!, capture, forwarded, _options.OpenTimeout, _options.ConcurrentChildLoadLimit,
-                _testInputs);
+                _options.PeerSilenceTimeout, _testInputs);
 
             lock (_stateLock)
             {
@@ -1013,8 +1016,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             // A child holds nothing before it loads: an empty identity, history zero, an empty
             // fingerprint; it names the database it was given (Replication.HelloBody).
-            var heartbeat = (int)(_options.MasterSilenceTimeout.Ticks / (3 * TimeSpan.TicksPerMillisecond));
-            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, heartbeat, _options.DatabaseName!);
+            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, HeartbeatIntervalMilliseconds, _options.DatabaseName!);
             var master = await MasterLink.ConnectAsync(masterUri, _options.OpenTimeout, hello, _budget,
                 _testInputs?.DeliveryTime ?? TimeProvider.System, _testInputs?.BeforeChildSocketRead, token).ConfigureAwait(false);
 

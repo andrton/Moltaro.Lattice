@@ -86,11 +86,13 @@ The same choices exist for `TryAcquireSharedAsync`. Cancellation raises
   If still blocked, these calls raise `LatticeException` with
   `LockAcquisitionTimeout`. Set a positive default of at most one day.
   A per-call timeout can also be zero to check once.
-- A held lock has no lease. Cancelling the acquisition token after success
-  leaves the lock held. Always dispose the handle. Closing or faulting the
-  master or detecting a lost connection signals `LockLostToken`. Stop
-  protected work when signalled. Cancellation cannot undo an operation
-  already sent.
+- A held lock has no lease, and there is nothing to renew. You may hold it as
+  long as you need while this node is open and, on a child, stays
+  [connected to its master](#when-the-child-that-holds-a-lock-goes-silent).
+  Cancelling the acquisition token after success leaves the lock held. Always
+  dispose the handle. Closing or faulting the master or detecting a lost
+  connection signals `LockLostToken`. Stop protected work when signalled.
+  Cancellation cannot undo an operation already sent.
 - A retry can stop waiting while the original write can still publish. In
   that case, even an unrelated edit can delay release if it used the same
   connection or was also submitted locally on the master.
@@ -111,13 +113,82 @@ The child also waits for confirmation when cancelling a request or
 releasing a grant. If confirmation takes longer than `SlowPeerTimeout`,
 the child retires the connection. Other handles on that connection can
 lose ownership too. Disposal preserves an exception from your code.
-On disconnect, open a new child, acquire again and reread the data.
-The old handle cannot protect work on the new child. A disconnected
-holder may still be running, so guard external effects separately.
+
+## When the child that holds a lock goes silent
+
+Suppose a child holds `department:42` and its machine loses power. Nothing tells
+the master. Once it has heard nothing from the child for its
+`PeerSilenceTimeout`, 30 seconds by default, it ends the connection of the
+child. The lock goes to the next caller when every write that the master had
+accepted from the child has taken effect or failed for good. That can take
+longer while PostgreSQL is unavailable.
+
+A child that still runs can lose its lock in the same way:
+
+- **Its process was frozen,** in a debugger or a suspended virtual machine, or
+  blocking calls held every thread of its thread pool for as long. It learns of
+  the loss soon after it runs again.
+- **It is cut off from the network.** It goes on running, and learns of the loss
+  only after its own `PeerSilenceTimeout`. With the defaults, that can be up to
+  about 10 seconds after the next caller got the lock, because the master may
+  have heard from the child for the last time 10 seconds before the cut. It can
+  take longer, up to the child's whole timeout, if the network fails in one
+  direction first, if the operating system of the master gives up the
+  connection early, or if the master writes a lot right after the cut, stops or
+  is replaced. It takes longer still if the child is busy with a large change.
+
+Until the old holder learns of it, two callers can work under one exclusive
+lock. The master takes no write over a connection it has ended, and it hands the
+lock on only when the earlier ones have settled. The rest is up to your code.
+While it holds the lock:
+
+1. Put the writes of one edit into one [batch](writes-and-outcomes.md).
+   Otherwise the loss can leave the edit half done.
+2. Pass a token linked to `LockLostToken` to the protected work, as the
+   [example above](#skip-work-if-someone-else-is-busy) does, and stop when it is
+   signalled. The signal can come late, so make an e-mail or a call to another
+   system safe to repeat.
+
+After the loss:
+
+1. [Open a new child](replication.md#when-a-child-falls-behind-or-disconnects)
+   and take the exclusive lock again before you write anything. A write without
+   it can overwrite the work of the next holder.
+2. If a write was in flight,
+   [look up its outcome](writes-and-outcomes.md#looking-up-a-write).
+   - `Committed`: it was saved. Do not repeat the edit, or the update at the top
+     of this page adds the increase twice.
+   - `Rejected`, `Pending` or `Unknown`: it was not saved, and now that you hold
+     the exclusive lock again it no longer will be. Do not send it again, not
+     even with its ID, since it carries data you read under the old lock. Read
+     the data again and make the edit as a new write.
+   - `Expired`: you asked later than `OperationRetention` allows, 15 minutes by
+     default, for example after the machine was suspended. The write may have
+     been saved. Check the data itself before you make the edit again.
+
+   `Unknown` can also mean that nobody could answer, because the child was
+   disconnected or PostgreSQL was unavailable. In that case ask again first.
+
+A caller that waits for the lock of a silent child can give up before the lock
+is handed on, because `LockAcquisitionTimeout` is 30 seconds by default too. A
+second attempt with the same wait normally gets it. If the first attempt should
+already get it, do one of these:
+
+- Let the callers wait longer: raise `LockAcquisitionTimeout` where they run, or
+  pass a longer timeout for one request. They then also wait longer for a
+  holder that is alive.
+- Shorten `PeerSilenceTimeout`, for example to 10 seconds, on the master **and**
+  on its children. On the master alone, a child that is cut off would go on for
+  longer under a lock that another caller already holds. A healthy child that
+  pauses for more than about 6 seconds can then lose its locks as well. See
+  [how to choose the value](replication.md#when-the-other-end-goes-quiet).
+
+## Names
 
 Names are scoped to a database. Use well-formed Unicode with at least one
 non-whitespace character. The limit is 65,512 bytes in UTF-8. For example,
 an ASCII letter takes one byte and `🙂` takes four. An oversized name raises
-`ArgumentException` before the call can queue. Case, spaces and Unicode spelling matter.
-`department:42` and `Department:42` are independent. A colon has no special
-meaning. Use the same rule for constructing names across all callers.
+`ArgumentException` before the call can queue. Case, spaces and Unicode
+spelling matter. `department:42` and `Department:42` are independent. A colon
+has no special meaning. Use the same rule for constructing names across all
+callers.

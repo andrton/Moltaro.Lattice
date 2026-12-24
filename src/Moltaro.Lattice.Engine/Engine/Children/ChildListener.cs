@@ -31,6 +31,8 @@ internal sealed class ChildListener
 
     private readonly ForwardedWrites _writes;
 
+    private readonly TimeSpan _silenceTimeout;
+
     private readonly EngineTestInputs? _testInputs;
 
     private readonly CancellationTokenSource _closing = new();
@@ -47,12 +49,13 @@ internal sealed class ChildListener
 
     private Task _accepting = Task.CompletedTask;
 
-    private ChildListener(Socket[] sockets, Capture capture, ForwardedWrites writes, TimeSpan openTimeout, int loadLimit, Uri address,
-        EngineTestInputs? testInputs)
+    private ChildListener(Socket[] sockets, Capture capture, ForwardedWrites writes, TimeSpan openTimeout, int loadLimit, TimeSpan silenceTimeout,
+        Uri address, EngineTestInputs? testInputs)
     {
         _sockets = sockets;
         _capture = capture;
         _writes = writes;
+        _silenceTimeout = silenceTimeout;
         _testInputs = testInputs;
         Address = address;
         var limit = testInputs?.DescriptorLimit is { } given ? given() : DescriptorLimit.OfThisProcess();
@@ -70,7 +73,7 @@ internal sealed class ChildListener
     // Listens at the addresses the host of ListenUri names, and starts to accept. Fails as ListenSockets.Open does, with
     // nothing left open.
     public static ChildListener Start(Uri listenUri, IPAddress[] addresses, Capture capture, ForwardedWrites writes,
-        TimeSpan openTimeout, int loadLimit, EngineTestInputs? testInputs)
+        TimeSpan openTimeout, int loadLimit, TimeSpan silenceTimeout, EngineTestInputs? testInputs)
     {
         Socket[] sockets;
 
@@ -87,7 +90,7 @@ internal sealed class ChildListener
         try
         {
             var port = ((IPEndPoint)sockets[0].LocalEndPoint!).Port;
-            var listener = new ChildListener(sockets, capture, writes, openTimeout, loadLimit,
+            var listener = new ChildListener(sockets, capture, writes, openTimeout, loadLimit, silenceTimeout,
                 new UriBuilder(listenUri.Scheme, listenUri.Host, port).Uri, testInputs);
 
             // Even a connection already waiting in the backlog must start outside the opening context.
@@ -229,7 +232,7 @@ internal sealed class ChildListener
 
         try
         {
-            connection = new ChildConnection(accepted, _capture, _writes, Turns, GraceExpired, _testInputs);
+            connection = new ChildConnection(accepted, _capture, _writes, Turns, GraceExpired, _silenceTimeout, _testInputs);
         }
         catch (Exception)
         {

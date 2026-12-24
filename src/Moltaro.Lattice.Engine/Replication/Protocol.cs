@@ -21,7 +21,7 @@ internal static class Protocol
     public const uint Magic = 0x5454414C;
 
     // The version of the frame: its header, its check and the meaning of its kinds.
-    public const ushort Version = 5;
+    public const ushort Version = 6;
 
     // The bytes of the header of a frame (FrameHeader).
     public const int HeaderSize = 32;

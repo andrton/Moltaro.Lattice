@@ -85,9 +85,9 @@ internal sealed class ReadProgress : IAsyncDisposable
         return _beforeTake?.Invoke(_ending) ?? ValueTask.CompletedTask;
     }
 
-    // Once the timeout has ended the posted receive: true when the reader reads on, because bytes wait in the system
-    // or the receive was a later wait than the one that timed out; false when the time of its wait is up. On
-    // Windows Available does not see bytes moved into a posted receive; the receive itself returns those.
+    // Once the timeout has ended the posted receive: true when the reader reads on, because the next receive would
+    // return at once, with bytes, the end or a reset, or because the receive was a later wait than the one that timed
+    // out; false when the time of its wait is up. Not Available: on Windows it was seen at 0 while bytes waited.
     public async ValueTask<bool> ReadsOnAsync(Socket socket)
     {
         if (_beforeDecision is not null)
@@ -95,11 +95,11 @@ internal sealed class ReadProgress : IAsyncDisposable
             await _beforeDecision(socket).ConfigureAwait(false);
         }
 
-        var bytesWait = socket.Available > 0;
+        var returnsAtOnce = socket.Poll(0, SelectMode.SelectRead);
 
         lock (_gate)
         {
-            if (bytesWait)
+            if (returnsAtOnce)
             {
                 BytesCame();
 

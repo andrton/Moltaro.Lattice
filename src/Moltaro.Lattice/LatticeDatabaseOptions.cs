@@ -349,6 +349,10 @@ public sealed class LatticeDatabaseOptions
     /// subtracted from that total.
     /// </para>
     /// <para>
+    /// A child that sends nothing is given up after <see cref="PeerSilenceTimeout"/>, or after this
+    /// time if it leaves a change unconfirmed, whichever comes first.
+    /// </para>
+    /// <para>
     /// A child introduces itself to its master as soon as it is connected. The master disconnects
     /// a new connection that has not done so within a third of this time, 10 seconds by default.
     /// </para>
@@ -414,26 +418,45 @@ public sealed class LatticeDatabaseOptions
     public int ConcurrentChildLoadLimit { get; init; } = 10;
 
     /// <summary>
-    /// How long a ready child waits for the next byte from its master.
-    /// The default is 30 seconds. Only the child uses this setting.
+    /// How long this instance waits for the next byte from the node at the other end of a
+    /// replication connection before it treats that node as lost: a child for its master, a master
+    /// for each child. The default is 30 seconds.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The master sends a heartbeat when idle for one third of this interval,
-    /// rounded down to whole milliseconds. Every byte that arrives starts the wait again, even in
-    /// the middle of a frame. A byte has arrived once it reaches the child's machine, even when the
-    /// child is too busy to read it. Time spent applying changes or waiting for local memory is not
-    /// part of the wait. Opening uses <see cref="OpenTimeout"/>.
-    /// A heartbeat does not extend a write's <see cref="SlowPeerTimeout"/> or a
-    /// wait under <see cref="SynchronizationTimeout"/>.
+    /// Each instance uses its own value and tells the other end when it connects how often to give
+    /// a sign of life: a node that has sent nothing for one third of the value, rounded down to
+    /// whole milliseconds, sends a heartbeat. The values of a master and its children therefore
+    /// need not agree. Every byte that arrives starts the wait again, even in the middle of a
+    /// message. A byte has arrived once it reaches this machine, even when this instance is too busy
+    /// to read it. Time in which this instance does not read, because it applies changes or waits
+    /// for memory, is not part of the wait. The wait begins once the child is ready; opening uses
+    /// <see cref="OpenTimeout"/>. A heartbeat does not extend the time a child has to confirm a
+    /// change or a write under <see cref="SlowPeerTimeout"/>, nor a wait under
+    /// <see cref="SynchronizationTimeout"/>.
     /// </para>
     /// <para>
-    /// A shorter interval detects a stalled stream sooner but can disconnect a
-    /// child whose master or network pauses for longer than it. Scheduling
-    /// can delay detection. At expiry
-    /// the child disconnects with <see cref="LatticeStatusReasonEnum.MasterTimeout"/>.
-    /// Local reads remain available at the last applied position and can be stale.
-    /// Reopen the child to resume replication.
+    /// When the time has passed, a child disconnects with
+    /// <see cref="LatticeStatusReasonEnum.MasterTimeout"/>. Local reads remain available at the last
+    /// applied position and can be stale. Reopen the child to resume replication.
+    /// </para>
+    /// <para>
+    /// A master ends the connection of the child. The waiting lock requests of that child are
+    /// removed from the queue, and its locks go to the next callers once every write the master
+    /// had accepted from it has taken effect or failed for good. A child that still runs learns of
+    /// the loss through <see cref="ILatticeLockHandle.LockLostToken"/>: one that was frozen after it
+    /// runs again, one that is cut off from the network after its own value. Until then another
+    /// caller can hold the same lock.
+    /// </para>
+    /// <para>
+    /// Shorten the value so that the lock of a dead child reaches the next caller sooner, on the
+    /// master and on its children alike: a child that is cut off works on under its lock until its
+    /// own value has passed. Lengthen it for machines or networks that pause, such as a virtual
+    /// machine that is moved, on the node that waits, and raise <see cref="SlowPeerTimeout"/> there
+    /// as well, which ends the connection too while writes go on. The last byte can be a third of
+    /// this value old when a pause begins, so only a pause of less than two thirds is usually
+    /// harmless. Scheduling can delay detection. Values far below a second leave no room for the
+    /// timers of the system and disconnect healthy nodes.
     /// </para>
     /// <para>
     /// <see cref="Validate"/> and opening reject values below three milliseconds
@@ -441,7 +464,7 @@ public sealed class LatticeDatabaseOptions
     /// on either role.
     /// </para>
     /// </remarks>
-    public TimeSpan MasterSilenceTimeout { get; init; } = TimeSpan.FromSeconds(30);
+    public TimeSpan PeerSilenceTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// How long an operation may wait for this instance to reach a position: the position given
@@ -463,10 +486,21 @@ public sealed class LatticeDatabaseOptions
     /// holders and earlier waiters at the master. The default is 30 seconds.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Increase this when other callers routinely hold the same name longer.
     /// TryAcquire without a timeout never queues. This setting does not limit the
     /// lifetime of a held lock, network delays or a child's wait for replication.
+    /// </para>
+    /// <para>
+    /// The lock of a child that died or froze is handed on only once the master has given that
+    /// child up, after the master's <see cref="PeerSilenceTimeout"/>. Both are 30 seconds by default,
+    /// so a caller that was already waiting can give up before it would get the lock. If callers
+    /// should outlast a dead child, raise this value, or shorten that one on the master and its
+    /// children.
+    /// </para>
+    /// <para>
     /// <see cref="Validate"/> requires one tick through one day on either role.
+    /// </para>
     /// </remarks>
     public TimeSpan LockAcquisitionTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
@@ -773,9 +807,9 @@ public sealed class LatticeDatabaseOptions
             throw Invalid($"{nameof(ConcurrentChildLoadLimit)} must be positive.");
         }
 
-        if (MasterSilenceTimeout < TimeSpan.FromMilliseconds(3) || !IsFiniteTimeout(MasterSilenceTimeout))
+        if (PeerSilenceTimeout < TimeSpan.FromMilliseconds(3) || !IsFiniteTimeout(PeerSilenceTimeout))
         {
-            throw Invalid($"{nameof(MasterSilenceTimeout)} must be at least three milliseconds and at most one day.");
+            throw Invalid($"{nameof(PeerSilenceTimeout)} must be at least three milliseconds and at most one day.");
         }
 
         if (MemoryLimit is { } memory && memory < ArenaSegmentSize)

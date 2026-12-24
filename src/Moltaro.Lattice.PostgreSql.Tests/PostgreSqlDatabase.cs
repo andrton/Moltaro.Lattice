@@ -1,4 +1,3 @@
-using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Lanes;
 using Npgsql;
 
@@ -8,6 +7,11 @@ namespace Moltaro.Lattice.PostgreSql.Tests;
 // the administrative connection for creating and dropping it.
 public sealed class PostgreSqlDatabase : IAsyncLifetime
 {
+    // Creating or dropping a database waits for an immediate checkpoint, which syncs the files of every database of the
+    // server to the disk. On a workstation busy with other containers that took up to 17 s for these tests alone, and
+    // more than the minute of TestWait.Bound beside the tests of the whole solution.
+    private static readonly TimeSpan CheckpointBound = TimeSpan.FromMinutes(5);
+
     private readonly string _name = $"lattice_{Guid.NewGuid():N}";
 
     public string ConnectionString { get; private set; } = null!;
@@ -94,13 +98,11 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
         return (long)(await number.ExecuteScalarAsync())!;
     }
 
-    // Creating or dropping a database waits for an immediate checkpoint, which on a busy machine can outlast
-    // the 30 seconds a command of Npgsql gets by default.
     private static async Task ExecuteAsync(string sql)
     {
         await using var connection = new NpgsqlConnection(PostgreSqlLane.ConnectionString);
         await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = (int)TestWait.Bound.TotalSeconds };
+        await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = (int)CheckpointBound.TotalSeconds };
         await command.ExecuteNonQueryAsync();
     }
 }

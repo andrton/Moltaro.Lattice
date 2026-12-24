@@ -73,6 +73,17 @@ cleanup cannot be confirmed. Never leave an invisible holder on a healthy
 connection. After delivery, cancelling the acquisition token has no effect on
 ownership. The application must dispose the handle. There is no lease expiry.
 
+A child whose stream is silent beyond the master's deadline (`PeerSilenceTimeout`)
+is lost, and its grants end as they do on any loss. A child whose process is frozen
+is such a child. This detects a lost connection. It is not a lease the application
+renews. The application learns of it through the loss token of the handle
+([Q99](../work/open-questions-answered.md#q99-does-a-frozen-child-keep-its-advisory-locks)).
+A child that is cut off from the network but still runs can learn of it after the
+lock has gone on: up to a third of the timeout later when both nodes set the same
+value, unless the child is held up, the network failed in one direction first, or
+the master ended the connection sooner for another reason or was itself replaced
+([the bound](../design/milestone-1-engine-contract.md#a-connection-on-the-master)).
+
 ## Release, uncertain writes and loss
 
 **Chosen rule, option B.** Keep incompatible requests waiting until every covered

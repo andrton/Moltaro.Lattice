@@ -84,18 +84,51 @@ A child requires `MemoryOnly`. When an open child is short of memory or root slo
 at the next change, serves local reads at the position it has applied, and resumes in order
 when capacity returns.
 
-## When the stream goes quiet
+## When the other end goes quiet
 
-An idle master sends a small heartbeat every 10 seconds. A child waits up to
-`MasterSilenceTimeout`, 30 seconds by default, for the next byte from its master. When no byte
-arrives for that long, the child stays `Ready` and reports `Disconnected` with the reason
-`MasterTimeout`. Every byte that arrives starts the wait again, even in the middle of a frame.
-A byte has arrived once it reaches the child's machine, even when the child is too busy to
-read it.
+Suppose a machine loses power, or a network cable is pulled. Nothing tells the other end that
+the connection is gone. So each end listens for the other: a node with nothing to send still
+sends a small heartbeat every 10 seconds, and a node that receives nothing for 30 seconds
+treats the other as lost. That time is `PeerSilenceTimeout`. Every byte that arrives starts it
+again, and a byte has arrived once it reaches the machine, even when the instance there is too
+busy to read it.
 
-Shorten the timeout to detect a stalled stream sooner, or lengthen it for a slow network or a
-busy master; a short one can disconnect a healthy child. The heartbeat interval is a third of
-it. Values from three milliseconds to one day are accepted.
+**A child that hears nothing from its master** stays `Ready` and reports `Disconnected` with
+the reason `MasterTimeout`. It still answers local reads, which may be stale.
+
+**A master that hears nothing from a child** ends the connection of that child and goes on
+without it.
+
+Either way the child has lost its [locks](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent),
+and you [open a new child](#when-a-child-falls-behind-or-disconnects) to go on.
+
+| What happened to the child | What follows |
+| --- | --- |
+| Its process ended, and its machine runs | The system closes the connection, so the master usually notices at once. |
+| Its machine died | The master notices after its `PeerSilenceTimeout`. |
+| It is cut off from the network, but still runs | Each end notices by itself, after its own `PeerSilenceTimeout`. Until then the child believes that it is connected. |
+| Its process was frozen, in a debugger or a suspended virtual machine | A pause of less than two thirds of the timeout, 20 seconds by default, usually changes nothing. After a longer one the child can find itself disconnected. |
+| It runs, but blocking calls, such as `Task.Wait`, hold every thread of its thread pool | It sends no heartbeats until a thread is free, so the same holds as for a frozen process. |
+| It is busy with a large change, or waits for memory | It still sends heartbeats, so it is not silent. But the master disconnects it if it has not applied a change within the master's `SlowPeerTimeout`. |
+
+The default suits most applications. If you change it, change it on the node that waits:
+
+- **Shorten it** when callers wait for locks that a dead child may hold. Do so on the master and
+  on its children alike, since a child that is cut off goes on working
+  [under a lock it has lost](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent)
+  until it notices by itself. The price is that a healthy node that pauses can be disconnected
+  too, and a child then has to load all its data again.
+- **Lengthen it** when your machines or your network pause for longer and recover, as a virtual
+  machine can while it is moved: on the master for children that pause, on the children for a
+  master that pauses, on all of them for the network. Raise `SlowPeerTimeout` on the same nodes.
+  It is 30 seconds too, and while writes go on it ends the connection just the same: on the
+  master when a child has not confirmed a change, on a child when a write through it has no
+  answer. [Delivery settings](#delivery-settings-on-the-master) says what else it changes. The
+  locks of a child that really died are then held for longer.
+
+The values need not be equal. Each node tells the other how often it wants a heartbeat, a third
+of its own timeout. Values from three milliseconds to one day are accepted; others give
+`InvalidConfiguration`.
 
 ## When a child falls behind or disconnects
 
@@ -108,9 +141,13 @@ may be stale; a `WaitForPositionAsync` for a position the child has not reached 
 `SynchronizationTimeout` instead of letting you read older data as current.
 To resume:
 
-1. Check the outcome of any write that was in flight
-   ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)).
+1. If a write was in flight, keep its operation ID and its inputs, outside the process if you
+   will restart it.
 2. Dispose the child and open a new one with the same options. It loads the current data.
+   If the database comes from dependency injection, restart the process: it opens a new child.
+3. Check the outcome of that write on the new child, since a disconnected one cannot know it
+   ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)). If you held a lock,
+   [take it again first](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent).
 
 ### Delivery settings on the master
 
@@ -172,7 +209,7 @@ new object: check on demand or on a timer, not in a busy loop.
 | Observation | What to check |
 | --- | --- |
 | `Connected` with `Memory` or `RootSlots` | The child waits for space to receive or apply a change. Check its budget and let long reads finish; it resumes when space returns. |
-| `Ready` and `Disconnected` | `MasterClosed` is an orderly end of the stream, `ConnectionLost` a transport loss, `Unknown` no more specific cause. Check write outcomes and replace the child. |
+| `Ready` and `Disconnected` | `MasterClosed` is an orderly end of the stream, `ConnectionLost` a transport loss, `Unknown` no more specific cause. Replace the child, then check the outcome of writes that were in flight. |
 | `MasterTimeout` | The child read no byte from its master in time. Check the connection and the load on both nodes. |
 | `WriteTimeout` | A forwarded write or lookup timed out after the sender took it, and the child disconnected. Check outstanding writes on a connected node. |
 | `Faulted` | The instance cannot serve further data operations. Resolve outstanding write outcomes and close it. |

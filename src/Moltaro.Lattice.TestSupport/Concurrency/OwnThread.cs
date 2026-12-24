@@ -1,13 +1,10 @@
 namespace Moltaro.Lattice.TestSupport.Concurrency;
 
-// Runs a loop of a test on a thread of its own rather than on a thread of the pool. A loop whose every
-// await completes at once — a read on a child that has reached its position, a write of a MemoryOnly
-// master — never gives its thread back: started on the pool, such loops hold its threads for as long as
-// they run, and the timers, sockets and continuations of the tests beside them wait for threads the pool
-// adds only slowly. On a machine of 4 processors the pool starts with 4 threads, and tests on the Linux
-// runner of the CI have failed so. A loop given here is synchronous: it waits for an operation that
-// does not complete at once by blocking its own thread (Wait), which takes nothing from the pool, and
-// the loops stay truly concurrent.
+// Runs what holds its thread on a thread of its own rather than on one of the pool: a loop of a test whose every
+// await completes at once, or a read of the output of a process, which on Windows blocks until something comes.
+// The pool starts with a thread for each processor, 4 on a runner of the CI. Once all are held it adds one only
+// after seconds while the machine is busy, and until then no timer, socket or continuation of the tests beside runs:
+// a healthy child gives no sign of life. A loop given here waits by blocking its own thread (Wait).
 internal static class OwnThread
 {
     public static Task Run(Action loop) =>

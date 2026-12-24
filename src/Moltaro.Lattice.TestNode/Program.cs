@@ -19,6 +19,12 @@ internal static class Program
             return;
         }
 
+        if (args is ["lock-watcher", var watched])
+        {
+            await WatchLockAsync(new Uri(watched));
+            return;
+        }
+
         if (args is ["memory"])
         {
             await using var memory = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
@@ -56,11 +62,10 @@ internal static class Program
             MasterUri = address,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         });
-        const string name = "warehouse:1";
         var items = child.Set("Item");
         if (owner)
         {
-            await using var edit = await child.Locks.AcquireExclusiveAsync(name, TestWait.Bound);
+            await using var edit = await child.Locks.AcquireExclusiveAsync(NodeLock.Name, TestWait.Bound);
             using var batch = child.CreateWriteBatch();
             batch.Insert(Item(items, 1, 21));
             batch.Insert(Item(items, 2, 34));
@@ -70,15 +75,33 @@ internal static class Program
             return;
         }
 
-        await using var attempt = await child.Locks.TryAcquireSharedAsync(name);
+        await using var attempt = await child.Locks.TryAcquireSharedAsync(NodeLock.Name);
         Console.WriteLine(JsonSerializer.Serialize(attempt is null));
-        await using var read = await child.Locks.AcquireSharedAsync(name, TestWait.Bound);
+        await using var read = await child.Locks.AcquireSharedAsync(NodeLock.Name, TestWait.Bound);
         Console.WriteLine(JsonSerializer.Serialize(child.Position.ToString()));
         Console.WriteLine(JsonSerializer.Serialize(new[]
         {
             items.Get(PrimaryKey.Create(1, 1))!["Quantity"],
             items.Get(PrimaryKey.Create(1, 2))!["Quantity"],
         }));
+    }
+
+    // Holds the lock until it is lost, then reports whether the loss token was set and how the child is connected.
+    private static async Task WatchLockAsync(Uri address)
+    {
+        await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        {
+            DatabaseName = TestOptions.DatabaseName,
+            Role = LatticeRoleEnum.Child,
+            MasterUri = address,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+        });
+        await using var held = await child.Locks.AcquireExclusiveAsync(NodeLock.Name, TestWait.Bound);
+        Console.WriteLine(JsonSerializer.Serialize(true));
+        Console.WriteLine(JsonSerializer.Serialize(held.LockLostToken.WaitHandle.WaitOne(TestWait.Bound)));
+        SpinWait.SpinUntil(() => child.GetLocalStatus().Connection == LatticeConnectionStateEnum.Disconnected, TestWait.Bound);
+        Console.WriteLine(JsonSerializer.Serialize(child.GetLocalStatus().Connection));
+        Console.ReadLine();
     }
 
     private static async Task RunMasterAsync(string command, string store)

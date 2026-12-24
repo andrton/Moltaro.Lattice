@@ -26,7 +26,7 @@ public sealed class HeartbeatStreamTests
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = relay.Address,
-            MasterSilenceTimeout = TimeSpan.FromMilliseconds(9),
+            PeerSilenceTimeout = TimeSpan.FromMilliseconds(9),
         };
         await using var child = await ReplicationNodes.OpenChildAsync(options, new EngineTestInputs { SilenceTime = receiving });
         await AwaitReceiveAsync(receiving);

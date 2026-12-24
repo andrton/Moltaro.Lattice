@@ -72,6 +72,10 @@ internal sealed class EngineTestInputs
     // master and the waits of a ready child for bytes. Null uses system time.
     public TimeProvider? SilenceTime { get; init; }
 
+    // The other direction, apart from SilenceTime so that a test can move one and count its timers alone: the signs of
+    // life of a ready child, and the wait of its master for its next byte. Null uses system time.
+    public TimeProvider? ChildSilenceTime { get; init; }
+
     // Outside locks, after a socket read on a ready child and before consuming
     // the bytes. A test can delay the receive continuation past the deadline: that time does not count.
     public Func<CancellationToken, ValueTask>? BeforeChildReceiveCompletion { get; init; }
@@ -84,6 +88,11 @@ internal sealed class EngineTestInputs
     // Outside locks, on a ready child, once its receive deadline has ended the posted receive and before the reader
     // decides whether bytes arrived; given the child's socket, so that a test can make bytes wait in it.
     public Func<Socket, ValueTask>? BeforeChildReceiveDecision { get; init; }
+
+    // Outside locks, on the connection of a ready child on a master, once the deadline of its silence has ended the posted
+    // receive and before the master decides whether bytes arrived; given the socket of the master, so that a test can make
+    // bytes wait in it.
+    public Func<Socket, ValueTask>? BeforeMasterReceiveDecision { get; init; }
 
     // Outside locks, after freezing delivery evidence at receive expiry and
     // before notifying callers or cancelling either loop.

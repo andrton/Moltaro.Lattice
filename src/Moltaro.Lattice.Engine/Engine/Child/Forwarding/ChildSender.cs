@@ -1,10 +1,12 @@
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
 // The only writer to the child's socket once it is following. Send the
-// newest Applied before each request frame or on its own when idle.
+// newest Applied before each request frame or on its own when idle, and a
+// Heartbeat once nothing was sent for the interval the master asked for.
 // PendingRequests owns queue order, reply matching and the deadlines, that of each send included.
 // Socket storage stays with the connection until both loops have stopped.
 internal sealed class ChildSender(MasterLink link, PendingRequests pending, EngineTestInputs? inputs)
@@ -17,6 +19,11 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
     private long _applied = -1;
 
     private long _sentApplied = -1;
+
+    private readonly TimeProvider _time = inputs?.ChildSilenceTime ?? TimeProvider.System;
+
+    // When the last send ended.
+    private long _lastSent;
 
     public bool Ended => pending.Ended;
 
@@ -50,9 +57,14 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
     public async Task RunAsync(CancellationTokenSource ending)
     {
         var token = ending.Token;
-        pending.Start(ending);
         try
         {
+            // One timer for the connection, set before each wait for what is left of the interval. A wait with a
+            // timeout instead allocated about 110 bytes more for each forwarded write.
+            var interval = TimeSpan.FromMilliseconds(link.Master.HeartbeatIntervalMilliseconds);
+            await using var timer = PeerDeadline.CreateTimer(_time, static state => ((ChildSender)state!).Wake(), this);
+            _lastSent = _time.GetTimestamp();
+            pending.Start(ending);
             while (!token.IsCancellationRequested)
             {
                 var signal = Signal();
@@ -79,7 +91,17 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
                 }
                 else
                 {
-                    await signal.Task.WaitAsync(token).ConfigureAwait(false);
+                    var left = interval - _time.GetElapsedTime(_lastSent);
+                    if (left > TimeSpan.Zero)
+                    {
+                        timer.Change(PeerDeadline.TimerDelay(left), Timeout.InfiniteTimeSpan);
+                        await signal.Task.WaitAsync(token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        link.Connection.Add(FrameKindEnum.Heartbeat, 0, []);
+                        await FlushAsync(final: false, token).ConfigureAwait(false);
+                    }
                 }
             }
         }
@@ -126,6 +148,8 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
             remaining = remaining[sent..];
             pending.SentPart(onlyPartOfFinal: final && !remaining.IsEmpty);
         }
+
+        _lastSent = _time.GetTimestamp();
     }
 
     // Adds an Applied of the newest applied sequence when it was not sent yet; false when there is none to

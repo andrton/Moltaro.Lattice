@@ -77,7 +77,7 @@ internal sealed class HeldChildLink : IAsyncDisposable
 
     // Holds what the child sends from the moment the child has acknowledged its readiness position with
     // an Applied: a child acknowledges that position once it is ready, and an idle child sends nothing
-    // after it until a write.
+    // after it until a write or, a third of PeerSilenceTimeout later, a Heartbeat.
     public async Task HoldOnceAcknowledgedAsync()
     {
         await Eventually.HoldsAsync(() => FromChild.Any(frame => frame.Kind == FrameKindEnum.Applied), "The child did not acknowledge its readiness position.");

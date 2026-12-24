@@ -199,12 +199,12 @@ internal sealed class FrameConnection : IDisposable
     }
 
     // How far the stream of the peer has arrived, in bytes: the frames taken, the bytes received and not taken,
-    // and those the system holds for the next receive. ObjectDisposedException once the connection has ended.
+    // and those the system holds for the next receive, of which Windows may count none though some wait.
+    // ObjectDisposedException once the connection has ended.
     public long ArrivedBytes => TakenBytes + (_end - _start) + _socket.Available;
 
-    // Whether the system holds bytes of the peer for the next receive: once WaitForPeerAsync has completed, bytes
-    // rather than the end of the stream.
-    public bool HoldsUnreceived => _socket.Available > 0;
+    // For the tests of the engine: whether a receive would return at once, as it does while bytes wait.
+    internal bool HoldsUnreceived => _socket.Poll(0, SelectMode.SelectRead);
 
     // The bytes of the frames added and not sent yet.
     public int PendingBytes => _outgoing.WrittenCount;

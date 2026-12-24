@@ -52,7 +52,7 @@ public sealed class IdleRotationTests
             Role = LatticeRoleEnum.Child,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri!,
-            MasterSilenceTimeout = SilenceTimeout,
+            PeerSilenceTimeout = SilenceTimeout,
             SynchronizationTimeout = Bound,
         }, new EngineTestInputs { SilenceTime = receiving });
         await child.WaitForPositionAsync(first.Position, Bound);
