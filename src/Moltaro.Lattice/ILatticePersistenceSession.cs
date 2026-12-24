@@ -15,7 +15,12 @@ namespace Moltaro.Lattice;
 /// Compare IDs exactly. Borrow inputs only until the call completes.
 /// The engine alone interprets admission state, outcomes, effects and saved roots. Each
 /// commit checks the session's leadership number under a shared lock held through commit,
-/// and so does every transaction that saves the base.
+/// and so does every transaction that saves or moves the base. Such a transaction also
+/// checks that the store holds every commit this session had seen confirmed when the call
+/// began, and is refused with <see cref="LatticeErrorEnum.LeadershipLost"/> otherwise: a
+/// failover of the store can lose a commit, and with the states of a lost commit in its base
+/// the store no longer opens. Commits run meanwhile, so the store may hold more of them, and
+/// none may wait for this check.
 /// Access database control, generation state and receipts in that order.
 /// </para>
 /// <para>

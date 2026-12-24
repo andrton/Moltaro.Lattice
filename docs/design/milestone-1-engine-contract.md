@@ -2158,7 +2158,9 @@ either. Taking the leadership advances a leadership number kept in a row of its 
 Every transaction that changes the store — commit, base application, cleanup, receipt
 retirement, migration — reads that row under a shared lock and commits only when the
 number is still its own; the row is separate from the foreground control row, so the
-background applier still does not wait for commits. The master also checks its
+background applier still does not wait for commits. Base application also reads the count of
+commits in the control row, without a lock, and commits only when it is at least the count
+this master last saw confirmed: the number alone does not show that a failover lost a commit. The master also checks its
 leadership session at a configurable interval. When the session has ended, writes pause
 as during any unavailability of the store, and the master tries to take the leadership
 again within the storage recovery wait. It goes on only when it holds the lock again and
@@ -2226,7 +2228,8 @@ write.
   admission state alone. Other counters mean that
   the store lost a commit the master acknowledged, as after a failover of PostgreSQL to an
   asynchronous standby that had not received it: the master becomes Faulted at its next
-  write or its next check, and commits nothing on that store.
+  write or its next check, and commits nothing on that store. A save or a move of the base
+  that comes before is refused, by the count of commits.
 
 The PostgreSQL provider sorts the errors of its driver so. An error PostgreSQL reports
 for a statement, of severity ERROR, is a definite rejection: the provider ends the

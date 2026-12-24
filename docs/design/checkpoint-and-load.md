@@ -70,6 +70,11 @@ a set of changed roots writes only what changed, which suits hot data changed no
    sent.
 4. Every checkpoint transaction checks the leadership number, as a journal commit does,
    so a master that lost the store cannot write older images over a newer master's rows.
+   It also checks that the store holds at least as many commits as this master last saw
+   confirmed. A failover to a standby that had not received the last commit leaves the
+   number as it was, and rows of the lost commit in the base would lie past the end of the
+   journal: no master could open that store again. A checkpoint refused so is a failed one;
+   the master becomes Faulted at its next write or its next check of the leadership.
    Saves and moves take effect in the order the checkpoint makes them: once a save or a
    move follows one whose reply was lost, that earlier transaction can no longer commit,
    even when the network delivers it to the store later, so a removal never misses a row

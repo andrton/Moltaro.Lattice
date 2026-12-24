@@ -104,8 +104,7 @@ internal sealed partial class PostgreSqlSession(
         var committed = expectedSequence + (uint)successes;
         var target = (committed, lastRootId, _stored.Commits + 1);
         await ExecuteAsync(batch, control, target, largeProgress, cancellationToken).ConfigureAwait(false);
-        _stored = target;
-        _sent = null;
+        Confirmed(target);
         _committedOnce = true;
         AfterCommit(committed);
         return committed;
@@ -558,9 +557,16 @@ internal sealed partial class PostgreSqlSession(
             return false;
         }
 
+        Confirmed(counters);
+        return true;
+    }
+
+    // The control row holds these counters, as a commit or a read of the row confirmed.
+    private void Confirmed((ulong Sequence, long LastRootId, long Commits) counters)
+    {
         _stored = counters;
         _sent = null;
-        return true;
+        Volatile.Write(ref _confirmedCommits, counters.Commits);
     }
 
     // The leadership number and the counters of the control row. A missing row reads as the number 0, which no

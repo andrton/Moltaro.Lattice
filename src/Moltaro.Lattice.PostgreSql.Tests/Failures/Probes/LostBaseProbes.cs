@@ -7,14 +7,14 @@ using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
 
 // Probes against "the next master opens a store that lost commits and goes on with what it holds"
-// (docs/guide/hosting.md, "Keeping data in PostgreSQL"), when the earlier master saved the base before it noticed the
-// loss: in its close, or in the background, after which it faults at its next write as it has to.
+// (docs/guide/hosting.md, "Keeping data in PostgreSQL"), when the earlier master comes to save the base before it noticed
+// the loss: in its close, or in the background, after which it faults at its next write as it has to.
 public sealed class LostBaseProbes(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     [PostgreSqlTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_store_that_lost_a_commit_opens_with_what_it_holds_after_the_master_that_made_the_commit_saved_the_base(bool inTheBackground)
+    public async Task A_store_that_lost_a_commit_opens_with_what_it_holds_after_the_master_that_made_the_commit_came_to_save_the_base(bool inTheBackground)
     {
         var store = $"lost_base_{(inTheBackground ? "background" : "close")}";
         LatticePosition kept;
