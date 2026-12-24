@@ -90,15 +90,19 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
                 {
                     await FlushAsync(final: false, token).ConfigureAwait(false);
                 }
-                else if (interval - _time.GetElapsedTime(_lastSent) is var left && left > TimeSpan.Zero)
-                {
-                    timer.Change(PeerDeadline.TimerDelay(left), Timeout.InfiniteTimeSpan);
-                    await signal.Task.WaitAsync(token).ConfigureAwait(false);
-                }
                 else
                 {
-                    link.Connection.Add(FrameKindEnum.Heartbeat, 0, []);
-                    await FlushAsync(final: false, token).ConfigureAwait(false);
+                    var left = interval - _time.GetElapsedTime(_lastSent);
+                    if (left > TimeSpan.Zero)
+                    {
+                        timer.Change(PeerDeadline.TimerDelay(left), Timeout.InfiniteTimeSpan);
+                        await signal.Task.WaitAsync(token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        link.Connection.Add(FrameKindEnum.Heartbeat, 0, []);
+                        await FlushAsync(final: false, token).ConfigureAwait(false);
+                    }
                 }
             }
         }

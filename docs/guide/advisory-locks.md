@@ -131,7 +131,8 @@ A child that still runs can lose its lock in the same way:
   only after its own `PeerSilenceTimeout`. With the defaults, that can be up to
   about 10 seconds after the next caller got the lock, because the master may
   have heard from the child for the last time 10 seconds before the cut. It can
-  take longer, up to the child's whole timeout, if the master writes a lot right
+  take longer, up to the child's whole timeout, if the operating system of the
+  master gives up the connection early, or if the master writes a lot right
   after the cut, stops or is replaced, and longer still if the child is busy
   with a large change.
 
@@ -160,6 +161,9 @@ After the loss:
      the exclusive lock again it no longer will be. Do not send it again, not
      even with its ID, since it carries data you read under the old lock. Read
      the data again and make the edit as a new write.
+   - `Expired`: you asked later than `OperationRetention` allows, 15 minutes by
+     default, for example after the machine was suspended. The write may have
+     been saved. Check the data itself before you make the edit again.
 
    `Unknown` can also mean that nobody could answer, because the child was
    disconnected or PostgreSQL was unavailable. In that case ask again first.

@@ -1071,10 +1071,10 @@ child's value is two thirds of the master's or less. Three things make it longer
 - The child is held up. Its time counts only while it waits for bytes, so a child
   that applies a change or waits for memory begins its wait after that. A frozen
   child notices only after it runs again.
-- The master ends the connection sooner than by silence, for a change left
-  unconfirmed for its `SlowPeerTimeout` or for more history than its
-  `PendingDeliveryByteLimit`. A burst of writes right after the cut does that to
-  a healthy child.
+- The master ends the connection sooner than by silence: for a change left
+  unconfirmed for its `SlowPeerTimeout`, because its system gave up a send, or
+  for more history than its `PendingDeliveryByteLimit`, as a burst of writes
+  right after the cut leaves even for a healthy child.
 - The master stops, faults or is replaced. Its locks end with it, and the next
   master can grant them as soon as it is open.
 
@@ -1084,7 +1084,10 @@ the cut.
 No write over that connection takes effect after its locks have gone on. The end
 of the connection and the registration of a forwarded write take one gate
 (Locks.MasterLockConnection): a write is registered before the end, and the locks
-wait until it is published or definitely refused, or it is never submitted. So
+wait until it is published or definitely refused, or it is never submitted.
+Behind a replaced Durable master the store ensures it: opening waits for the
+transactions of the earlier master that hold the leadership number and then
+advances it, after which no other transaction of that master can commit. So
 once the holder has the name again with an exclusive lock, a write of the old
 connection that a lookup does not find will not be published later. A shared
 lock does not show this: it can be granted beside the shared lock of the old
