@@ -87,7 +87,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
     public async Task A_master_whose_store_lost_a_commit_can_neither_save_the_base_nor_move_its_position(bool ofRefusals)
     {
         var store = ofRefusals ? "base_lost_refusal" : "base_lost_write";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         var provider = database.Provider(store);
         var saved = new LatticeSavedRoot(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>(new byte[] { 10 }));
         var newer = saved with { RootId = 2, Image = new ReadOnlySequence<byte>(new byte[] { 20 }) };
@@ -125,7 +125,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
     {
         const string store = "base_lost_settled";
         await using var proxy = new NetworkProxy(database.ConnectionString);
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), async (session, token) =>
         {
             await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, ProgressReports.Ignored, token);

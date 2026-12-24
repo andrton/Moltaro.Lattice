@@ -16,7 +16,7 @@ public sealed class LostStateTests(PostgreSqlDatabase database) : IClassFixture<
     public async Task A_write_that_expects_the_state_of_a_lost_commit_conflicts_on_the_next_master(string token, string kind)
     {
         var store = $"lost_state_{kind}";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         var write = new ExpectingWrite(token, kind, inABatch: false);
         LatticeWriteResult lost;
         KeptState expected;

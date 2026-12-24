@@ -1,3 +1,4 @@
+using System.Data;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -6,11 +7,13 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 // any number of the last ones, so what it holds is the store as it was between two transactions (KeepAsync). A failover
 // ends the sessions of the master and leaves the store with what the standby holds. A master or a session opened with
 // another connection string than the one given here keeps its connections, which then meet the store of the standby.
-internal sealed class Standby(string connectionString, string store)
+// Its statements go over one connection of its own, one at a time, which a failover does not end.
+internal sealed class Standby(string connectionString, string store) : IAsyncDisposable
 {
     private static readonly string[] Tables = ["control", "receipts", "journal", "base", "base_position", "leadership", "leaderships"];
 
-    private readonly string _connectionString = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
+    private readonly NpgsqlConnection _connection =
+        new(new NpgsqlConnectionStringBuilder(connectionString) { ApplicationName = "standby", Pooling = false }.ConnectionString);
 
     // For the master: names its sessions, so that a failover ends those of this store alone.
     public string ConnectionString { get; } =
@@ -42,10 +45,8 @@ internal sealed class Standby(string connectionString, string store)
     // The commits and the transactions of the base the store holds.
     public async Task<(long Commits, long Base)> ReadAsync()
     {
-        await using var connection = new NpgsqlConnection(_connectionString);
-        await connection.OpenAsync();
-        await using var read = new NpgsqlCommand(
-            $"SELECT commits, (SELECT generation FROM {store}.base_position) FROM {store}.control", connection);
+        await using var read = await CommandAsync(
+            $"SELECT commits, (SELECT generation FROM {store}.base_position) FROM {store}.control");
         await using var reader = await read.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
         return (reader.GetInt64(0), reader.GetInt64(1));
@@ -56,11 +57,22 @@ internal sealed class Standby(string connectionString, string store)
         WHERE application_name = '{store}' AND datname = current_database()
         """);
 
+    public ValueTask DisposeAsync() => _connection.DisposeAsync();
+
     private async Task ExecuteAsync(string sql)
     {
-        await using var connection = new NpgsqlConnection(_connectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = await CommandAsync(sql);
         await command.ExecuteNonQueryAsync();
+    }
+
+    // On the connection, which the first statement opens.
+    private async Task<NpgsqlCommand> CommandAsync(string sql)
+    {
+        if (_connection.State == ConnectionState.Closed)
+        {
+            await _connection.OpenAsync();
+        }
+
+        return new NpgsqlCommand(sql, _connection);
     }
 }

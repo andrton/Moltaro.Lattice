@@ -18,7 +18,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
         bool writing)
     {
         var store = writing ? "lost_commit_write" : "lost_commit_idle";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         await using (var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -55,7 +55,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
     public async Task A_master_whose_store_lost_a_commit_of_only_its_admission_state_faults_at_its_next_check()
     {
         const string store = "lost_state_commit";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         await using (var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,

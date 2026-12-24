@@ -22,7 +22,7 @@ public sealed class LostCheckpointTests(PostgreSqlDatabase database) : IClassFix
         bool writing)
     {
         var store = writing ? "lost_checkpoint_write" : "lost_checkpoint_idle";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         await using (var master = await OpenAsync(standby.ConnectionString, store, writing ? TimeSpan.FromDays(1) : TimeSpan.FromMilliseconds(200)))
         {
             var items = master.Set("Item");
@@ -50,7 +50,7 @@ public sealed class LostCheckpointTests(PostgreSqlDatabase database) : IClassFix
     public async Task A_checkpoint_or_a_close_that_comes_first_to_a_store_without_the_last_checkpoint_leaves_it_as_it_is(bool closing)
     {
         var store = $"met_by_{(closing ? "close" : "checkpoint")}";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         Func<Task>? beside = null;
         var master = await OpenAsync(standby.ConnectionString, store, TimeSpan.FromDays(1), () => Interlocked.Exchange(ref beside, null)?.Invoke());
         try
@@ -93,7 +93,7 @@ public sealed class LostCheckpointTests(PostgreSqlDatabase database) : IClassFix
     public async Task A_session_whose_store_lost_what_it_saw_confirmed_can_neither_change_the_base_nor_take_its_leadership_back(string lost)
     {
         var store = $"lost_{lost}";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         await ProviderLosses.LostTransactionAsync(new LatticePostgreSqlProvider(standby.ConnectionString, store), lost, standby.KeepAsync, async session =>
         {
             await standby.FailOverAsync();
@@ -106,7 +106,7 @@ public sealed class LostCheckpointTests(PostgreSqlDatabase database) : IClassFix
     public async Task A_session_whose_store_lost_a_new_partition_can_neither_change_the_base_nor_take_its_leadership_back_and_the_next_open_makes_it_again()
     {
         const string store = "lost_partition";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         var provider = new LatticePostgreSqlProvider(standby.ConnectionString, store);
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
             await session.CommitAsync(0, 0, new byte[] { 1 }, default, ProgressReports.Ignored, token), create: true);
@@ -196,7 +196,7 @@ public sealed class LostCheckpointTests(PostgreSqlDatabase database) : IClassFix
     public async Task A_checkpoint_goes_on_after_its_connection_ended_between_two_of_its_calls()
     {
         const string store = "cut_checkpoint";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(standby.ConnectionString, store), async (session, token) =>
         {
             await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, ProgressReports.Ignored, token);

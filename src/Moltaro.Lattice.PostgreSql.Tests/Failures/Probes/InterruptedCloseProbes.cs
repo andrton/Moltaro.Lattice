@@ -24,7 +24,7 @@ public sealed class InterruptedCloseProbes(PostgreSqlDatabase database) : IClass
     public async Task A_close_interrupted_by_a_failover_ends_and_the_next_master_holds_what_the_standby_held(string lost, int changed)
     {
         var store = $"interrupted_close_{lost}_{changed}";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         var closing = false;
         var reached = false;
         async Task FailOverAsync(CancellationToken token)

@@ -15,7 +15,7 @@ public sealed class LostCheckpointProbes(PostgreSqlDatabase database) : IClassFi
     public async Task Every_write_survives_a_failover_that_lost_a_whole_checkpoint_and_no_commit(string change)
     {
         var store = $"lost_checkpoint_{change}";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         await ExpectStoredAsync(standby.ConnectionString, store, null, async (master, expected) =>
         {
             var items = master.Set("Item");
@@ -44,7 +44,7 @@ public sealed class LostCheckpointProbes(PostgreSqlDatabase database) : IClassFi
     public async Task Every_write_survives_a_failover_in_the_middle_of_a_checkpoint_that_lost_its_first_save_and_no_commit(int changed)
     {
         var store = $"lost_save_{changed}";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         var noticing = new NpgsqlConnectionStringBuilder(standby.ConnectionString) { KeepAlive = 1 }.ConnectionString;
         var failing = false;
         async Task FailOverAsync(CancellationToken token)

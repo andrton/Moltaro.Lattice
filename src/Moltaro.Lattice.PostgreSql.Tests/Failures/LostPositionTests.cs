@@ -12,7 +12,7 @@ public sealed class LostPositionTests(PostgreSqlDatabase database) : IClassFixtu
     public async Task The_next_master_of_a_store_that_lost_a_commit_refuses_its_position_and_takes_the_one_before_it()
     {
         const string store = "lost_position";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         LatticePosition kept;
         LatticePosition lost;
         await using (var earlier = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, store)))
@@ -40,7 +40,7 @@ public sealed class LostPositionTests(PostgreSqlDatabase database) : IClassFixtu
     public async Task Two_masters_that_open_the_same_stored_state_refuse_the_positions_of_each_other()
     {
         const string store = "same_state";
-        var standby = new Standby(database.ConnectionString, store);
+        await using var standby = new Standby(database.ConnectionString, store);
         await using (var earlier = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, store)))
         {
             var written = earlier.Set("Item");

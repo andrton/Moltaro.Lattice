@@ -50,6 +50,8 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
 
         public async Task PlayAsync()
         {
+            // Closes its connection with the run.
+            await using var standby = _standby;
             _master = EngineDatabase.Create(new LatticeDatabaseOptions
             {
                 DatabaseName = TestOptions.DatabaseName,
@@ -186,7 +188,7 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
                     return;
                 }
 
-                Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, Assert.IsType<LatticeException>(failure).Error);
+                Assert.True(failure is LatticeException { Error: LatticeErrorEnum.IndeterminateOutcome }, failure.ToString());
                 Assert.True(attempt < 4, $"No checkpoint of a master that lost nothing succeeds: {failure}");
             }
         }
