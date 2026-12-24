@@ -8,8 +8,13 @@ internal sealed class WatchedProvider(ILatticePersistenceProvider store, long la
 {
     private readonly TaskCompletionSource<WatchedCall> _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    private int _calls;
+
     // The first call watched, once it has begun.
     public Task<WatchedCall> First => _first.Task;
+
+    // The calls watched so far.
+    public int Calls => Volatile.Read(ref _calls);
 
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
         ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce, CancellationToken cancellationToken) =>
@@ -23,6 +28,7 @@ internal sealed class WatchedProvider(ILatticePersistenceProvider store, long la
         }
 
         var call = new WatchedCall();
+        Interlocked.Increment(ref _calls);
         _first.TrySetResult(call);
         return call;
     }

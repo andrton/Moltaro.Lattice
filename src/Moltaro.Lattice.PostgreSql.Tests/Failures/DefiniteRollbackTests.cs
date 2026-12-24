@@ -32,4 +32,29 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
 
         Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 2, [3] = 3 }, await StoredAsync(database.ConnectionString, "rolled_back"));
     }
+
+    // The connection ends once the refusal is read, before the provider has rolled the transaction back.
+    [PostgreSqlTheory]
+    [InlineData("commit", Skip = StoreRefusal.EndNotMended)]
+    [InlineData("save")]
+    [InlineData("move")]
+    public async Task A_change_refused_as_its_connection_ended_reports_Unavailable_and_the_session_makes_it_once_it_leads(string change)
+    {
+        var store = $"refused_{change}";
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        await ProviderLosses.RefusedChangeAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), change, async send =>
+        {
+            var refusal = await StoreRefusal.OfAsync(database.ConnectionString, store, change);
+            using var reading = refusal.WhenRead(proxy.Cut);
+            try
+            {
+                await send();
+            }
+            finally
+            {
+                proxy.Restore();
+                await refusal.LiftAsync();
+            }
+        });
+    }
 }

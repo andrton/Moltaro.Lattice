@@ -41,8 +41,6 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     // SendBufferBytes.
     private const int SlowestBytesPerSecond = 64 * 1024;
 
-    private const string EndNotMended = "The provider reads the rest of a call that the store refused to its end, without a deadline.";
-
     [PostgreSqlFact]
     public async Task A_write_batch_whose_transfer_takes_three_attempt_timeouts_commits()
     {
@@ -135,7 +133,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
 
     // A store that has refused a batch and answers is not lost, however long it takes the rest of the batch. The
     // connection asks for a large send buffer, so that every system holds that rest for longer than the timeout.
-    [PostgreSqlFact(Skip = EndNotMended)]
+    [PostgreSqlFact(Skip = StoreRefusal.EndNotMended)]
     public async Task A_large_write_batch_the_store_refuses_leaves_the_master_Ready_at_the_default_attempt_timeout_however_slow_the_path()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);

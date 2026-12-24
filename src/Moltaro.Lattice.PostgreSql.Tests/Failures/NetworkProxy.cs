@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -21,6 +22,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private bool _refusing;
     private bool _receiving = true;
     private bool _droppingReplies;
+    private byte[]? _heldFrom;
     private long? _bytesPerSecond;
     private long _forwarded;
 
@@ -140,6 +142,15 @@ internal sealed class NetworkProxy : IAsyncDisposable
             {
                 pair.Replies = new(TaskCreationOptions.RunContinuationsAsynchronously);
             }
+        }
+    }
+
+    // Holds what the server sends on the connection on which the text comes first, from there on, until ReleaseReplies.
+    public void HoldRepliesFrom(string text)
+    {
+        lock (_gate)
+        {
+            _heldFrom = Encoding.UTF8.GetBytes(text);
         }
     }
 
@@ -471,6 +482,12 @@ internal sealed class NetworkProxy : IAsyncDisposable
                 lock (_gate)
                 {
                     pair.Answered = true;
+                    if (_heldFrom is { } text && buffer.AsSpan(0, read).IndexOf(text) >= 0)
+                    {
+                        _heldFrom = null;
+                        pair.Replies = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    }
+
                     dropping = _droppingReplies || pair.Unheard;
                     released = pair.Replies?.Task;
                     pair.ReplyHeld = released is not null;

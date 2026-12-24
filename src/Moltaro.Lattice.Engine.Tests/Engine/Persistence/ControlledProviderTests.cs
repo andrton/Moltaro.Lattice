@@ -40,6 +40,38 @@ public sealed class ControlledProviderTests
             });
     }
 
+    // Its session has no connection to lose, so the test gives it one: once a change is refused, the calls of the
+    // leadership's connection fail until it is confirmed.
+    [Theory]
+    [InlineData("commit")]
+    [InlineData("save")]
+    [InlineData("move")]
+    public async Task A_change_refused_as_its_connection_ended_reports_Unavailable_and_the_session_makes_it_once_it_leads(string change)
+    {
+        var provider = new ControlledProvider();
+        await ProviderLosses.RefusedChangeAsync(provider, change, async send =>
+        {
+            Task Refuse() => Task.FromException(new LatticeException(LatticeErrorEnum.Unavailable, "Rolled back."));
+            (provider.Committing, provider.Saving, provider.Moving) = (_ => Refuse(), (_, _) => Refuse(), _ => Refuse());
+            try
+            {
+                await send();
+            }
+            finally
+            {
+                (provider.Committing, provider.Saving, provider.Moving) = (LosesLeadership, null, null);
+                provider.Confirming = _ =>
+                {
+                    provider.Committing = null;
+                    return Task.FromResult(true);
+                };
+            }
+        });
+
+        static Task LosesLeadership(CancellationToken token) =>
+            Task.FromException(new LatticeException(LatticeErrorEnum.LeadershipLost, "The connection ended."));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
