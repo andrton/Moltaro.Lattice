@@ -1,9 +1,7 @@
 using System.Diagnostics;
-using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
+using static Moltaro.Lattice.PostgreSql.Tests.Failures.Progress.Blobs;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 
@@ -44,8 +42,6 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     private const int SlowestBytesPerSecond = 64 * 1024;
 
     private const string EndNotMended = "The provider reads the rest of a call that the store refused to its end, without a deadline.";
-
-    private static readonly TimeSpan DefaultAttempt = new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName }.PersistenceAttemptTimeout;
 
     [PostgreSqlFact]
     public async Task A_write_batch_whose_transfer_takes_three_attempt_timeouts_commits()
@@ -93,7 +89,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
             batch.Insert(Blob(blobs, id, Transfer.ThreeTimeouts / Parts));
         }
 
-        await RefuseWritesAsync("slow_refused");
+        var refusal = await StoreRefusal.OfAsync(database.ConnectionString, "slow_refused", "commit");
         proxy.BytesPerSecond = Transfer.BytesPerSecond;
         var refused = await Assert.ThrowsAsync<LatticeException>(() => batch.CommitAsync().AsTask().WaitAsync(Transfer.Bound));
 
@@ -102,7 +98,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         Assert.Null(blobs.Get(1L));
 
         proxy.BytesPerSecond = null;
-        await ExecuteAsync("DROP TRIGGER refuse ON slow_refused.receipts");
+        await refusal.LiftAsync();
         Assert.True((await blobs.InsertAsync(Blob(blobs, 1, 1)).AsTask().WaitAsync(TestWait.Bound)).Changed);
     }
 
@@ -152,7 +148,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
             batch.Insert(Blob(blobs, id, (Transfer.LargeGroupBytes + Transfer.Margin) / Parts));
         }
 
-        await RefuseWritesAsync("refused_tail");
+        var refusal = await StoreRefusal.OfAsync(database.ConnectionString, "refused_tail", "commit");
         proxy.BytesPerSecond = SlowestBytesPerSecond;
         var refused = await Assert.ThrowsAsync<LatticeException>(() => batch.CommitAsync().AsTask().WaitAsync(Transfer.Bound));
 
@@ -160,7 +156,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
 
         proxy.BytesPerSecond = null;
-        await ExecuteAsync("DROP TRIGGER refuse ON refused_tail.receipts");
+        await refusal.LiftAsync();
         Assert.True((await blobs.InsertAsync(Blob(blobs, 1, 1)).AsTask().WaitAsync(TestWait.Bound)).Changed);
     }
 
@@ -229,12 +225,6 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         Assert.True(written.Changed);
     }
 
-    // Refuses each write from its first rows on, until the trigger is dropped.
-    private Task RefuseWritesAsync(string store) => ExecuteAsync($"""
-        CREATE FUNCTION {store}.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
-        CREATE TRIGGER refuse BEFORE INSERT ON {store}.receipts FOR EACH ROW EXECUTE FUNCTION {store}.refuse()
-        """);
-
     // The close has saved the one write of the store, whose value takes the bytes given.
     private async Task ExpectBaseAsync(string store, int bytes)
     {
@@ -248,48 +238,4 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         Assert.Equal(1L, reader.GetInt64(0));
         Assert.True(reader.GetInt64(1) >= bytes, $"The base holds {reader.GetInt64(1)} bytes.");
     }
-
-    private async Task ExecuteAsync(string sql)
-    {
-        await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await using var command = new NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-    }
-
-    private static LatticeDatabaseOptions Options(ILatticePersistenceProvider provider, TimeSpan? attempt = null) => new()
-    {
-        DatabaseName = TestOptions.DatabaseName,
-        PersistenceProvider = provider,
-        Schema = BlobSchema(),
-        PersistenceAttemptTimeout = attempt ?? Transfer.AttemptTimeout,
-        LeadershipCheckInterval = TimeSpan.FromDays(1),
-
-        // No checkpoint starts before the close.
-        CheckpointAge = TimeSpan.FromDays(1),
-    };
-
-    // An entity whose value takes the bytes given, which no layer can compress.
-    private static LatticeRecord Blob(ILatticeSet blobs, long id, int bytes)
-    {
-        var data = new byte[bytes];
-        new Random((int)id).NextBytes(data);
-        return new(blobs.EntityType) { ["Id"] = id, ["Data"] = data };
-    }
-
-    private static LatticeSchema BlobSchema() => LatticeSchema.Compile("""
-        {
-          "SchemaVersion": 1,
-          "EntityTypes": [
-            {
-              "Id": 1, "Name": "Blob",
-              "Fields": [
-                { "Id": 1, "Name": "Id", "Type": "Int64" },
-                { "Id": 2, "Name": "Data", "Type": "Binary" }
-              ],
-              "PrimaryKey": [1]
-            }
-          ]
-        }
-        """);
 }

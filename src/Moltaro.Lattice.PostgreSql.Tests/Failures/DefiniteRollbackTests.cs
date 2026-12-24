@@ -1,5 +1,4 @@
 using Moltaro.Lattice.TestSupport.Persistence;
-using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -17,18 +16,14 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
         {
             var items = master.Set("Item");
             await items.InsertAsync(Item(items, 1, 1));
-            await ExecuteAsync("""
-                CREATE FUNCTION public.refuse_receipt() RETURNS trigger LANGUAGE plpgsql
-                    AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
-                CREATE TRIGGER refuse BEFORE INSERT ON rolled_back.receipts FOR EACH ROW EXECUTE FUNCTION public.refuse_receipt()
-                """);
+            var refusal = await StoreRefusal.OfAsync(database.ConnectionString, "rolled_back", "commit");
 
             var refused = await Assert.ThrowsAsync<LatticeException>(() => items.InsertAsync(Item(items, 2, 2)).AsTask());
             Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
             Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
             Assert.Null(items.Get(Key(2)));
 
-            await ExecuteAsync("DROP TRIGGER refuse ON rolled_back.receipts");
+            await refusal.LiftAsync();
             Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(ids[1])).State);
             await items.InsertAsync(Item(items, 3, 3));
             var again = await items.InsertAsync(Item(items, 2, 2), ids[1]);
@@ -36,13 +31,5 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
         }
 
         Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 2, [3] = 3 }, await StoredAsync(database.ConnectionString, "rolled_back"));
-    }
-
-    private async Task ExecuteAsync(string sql)
-    {
-        await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync();
     }
 }
