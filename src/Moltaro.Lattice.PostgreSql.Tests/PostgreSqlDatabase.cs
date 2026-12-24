@@ -110,7 +110,7 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
             BEGIN;
             DELETE FROM {schemaName}.journal WHERE sequence = (SELECT sequence FROM {schemaName}.control);
             DELETE FROM {schemaName}.receipts WHERE sequence = (SELECT sequence FROM {schemaName}.control);
-            UPDATE {schemaName}.control SET sequence = sequence - 1, last_root_id = last_root_id - 1;
+            UPDATE {schemaName}.control SET sequence = sequence - 1, last_root_id = last_root_id - 1, commits = commits - 1;
             UPDATE {schemaName}.leadership SET number = {numberBeforeOpen?.ToString(CultureInfo.InvariantCulture) ?? "number"};
             COMMIT
             """, connection);

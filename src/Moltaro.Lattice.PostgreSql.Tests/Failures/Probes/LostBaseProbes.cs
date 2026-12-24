@@ -38,7 +38,8 @@ public sealed class LostBaseProbes(PostgreSqlDatabase database) : IClassFixture<
 
             if (inTheBackground)
             {
-                await Eventually.HoldsAsync(async _ => await SavedAsync(store) > 1, "The master saved no base.");
+                await Eventually.HoldsAsync(async _ => earlier.GetLocalStatus().CheckpointFailures > 0 || await SavedAsync(store) > 1,
+                    "The master tried to save no base.");
                 var refused = await Assert.ThrowsAsync<LatticeException>(() => items.InsertAsync(Item(items, 3, quantity: 3)).AsTask());
                 Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
             }

@@ -20,10 +20,6 @@ public sealed class LostPositionTests(PostgreSqlDatabase database) : IClassFixtu
             kept = (await written.InsertAsync(Item(written, 1, 1))).Position;
             lost = (await written.InsertAsync(Item(written, 2, 2))).Position;
             await database.LoseLastCommitAsync(store);
-
-            // The master faults, so that its close saves no base that holds the lost entity.
-            var refused = await Assert.ThrowsAsync<LatticeException>(() => written.InsertAsync(Item(written, 3, 3)).AsTask());
-            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
         }
 
         await using var master = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, store));

@@ -78,6 +78,74 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
         });
     }
 
+    // After a failover of the store to a standby that had not received the last commit, the number is still the session's
+    // own. A commit of refusals alone changes neither the sequence nor a root ID, only the count of commits.
+    [PostgreSqlTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_master_whose_store_lost_a_commit_can_neither_save_the_base_nor_move_its_position(bool ofRefusals)
+    {
+        var store = ofRefusals ? "base_lost_refusal" : "base_lost_write";
+        var provider = database.Provider(store);
+        var saved = new LatticeSavedRoot(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>(new byte[] { 10 }));
+        var newer = saved with { RootId = 2, Image = new ReadOnlySequence<byte>(new byte[] { 20 }) };
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, ProgressReports.Ignored, token);
+            await session.SaveBaseAsync(default, new[] { saved }, ProgressReports.Ignored, token);
+            var next = ProviderWrites.Admission(2);
+            if (ofRefusals)
+            {
+                var refusal = new LatticePersistenceDecision(next, new byte[] { 5 }, null);
+                await session.CommitAsync(1, 1, new byte[] { 2 }, new[] { refusal }, ProgressReports.Ignored, token);
+                await ExecuteAsync($"""
+                    DELETE FROM {store}.receipts WHERE sequence IS NULL;
+                    UPDATE {store}.control SET commits = commits - 1
+                    """, token);
+            }
+            else
+            {
+                await session.CommitAsync(1, 2, new byte[] { 2 }, new[] { ProviderWrites.Success(next) }, ProgressReports.Ignored, token);
+                await database.LoseLastCommitAsync(store);
+            }
+
+            foreach (var change in new Func<Task>[]
+            {
+                () => session.SaveBaseAsync(new long[] { 1 }, new[] { newer }, ProgressReports.Ignored, token).AsTask(),
+                () => session.MoveBaseAsync(1, new byte[] { 1 }, token).AsTask(),
+            })
+            {
+                Assert.Equal(LatticeErrorEnum.LeadershipLost, (await Assert.ThrowsAsync<LatticeException>(change)).Error);
+            }
+        }, create: true);
+
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            Assert.Equal(0UL, session.HeadAtOpen.BaseSequence);
+            Assert.True(session.HeadAtOpen.BaseState.IsEmpty);
+            Assert.Equal([10], Assert.Single(await ProviderBase.ReadAsync(session, token)));
+        });
+    }
+
+    // Commits run beside a save, so its transaction can find a commit in the store whose reply the session has not
+    // received yet.
+    [PostgreSqlFact]
+    public async Task A_save_and_a_move_are_not_refused_when_the_store_holds_a_commit_more_than_the_session_saw_confirmed()
+    {
+        var provider = database.Provider("base_ahead");
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, ProgressReports.Ignored, token);
+            await ExecuteAsync("UPDATE base_ahead.control SET commits = commits + 1", token);
+
+            var root = new LatticeSavedRoot(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>(new byte[] { 10 }));
+            await session.SaveBaseAsync(default, new[] { root }, ProgressReports.Ignored, token);
+            await session.MoveBaseAsync(1, new byte[] { 1 }, token);
+
+            Assert.Equal([10], Assert.Single(await ProviderBase.ReadAsync(session, token)));
+        }, create: true);
+    }
+
     [PostgreSqlFact]
     public async Task Saving_the_base_does_not_wait_for_a_journal_commit_in_progress()
     {

@@ -25,10 +25,6 @@ public sealed class LostStateTests(PostgreSqlDatabase database) : IClassFixture<
             lost = await write.InsertAsync(earlier, 2, "lost");
             expected = write.Read(earlier, 2);
             await database.LoseLastCommitAsync(store);
-
-            // The master faults, so that its close saves no base that holds the lost entity.
-            var faulted = await Assert.ThrowsAsync<LatticeException>(() => write.InsertAsync(earlier, 3, "refused"));
-            Assert.Equal(LatticeErrorEnum.Unavailable, faulted.Error);
         }
 
         await using var master = await OpenAsync(store);
