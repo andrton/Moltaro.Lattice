@@ -46,7 +46,7 @@ public sealed class LockFrameTests
         Advance(clock, Tick);
         await ErrorAsync(pending, LatticeErrorEnum.LockAcquisitionTimeout);
         var response = Assert.Single(relay.ToChild, frame => IsReply(frame, LockReplyKindEnum.Busy));
-        Assert.Equal(request.Id, LockCodec.ReadReply(response.Payload).Id);
+        Assert.Equal(request.Id, LockCodec.ReadReply(response.Payload, LeadershipLine.Empty).Id);
     }
 
     [Theory]
@@ -88,7 +88,7 @@ public sealed class LockFrameTests
         Assert.Equal(Protocol.MaxFrame, requests[2].Bytes.Length);
         foreach (var frame in requests.Concat(replies))
         {
-            Assert.Equal(6, frame.ProtocolVersion);
+            Assert.Equal(7, frame.ProtocolVersion);
             Assert.Equal(0U, frame.Flags);
             Assert.Equal(0UL, frame.CorrelationId);
         }
@@ -96,7 +96,7 @@ public sealed class LockFrameTests
         for (var index = 0; index < requests.Length; index += 2)
         {
             var acquire = LockCodec.ReadRequest(requests[index].Payload);
-            var grant = LockCodec.ReadReply(replies[index].Payload);
+            var grant = LockCodec.ReadReply(replies[index].Payload, LeadershipLine.Empty);
             Assert.Equal(LockRequestKindEnum.Acquire, acquire.Kind);
             Assert.Equal((ulong)(index / 2 + 1), acquire.Id);
             Assert.Equal(Name(NameBytes - 1 + index / 2, supplementary), acquire.Name);
@@ -105,7 +105,7 @@ public sealed class LockFrameTests
             Assert.Equal(LockReplyKindEnum.Granted, grant.Kind);
             Assert.Equal(acquire.Id, grant.Id);
             Assert.Equal(new LockReply(LockReplyKindEnum.Retired, acquire.Id),
-                LockCodec.ReadReply(replies[index + 1].Payload));
+                LockCodec.ReadReply(replies[index + 1].Payload, LeadershipLine.Empty));
         }
     }
 

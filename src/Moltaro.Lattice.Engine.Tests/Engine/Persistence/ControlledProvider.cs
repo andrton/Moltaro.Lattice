@@ -17,6 +17,10 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     private int _saving;
     private LatticePersistenceHead _head;
 
+    // The commits and the transactions of the base the store holds, and those this session saw confirmed. Under the gate.
+    private (long Commits, long Base) _held;
+    private (long Commits, long Base) _confirmed;
+
     // An open reads the base and then the journal; a checkpoint never reads the base. So from a read of the
     // base until the next read of the journal, that read is the open's.
     private bool _opening;
@@ -51,6 +55,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             }
         }
     }
+
+    // Changes the head that an open gives the engine, and not the store, for a line no store may give.
+    public Func<LatticePersistenceHead, LatticePersistenceHead>? GivenHead { get; set; }
 
     public Dictionary<LatticeOperationId, LatticePersistenceReceipt> Receipts { get; } = [];
     public List<LatticeJournalEntry> Journal { get; } = [];
@@ -120,8 +127,63 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         return master;
     }
 
+    // The store as a standby holds it that received everything up to this call and nothing later: a store of its own,
+    // without the hooks of this one, for a master that opens it once this one has gone on. The test takes it between
+    // calls or while a hook holds the engine.
+    public ControlledProvider Copy()
+    {
+        lock (_gate)
+        {
+            var copy = new ControlledProvider { Saved = _catalog };
+            Give(copy);
+            return copy;
+        }
+    }
+
+    // The store fails over to the standby (Copy) while its master lives: it holds what the standby received.
+    public void FailOverTo(ControlledProvider standby)
+    {
+        lock (_gate)
+        {
+            standby.Give(this);
+        }
+    }
+
+    private void Give(ControlledProvider target)
+    {
+        target._head = _head;
+        target._held = _held;
+        target.Journal.Clear();
+        target.Journal.AddRange(Journal);
+        target.Receipts.Clear();
+        foreach (var (id, receipt) in Receipts)
+        {
+            target.Receipts.Add(id, receipt);
+        }
+
+        target.Base.Clear();
+        foreach (var (key, row) in Base)
+        {
+            target.Base.Add(key, row);
+        }
+    }
+
+    // Under the gate: the store holds everything this session saw confirmed (ILatticePersistenceSession).
+    private bool HoldsConfirmed => _held.Commits >= _confirmed.Commits && _held.Base >= _confirmed.Base;
+
+    // Under the gate, at each transaction of the base.
+    private void CountBase()
+    {
+        if (!HoldsConfirmed)
+        {
+            throw new LatticeException(LatticeErrorEnum.LeadershipLost, "The store lost what this session saw confirmed.");
+        }
+
+        _held.Base++;
+    }
+
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce, CancellationToken cancellationToken)
     {
         OpenCalls++;
         Candidate = initialCatalog?.ToArray();
@@ -148,7 +210,14 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
 
         _catalog = stored ?? Candidate;
-        HeadAtOpen = Head;
+        var head = Head;
+        Head = head with { Leaderships = LineAfterOpen(head, leadershipNonce) };
+        HeadAtOpen = GivenHead?.Invoke(Head) ?? Head;
+        lock (_gate)
+        {
+            _confirmed = _held;
+        }
+
         BaseImagesRead = 0;
         JournalEntriesRead = 0;
         return this;
@@ -223,9 +292,15 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             {
                 Journal.AddRange(entries);
                 _head = _head with { Sequence = sequence, LastRootId = lastRootId, AdmissionState = state };
+                _held.Commits++;
             }
 
             Committed?.Invoke();
+            lock (_gate)
+            {
+                _confirmed.Commits++;
+            }
+
             return sequence;
         }
         finally
@@ -365,6 +440,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             cancellationToken.ThrowIfCancellationRequested();
             lock (_gate)
             {
+                CountBase();
                 foreach (var (key, row) in Base.ToList())
                 {
                     if (removed.Contains(row.RootId))
@@ -379,6 +455,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                 }
 
                 Saves.Add((removed, saved));
+                _confirmed.Base = _held.Base;
             }
         }
         finally
@@ -406,11 +483,16 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                     throw new LatticeException(LatticeErrorEnum.Unavailable, "The base position cannot move there.");
                 }
 
+                CountBase();
                 _head = _head with { BaseSequence = sequence, BaseState = owned };
                 Moves.Add(sequence);
             }
 
             Moved?.Invoke();
+            lock (_gate)
+            {
+                _confirmed.Base = _held.Base;
+            }
         }
         finally
         {
@@ -450,7 +532,22 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         try
         {
             Confirmations++;
-            return Confirming is null || await Confirming(cancellationToken);
+            if (Confirming is not null && !await Confirming(cancellationToken))
+            {
+                return false;
+            }
+
+            lock (_gate)
+            {
+                if (!HoldsConfirmed)
+                {
+                    return false;
+                }
+
+                // A commit whose reply was lost is settled now.
+                _confirmed.Commits = _held.Commits;
+                return true;
+            }
         }
         finally
         {
@@ -488,6 +585,17 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         {
             return Base.TryGetValue((typeId, Convert.ToHexString(key)), out var row) ? row : null;
         }
+    }
+
+    // The line with the leadership of this open: the next number with the nonce in its low half, in the place of an entry
+    // with the same start, and the last 1,000 of them.
+    private static LatticePersistenceLeadership[] LineAfterOpen(in LatticePersistenceHead head, uint nonce)
+    {
+        var start = head.Sequence;
+        var line = head.Leaderships.ToArray();
+        var place = line.Length == 0 ? 1 : (line[^1].Number >> 32) + 1;
+
+        return [.. line.Where(entry => entry.StartSequence != start).Append(new((place << 32) | nonce, start)).TakeLast(1_000)];
     }
 
     private void Enter()

@@ -6,10 +6,10 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
 internal sealed class HeldCheckProvider(ILatticePersistenceProvider store, Action hold) : ILatticePersistenceProvider
 {
     public ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken) =>
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce, CancellationToken cancellationToken) =>
         store.OpenAsync(initialCatalog, catalog =>
         {
             hold();
             checkCatalog(catalog);
-        }, cancellationToken);
+        }, leadershipNonce, cancellationToken);
 }

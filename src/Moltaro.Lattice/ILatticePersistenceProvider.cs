@@ -23,8 +23,25 @@ public interface ILatticePersistenceProvider
     /// unchanged, not wrapped in another. For a new store it is not called: the store is
     /// installed with <paramref name="initialCatalog"/>. The bytes are borrowed for the call.
     /// </param>
+    /// <param name="leadershipNonce">
+    /// Random bits the engine draws for each call: the low 32 bits of the leadership number this
+    /// open takes. A standby that lost the last open takes the same place in the order again. The
+    /// nonce still gives the two leaderships different numbers, and so their positions different
+    /// names. Store it as given: the engine compares it with the last entry of
+    /// <see cref="LatticePersistenceHead.Leaderships"/> and refuses the open when it differs.
+    /// </param>
     /// <param name="cancellationToken">Bounds acquisition, including provider I/O.</param>
     /// <remarks>
+    /// <para>
+    /// The leadership number is one 64-bit value. Its high 32 bits are those of the number before
+    /// it plus one, 1 in a new store, and its low 32 bits are <paramref name="leadershipNonce"/>.
+    /// Advance it and store its <see cref="LatticePersistenceLeadership"/> in the one transaction
+    /// of the open. Read the last committed sequence, where the leadership starts, only after the
+    /// advance has waited for a commit of the earlier master: read before it, the start could
+    /// miss that commit. Replace an entry with the same start, and keep the last 1,000 entries, the
+    /// one of this open among them.
+    /// </para>
+    /// <para>
     /// Release acquired resources before reporting failure or cancellation. A lost
     /// reply to initialization may leave a complete store for a later open.
     /// Only initial connection negotiation may outlive cancellation, up to a finite
@@ -32,6 +49,7 @@ public interface ILatticePersistenceProvider
     /// execute no work and discard the connection as soon as negotiation ends.
     /// Let whatever <paramref name="checkCatalog"/> throws, of whatever type, reach the caller
     /// unchanged.
+    /// </para>
     /// </remarks>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> if a new store needs a catalog.
@@ -41,5 +59,6 @@ public interface ILatticePersistenceProvider
     /// </exception>
     /// <exception cref="OperationCanceledException">Acquisition was cancelled.</exception>
     ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken);
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce,
+        CancellationToken cancellationToken);
 }

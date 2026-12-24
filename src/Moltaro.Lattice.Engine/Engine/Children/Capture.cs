@@ -99,7 +99,7 @@ internal sealed class Capture
         {
             ref var entry = ref _roots.EntryOfSlot(slot);
 
-            if (!EntityTable.TryTakeLive(ref entry, _epochs, _clock, cancellationToken, out var root, out var lastMutation, out var member))
+            if (!EntityTable.TryTakeLive(ref entry, _epochs, _clock, cancellationToken, out var root, out var lastMutation, out var memberMark))
             {
                 return false;
             }
@@ -107,7 +107,7 @@ internal sealed class Capture
             // The type id of a lifetime found live, which stays that lifetime while the protection is held.
             var typeId = entry.TypeId;
 
-            RootEnvelope.Write(buffer, typeId, lastMutation, member);
+            RootEnvelope.Write(buffer, typeId, lastMutation, memberMark);
             BlockExport.Write(buffer, _arena, _tables.Stored(typeId).Layout, root);
 
             return true;

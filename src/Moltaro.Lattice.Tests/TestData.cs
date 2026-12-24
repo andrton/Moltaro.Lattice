@@ -102,14 +102,14 @@ internal static class TestData
 
     // The position of the same history with the next sequence: ahead of a database that is at the
     // given position, which only a caller can make up. It is made up from the text of the position,
-    // whose form the documentation does not describe: its history, a hyphen and its sequence in
-    // hexadecimal, as LatticePosition.ToString writes it (PositionSequence).
+    // whose form the documentation does not describe: the sequence follows its last hyphen, in 16
+    // hexadecimal digits, as LatticePosition.ToString writes it (PositionSequence).
     public static LatticePosition Ahead(LatticePosition position)
     {
         var text = position.ToString();
-        var separator = text.IndexOf('-', StringComparison.Ordinal);
+        var separator = text.LastIndexOf('-');
 
-        return LatticePosition.Parse($"{text[..separator]}-{PositionSequence.Of(position) + 1:x}");
+        return LatticePosition.Parse($"{text[..separator]}-{PositionSequence.Of(position) + 1:x16}");
     }
 
     public static async Task<LatticeException> ExpectErrorAsync(LatticeErrorEnum expected, Func<ValueTask<LatticeWriteResult>> write)

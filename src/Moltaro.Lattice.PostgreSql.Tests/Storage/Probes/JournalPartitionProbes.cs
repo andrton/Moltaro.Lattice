@@ -82,7 +82,7 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
             """);
 
         var token = TestContext.Current.CancellationToken;
-        var predecessor = await provider.OpenAsync(null, AnyCatalog.Accepted, token);
+        var predecessor = await provider.OpenAsync(null, AnyCatalog.Accepted, 0, token);
         Assert.Equal((ulong)Span + 1, await predecessor.CommitAsync((ulong)(Span - 3), 7, new byte[] { 2 }, Successes(admissions[3..]), ProgressReports.Ignored, token));
         await predecessor.SaveBaseAsync(default, new[] { new LatticeSavedRoot(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>(new byte[] { 10 })) }, ProgressReports.Ignored, token);
 
@@ -106,7 +106,7 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
             Assert.False(move.IsCompleted);
         }
 
-        var opening = provider.OpenAsync(null, AnyCatalog.Accepted, token).AsTask();
+        var opening = provider.OpenAsync(null, AnyCatalog.Accepted, 0, token).AsTask();
         while (await QueryAsync(observer, """
             SELECT EXISTS(SELECT FROM pg_stat_activity
                 WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%advanced AS%')

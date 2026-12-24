@@ -1,6 +1,8 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Handshakes;
 using Moltaro.Lattice.Replication;
@@ -64,6 +66,19 @@ public sealed class DatabaseNameTests
         Assert.Equal(position, billing.Position);
         Assert.Equal(pieces, Ids(billing));
         await NothingRegistered.ExpectAsync(billing, 100);
+    }
+
+    // The reply leaves by the buffers of the handshake, which hold none of the leaderships a Durable master has.
+    [Fact]
+    public async Task A_child_of_another_database_is_refused_at_once_by_a_Durable_master_too()
+    {
+        await using var master = await FailoverNodes.OpenMasterAsync(new ControlledProvider());
+        await using var child = EngineDatabase.Create(ChildOptions(DatabaseNames.Other, master.ListenUri!), new EngineTestInputs());
+
+        var failure = await RefusedAsync(child);
+
+        Assert.Equal(LatticeErrorEnum.InvalidConfiguration, failure.Error);
+        DatabaseNames.ExpectBoth(failure.Message, TestOptions.DatabaseName, DatabaseNames.Other);
     }
 
     [Fact]

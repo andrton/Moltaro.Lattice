@@ -25,9 +25,9 @@ internal static class HelloCheck
     // The Hello of a node of this process: its identity and what it holds, with the formats of this
     // process.
     public static HelloBody Of(Guid databaseId, ulong history, LatticeFingerprint schemaFingerprint, LatticeRoleEnum role,
-        int heartbeatIntervalMilliseconds, string databaseName) =>
+        int heartbeatIntervalMilliseconds, string databaseName, LeadershipLine leaderships) =>
         new(databaseId, history, schemaFingerprint, Protocol.WireFormat, Protocol.LayoutFormat, CaseTable.Version, role, heartbeatIntervalMilliseconds,
-            databaseName);
+            databaseName, leaderships);
 
     // Why the master whose Hello is given refuses the peer, or null when it accepts it or when the peer names another
     // database, which otherName says: the master answers such a peer with its HelloReply alone.

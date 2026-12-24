@@ -289,8 +289,8 @@ internal static class ForwardPayload
         return new Reply(null, false, new LatticeException(error, message) { Limit = limit, OperationIndex = operationIndex, CommittedPosition = committed }, indexId);
     }
 
-    // The history of a position, which the contract keeps internal, from its text: the history, a hyphen
-    // and the sequence, both in hexadecimal (LatticePosition.ToString; TestSupport, PositionSequence).
+    // The history of a position, which the contract keeps internal, from its text: the history, the leadership
+    // and the sequence in hexadecimal, a hyphen between them (LatticePosition.ToString; TestSupport, PositionSequence).
     public static ulong HistoryOf(LatticePosition position)
     {
         var text = position.ToString();
@@ -298,8 +298,9 @@ internal static class ForwardPayload
         return ulong.Parse(text.AsSpan(0, text.IndexOf('-', StringComparison.Ordinal)), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
     }
 
+    // A position of a MemoryOnly master, whose leadership is 0.
     public static LatticePosition PositionOf(ulong history, ulong sequence) =>
-        LatticePosition.Parse(string.Create(CultureInfo.InvariantCulture, $"{history:x16}-{sequence:x}"));
+        LatticePosition.Parse(string.Create(CultureInfo.InvariantCulture, $"{history:x16}-{0:x16}-{sequence:x16}"));
 
     private static void AddOptional(List<byte> body, uint? value)
     {

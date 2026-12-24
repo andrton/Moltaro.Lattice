@@ -5,7 +5,7 @@ using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql;
 
-// The saved base on the maintenance connection, fenced by the generation it took, and the partitions of the
+// The saved base on the maintenance connection, fenced by the count of its transactions, and the partitions of the
 // journal, each named for its lower bound (docs/design/checkpoint-and-load.md, "Base in PostgreSQL").
 // _maintaining orders every use of the maintenance connection: a save, a move with its removal of
 // partitions, a read of the journal for the base and the creation of partitions ahead. The set of the
@@ -54,11 +54,15 @@ internal sealed partial class PostgreSqlSession
     // close after the creation in the background has ended and the engine has made its last save or move.
     private NpgsqlConnection? _maintenance;
 
-    // The generation _maintenance took when it was opened; used under _maintaining.
-    private long _generation;
+    // The transactions of the base this session last saw confirmed, as the generation in the row of the position counts
+    // them (Count). Written under _maintaining, read by the check of the leadership beside it (ReadHeldAsync).
+    private long _confirmedBase = baseTransactions;
 
     // The committed sequence: written after each commit, read by the creation of partitions ahead.
     private ulong _committed = head.Sequence;
+
+    // The count of commits of _stored, for the save of the base, which runs beside the commits (Leader).
+    private long _confirmedCommits = commits;
 
     // The creation of partitions in the background. Started only after a commit, which the engine makes
     // one at a time, and awaited by the close.
@@ -128,7 +132,7 @@ internal sealed partial class PostgreSqlSession
             batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN"));
             var leader = Leader();
             batch.BatchCommands.Add(leader);
-            batch.BatchCommands.Add(Fence());
+            batch.BatchCommands.Add(Count());
             if (!removedRootIds.IsEmpty)
             {
                 var remove = new NpgsqlBatchCommand($"DELETE FROM ONLY {schema}.base WHERE root_id = ANY($1)");
@@ -155,6 +159,7 @@ internal sealed partial class PostgreSqlSession
             batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
             await ExecuteMaintenanceAsync(batch, leader, "The save of the PostgreSQL base failed.", largeProgress, cancellationToken)
                 .ConfigureAwait(false);
+            Counted();
         }
         finally
         {
@@ -239,7 +244,7 @@ internal sealed partial class PostgreSqlSession
                 batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN"));
                 var leader = Leader();
                 batch.BatchCommands.Add(leader);
-                batch.BatchCommands.Add(Fence());
+                batch.BatchCommands.Add(Count());
                 var move = Checked("base_position", 1, $"""
                     UPDATE ONLY {schema}.base_position SET sequence = $1, state = $2
                     WHERE sequence <= $1 AND $1 <= (SELECT sequence FROM ONLY {schema}.control)
@@ -250,6 +255,7 @@ internal sealed partial class PostgreSqlSession
                 batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
                 await ExecuteMaintenanceAsync(batch, leader, "The move of the PostgreSQL base position failed.", null, cancellationToken)
                     .ConfigureAwait(false);
+                Counted();
             }
 
             // The position has moved: nothing after this point may fail the move.
@@ -345,13 +351,15 @@ internal sealed partial class PostgreSqlSession
         }
     }
 
-    // One transaction that checks the leadership, so that a superseded master creates nothing.
+    // One transaction that checks the leadership, so that a superseded master creates nothing, and that is counted with
+    // those of the base: a store that lost a partition would refuse every commit that reaches it.
     private async ValueTask CreatePartitionAsync(NpgsqlConnection target, ulong lower, CancellationToken cancellationToken)
     {
         var upper = (decimal)lower + PartitionSpan;
         await using var batch = new NpgsqlBatch(target);
         batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN"));
         batch.BatchCommands.Add(Leader());
+        batch.BatchCommands.Add(Count());
         batch.BatchCommands.Add(new NpgsqlBatchCommand($"""
             CREATE TABLE {schema}.journal_{lower} (LIKE {schema}.journal INCLUDING DEFAULTS INCLUDING CONSTRAINTS)
             """));
@@ -365,6 +373,7 @@ internal sealed partial class PostgreSqlSession
         try
         {
             await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            Counted();
             AddPartition(lower);
         }
         catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.DuplicateTable)
@@ -468,36 +477,46 @@ internal sealed partial class PostgreSqlSession
         }
     }
 
-    // Raises an error unless this session still holds the leadership, and holds it until COMMIT.
+    // Raises an error unless this session holds the leadership, then until COMMIT, and the store holds every commit it
+    // saw confirmed: a failover can lose one and keep the number, and this connection may meet that store first (Holds).
+    // The count is read here, after the caller gave the rows, whose commits were confirmed before; commits run beside a
+    // save, so the store may hold more. The control row is not locked, or every commit would wait for the save: while
+    // the number stands, its count only grows.
     private NpgsqlBatchCommand Leader()
     {
         var leader = new NpgsqlBatchCommand($"""
             WITH held AS (SELECT number FROM ONLY {schema}.leadership WHERE number = $1 FOR SHARE)
-            SELECT CASE count(*) WHEN 1 THEN 0 ELSE ('another master leads this store: ' || count(*))::integer END
+            SELECT CASE WHEN count(*) = 1 AND (SELECT commits FROM ONLY {schema}.control) >= $2 THEN 0
+                ELSE ('another master leads this store, or it lost a commit: ' || count(*))::integer END
             FROM held
             """);
         leader.Parameters.AddWithValue(leadershipNumber);
+        leader.Parameters.AddWithValue(Volatile.Read(ref _confirmedCommits));
         return leader;
     }
 
-    // Under _maintaining: raises an error unless the base position still carries the generation of the
-    // maintenance connection, and holds the base until COMMIT. Waits for a base transaction still open on the
-    // server, which holds the row.
-    private NpgsqlBatchCommand Fence()
+    // Under _maintaining, or at the open: advances the count of the transactions of the base, holds its row until COMMIT,
+    // and raises an error when the count is not the one this session last saw confirmed. So a transaction of an earlier
+    // connection that comes late changes nothing: the connection after it has advanced the count.
+    private NpgsqlBatchCommand Count()
     {
-        var fence = new NpgsqlBatchCommand($"""
-            WITH held AS (SELECT FROM ONLY {schema}.base_position WHERE generation = $1 FOR UPDATE)
-            SELECT CASE count(*) WHEN 1 THEN 0 ELSE ('a later connection saves this base: ' || count(*))::integer END
-            FROM held
+        var count = Checked("base_position", 1, $"""
+            UPDATE ONLY {schema}.base_position SET generation = generation + 1 WHERE generation = $1
             """);
-        fence.Parameters.AddWithValue(_generation);
-        return fence;
+        count.Parameters.AddWithValue(_confirmedBase);
+        return count;
     }
 
-    // Under _maintaining: the maintenance connection, opened with the next generation of the base when there is
-    // none. The generation is taken in a transaction that checks the leadership, so that a superseded master
-    // never fences the connection of the master that leads. It waits for a base transaction still open on the
-    // server, at most MaintenanceLockTimeout.
+    // Once the transaction that Count advanced is confirmed. One whose reply was lost is not counted here, though the store
+    // may hold it: the next connection reads the count.
+    private void Counted() => Volatile.Write(ref _confirmedBase, _confirmedBase + 1);
+
+    // Under _maintaining: the maintenance connection, opened when there is none by a transaction that advances the count of
+    // the transactions of the base. It checks the leadership, so that a superseded master never shuts out the connection of
+    // the master that leads, and that the store holds every transaction of the base this session saw confirmed: a checkpoint
+    // copies only what changed since what was confirmed and forgets what it saved, so on a store that lost some of it, it
+    // would save too little. It writes no row of the base, so it does not check the commits; every save and move does
+    // (Leader). It waits for a base transaction still open on the server, at most MaintenanceLockTimeout.
     private async ValueTask<NpgsqlConnection> MaintenanceAsync(CancellationToken cancellationToken)
     {
         if (_maintenance is { State: ConnectionState.Open } open)
@@ -523,16 +542,17 @@ internal sealed partial class PostgreSqlSession
             await using var next = new NpgsqlCommand($"""
                 WITH held AS (SELECT number FROM ONLY {schema}.leadership WHERE number = $1 FOR SHARE)
                 UPDATE ONLY {schema}.base_position SET generation = generation + 1
-                WHERE (SELECT count(*) FROM held) = 1
+                WHERE (SELECT count(*) FROM held) = 1 AND generation >= $2
                 RETURNING generation
                 """, opened);
             next.Parameters.AddWithValue(leadershipNumber);
-            if (await next.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not long generation)
+            next.Parameters.AddWithValue(_confirmedBase);
+            if (await next.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not long counted)
             {
                 throw LeadershipLost();
             }
 
-            _generation = generation;
+            Volatile.Write(ref _confirmedBase, counted);
             _maintenance = opened;
             return opened;
         }
@@ -545,7 +565,7 @@ internal sealed partial class PostgreSqlSession
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            throw Unavailable("Could not take the next generation of the PostgreSQL base.", error);
+            throw Unavailable("Could not count the new connection for the PostgreSQL base.", error);
         }
     }
 
@@ -565,7 +585,7 @@ internal sealed partial class PostgreSqlSession
             await DropMaintenanceAsync().ConfigureAwait(false);
             if (Rejection(error) is { } rejected)
             {
-                // The failed cast is how the check says that another master leads; any other error says nothing of it.
+                // The failed cast is how the check says that this session leads no more; any other error says nothing of it.
                 var lost = ReferenceEquals(rejected.BatchCommand, leader) && rejected.SqlState == PostgresErrorCodes.InvalidTextRepresentation;
                 throw lost ? LeadershipLost(error) : Unavailable(failure, error);
             }

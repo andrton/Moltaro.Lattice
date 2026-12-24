@@ -266,11 +266,12 @@ internal static class ProviderWrites
     public static async Task InSessionAsync(
         ILatticePersistenceProvider provider,
         Func<ILatticePersistenceSession, CancellationToken, Task> action,
-        bool create = false)
+        bool create = false,
+        uint nonce = 0)
     {
         using var limit = new CancellationTokenSource(TestWait.Bound);
         ReadOnlyMemory<byte>? catalog = create ? new ReadOnlyMemory<byte>(new byte[] { 1 }) : null;
-        var session = await provider.OpenAsync(catalog, AnyCatalog.Accepted, limit.Token);
+        var session = await provider.OpenAsync(catalog, AnyCatalog.Accepted, nonce, limit.Token);
         try
         {
             await action(session, limit.Token);

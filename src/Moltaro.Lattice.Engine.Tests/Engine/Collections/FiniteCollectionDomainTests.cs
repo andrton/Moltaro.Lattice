@@ -136,7 +136,7 @@ public sealed class FiniteCollectionDomainTests
 
         void AssertPosition(LatticePosition position)
         {
-            Assert.Equal(new LatticePosition(lastPosition.History, lastPosition.Sequence + 1), position);
+            Assert.Equal(new LatticePosition(lastPosition.History, lastPosition.Leadership, lastPosition.Sequence + 1), position);
             Assert.Equal(position, master.Position);
             lastPosition = position;
         }

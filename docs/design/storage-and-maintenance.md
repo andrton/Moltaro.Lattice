@@ -428,7 +428,7 @@ holds nothing for any of this.
 **The headroom.** The small fixed bookkeeping that the budget does not charge object by
 object — the fixed owner objects of the structures, weak references, fixed directories, the
 headers of each entity type and each index — is covered by a headroom computed from the
-schema and the options (`Engine/Headroom`):
+schema and the options (`Engine/Headroom`), with the bytes of the leaderships of the store:
 
 | Part | Bytes |
 | --- | ---: |
@@ -439,6 +439,7 @@ schema and the options (`Engine/Headroom`):
 | A child | 19,456 |
 | The advisory lock directory on a master | 6,168 |
 | A master that listens for children | 3,584 |
+| The leaderships of the store, on a Durable master and its children | 24 + 16 × (1 + their number), 16,040 at most |
 | The reserve for one delete, on a master | computed from the schema (below) |
 | The reserve for one delete, on a child | 69,244 |
 

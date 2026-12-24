@@ -134,7 +134,8 @@ internal static class LockCodec
         return string.IsNullOrWhiteSpace(name) ? throw Invalid() : new LockRequest(kind, id, name, mode, timeout);
     }
 
-    public static LockReply ReadReply(ReadOnlySpan<byte> payload)
+    // The position of a grant travels without its leadership, which the line of the child names.
+    public static LockReply ReadReply(ReadOnlySpan<byte> payload, LeadershipLine leaderships)
     {
         var id = ReadId(payload);
         var kind = (LockReplyKindEnum)payload[0];
@@ -150,7 +151,7 @@ internal static class LockCodec
 
         var history = BinaryPrimitives.ReadUInt64LittleEndian(payload[Header..]);
         var sequence = BinaryPrimitives.ReadUInt64LittleEndian(payload[(Header + sizeof(ulong))..]);
-        return history == 0 ? throw Invalid() : new LockReply(kind, id, new LatticePosition(history, sequence));
+        return history == 0 ? throw Invalid() : new LockReply(kind, id, leaderships.PositionOf(history, sequence));
     }
 
     private static void WriteHeader(Span<byte> destination, byte kind, ulong id)

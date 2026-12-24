@@ -1,15 +1,15 @@
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Positions;
 
 namespace Moltaro.Lattice.Tests.Versions;
 
 // The bounds of the Int64 version (the remarks of LatticeEntityType.Version): it keeps the sequence of a
-// state in 48 bits and the number of its batch member in 16, so two members of one batch 65,536 apart share a
-// value and members fewer apart do not; and no state has the value 0. Ledger n is member n of a batch.
+// state in 48 bits and the number of its batch member in two parts of 16, so two states never share a value while a batch
+// has fewer than 65,536 members, beyond that they do only by chance, and no state has the value 0. Ledger n is member n
+// of a batch.
 public sealed class VersionInt64FormTests
 {
     [Fact]
-    public async Task Members_of_one_batch_65_536_apart_share_an_Int64_version_and_members_65_535_apart_do_not()
+    public async Task Members_of_one_batch_65_536_and_65_535_apart_have_different_Int64_versions()
     {
         await using var database = await VersionSchema.OpenMasterAsync();
         var ledgers = database.Set<Ledger>();
@@ -21,7 +21,7 @@ public sealed class VersionInt64FormTests
 
         await batch.CommitAsync();
 
-        Assert.Equal(ledgers.Get(1L)!.Version, ledgers.Get(65_537L)!.Version);
+        Assert.NotEqual(ledgers.Get(1L)!.Version, ledgers.Get(65_537L)!.Version);
         Assert.NotEqual(ledgers.Get(1L)!.Version, ledgers.Get(65_536L)!.Version);
         Assert.NotEqual(ledgers.Get(2L)!.Version, ledgers.Get(65_537L)!.Version);
     }

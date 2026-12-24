@@ -17,8 +17,8 @@ public sealed class NameFieldProbes
     [MemberData(nameof(Names))]
     public void Every_byte_at_every_place_of_the_name_of_a_childs_Hello_is_read_or_refused_by_the_master_as_the_rule_says(string name)
     {
-        var master = HelloCheck.Of(Guid.NewGuid(), 1, PieceSchema.Schema.Fingerprint, LatticeRoleEnum.Master, 0, name);
-        var child = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, 1000, name);
+        var master = HelloCheck.Of(Guid.NewGuid(), 1, PieceSchema.Schema.Fingerprint, LatticeRoleEnum.Master, 0, name, LeadershipLine.Empty);
+        var child = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, 1000, name, LeadershipLine.Empty);
 
         foreach (var (field, read) in Mutations(child))
         {
@@ -47,8 +47,8 @@ public sealed class NameFieldProbes
     [MemberData(nameof(Names))]
     public void Every_byte_at_every_place_of_the_name_of_a_HelloReply_is_read_or_refused_by_the_child_as_the_rule_says(string name)
     {
-        var master = HelloCheck.Of(Guid.NewGuid(), 1, PieceSchema.Schema.Fingerprint, LatticeRoleEnum.Master, 1000, name);
-        var child = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, 1000, name);
+        var master = HelloCheck.Of(Guid.NewGuid(), 1, PieceSchema.Schema.Fingerprint, LatticeRoleEnum.Master, 1000, name, LeadershipLine.Empty);
+        var child = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, 1000, name, LeadershipLine.Empty);
 
         foreach (var (field, read) in Mutations(master))
         {
@@ -84,7 +84,7 @@ public sealed class NameFieldProbes
             var length = 1 + (draw % 63);
             var name = first[random.Next(first.Length)] + string.Concat(Enumerable.Range(1, length - 1).Select(_ => rest[random.Next(rest.Length)]));
             Assert.True(DatabaseNames.InTheRule(name));
-            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, 1000, name);
+            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, 1000, name, LeadershipLine.Empty);
             var output = new ArrayBufferWriter<byte>();
 
             FrameCodec.WriteHelloBody(output, hello);

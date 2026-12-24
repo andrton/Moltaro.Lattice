@@ -17,7 +17,8 @@ internal sealed class FrameConnection : IDisposable
     public static readonly long FullBufferBytes =
         MemoryBudget.ArrayBytes<byte>(2 * Protocol.MaxFrame) + MemoryBudget.ArrayBytes<byte>(Protocol.AppliedAndMaxFrame);
 
-    // The largest frame of the handshake: a Hello or its reply. Waiting and Refuse are smaller.
+    // The largest frame of the handshake before the turn of a child: a Hello, or a reply without leaderships. Waiting and
+    // Refuse are smaller.
     private const int HandshakeFrame = Protocol.HeaderSize + Protocol.HelloPayloadSize + Protocol.CheckSize;
 
     private readonly Socket _socket;

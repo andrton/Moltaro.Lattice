@@ -23,6 +23,9 @@ namespace Moltaro.Lattice.PostgreSql;
 /// </remarks>
 public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
 {
+    // The most leaderships an open gives (LatticePersistenceHead.Leaderships); the store keeps no more.
+    private const int MostLeaderships = 1_000;
+
     private readonly string _connectionString;
     private readonly string _schemaName;
     private readonly string _quotedSchema;
@@ -108,7 +111,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
 
     /// <inheritdoc />
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
-        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken)
+        ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         NpgsqlConnection? connection = null;
@@ -120,7 +124,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             // its modes, since it starts before the settings that pin the defaults of a role (SessionSettings).
             connection = await PostgreSqlSession.ConnectAsync(_connectionString,
                 "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE;", cancellationToken).ConfigureAwait(false);
-            var session = await AcquireAsync(connection, initialCatalog, Check, cancellationToken).ConfigureAwait(false);
+            var session = await AcquireAsync(connection, initialCatalog, Check, leadershipNonce, cancellationToken).ConfigureAwait(false);
             await using var commit = new NpgsqlCommand("COMMIT", connection);
             await commit.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             await session.CreateAheadAtOpenAsync(cancellationToken).ConfigureAwait(false);
@@ -176,7 +180,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     }
 
     private async Task<PostgreSqlSession> AcquireAsync(NpgsqlConnection connection, ReadOnlyMemory<byte>? initialCatalog,
-        Action<ReadOnlyMemory<byte>> checkCatalog, CancellationToken cancellationToken)
+        Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce, CancellationToken cancellationToken)
     {
         // The first key identifies Lattice ("LATT"). The namespace OID identifies a
         // live schema within this database only. It never becomes a stored identity.
@@ -193,7 +197,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
 
         if (acquired is true)
         {
-            return await ReopenAsync(connection, checkCatalog, cancellationToken).ConfigureAwait(false);
+            return await ReopenAsync(connection, checkCatalog, leadershipNonce, cancellationToken).ConfigureAwait(false);
         }
 
         if (initialCatalog is null)
@@ -219,9 +223,13 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             throw Occupied();
         }
 
+        var first = new LatticePersistenceLeadership((1L << 32) | leadershipNonce, StartSequence: 0);
         await using var tables = new NpgsqlCommand($"""
             CREATE TABLE {_quotedSchema}.catalog (data bytea NOT NULL);
             CREATE TABLE {_quotedSchema}.leadership (number bigint NOT NULL CHECK (number > 0));
+            CREATE TABLE {_quotedSchema}.leaderships (
+                start_sequence numeric(20,0) PRIMARY KEY CHECK (start_sequence BETWEEN 0 AND 18446744073709551615),
+                number bigint NOT NULL CHECK (number > 0));
             CREATE TABLE {_quotedSchema}.control (
                 sequence numeric(20,0) NOT NULL CHECK (sequence BETWEEN 0 AND 18446744073709551615),
                 last_root_id bigint NOT NULL CHECK (last_root_id >= 0),
@@ -257,7 +265,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                 sequence numeric(20,0) NOT NULL CHECK (sequence BETWEEN 0 AND 18446744073709551615),
                 state bytea NOT NULL,
                 generation bigint NOT NULL);
-            INSERT INTO {_quotedSchema}.leadership VALUES (1);
+            INSERT INTO {_quotedSchema}.leadership VALUES ({first.Number});
+            INSERT INTO {_quotedSchema}.leaderships VALUES ({first.StartSequence}, {first.Number});
             INSERT INTO {_quotedSchema}.control VALUES (0, 0, '', 0);
             INSERT INTO {_quotedSchema}.base_position VALUES (0, '', 0)
             """, connection);
@@ -265,11 +274,12 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         await using var install = new NpgsqlCommand($"INSERT INTO {_quotedSchema}.catalog VALUES ($1) RETURNING data", connection);
         install.Parameters.AddWithValue(initialCatalog.Value);
         var catalog = (byte[])(await install.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
-        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, 1, default, 0, [0]);
+        var head = new LatticePersistenceHead(0, 0, default, new[] { first });
+        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, first.Number, head, 0, 0, [0]);
     }
 
     private async Task<PostgreSqlSession> ReopenAsync(NpgsqlConnection connection, Action<ReadOnlyMemory<byte>> checkCatalog,
-        CancellationToken cancellationToken)
+        uint leadershipNonce, CancellationToken cancellationToken)
     {
         // An existing namespace must have the complete persistent layout. In particular,
         // never read a view or trust a table whose contents can disappear after a crash.
@@ -293,18 +303,19 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                 GROUP BY c.oid),
             fixed AS (
                 SELECT * FROM relations
-                WHERE name IN ('base', 'base_position', 'catalog', 'control', 'journal', 'leadership', 'receipts')),
+                WHERE name IN ('base', 'base_position', 'catalog', 'control', 'journal', 'leadership', 'leaderships', 'receipts')),
             journal AS (SELECT oid, columns FROM fixed WHERE name = 'journal' AND relkind = 'p')
-            SELECT (SELECT count(*) FROM fixed) = 7 AND (SELECT bool_and(
+            SELECT (SELECT count(*) FROM fixed) = 8 AND (SELECT bool_and(
                     relkind = CASE name WHEN 'journal' THEN 'p' ELSE 'r' END AND
                     relpersistence = 'p' AND exact_ids AND parent IS NULL AND
                     (name = 'journal' OR NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent = fixed.oid)) AND
-                    (name NOT IN ('receipts', 'journal', 'base') OR EXISTS (
+                    (name NOT IN ('receipts', 'leaderships', 'journal', 'base') OR EXISTS (
                         SELECT FROM pg_index WHERE indrelid = fixed.oid AND indisprimary AND indisvalid
-                        AND indkey::text = CASE WHEN name = 'receipts' THEN '1' ELSE '1 2' END)) AND
+                        AND indkey::text = CASE WHEN name IN ('receipts', 'leaderships') THEN '1' ELSE '1 2' END)) AND
                     (name, columns) IN (
                         ('catalog', 'data bytea'),
                         ('leadership', 'number bigint'),
+                        ('leaderships', 'start_sequence numeric(20,0),number bigint'),
                         ('control', 'sequence numeric(20,0),last_root_id bigint,admission_state bytea,commits bigint'),
                         ('receipts', 'operation_id text,generation bigint,fingerprint bytea,admitted_at bigint,expires_at bigint,sequence numeric(20,0)?,outcome bytea'),
                         ('journal', 'sequence numeric(20,0),ordinal bigint,operation_id text,length bigint,effects bytea'),
@@ -342,20 +353,32 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         // Scalar subqueries reject duplicate rows and report a missing row as NULL.
         // ONLY confines the single-row tables to this store even if inheritance changes
         // after validation; the journal is read with its partitions. Any failure rolls
-        // back the advance, including bigint overflow: the open is one transaction.
+        // back the advance, also when the high half of the number runs out: the open is one transaction.
         // The advance waits for every transaction of an earlier master that still holds
-        // the leadership, a move of the base among them. The head is read by the next
+        // the leadership, a move of the base among them. The head is read by a later
         // statement, whose snapshot holds what that transaction committed; a snapshot
         // taken before the wait would hold an older base position, behind partitions that
         // the earlier master may drop after its move.
         await using var advance = new NpgsqlCommand($"""
-            WITH advanced AS (UPDATE ONLY {_quotedSchema}.leadership SET number = number + 1 RETURNING number)
+            WITH advanced AS (UPDATE ONLY {_quotedSchema}.leadership SET number = (((number >> 32) + 1) << 32) | $1 RETURNING number)
             SELECT (SELECT number FROM advanced)
             """, connection);
-        if (await advance.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not long number || number <= 1)
+        advance.Parameters.AddWithValue((long)leadershipNonce);
+        if (await advance.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not long number || number >> 32 <= 1)
         {
             throw Incomplete();
         }
+
+        // The leadership of this open, in the place of one that wrote nothing. Its start is the last commit of the
+        // earlier master, which only a statement after the advance is sure to see.
+        await using var enter = new NpgsqlCommand($"""
+            INSERT INTO {_quotedSchema}.leaderships (start_sequence, number)
+                SELECT sequence, number FROM ONLY {_quotedSchema}.control, ONLY {_quotedSchema}.leadership
+                ON CONFLICT (start_sequence) DO UPDATE SET number = excluded.number;
+            DELETE FROM ONLY {_quotedSchema}.leaderships WHERE start_sequence <= (
+                SELECT start_sequence FROM ONLY {_quotedSchema}.leaderships ORDER BY start_sequence DESC OFFSET {MostLeaderships} LIMIT 1)
+            """, connection);
+        await enter.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
         await using var read = new NpgsqlCommand($"""
             SELECT sequence, last_root_id, admission_state,
@@ -368,7 +391,10 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                     WHERE i.inhparent = (SELECT j.oid FROM pg_class j JOIN pg_namespace n ON n.oid = j.relnamespace
                         WHERE n.nspname::text COLLATE "C" = $1 AND j.relname = 'journal')
                         AND NOT i.inhdetachpending),
-                commits
+                commits,
+                ARRAY(SELECT number FROM ONLY {_quotedSchema}.leaderships ORDER BY start_sequence),
+                ARRAY(SELECT start_sequence FROM ONLY {_quotedSchema}.leaderships ORDER BY start_sequence),
+                (SELECT generation FROM ONLY {_quotedSchema}.base_position)
             FROM ONLY {_quotedSchema}.control
             """, connection);
         read.Parameters.AddWithValue(_schemaName);
@@ -378,11 +404,14 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             throw Incomplete();
         }
 
+        var leaderships = reader.GetFieldValue<long[]>(9).Zip(reader.GetFieldValue<decimal[]>(10),
+            (each, start) => new LatticePersistenceLeadership(each, checked((ulong)start))).ToArray();
         var head = new LatticePersistenceHead(
-            checked((ulong)reader.GetDecimal(0)), reader.GetInt64(1), reader.GetFieldValue<byte[]>(2),
+            checked((ulong)reader.GetDecimal(0)), reader.GetInt64(1), reader.GetFieldValue<byte[]>(2), leaderships,
             checked((ulong)reader.GetDecimal(5)), reader.GetFieldValue<byte[]>(6));
         var partitions = reader.GetFieldValue<decimal[]>(7).Select(lower => checked((ulong)lower)).ToHashSet();
         var commits = reader.GetInt64(8);
+        var baseTransactions = reader.GetInt64(11);
         // A store with only rejected operations still depends on the
         // original admission windows. A zero sequence alone cannot identify a new store.
         if (head.LastRootId < 0 || reader.GetBoolean(4) || head.BaseSequence > head.Sequence ||
@@ -392,7 +421,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             throw Incomplete();
         }
 
-        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, number, head, commits, partitions);
+        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, number, head, commits, baseTransactions, partitions);
     }
 
     private LatticeException Occupied() => new(LatticeErrorEnum.Unavailable,

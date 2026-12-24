@@ -134,7 +134,7 @@ internal sealed class DurableRecovery
                     throw Damaged();
                 }
 
-                if (!Journal.TryOpen(entry, parts.Schema.Version, out var payload, out var count))
+                if (!Journal.TryOpen(entry, parts.Schema.Version, out var leadership, out var payload, out var count))
                 {
                     throw Damaged();
                 }
@@ -146,7 +146,7 @@ internal sealed class DurableRecovery
                         throw Damaged();
                     }
 
-                    recovery.Apply(payload, count, entry.Sequence, cancellationToken);
+                    recovery.Apply(payload, count, entry.Sequence, leadership, cancellationToken);
                 }
 
                 entries++;
@@ -243,7 +243,7 @@ internal sealed class DurableRecovery
             _parts.Roots.Entry(handle).StoredRootId = row.RootId;
             _live.Add((row.RootId, handle));
             var root = PlaceImage(received, handle);
-            changes[index] = new PreparedChange(ChangeKindEnum.Insert, table, key, handle, root, default) { Member = row.Member };
+            changes[index] = new PreparedChange(ChangeKindEnum.Insert, table, key, handle, root, default) { Member = row.MemberMark };
             stamps[index] = row.LastMutation;
             _baseRoots++;
             _baseBytes += row.RowLength;
@@ -256,8 +256,9 @@ internal sealed class DurableRecovery
     }
 
     // Under the write lock. All members resolve against the same predecessor; in particular a batch can
-    // exchange two unique values. The members the rule skips are read and checked, and change nothing.
-    private void Apply(ReadOnlySequence<byte> payload, int count, ulong sequence, CancellationToken cancellationToken)
+    // exchange two unique values. The members the rule skips are read and checked, and change nothing. The
+    // publication makes the member marks from the leadership that wrote the entry, as that master made them.
+    private void Apply(ReadOnlySequence<byte> payload, int count, ulong sequence, long leadership, CancellationToken cancellationToken)
     {
         var input = new SequenceReader<byte>(payload);
         var budget = _parts.Arena.Budget;
@@ -301,7 +302,7 @@ internal sealed class DurableRecovery
                 throw Damaged();
             }
 
-            Publish(changes.AsSpan(0, prepared), sequence);
+            Publish(changes.AsSpan(0, prepared), sequence, leadership);
             _applied += prepared;
         }
         finally
@@ -311,10 +312,10 @@ internal sealed class DurableRecovery
         }
     }
 
-    private void Publish(Span<PreparedChange> changes, ulong stamp)
+    private void Publish(Span<PreparedChange> changes, ulong stamp, long leadership)
     {
         Reserve(changes);
-        _parts.Publisher.PublishBeforePosition(changes, stamp);
+        _parts.Publisher.PublishBeforePosition(changes, stamp, leadership);
         _parts.Publisher.PublishPositionAndAfter(changes, stamp, publishesPosition: true);
         _parts.Retired.AfterWrite();
     }

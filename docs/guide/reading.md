@@ -142,19 +142,31 @@ User? read = child.Set<User>().Get(ada.Id);
   later one.
 - The wait fails with `SynchronizationTimeout` rather than let you read older data as
   current. It is bounded by the timeout you pass, otherwise by the database's
-  `SynchronizationTimeout`, 10 seconds by default. A position of another database history
-  fails with `HistoryMismatch`.
+  `SynchronizationTimeout`, 10 seconds by default. Do not read anyway: answer with an error
+  the caller can retry, or serve the request from a node that has caught up.
+- The wait fails with `HistoryMismatch` when the database does not hold that write. Either
+  the database was replaced since, for example a MemoryOnly master restarted, or PostgreSQL
+  failed over to a standby that had not received the write
+  ([hosting](hosting.md#keeping-data-in-postgresql)). Waiting again does not help.
 
-  When the wait fails, do not read anyway: answer with an error the caller can retry, or
-  serve the request from a node that has caught up. `HistoryMismatch` means the database was
-  replaced since that write, for example a MemoryOnly master restarted, and the write is not
-  part of it.
+  On a child, first look at `GetLocalStatus().Connection` when a wait fails with
+  `HistoryMismatch`, or keeps timing out. If it is `Disconnected`, the child itself is out of
+  date: [open a new child](replication.md#when-a-child-falls-behind-or-disconnects) and wait
+  there. If it is connected and the position still times out, wait for it on the master, which
+  answers `HistoryMismatch` at once when it does not hold the write.
+
+  Once a master or a connected child answers `HistoryMismatch`, drop the position, read what
+  the database holds now, and decide whether to make the write again.
+
+  A store remembers about the last 1,000 times a master opened it and wrote something. A
+  master refuses a position from before them too, though its write is still there. A position
+  carried from one request to the next does not get that old in ordinary use.
 - A write through a child completes once the child has applied it, so its next read on that
   child sees it without a wait.
 
 Wait once per request, for the position of the last write the request depends on. Between
-HTTP requests, carry that position as text: `written.Position.ToString()`, and on the next
-request `LatticePosition.Parse(text)`. Keep it in trusted server-side storage, or protect it
+HTTP requests, carry that position as text: `written.Position.ToString()`, 50 characters, and on
+the next request `LatticePosition.Parse(text)`. Keep it in trusted server-side storage, or protect it
 against tampering before you send it to the client and verify that on return. Reject a
 malformed position (`LatticePosition.TryParse` returns `false`) instead of reading without
 it and losing the dependency.

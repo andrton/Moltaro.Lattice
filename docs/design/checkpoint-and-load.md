@@ -70,11 +70,27 @@ a set of changed roots writes only what changed, which suits hot data changed no
    sent.
 4. Every checkpoint transaction checks the leadership number, as a journal commit does,
    so a master that lost the store cannot write older images over a newer master's rows.
+   It also requires that the store holds everything this master saw confirmed, each commit
+   and each transaction of the base, because a checkpoint copies only what changed since
+   what was confirmed and forgets what it saved. A failover to a standby that was behind
+   leaves the number as it was. Without a commit, rows of it in the base would lie past the
+   end of the journal: no master could open that store again. Without a save or a move, the
+   next checkpoint would move the position past changes that no row holds: an old value would
+   return, and with the row of a deleted entity the store would not open. A checkpoint
+   refused so is a failed one; the master becomes Faulted at its next write or its next check
+   of the leadership, which require the same. No write is lost with a checkpoint: the journal
+   of that store still has it, and the next open brings it back. A connection that ended with
+   nothing lost is no reason to refuse. When the driver noticed the end before the next call,
+   the checkpoint goes on over a new connection and repeats no save. Otherwise the call that
+   meets the ended connection fails, and the next checkpoint saves again what changed since
+   the last confirmed position.
    Saves and moves take effect in the order the checkpoint makes them: once a save or a
-   move follows one whose reply was lost, that earlier transaction can no longer commit,
-   even when the network delivers it to the store later, so a removal never misses a row
-   that save would commit afterwards. A store that only waits for a transaction still open
-   does not keep this rule; it has to refuse one that arrives late.
+   move that follows one whose reply was lost has succeeded or changed anything, that earlier
+   transaction can no longer commit, even when the network delivers it to the store later, so
+   a removal never misses a row that save would commit afterwards. One that failed and changed
+   nothing, for example without a connection, does not have to shut it out. A store that only
+   waits for a transaction still open does not keep this rule; it has to refuse one that
+   arrives late.
 5. A checkpoint starts once `CheckpointJournalBytes` (64 MiB by default) of journal were
    written since the position, or `CheckpointAge` (five seconds) after the oldest change
    the base is missing; both are options of the instance, validated when it opens. It
@@ -160,19 +176,26 @@ the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
   That connection holds no advisory lock, so nothing ends a transaction sent on it before
   the server receives it. Its order rests on a fencing token instead **[E]** (the fencing
   token of Kleppmann, 2016, and of Chubby's sequencers): the row of the position holds a
-  generation, each new connection for the base first advances it in a transaction that
-  checks the leadership, and every save and move checks, after its check of the
-  leadership, that the generation is still the one its connection took, locking the row
-  until its COMMIT. A save whose connection was given up after a lost reply, and whose
-  request the network delivers later, carries an old generation and rolls back; one still
-  open on the server holds the row, and the advance of the next connection waits for it,
-  at most the lock timeout of that connection. A session advisory lock for the base
+  generation, which counts the transactions of the base. Each save, each move and each
+  creation of a partition requires, after its check of the leadership, the count this master
+  last saw confirmed, and advances it, which locks the row until its COMMIT; each new
+  connection for the base first advances it in a transaction that checks the leadership. A
+  save whose connection was given up after a lost reply, and whose request the network
+  delivers later, carries an old count and rolls back; one still open on the server holds
+  the row, and the advance of the next connection waits for it, at most the lock timeout of
+  that connection. A session advisory lock for the base
   connection was the alternative; it was not taken, because it ends only once the server
   notices that the session of the old connection ended, while the token refuses the late
   transaction whenever it arrives.
-- A master that takes the store advances the leadership number and reads the head in the
-  next statement. The advance waits for a move of the previous master still open; a
-  statement started before that wait would read the old position, behind partitions the
+- The same count shows a transaction of the base that a failover lost (Checkpoint, 4). A
+  failover ends every connection, and a new one for the base, as the master that takes its
+  store back, goes on only when the count is at least the one last seen confirmed; it is more
+  when the reply of a transaction was lost. The master reads the row without a lock, and takes
+  what it saw confirmed before it sends the read, since the base is saved meanwhile. The
+  removal of partitions is not counted: the next move repeats one that was lost.
+- A master that takes the store advances the leadership number, and enters its leadership
+  and reads the head in later statements. The advance waits for a move of the previous
+  master still open; a statement started before that wait would read the old position, behind partitions the
   previous master may drop after its move.
 - Storage of the image was decided by measurement: `COMPRESSION lz4` **[O]**. Images of
   the reference fixture, about 190 bytes, stay inline in every form, and every form is
@@ -211,7 +234,9 @@ the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
   `ANALYZE` or `CREATE INDEX CONCURRENTLY` on the journal also takes. The open creates
   what is missing, waiting as long as the open may. After a commit that leaves fewer, a
   task creates the next partition on the second connection, as a plain table with a
-  matching CHECK that is then attached, in a transaction that checks the leadership.
+  matching CHECK that is then attached, in a transaction that checks the leadership and
+  counts as one of the base: a master that did not notice the loss of a partition would
+  have every commit refused that reaches it.
 - Statements on the second connection wait for a lock at most one second: a save or a
   move that gives up fails and the checkpoint is tried again; a removal or a creation
   that gives up is tried again after a later move or commit. Only if creations failed for

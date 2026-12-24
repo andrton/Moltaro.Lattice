@@ -11,6 +11,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 // connection carries for longer than PersistenceAttemptTimeout completes, and one the store stops taking ends within
 // that timeout of its last progress (ILatticePersistenceSession.CommitAsync, reportProgress). The connection runs
 // through a proxy that takes at most a given rate from the client, Transfer.BytesPerSecond unless a test says another.
+// A test whose write is the transfer lifts the rate after it, so that the close saves the base without it.
 public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     // What the end of an attempt may lag behind its bound, counted from its last progress. Generous, out of reach of a
@@ -44,7 +45,8 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         }
 
         proxy.BytesPerSecond = Transfer.BytesPerSecond;
-        var written = await batch.CommitAsync().AsTask().WaitAsync(TestWait.Bound);
+        var written = await batch.CommitAsync().AsTask().WaitAsync(Transfer.Bound);
+        proxy.BytesPerSecond = null;
 
         Assert.True(written.Changed);
     }
@@ -57,7 +59,8 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         var blobs = master.Set("Blob");
 
         proxy.BytesPerSecond = Transfer.BytesPerSecond;
-        var written = await blobs.InsertAsync(Blob(blobs, 1, Transfer.ThreeTimeouts)).AsTask().WaitAsync(TestWait.Bound);
+        var written = await blobs.InsertAsync(Blob(blobs, 1, Transfer.ThreeTimeouts)).AsTask().WaitAsync(Transfer.Bound);
+        proxy.BytesPerSecond = null;
 
         Assert.True(written.Changed);
     }
@@ -80,7 +83,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
             CREATE TRIGGER refuse BEFORE INSERT ON slow_refused.receipts FOR EACH ROW EXECUTE FUNCTION slow_refused.refuse()
             """);
         proxy.BytesPerSecond = Transfer.BytesPerSecond;
-        var refused = await Assert.ThrowsAsync<LatticeException>(() => batch.CommitAsync().AsTask().WaitAsync(TestWait.Bound));
+        var refused = await Assert.ThrowsAsync<LatticeException>(() => batch.CommitAsync().AsTask().WaitAsync(Transfer.Bound));
 
         Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
@@ -101,7 +104,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
 
         // The close saves what the base is missing; a save that fails leaves the base where it was.
         proxy.BytesPerSecond = Transfer.BytesPerSecond;
-        await master.CloseAsync().AsTask().WaitAsync(TestWait.Bound);
+        await master.CloseAsync().AsTask().WaitAsync(Transfer.Bound);
 
         await using var connection = new NpgsqlConnection(database.ConnectionString);
         await connection.OpenAsync(TestContext.Current.CancellationToken);
@@ -173,7 +176,8 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         }
 
         proxy.BytesPerSecond = SlowBytesPerSecond;
-        var written = await batch.CommitAsync().AsTask().WaitAsync(SlowTransfer + TestWait.Bound);
+        var written = await batch.CommitAsync().AsTask().WaitAsync(Transfer.Bound);
+        proxy.BytesPerSecond = null;
 
         Assert.True(written.Changed);
     }

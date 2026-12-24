@@ -197,10 +197,11 @@ internal sealed class ChildConnection
             var refusal = HelloCheck.RefusalOfChild(_capture.Hello, peer, out var otherName);
 
             // A child of another database has its reply at once, before a turn, and refuses this master for its name
-            // (Child.MasterLink). The connection ends in order, so that no reset overtakes the reply.
+            // (Child.MasterLink). It needs no leaderships, which the buffers of the handshake may not hold. The connection ends
+            // in order, so that no reset overtakes the reply.
             if (otherName)
             {
-                _connection.AddHello(FrameKindEnum.HelloReply, _capture.Hello);
+                _connection.AddHello(FrameKindEnum.HelloReply, _capture.Hello with { Leaderships = LeadershipLine.Empty });
                 await _connection.SendAsync(finishing).ConfigureAwait(false);
                 inOrder = true;
 

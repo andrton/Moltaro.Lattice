@@ -69,7 +69,7 @@ internal sealed class CheckpointBatch : IDisposable
     public long Roots { get; private set; }
 
     // Inside the protection of reads, with the root live: copies its key and its row, but the digest.
-    public void Add(EntityTable table, long rootId, ulong lastMutation, uint member, ArenaAddress root, Arena arena)
+    public void Add(EntityTable table, long rootId, ulong lastMutation, uint memberMark, ArenaAddress root, Arena arena)
     {
         var reader = new Storage.Roots.RootReader(arena, table.Layout, root);
         var length = table.Keys.SavedKeyLength(reader);
@@ -89,7 +89,7 @@ internal sealed class CheckpointBatch : IDisposable
         }
 
         _rowStart = _buffer.Length;
-        SavedRow.WriteHeader(_buffer.GetSpan(SavedRow.HeaderSize), (uint)table.EntityType.Id, rootId, lastMutation, member);
+        SavedRow.WriteHeader(_buffer.GetSpan(SavedRow.HeaderSize), (uint)table.EntityType.Id, rootId, lastMutation, memberMark);
         _buffer.Advance(SavedRow.HeaderSize);
         BlockExport.Write(_buffer, arena, table.Layout, root);
         _roots[Count] = new LatticeSavedRoot(table.EntityType.Id, key, rootId, default);

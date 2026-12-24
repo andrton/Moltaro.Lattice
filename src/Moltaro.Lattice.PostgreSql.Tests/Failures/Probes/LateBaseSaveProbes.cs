@@ -24,7 +24,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         var provider = new LatticePostgreSqlProvider(proxy.ConnectionString, "late_save");
         using var limit = new CancellationTokenSource(TestWait.Bound);
         var token = limit.Token;
-        var session = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, token);
+        var session = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 0, token);
         try
         {
             await session.CommitAsync(0, 2, new byte[] { 1 },

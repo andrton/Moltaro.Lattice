@@ -84,7 +84,7 @@ public sealed class CollectionInlineRoomTests
 
         void AssertPosition(LatticePosition from, LatticePosition at)
         {
-            Assert.Equal(new LatticePosition(from.History, from.Sequence + 1), at);
+            Assert.Equal(new LatticePosition(from.History, from.Leadership, from.Sequence + 1), at);
             Assert.Equal(at, master.Position);
             Assert.Equal(at, child.Position);
         }

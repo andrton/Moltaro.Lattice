@@ -209,7 +209,8 @@ as a whole, before anything is written.
   Later writes use binary search from the first question (`Engine/Entities/UniqueClaims.cs`).
   A batch with only one change answers directly, even if it also has no-op members.
 - **Published whole.** Its changes are published at one sequence as one publication (below),
-  and its transaction carries one effect for each change, with the number of its member.
+  and its transaction carries one effect for each change, with the member mark of the state
+  it makes ([below](#what-the-executor-does)).
   A partial effect carries the commands that changed the entity and the sequence of the
   root they extend. The successful result gives the outcome of every submitted command,
   including no-ops.
@@ -331,6 +332,11 @@ token takes precedence over reach, loss of the master or expiry. The token can a
 cancelled while another callback delays notification. When the token callback resumes
 the wait, the clock reads the lifecycle word before propagating cancellation.
 
+The target of a wait is the sequence of its position once the position belongs to what the
+node holds ([below](#the-leadership-of-a-position)). A child waits for a position whose
+leadership it does not know with the target 2^64 - 1, which no publication reaches, so
+only its deadline, a loss of the master, a cancellation or a mark ends that wait.
+
 Close sets `Closed` in the lifecycle word first; from then on new reads, and new
 submissions to the forwarder of a child, are refused. Then it takes the read mark, and
 the master closes its operations barrier, which tracks admitted writes until they
@@ -375,6 +381,38 @@ and waits outside it. The notifying thread holds neither lock when it completes
 signals.
 The [session-consistency decision](../decisions/session-consistency.md) owns the
 guarantee exposed to the application.
+
+### The leadership of a position
+
+A position names the leadership that wrote its sequence, and the
+[decision](../decisions/session-consistency.md#a-position-names-its-leadership) says what a
+wait does with it. A node keeps the leaderships that wrote something as one immutable line
+(`LeadershipLine`), each with its start, and `PositionClock` holds the rule once, for a
+wait of a caller, of a local write and of a forwarded one.
+
+- **From the store.** The transaction of an open advances the leadership number and then
+  enters the leadership with the last committed sequence as its start. The entry is a
+  statement after the advance: the advance waits for a commit of the earlier master still
+  under way, and only a later statement sees it. An entry with the same start is replaced,
+  since its leadership wrote nothing, so a master that crashes at each start leaves one
+  entry. The last 1,000 are kept, the one of this open among them, 16 bytes each.
+- **To a child.** The line travels in the reply to the Hello, and nothing else on the wire
+  names a leadership. Within a connection it does not change, so each side finds the
+  leadership of a sequence in its own line.
+- **A read of the position** takes the sequence first and the line after it, without a
+  lock: a line is set before the first publication under it.
+- **What it costs.** A search starts at the newest leadership, so a write and the local
+  status find theirs at the first step. Only a sequence of an earlier leadership, in a
+  repeat or in a wait for an old position, looks further.
+
+**Why half of the number is random.** The number is one 64-bit value: its high half
+advances at each open, its low half is drawn at random by the engine. The order alone does
+not name a leadership. A standby that did not receive the last open holds the number from
+before it, and its next master advances to the number the lost leadership had. Both would
+then write under one number, and a position of the lost one would look like one of the
+other. The random half tells them apart, and it strengthens the fence of the store, which
+compares the whole number. The engine draws it, gives it to the provider with the open and
+checks it in the line it gets back, so a provider that forgets it fails at the first open.
 
 ## Inside the coordinator
 
@@ -813,25 +851,41 @@ allocates only when the tail takes a block it has no spare for. With no child an
 nothing is encoded.
 
 A revision is composed by `RevisionParts` from the history, the root entry's
-`LastMutationSequence` and the number of the member of the batch that made it, which the root
-entry keeps beside it (`RevisionParts.MemberNumber`: 0 for a single write and for a batch of
-one, from 1 in their order for the members of a larger batch). A position changes one entity,
-or the members of one batch, each with its own number, so the revision of one entity never
-satisfies a condition on another, and a recreated entity has a new one. `LatticeRevision` is
-two opaque 64-bit values, so this composition is internal and can change.
+`LastMutationSequence` and its member mark, which the root entry keeps beside it. The mark is
+the number of the member of the batch that made the state (`RevisionParts.MemberNumber`: 0 for
+a single write and for a batch of one, from 1 in their order for the members of a larger batch)
+XOR the random half of the
+[leadership](../decisions/session-consistency.md#a-position-names-its-leadership) that wrote it.
+A position changes one entity, or the members of one batch, each with its own number, so the
+revision of one entity never satisfies a condition on another, and a recreated entity has a new
+one. After a failover that lost commits the next master uses their sequences again, under
+another leadership: a revision of a lost state matches the state written in its place by a
+chance of 1 in 2^32. `LatticeRevision` is two opaque 64-bit values, so this composition is
+internal and can change.
+
+The mark is made by the master that writes the state, for its root entry and for the children,
+and again by the recovery of a Durable master, from the leadership and the plain number that the
+[journal](milestone-1-engine-contract.md#independent-base-journal-and-recovery) holds
+(`RevisionParts.MemberMarkOf`). The write-back of a version into the entity a caller gave makes
+it too, on a child as well, from the position of the result. Every other path — the load and the
+stream of a child, a saved root, the open of a base — carries the four bytes as they are, so a
+state keeps its revision for as long as it lives, whoever leads and whatever the store still
+knows of the leaderships. Everything that orders or names members — `OperationIndex`, the
+effects of a journal transaction, the check of recovery that their numbers ascend — uses the
+plain number. A MemoryOnly master has the leadership 0, and its marks are the numbers.
 
 The condition of a write is an `ExpectedState`: a revision, given to a partial update or
 spelled by a `String` version, or an `Int64` version. `WriteExecutor.CheckCondition` compares
 it, under the lock of the writes, with the parts of the state the lookup found. No version is
 stored: the root keeps the field unset, and a read fills it from the parts of the state it
-read. An `Int64` version (`RevisionParts.Int64Version`) puts the member number into the high
-16 bits of the sequence, mixes that with the 64-bit finalizer of MurmurHash3 and multiplies
-it by an odd number made of the history; both steps are one-to-one. Its bounds follow: two
-states of one entity have different values, and no state has the value 0, while its history
-has fewer than 2^48 positions; the states of two entities of one history never have the same
-value while a batch has fewer than 65,536 members, beyond which members 65,536 apart share a
-value; a value of another history is equal only by chance. A `String` version has no such
-bounds.
+read. An `Int64` version (`RevisionParts.Int64Version`) puts the low 16 bits of the member
+mark into the high 16 bits of the sequence, mixes that with the 64-bit finalizer of MurmurHash3
+and multiplies it by an odd number made of the history and the high 16 bits of the mark; both
+steps are one-to-one. Its bounds follow, while the history has fewer than 2^48 positions: no
+state has the value 0; two states of one leadership, of one entity or of two, have different
+values while a batch has fewer than 65,536 members; beyond that, and for two leaderships or two
+histories, values are equal only by chance. A `String` version has none of these bounds
+but the chance of a lost state above.
 
 ## What an application can rely on
 

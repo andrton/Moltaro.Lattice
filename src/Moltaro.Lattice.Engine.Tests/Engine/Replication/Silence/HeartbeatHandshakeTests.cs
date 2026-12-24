@@ -96,8 +96,8 @@ public sealed class HeartbeatHandshakeTests
 
         Assert.Equal(milliseconds, ReadInterval(relay.FromMaster[0]));
         Assert.Equal(4_000, ReadInterval(relay.FromChild[0]));
-        Assert.Equal(6, relay.FromMaster[0].ProtocolVersion);
-        Assert.Equal(6, relay.FromChild[0].ProtocolVersion);
+        Assert.Equal(7, relay.FromMaster[0].ProtocolVersion);
+        Assert.Equal(7, relay.FromChild[0].ProtocolVersion);
     }
 
     [Theory]

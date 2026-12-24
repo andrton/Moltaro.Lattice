@@ -46,7 +46,7 @@ public sealed class DurableCatalogTests
         var history = BinaryPrimitives.ReadUInt64LittleEndian(catalog.AsSpan(HistoryOffset));
         Assert.NotEqual(0UL, history);
         Assert.Equal(DatabaseNames.Field(TestOptions.DatabaseName), DurableNaming.NameFieldOf(catalog));
-        Assert.Equal(new LatticePosition(history, 0), master.Position);
+        Assert.Equal(new LatticePosition(history, 0, 0), master.Position);
         using var saved = new MemoryStream();
         master.Schema.Save(saved);
         Assert.Equal(saved.ToArray(), catalog[SchemaOffset..^Digest]);
@@ -58,7 +58,7 @@ public sealed class DurableCatalogTests
             var next = new ControlledProvider { Saved = catalog };
             await using var reopened = await LatticeDatabase.OpenAsync(next.Options(schema));
             Assert.Equal(schema is null, next.Candidate is null);
-            Assert.Equal(new LatticePosition(history, 0), reopened.Position);
+            Assert.Equal(new LatticePosition(history, 0, 0), reopened.Position);
             Assert.Equal(PieceSchema.Schema.Fingerprint, reopened.Schema.Fingerprint);
         }
     }

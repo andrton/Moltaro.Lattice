@@ -30,12 +30,12 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
         using var limit = new CancellationTokenSource(TestWait.Bound);
         var thrown = new InvalidOperationException("Not a refusal of the engine.");
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.OpenAsync(null, _ => throw thrown, limit.Token).AsTask());
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.OpenAsync(null, _ => throw thrown, 0, limit.Token).AsTask());
 
         Assert.Same(thrown, refused);
         Assert.Equal(number, await database.LeadershipNumberAsync(store));
         await using var reopened = await OpenAsync(store, TestOptions.DatabaseName);
-        Assert.Equal(number + 1, await database.LeadershipNumberAsync(store));
+        Assert.Equal((number >> 32) + 1, await database.LeadershipNumberAsync(store) >> 32);
     }
 
     // A check that cancels the open it runs in: the open ends as cancelled, the number is unchanged and the store
@@ -50,7 +50,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
         var number = await database.LeadershipNumberAsync(store);
         using var cancelled = new CancellationTokenSource();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.OpenAsync(null, _ => cancelled.Cancel(), cancelled.Token).AsTask());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.OpenAsync(null, _ => cancelled.Cancel(), 0, cancelled.Token).AsTask());
 
         Assert.Equal(number, await database.LeadershipNumberAsync(store));
         await FreeAsync(store);
@@ -74,17 +74,17 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
         {
             checking.Set();
             release.Wait(limit.Token);
-        }, limit.Token).AsTask());
+        }, 0, limit.Token).AsTask());
         Assert.True(checking.Wait(TestWait.Bound));
 
-        var occupied = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, AnyCatalog.Accepted, limit.Token).AsTask());
+        var occupied = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, AnyCatalog.Accepted, 0, limit.Token).AsTask());
         Assert.Equal(LatticeErrorEnum.Unavailable, occupied.Error);
         Assert.Equal(number, await database.LeadershipNumberAsync(store));
 
         release.Set();
         var session = await slow.WaitAsync(TestWait.Bound);
         await session.CloseAsync(limit.Token);
-        Assert.Equal(number + 1, await database.LeadershipNumberAsync(store));
+        Assert.Equal((number >> 32) + 1, await database.LeadershipNumberAsync(store) >> 32);
     }
 
     // Two masters of two names open one existing store at once, round after round: the one of another name never
@@ -114,7 +114,9 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
             {
                 await using var master = await right;
                 Assert.Equal(position, master.Position);
-                number++;
+                var taken = await database.LeadershipNumberAsync(store);
+                Assert.Equal((number >> 32) + 1, taken >> 32);
+                number = taken;
             }
             catch (LatticeException error) when (error.Error == LatticeErrorEnum.Unavailable)
             {
@@ -223,7 +225,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
                 // A bound for each open: on a busy machine the opens together take longer than one bound.
                 using var limit = new CancellationTokenSource(TestWait.Bound);
                 await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null,
-                    _ => throw new LatticeException(LatticeErrorEnum.InvalidConfiguration, "Refused by the probe."), limit.Token).AsTask());
+                    _ => throw new LatticeException(LatticeErrorEnum.InvalidConfiguration, "Refused by the probe."), 0, limit.Token).AsTask());
 
                 if ((bool)(await held.ExecuteScalarAsync())!)
                 {

@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 internal static class NotReady
 {
     // A position of some history; a child that is not ready does not compare it with anything.
-    private static readonly LatticePosition SomePosition = LatticePosition.Parse("0000000000000001-0");
+    private static readonly LatticePosition SomePosition = LatticePosition.Parse("0000000000000001-0000000000000000-0000000000000000");
 
     public static async Task ExpectEveryOperationUnavailableAsync(ILatticeDatabase child)
     {

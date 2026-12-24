@@ -1,4 +1,5 @@
 using System.Buffers;
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -8,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // Only the follower assembles and validates replies. Its buffers must remain
 // available even if a deadline ends every caller while a reply is being decoded.
 // PendingRequests decides whether a complete answer can still be accepted.
-internal sealed class ReplyReceiver(ulong history, MemoryBudget budget, PendingRequests pending)
+internal sealed class ReplyReceiver(PositionClock clock, MemoryBudget budget, PendingRequests pending)
 {
     private readonly MessageAssembler _replies = new(budget);
 
@@ -65,10 +66,10 @@ internal sealed class ReplyReceiver(ulong history, MemoryBudget budget, PendingR
             throw Protocol.Invalid($"The master replied to the request {correlationId}, which this child has not sent or has had its reply for.");
         }
 
-        var reply = ForwardEncoding.ReadReply(body, call.OperationId, call.IsStatus, call.CommandCount, call.OnlyUpdates);
+        var reply = ForwardEncoding.ReadReply(body, clock.Leaderships, call.OperationId, call.IsStatus, call.CommandCount, call.OnlyUpdates);
         if (reply.Result is { } result)
         {
-            if (result.Position.History != history)
+            if (result.Position.History != clock.History)
             {
                 throw Protocol.Invalid($"The master replied with the position {result.Position}, of another history than this child's.");
             }

@@ -251,7 +251,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
             await ExecuteAsync("UPDATE lost_rejection.control SET admission_state = ''", token);
         }, create: true);
 
-        var failure = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, AnyCatalog.Accepted, default).AsTask());
+        var failure = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, AnyCatalog.Accepted, 0, default).AsTask());
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
     }
 

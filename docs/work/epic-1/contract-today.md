@@ -121,6 +121,11 @@ of the other, and each asks the other in the handshake for a heartbeat after a t
 without a send (protocol version 6). A child that is silent for longer is lost: its connection is
 reset, its waiting lock requests go, and its locks go to the next callers once the writes the
 master accepted from it have settled.
+Since part 2 a position and a revision name the leadership they were written under (protocol
+version 7). A wait for the position of a write that a failover lost fails with `HistoryMismatch`,
+and a conditional write that expects a state of that write conflicts. A master whose store lost
+anything it saw confirmed, a commit or a transaction of the base, becomes Faulted, and the next
+open goes on with what the store holds.
 A child that lost its master serves reads at its position and
 refuses writes; it does not connect again until S34. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes

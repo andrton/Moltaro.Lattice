@@ -30,10 +30,10 @@ public sealed class LockCodecTests
         Check(release, "03FFFFFFFFFFFFFFFF");
         Check(new LockRequest(LockRequestKindEnum.Cancel, 1), "020100000000000000");
 
-        var position = new LatticePosition(0x0807060504030201, 0x8877665544332211);
+        var position = new LatticePosition(0x0807060504030201, 0, 0x8877665544332211);
         Check(new LockReply(LockReplyKindEnum.Granted, 2, position),
             "01020000000000000001020304050607081122334455667788");
-        Check(new LockReply(LockReplyKindEnum.Granted, 1, new LatticePosition(1, 0)),
+        Check(new LockReply(LockReplyKindEnum.Granted, 1, new LatticePosition(1, 0, 0)),
             "01010000000000000001000000000000000000000000000000");
         Check(new LockReply(LockReplyKindEnum.Busy, 3), "020300000000000000");
         Check(new LockReply(LockReplyKindEnum.Retired, 4), "030400000000000000");
@@ -121,7 +121,7 @@ public sealed class LockCodecTests
         var bytes = new byte[hex.Length / 2];
         Assert.Equal(bytes.Length, LockCodec.Write(bytes, reply));
         Assert.Equal(Convert.FromHexString(hex), bytes);
-        Assert.Equal(reply, LockCodec.ReadReply(bytes));
+        Assert.Equal(reply, LockCodec.ReadReply(bytes, LeadershipLine.Empty));
         CheckSize(bytes, InvalidReply);
         InvalidReply([bytes[0], .. new byte[8], .. bytes[9..]]);
     }
@@ -142,5 +142,5 @@ public sealed class LockCodecTests
 
     private static void InvalidReply(byte[] bytes) =>
         Assert.Equal(LatticeErrorEnum.ValidationFailed,
-            Assert.Throws<LatticeException>(() => LockCodec.ReadReply(bytes)).Error);
+            Assert.Throws<LatticeException>(() => LockCodec.ReadReply(bytes, LeadershipLine.Empty)).Error);
 }

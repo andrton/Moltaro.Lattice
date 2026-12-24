@@ -44,7 +44,7 @@ internal sealed class BaseRun : IDisposable
     // For a row that fits: checks its digest and keeps its header and a copy of its image; damage otherwise.
     public void Add(in ReadOnlySequence<byte> row)
     {
-        var image = SavedRow.Read(row, out var typeId, out var rootId, out var lastMutation, out var member);
+        var image = SavedRow.Read(row, out var typeId, out var rootId, out var lastMutation, out var memberMark);
         var length = checked((int)image.Length);
         var end = checked(_used + length);
         if (end > _images.Length)
@@ -53,7 +53,7 @@ internal sealed class BaseRun : IDisposable
         }
 
         image.CopyTo(_images.AsSpan(_used));
-        _rows[Count++] = new Row(typeId, rootId, lastMutation, member, _used, length, row.Length);
+        _rows[Count++] = new Row(typeId, rootId, lastMutation, memberMark, _used, length, row.Length);
         _used = end;
         _rowBytes += row.Length;
     }
@@ -74,5 +74,5 @@ internal sealed class BaseRun : IDisposable
     }
 
     // The header of a saved row, where its image lies in the run, and the length of the whole row.
-    public readonly record struct Row(uint TypeId, long RootId, ulong LastMutation, uint Member, int Start, int Length, long RowLength);
+    public readonly record struct Row(uint TypeId, long RootId, ulong LastMutation, uint MemberMark, int Start, int Length, long RowLength);
 }

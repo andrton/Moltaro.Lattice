@@ -16,12 +16,16 @@ namespace Moltaro.Lattice.Engine.Writes.Journaling;
 // code on the wire, is read as a Replace with IsUpdate (JournalEffect).
 internal static class Journal
 {
-    public const int HeaderSize = 64;
+    public const int HeaderSize = 72;
     public const int EffectSize = 25;
     private const byte Update = 4;
 
-    // 2: an inserted or replaced root is its image (BlockExport), not its field values.
-    public const int Version = 2;
+    // Where the header holds its leadership.
+    private const int LeadershipOffset = 20;
+
+    // 3 adds to 2 the leadership that wrote the transaction. 2: an inserted or replaced root is its image
+    // (BlockExport), not its field values.
+    public const int Version = 3;
 
     // Under the write lock: reserves stored root IDs for the unpublished insertions, and stores each in the entry
     // RootTable.Add left at 0, before anything publishes the entry. Until commit, no published root or committed
@@ -30,7 +34,7 @@ internal static class Journal
     // (Length), or is not charged when the entry has a fixed envelope (HasFixedEnvelope). An entry not as long as
     // the preparation measured is a defect of the encoding and fails the write (LengthDefect).
     public static ReadOnlySequence<byte> Encode(PreparedWrite prepared, LatticeOperationId operationId, ulong sequence,
-        int schemaVersion, Arena arena, RootTable roots, ref long lastRootId)
+        long leadership, int schemaVersion, Arena arena, RootTable roots, ref long lastRootId)
     {
         var changes = prepared.Changes;
         var charged = !HasFixedEnvelope(changes);
@@ -39,7 +43,7 @@ internal static class Journal
         try
         {
             Span<byte> header = stackalloc byte[HeaderSize];
-            WriteHeader(header, schemaVersion, sequence, operationId, length - HeaderSize - SHA256.HashSizeInBytes, changes.Length);
+            WriteHeader(header, schemaVersion, sequence, leadership, operationId, length - HeaderSize - SHA256.HashSizeInBytes, changes.Length);
             output.Write(header);
             var reserved = lastRootId;
             foreach (ref readonly var change in changes)
@@ -107,13 +111,14 @@ internal static class Journal
 
     // False when the header does not match the entry or the schema, or the digest does not match the bytes.
     // The provider assigns the sequence from the expected prefix; the header checks that it agrees with the
-    // position sealed at encoding.
-    public static bool TryOpen(in LatticeJournalEntry entry, int schemaVersion, out ReadOnlySequence<byte> effects,
-        out int count)
+    // position sealed at encoding. The leadership is the one that wrote the entry, as its header names it.
+    public static bool TryOpen(in LatticeJournalEntry entry, int schemaVersion, out long leadership,
+        out ReadOnlySequence<byte> effects, out int count)
     {
         var bytes = entry.Effects;
         const int DigestSize = SHA256.HashSizeInBytes;
         var length = bytes.Length - HeaderSize - DigestSize;
+        leadership = 0;
         effects = default;
         count = 0;
         if (length < 0)
@@ -124,8 +129,9 @@ internal static class Journal
         Span<byte> actual = stackalloc byte[HeaderSize];
         Span<byte> expected = stackalloc byte[HeaderSize];
         bytes.Slice(0, HeaderSize).CopyTo(actual);
+        leadership = BinaryPrimitives.ReadInt64LittleEndian(actual[LeadershipOffset..]);
         count = BinaryPrimitives.ReadInt32LittleEndian(actual[^sizeof(int)..]);
-        WriteHeader(expected, schemaVersion, entry.Sequence, entry.OperationId, length, count);
+        WriteHeader(expected, schemaVersion, entry.Sequence, leadership, entry.OperationId, length, count);
         if (!actual.SequenceEqual(expected) || count < 0 || count > length / EffectSize)
         {
             return false;
@@ -176,18 +182,19 @@ internal static class Journal
         return true;
     }
 
-    private static void WriteHeader(Span<byte> header, int schemaVersion, ulong sequence, LatticeOperationId id,
-        long payloadLength, int count)
+    private static void WriteHeader(Span<byte> header, int schemaVersion, ulong sequence, long leadership,
+        LatticeOperationId id, long payloadLength, int count)
     {
         "LATJ"u8.CopyTo(header);
         BinaryPrimitives.WriteInt32LittleEndian(header[4..], Version);
         BinaryPrimitives.WriteInt32LittleEndian(header[8..], schemaVersion);
         BinaryPrimitives.WriteUInt64LittleEndian(header[12..], sequence);
-        BinaryPrimitives.WriteUInt64LittleEndian(header[20..], id.History);
-        BinaryPrimitives.WriteInt64LittleEndian(header[28..], id.Generation);
-        id.Value.TryWriteBytes(header[36..], bigEndian: true, out _);
-        BinaryPrimitives.WriteInt64LittleEndian(header[52..], payloadLength);
-        BinaryPrimitives.WriteInt32LittleEndian(header[60..], count);
+        BinaryPrimitives.WriteInt64LittleEndian(header[LeadershipOffset..], leadership);
+        BinaryPrimitives.WriteUInt64LittleEndian(header[28..], id.History);
+        BinaryPrimitives.WriteInt64LittleEndian(header[36..], id.Generation);
+        id.Value.TryWriteBytes(header[44..], bigEndian: true, out _);
+        BinaryPrimitives.WriteInt64LittleEndian(header[60..], payloadLength);
+        BinaryPrimitives.WriteInt32LittleEndian(header[68..], count);
     }
 
     public static void Digest(in ReadOnlySequence<byte> body, Span<byte> destination)

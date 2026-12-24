@@ -144,7 +144,7 @@ internal static class RequestEncoding
     private static void WriteEnvelope(IBufferWriter<byte> output, EntityTable table, long length)
     {
         ForwardEncoding.WriteRootLength(output, RootEnvelope.Size + length);
-        RootEnvelope.Write(output, (uint)table.EntityType.Id, lastMutation: 0, member: 0);
+        RootEnvelope.Write(output, (uint)table.EntityType.Id, lastMutation: 0, memberMark: 0);
     }
 
     // True when a full root follows the key. Delete and update keys record

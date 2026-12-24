@@ -140,7 +140,7 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/>: the instance did not reach the
     /// position in time.
     /// <see cref="LatticeErrorEnum.HistoryMismatch"/>: the position belongs to another
-    /// database history.
+    /// database history, or a failover of the store lost its write.
     /// <see cref="LatticeErrorEnum.Unavailable"/>: the database is not ready.
     /// </exception>
     /// <exception cref="ObjectDisposedException">

@@ -29,8 +29,9 @@ internal struct PreparedChange
 
     public ChangeKindEnum Kind;
 
-    // The number of the member of the write batch the change belongs to, 0 for a single write, which its
-    // publication stores in the root entry with its stamp (Storage.Roots.RootEntry.Member).
+    // The number of the member of the write batch the change belongs to, 0 for a single write
+    // (RevisionParts.MemberNumber); its publication makes the member mark of the state from it. A change that a child
+    // received, or that recovery read from the base, holds that mark here instead, as it came.
     public uint Member;
 
     public EntityTable Table;

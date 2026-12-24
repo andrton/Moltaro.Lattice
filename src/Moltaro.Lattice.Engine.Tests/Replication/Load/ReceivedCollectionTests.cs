@@ -230,7 +230,7 @@ public sealed class ReceivedCollectionTests
         // The load copied a newer state of key 2 than the transaction carries. Key 1 is fresh and
         // has already prepared a native root when catch-up checks the stale second effect.
         var later = Encode(layout, 2, [17]);
-        received.Place(table, lastMutation: 3, member: 0, new SequenceReader<byte>(new ReadOnlySequence<byte>(later)), received: 0);
+        received.Place(table, lastMutation: 3, memberMark: 0, new SequenceReader<byte>(new ReadOnlySequence<byte>(later)), received: 0);
         received.EndLoad(captureStart: 1);
         Assert.True(table.TryFind(EntityKey.OfInteger(LatticeFieldTypeEnum.Int64, 2), out var held, out var original));
         Assert.Equal(3UL, roots.Entry(held).LastMutationSequence);

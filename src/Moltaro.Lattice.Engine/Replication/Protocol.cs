@@ -21,7 +21,7 @@ internal static class Protocol
     public const uint Magic = 0x5454414C;
 
     // The version of the frame: its header, its check and the meaning of its kinds.
-    public const ushort Version = 6;
+    public const ushort Version = 7;
 
     // The bytes of the header of a frame (FrameHeader).
     public const int HeaderSize = 32;
@@ -43,9 +43,13 @@ internal static class Protocol
     // defined.
     public const uint EndsABody = 1;
 
-    // The payload of Hello and of HelloReply (FrameCodec.WriteHelloBody): a Guid (16), the history (8),
-    // the fingerprint of the schema (32), five Int32 (20) and the field of the database name (NameField).
+    // The payload of Hello (FrameCodec.WriteHelloBody): a Guid (16), the history (8), the fingerprint of the schema (32),
+    // five Int32 (20) and the field of the database name (NameField). That of HelloReply goes on with the leaderships of
+    // the master.
     public const int HelloPayloadSize = 76 + NameField.Size;
+
+    // One leadership in a HelloReply: its number and its start, 8 bytes each.
+    public const int LeadershipSize = 16;
 
     // The payload of Refuse: its reason as a UInt16.
     public const int RefusePayloadSize = 2;
@@ -106,7 +110,8 @@ internal static class Protocol
     // frame whose header announces more is refused from the header alone, before its body is read.
     public static int MaxBodyOf(FrameKindEnum kind) => kind switch
     {
-        FrameKindEnum.Hello or FrameKindEnum.HelloReply => HelloPayloadSize + CheckSize,
+        FrameKindEnum.Hello => HelloPayloadSize + CheckSize,
+        FrameKindEnum.HelloReply => HelloPayloadSize + LeadershipLine.Longest * LeadershipSize + CheckSize,
         FrameKindEnum.Schema or FrameKindEnum.Blocks or FrameKindEnum.Transaction or FrameKindEnum.WriteRequest or FrameKindEnum.WriteReply => MaxDataBody,
         FrameKindEnum.LoadEnd => LoadEndPayloadSize + CheckSize,
         FrameKindEnum.Refuse => RefusePayloadSize + CheckSize,

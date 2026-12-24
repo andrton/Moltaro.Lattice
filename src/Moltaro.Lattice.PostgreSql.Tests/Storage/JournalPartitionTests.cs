@@ -1,4 +1,5 @@
 using System.Globalization;
+using Moltaro.Lattice.PostgreSql.Tests.Failures;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
 
@@ -51,6 +52,33 @@ public sealed class JournalPartitionTests(PostgreSqlDatabase database) : IClassF
             Assert.Equal((ulong)(span + 1), session.HeadAtOpen.Sequence);
             Assert.Equal((ulong)(span - 1), session.HeadAtOpen.BaseSequence);
             Assert.Equal([2], session.HeadAtOpen.BaseState.ToArray());
+        });
+    }
+
+    [PostgreSqlFact]
+    public async Task A_move_refused_after_the_store_lost_a_commit_removes_no_partition()
+    {
+        var provider = database.Provider("kept_partition");
+        await using var standby = new Standby(database.ConnectionString, "kept_partition");
+        // A store that has committed holds an admission state; only then may its sequence be moved ahead.
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+            await session.CommitAsync(0, 0, new byte[] { 1 }, default, ProgressReports.Ignored, token), create: true);
+        var span = Assert.Single(await PartitionsAsync("kept_partition")).Upper;
+        await ExecuteAsync($"UPDATE kept_partition.control SET sequence = {span}");
+
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            await standby.KeepAsync();
+            await session.CommitAsync((ulong)span, 1, new byte[] { 1 }, Successes([ProviderWrites.Admission(1)]), ProgressReports.Ignored, token);
+            var before = await PartitionsAsync("kept_partition");
+            Assert.Contains((0m, span), before);
+            await standby.FailOverAsync();
+
+            var refused = await Assert.ThrowsAsync<LatticeException>(() =>
+                session.MoveBaseAsync((ulong)span, new byte[] { 1 }, token).AsTask());
+
+            Assert.Equal(LatticeErrorEnum.LeadershipLost, refused.Error);
+            Assert.Equal(before, await PartitionsAsync("kept_partition"));
         });
     }
 

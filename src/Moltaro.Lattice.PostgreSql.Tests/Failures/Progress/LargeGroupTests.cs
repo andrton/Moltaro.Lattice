@@ -102,7 +102,7 @@ public sealed class LargeGroupTests(PostgreSqlDatabase database) : IClassFixture
         await using var proxy = new NetworkProxy(database.ConnectionString);
         var token = TestContext.Current.CancellationToken;
         var session = await new LatticePostgreSqlProvider(proxy.ConnectionString, "large_dropped")
-            .OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, token);
+            .OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 0, token);
         var group = Group(1, 24, Transfer.LargeGroupBytes / 8);
 
         // From the first progress on, the proxy drops what the server says: the reply to COMMIT never arrives.

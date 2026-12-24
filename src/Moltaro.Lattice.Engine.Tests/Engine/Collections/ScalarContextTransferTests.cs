@@ -31,7 +31,7 @@ public sealed class ScalarContextTransferTests(ITestOutputHelper output)
         {
             var insert = await source.InsertAsync(Record(master, ordinal, values[ordinal], optional: null, samples.HasEquality));
             Assert.True(insert.Changed);
-            Assert.Equal(new LatticePosition(initialPosition.History, initialPosition.Sequence + (ulong)ordinal + 1), insert.Position);
+            Assert.Equal(new LatticePosition(initialPosition.History, initialPosition.Leadership, initialPosition.Sequence + (ulong)ordinal + 1), insert.Position);
         }
 
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
@@ -70,7 +70,7 @@ public sealed class ScalarContextTransferTests(ITestOutputHelper output)
 
             var result = await update.CommitAsync(afterReplace);
             Assert.All(commands, command => Assert.True(command.Changed));
-            Assert.Equal(new LatticePosition(write.Position.History, write.Position.Sequence + 1), result.Position);
+            Assert.Equal(new LatticePosition(write.Position.History, write.Position.Leadership, write.Position.Sequence + 1), result.Position);
             Assert.Equal(result.Position, master.Position);
             Assert.Equal(result.Position, child.Position);
             var afterSparse = ExpectBoth(ordinal, variant, optional: null);

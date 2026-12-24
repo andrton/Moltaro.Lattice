@@ -6,9 +6,10 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Batches.Revisions;
 
-// The revision of a member of a write batch (Storage.Roots.RootEntry.Member; Engine.Entities.EntityTable
+// The revision of a member of a write batch (Storage.Roots.RootEntry.MemberMark; Engine.Entities.EntityTable
 // .RevisionOf; Engine.Writes.BatchMember.NumberOf): the members of a batch of two or more are numbered from 1
-// in the order they were added, and the number is the high word of the revision beside the history, so that
+// in the order they were added, and on a MemoryOnly master, whose leadership is 0, the number is the high word of the
+// revision beside the history, so that
 // the members, which share the position of the batch, have revisions of their own; the one member of a batch
 // of one has the number 0 and the revision of a single write. A member later replaced by a single write has
 // the revision of that write. A child holds for each member the revision its master holds, whether it

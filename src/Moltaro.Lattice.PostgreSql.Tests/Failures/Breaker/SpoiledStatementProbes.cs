@@ -87,7 +87,7 @@ public sealed class SpoiledStatementProbes(PostgreSqlDatabase database) : IClass
     }
 
     private static async Task<ILatticePersistenceSession> OpenAsync(SpoilingProxy proxy, string store) =>
-        await new LatticePostgreSqlProvider(proxy.ConnectionString, store).OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, CancellationToken.None);
+        await new LatticePostgreSqlProvider(proxy.ConnectionString, store).OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 0, CancellationToken.None);
 
     private static Task CommitAsync(ILatticePersistenceSession session, int operations)
     {

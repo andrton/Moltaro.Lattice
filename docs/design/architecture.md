@@ -222,8 +222,9 @@ group sent again within it may last longer while the store keeps taking it.
 When that wait passes, or another master has taken the store, writes that may
 have committed report `IndeterminateOutcome`, the others `Unavailable`, and the
 master faults. The receipt lookup of a retry waits for the store in the same way.
-A store that lost a commit the master acknowledged, as after a failover to an
-asynchronous standby, faults the master at its next write or leadership check.
+A store that lost a commit the master acknowledged, or only a checkpoint, as after
+a failover to an asynchronous standby, faults the master at its next write or
+leadership check.
 Reopen the same store and look up each operation ID. A journal size limit is
 planned.
 
@@ -339,12 +340,19 @@ the socket takes; when it passes, the child reports `Disconnected` with
 `ConnectionLost` and keeps serving its reads.
 
 After a confirmed commit the child waits separately for local application.
-The next request carries that position, which includes its history, to any child and waits
+The next request carries that position, which includes its history and the leadership that
+wrote it, to any child and waits
 there once for at least that position with `WaitForPositionAsync`, with a timeout; then it
 reads and writes as usual. No read or write takes a position. If the
 child does not apply a committed write in time, or closes, faults or loses its master
 before it has, `SynchronizationTimeout` carries the committed position.
 The message explains how the wait ended. Never submit the write again.
+
+If the store fails over and loses commits, the next master writes other data under their
+sequences. A wait for the position of a lost commit fails with `HistoryMismatch`, or on a
+child that does not know its leadership with `SynchronizationTimeout`; it never succeeds on the
+other data. The [decision](../decisions/session-consistency.md#a-position-names-its-leadership)
+has the rule.
 
 <!-- DIAGRAM:session -->
 
@@ -375,8 +383,8 @@ Multiple stores in the same physical database have independent catalogs
 and leadership. Initialization creates the schema, catalog, leadership record,
 control row, receipt table and journal atomically. A direct session holds an advisory lock
 for that store. While held, another master is refused. Each acquisition
-advances a store-local leadership number. Each transaction that changes the store checks this number. The
-master checks its session every `LeadershipCheckInterval` (five seconds by default). A master whose
+advances a store-local leadership number, half of it random. Each transaction that changes the
+store checks this number. The master checks its session every `LeadershipCheckInterval` (five seconds by default). A master whose
 session ended takes the store back while the number is still its own; otherwise it faults and has to be
 reopened. A faulted master closes its session as soon as the turn of the store and the checkpoint in progress
 end, so that a replacement can open the store at once. MemoryOnly

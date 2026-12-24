@@ -924,6 +924,25 @@ their explicit expected revision.
   only by chance. See
   [decisions.md#s33f-part-5-versions-on-the-entity](../work/epic-1/decisions.md#s33f-part-5-versions-on-the-entity).
 
+  **Amended on 24 December 2026:** a revision also holds the random half of the
+  [leadership](session-consistency.md#a-position-names-its-leadership) that wrote the state.
+  A failover of the store can lose commits, and the next master uses their positions for other
+  data. Without the leadership a write that expected a lost state could match the state written
+  in its place. The owner accepted that two statements become a chance:
+
+  - Two states that one master wrote between its open and its close always have different
+    revisions, and different `Int64` versions while a batch has fewer than 65,536 members.
+    Beyond that, and with an open of the store between the two states, two `Int64` versions can
+    be equal by chance, about 1 in 2^60. Before, members 65,536 apart always shared a value.
+  - The token of a lost state, in either form, is equal to that of the state written at the same
+    position by a chance of 1 in 2^32.
+
+  A MemoryOnly master has no leadership, so its revisions are as they were, and so are its
+  `Int64` versions up to 65,535 members in a batch. A repeat whose leadership the store no longer
+  keeps, about 1,000 later ones having written since, writes back a version that matches no state: the
+  next conditional write of that object is refused with a conflict although nobody changed the
+  entity. It can only refuse, never overwrite.
+
 - **Replace and Delete.** A replace of a versioned entity, and a delete given the
   entity, check the version in ordered execution. A stale, unset or foreign value, or a
   missing root, is a conflict and changes nothing. A delete by key stays unconditional, and

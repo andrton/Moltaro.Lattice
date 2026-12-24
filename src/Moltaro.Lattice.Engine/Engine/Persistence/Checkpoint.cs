@@ -339,7 +339,7 @@ internal sealed class Checkpoint
                 {
                     await foreach (var entry in _session.ReadJournalAsync(after, last, deadline.Token).ConfigureAwait(false))
                     {
-                        if (entry.Sequence != next || next > last || !Journal.TryOpen(entry, _parts.Schema.Version, out var effects, out var effectCount))
+                        if (entry.Sequence != next || next > last || !Journal.TryOpen(entry, _parts.Schema.Version, out _, out var effects, out var effectCount))
                         {
                             throw DurableRecovery.Damaged();
                         }
@@ -497,7 +497,7 @@ internal sealed class Checkpoint
         var protection = _epochs.EnterForCheckpoint(cancellationToken);
         try
         {
-            if (!EntityTable.TryTakeLive(ref entry, _epochs, _parts.Clock, cancellationToken, out var root, out var lastMutation, out var member) ||
+            if (!EntityTable.TryTakeLive(ref entry, _epochs, _parts.Clock, cancellationToken, out var root, out var lastMutation, out var memberMark) ||
                 lastMutation <= _position)
             {
                 return false;
@@ -506,7 +506,7 @@ internal sealed class Checkpoint
             // The type and the stored root ID of a lifetime found live, which stays that lifetime while the
             // protection is held.
             var table = _parts.Tables.Stored(entry.TypeId);
-            batch.Add(table, entry.StoredRootId, lastMutation, member, root, _parts.Arena);
+            batch.Add(table, entry.StoredRootId, lastMutation, memberMark, root, _parts.Arena);
         }
         finally
         {

@@ -60,6 +60,10 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
         ProviderConformance.CatalogCheckAsync(database.Provider("catalog_check"), () => database.LeadershipNumberAsync("catalog_check"));
 
     [PostgreSqlFact]
+    public Task Each_open_gives_the_line_of_the_leaderships_that_wrote_with_its_own_as_the_last_entry() =>
+        ProviderLeaderships.LineAsync(database.Provider("leaderships"));
+
+    [PostgreSqlFact]
     public async Task The_provider_reports_an_unreachable_store()
     {
         using var port = new ClosedPort();
@@ -73,7 +77,7 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
         listener.Start();
         using var cancellation = new CancellationTokenSource();
         var address = new Uri($"lattice://{listener.LocalEndpoint}");
-        var opening = PostgreSqlDatabase.At(address).OpenAsync(null, AnyCatalog.Accepted, cancellation.Token).AsTask();
+        var opening = PostgreSqlDatabase.At(address).OpenAsync(null, AnyCatalog.Accepted, 0, cancellation.Token).AsTask();
         using var connected = await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(5));
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening).WaitAsync(TimeSpan.FromSeconds(5));

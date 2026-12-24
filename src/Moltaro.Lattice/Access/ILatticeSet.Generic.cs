@@ -69,6 +69,13 @@ namespace Moltaro.Lattice.Access;
 /// new write.
 /// </para>
 /// <para>
+/// If about 1,000 masters opened the store and wrote to it between the original write and its
+/// repeat, all within <see cref="LatticeDatabaseOptions.OperationRetention"/>, the version written
+/// back does not match the entity. The next replace, or delete given the entity, then fails with
+/// <see cref="LatticeErrorEnum.RevisionConflict"/>: read the entity again. It never lets a stale
+/// write through.
+/// </para>
+/// <para>
 /// An uncancelled write with valid arguments called after the database reaches
 /// <see cref="LatticeDatabaseStateEnum.Closed"/> reports <see cref="ObjectDisposedException"/>
 /// through the returned task. This includes writes through a set obtained earlier.

@@ -66,7 +66,7 @@ internal static class ProviderReceipts
         using var limit = new CancellationTokenSource(TestWait.Bound);
         var token = limit.Token;
         var retired = Admission(1, generation: 1);
-        var session = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, token);
+        var session = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 0, token);
         try
         {
             Assert.Equal(0ul, await session.CommitAsync(0, 0, new byte[] { 1 }, new[] { Rejection(retired) }, ProgressReports.Ignored, token));

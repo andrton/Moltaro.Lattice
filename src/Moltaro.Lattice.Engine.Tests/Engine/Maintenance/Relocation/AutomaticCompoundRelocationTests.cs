@@ -199,7 +199,7 @@ public sealed class AutomaticCompoundRelocationTests(ITestOutputHelper output)
         var deleted = await items.DeleteAsync(TargetKey).AsTask().WaitAsync(Bound);
         Assert.True(deleted.Changed);
         await child.WaitForPositionAsync(deleted.Position, Bound);
-        Assert.Equal(new LatticePosition(position.History, position.Sequence + 1), master.Position);
+        Assert.Equal(new LatticePosition(position.History, position.Leadership, position.Sequence + 1), master.Position);
         Assert.Equal(master.Position, child.Position);
         Assert.Null(writer.Get(TargetKey));
         Assert.Null(child.Set("Target").Get(TargetKey));

@@ -521,14 +521,14 @@ public sealed class JournalChargeTests
     }
 
     // What the buffer of the journal entry of an insert of Reused charges, from the layout of the entry: a header of
-    // 64 bytes; the envelope of its one effect, 25 bytes of its kind, type, member, stored root ID and last
+    // 72 bytes; the envelope of its one effect, 25 bytes of its kind, type, member, stored root ID and last
     // mutation; the length of the image, 8 bytes, and the image; and a SHA-256 digest of 32 bytes. The image is
     // that of the insert of Reused at position 1, the same entity.
     private static long InsertJournalCharge(ControlledProvider provider)
     {
         var entry = provider.EffectsAt(1).ToArray();
-        var image = BinaryPrimitives.ReadInt64LittleEndian(entry.AsSpan(64 + 25, 8));
-        var length = 64 + 25 + 8 + image + 32;
+        var image = BinaryPrimitives.ReadInt64LittleEndian(entry.AsSpan(72 + 25, 8));
+        var length = 72 + 25 + 8 + image + 32;
         Assert.Equal(entry.Length, length);
         return RuntimeLayout.ArrayBytes(typeof(byte), checked((int)length));
     }

@@ -2,6 +2,7 @@ using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Persistence;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine;
@@ -54,12 +55,17 @@ internal sealed partial class EngineDatabase
             // that a refused open leaves the store as it was (ILatticePersistenceProvider.OpenAsync). A new store is not
             // checked: its catalog is the candidate this open installed.
             (Guid Id, ulong History, DatabaseLayout Layout)? stored = null;
-            session = await provider.OpenAsync(candidate?.Bytes, bytes => stored = DurableCatalog.Read(bytes.Span, candidate, name), call.Token)
-                .ConfigureAwait(false);
+
+            // The random half of the number of the leadership tells it from one that a failover lost and whose place in the
+            // order it takes again (docs/design/write-path.md).
+            var nonce = _testInputs?.LeadershipNonce?.Invoke() ?? (uint)DrawSeed();
+            session = await provider.OpenAsync(candidate?.Bytes, bytes => stored = DurableCatalog.Read(bytes.Span, candidate, name),
+                nonce, call.Token).ConfigureAwait(false);
             CheckDeadline();
             var catalog = stored ?? DurableCatalog.Read(session.Catalog.Span, candidate, name);
             CheckDeadline();
-            var parts = Build(catalog.Layout.Schema, catalog.History, child: false, catalog.Layout);
+            var leaderships = LeadershipsOf(session.HeadAtOpen, nonce);
+            var parts = Build(catalog.Layout.Schema, catalog.History, leaderships, child: false, catalog.Layout);
             CheckDeadline();
             var unsaved = new UnsavedChanges(_budget, _testInputs?.CheckpointTime ?? TimeProvider.System, _options.CheckpointJournalBytes);
             Recovery = await DurableRecovery.RecoverAsync(session, parts, unsaved, call.Token).ConfigureAwait(false);
@@ -161,6 +167,21 @@ internal sealed partial class EngineDatabase
             token.ThrowIfCancellationRequested();
             cancellationToken.ThrowIfCancellationRequested();
         }
+    }
+
+    // The leaderships a store gave with an open, checked before anything relies on them: Unavailable when they break the rule
+    // of LatticePersistenceHead.Leaderships or do not end with the one this open took.
+    private static LeadershipLine LeadershipsOf(in LatticePersistenceHead head, uint nonce)
+    {
+        var given = head.Leaderships.Span;
+        if (!given.IsEmpty && given[^1].StartSequence == head.Sequence && (uint)given[^1].Number == nonce
+            && LeadershipLine.TryCreate(given) is { } leaderships)
+        {
+            return leaderships;
+        }
+
+        throw new LatticeException(LatticeErrorEnum.Unavailable,
+            $"The durable store gave leaderships that break the rule of {nameof(LatticePersistenceHead)}.{nameof(LatticePersistenceHead.Leaderships)}.");
     }
 
     // Under the state lock, after a fault: a Durable master that is Ready lets its store go as soon as the turn in

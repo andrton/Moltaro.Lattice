@@ -52,7 +52,7 @@ public sealed class WideCompactMapCursorTests
             await masterPause.EnteredAsync(masterRead);
             await childPause.EnteredAsync(childRead);
             var replaced = await child.Set("Item").ReplaceAsync(Record(child, stamp: 2)).AsTask().WaitAsync(Bound);
-            Assert.Equal(new LatticePosition(initial.Position.History, initial.Position.Sequence + 1), replaced.Position);
+            Assert.Equal(new LatticePosition(initial.Position.History, initial.Position.Leadership, initial.Position.Sequence + 1), replaced.Position);
             foreach (var node in new[] { master, child })
             {
                 Assert.Equal(replaced.Position, node.Position);

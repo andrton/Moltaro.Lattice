@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Data;
 
 // The users of UserDatabase with a version (LatticeEntityType.Version): the 100,000 users of the scalar form,
 // copied by name into a schema whose User declares a field Version of the type of the property Version of
-// TUser, with TUser as its class, and inserted by name into the engine, MemoryOnly. Each user keeps the
+// TUser, with TUser as its class, and inserted by name into the engine, MemoryOnly or over a store. Each user keeps the
 // version its last write wrote back, so a caller that replaces users of its own gives the current version.
 internal sealed class VersionedUsers<TUser> : IDisposable
     where TUser : class
@@ -31,10 +31,15 @@ internal sealed class VersionedUsers<TUser> : IDisposable
 
     public ILatticeSet<TUser> ByClass { get; }
 
+    public LatticeSchema Schema => _database.Schema;
+
+    public int Count => _users.Count;
+
     // The line of a report that says what was loaded, with which version, and how long it took.
     public string Loaded { get; }
 
-    public static VersionedUsers<TUser> Load()
+    // With a store the master is Durable, and Dispose leaves the users in the base of the store.
+    public static VersionedUsers<TUser> Load(ILatticePersistenceProvider? store = null)
     {
         var form = typeof(TUser).GetProperty("Version")!.PropertyType == typeof(long) ? "Int64" : "String";
         var scalar = LatticeSchema.Compile(ReferenceFixture.ScalarSchemaJson(unique: false));
@@ -45,7 +50,8 @@ internal sealed class VersionedUsers<TUser> : IDisposable
         var options = new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
-            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            PersistenceMode = store is null ? LatticePersistenceModeEnum.MemoryOnly : LatticePersistenceModeEnum.Durable,
+            PersistenceProvider = store,
             Schema = schema,
         };
         var database = LatticeDatabase.Create(options);

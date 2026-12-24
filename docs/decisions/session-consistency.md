@@ -51,6 +51,8 @@ A later applied prefix includes the earlier prefix; the result may contain later
 committed values, deletions or recreations. A multi-object query still has the
 accepted live-traversal semantics, not a shared snapshot.
 
+**Amended on 21 December 2026:** a position also [names its leadership](#a-position-names-its-leadership).
+
 Positions are comparable only within the same history. Ordinary Durable reopen
 preserves history; restore/new history follows the existing reset contract. A token
 from another history must fail explicitly, not be compared numerically or silently
@@ -61,6 +63,57 @@ For example, a request requiring position 120 waits until the local coherent app
 prefix is at least 120. New writes 121 and 122 do not change that fixed target.
 A disconnected node already at 120 can satisfy the request locally; one at 117
 cannot return stale data as success. An unbounded wait is not permitted.
+
+## A position names its leadership
+
+**Decided by the owner on 21 December 2026.** An asynchronous standby of the store can
+take over without the last commits. The next master continues the same history and writes
+other data under the sequences of the lost commits. With a history and a sequence alone, a
+position the application kept from a lost commit would look reached, and a wait for it
+would end on data its caller never saw. So a position also names the leadership that wrote
+it. Each open of a Durable store begins one.
+
+A node knows the leaderships that wrote something, each with its start, the sequence after
+which it wrote. A leadership ends where the next one starts. A master has them from its
+store, and a child gets them from its master when it connects. Every wait goes by one rule:
+
+| The leadership of the position | A wait on a master | A wait on a child |
+| --- | --- | --- |
+| Known, and it ended at the position or after it | Done once applied | Done once applied |
+| Known, and it ended before the position | `HistoryMismatch` at once | `HistoryMismatch` at once |
+| Not known | `HistoryMismatch` at once | Not done: `SynchronizationTimeout` at the deadline, or once the child has lost its master |
+
+- **The end belongs.** The last sequence the standby received is one the next master holds
+  as well, so positions from before the loss stay valid.
+- **A child may be behind** the master that gave the position, so it does not refuse a
+  leadership it does not know. It does not take the position for one it applied either. A
+  child that lost its master, and still answers reads, goes by the same rule.
+- **The same position again.** A repeat of a write and a lookup of its outcome report the
+  position of the original, also under a later leadership.
+- **The bound.** A store remembers the last 1,000 leaderships that wrote something, the
+  current one among them before it writes. A position of an older one is refused as one
+  whose leadership is not known, though its write was not lost. A repeat of that write, or
+  a lookup of its outcome, gives a position without its leadership instead, and a wait for
+  that one is done on the node that gave it and on the children that follow it.
+- **The text.** A position is written with all the digits of its numbers, always 50
+  characters, and only a text of that length is read back. One that lost its last digits, in
+  a column too short for it, would name an earlier position, and a wait for that one would
+  end too soon.
+- **MemoryOnly.** Each open begins a new history, so nothing is lost within one, and its
+  positions name no leadership.
+
+A leadership is a number that advances at each open. That alone would not tell two of them
+apart: a standby that lost the last open would give the same number again. Half of the
+number is therefore random ([how a write is executed](../design/write-path.md#the-leadership-of-a-position)).
+Two leaderships that take the same place in the order have the same number by 1 in 2^32.
+
+This names a lost commit and does not bring it back. A standby that may be promoted is
+still to be [replicated synchronously](../guide/hosting.md).
+
+The question asked of a position, whether its leadership ended before it, is the one of the
+terms of Raft and of the leader epochs of Kafka. PostgreSQL keeps where each of its
+timelines began and does not make their names unique; Redis draws the name of a replication
+history at random.
 
 ## Facade handoff
 

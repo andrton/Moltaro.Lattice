@@ -39,7 +39,7 @@ internal static class LockWire
             "The child did not observe the end of its connection.");
 
     public static bool IsReply(WireFrame frame, LockReplyKindEnum kind) =>
-        frame.Kind == Reply && LockCodec.ReadReply(frame.Payload).Kind == kind;
+        frame.Kind == Reply && LockCodec.ReadReply(frame.Payload, LeadershipLine.Empty).Kind == kind;
 
     // Each acquisition, cancellation and release has exactly one reply.
     public static bool AnsweredEveryRequest(FrameRelay relay) =>

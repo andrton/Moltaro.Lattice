@@ -123,21 +123,23 @@ public sealed class LatticeEntityType
     /// </para>
     /// <para>
     /// A <c>String</c> version holds the text of <see cref="LatticeRevision.ToString"/>, the whole
-    /// revision, which <see cref="LatticeRevision.Parse"/> reads back. An <c>Int64</c> version holds
-    /// 64 of the 128 bits of the revision: the position of the write in 48 bits and the number of
-    /// its member in a batch in 16, mixed with the history. Its bounds follow from that:
+    /// revision, which <see cref="LatticeRevision.Parse"/> reads back. Choose it unless you want a
+    /// number. An <c>Int64</c> version holds 64 of the 128 bits of the revision and does not convert
+    /// to one; a partial update takes its expected revision from <c>TryGet</c>. While the history has
+    /// fewer than 2^48 positions:
     /// </para>
     /// <list type="bullet">
-    /// <item>Two states of one entity have different values, and no state has the value 0, while its
-    /// history has fewer than 2^48 positions.</item>
-    /// <item>The states of two entities of one history never have the same value while a batch has
-    /// fewer than 65,536 members; beyond that, members 65,536 apart share a value.</item>
-    /// <item>A value of another history is equal only by chance.</item>
+    /// <item>An <c>Int64</c> version is never 0.</item>
+    /// <item>Two states written by one master between its open and its close, of one entity or of
+    /// two, have different values while a batch has fewer than 65,536 members.</item>
+    /// <item>With a larger batch, with an open of the store between the two states, or in another
+    /// history, two values are equal by a chance of about 1 in 2^60.</item>
     /// </list>
     /// <para>
-    /// A batch of any size is still accepted; only these statements narrow beyond the bounds. A
-    /// <c>String</c> version has no such bounds. An <c>Int64</c> version does not convert to a
-    /// revision; a partial update takes its expected revision from <c>TryGet</c>.
+    /// In either form, the version of a state that a failover of the store lost equals that of the
+    /// state written at the same position by a chance of 1 in 2^32. A stale copy of an entity passes
+    /// the check only if the two values are equal by such a chance. A batch of any size is still
+    /// accepted.
     /// </para>
     /// <para>
     /// A view of an entity (<see cref="Access.LatticeRecordView"/>) gives the version as any field gives its

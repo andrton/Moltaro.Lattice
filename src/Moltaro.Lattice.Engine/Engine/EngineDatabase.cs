@@ -879,7 +879,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         try
         {
-            var parts = Build(_options.Schema!, DurableCatalog.NewHistory(), child: false);
+            var parts = Build(_options.Schema!, DurableCatalog.NewHistory(), LeadershipLine.Empty, child: false);
             StartListener(parts, databaseId: null, addresses);
 
             lock (_stateLock)
@@ -957,7 +957,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         if (_options.ListenUri is { } listenUri)
         {
-            var hello = HelloCheck.Of(databaseId ?? Guid.NewGuid(), history, schema.Fingerprint, LatticeRoleEnum.Master, HeartbeatIntervalMilliseconds, _options.DatabaseName!);
+            var hello = HelloCheck.Of(databaseId ?? Guid.NewGuid(), history, schema.Fingerprint, LatticeRoleEnum.Master, HeartbeatIntervalMilliseconds, _options.DatabaseName!,
+                parts.Clock.Leaderships);
             var capture = new Capture(parts.Arena, parts.Roots, _epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
             var forwarded = new ForwardedWrites(parts.Coordinator, _lifecycle, parts.Tables, parts.Arena, _locks, parts.Clock);
             var listener = ChildListener.Start(listenUri, addresses!, capture, forwarded, _options.OpenTimeout, _options.ConcurrentChildLoadLimit,
@@ -1016,7 +1017,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             // A child holds nothing before it loads: an empty identity, history zero, an empty
             // fingerprint; it names the database it was given (Replication.HelloBody).
-            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, HeartbeatIntervalMilliseconds, _options.DatabaseName!);
+            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, HeartbeatIntervalMilliseconds, _options.DatabaseName!, LeadershipLine.Empty);
             var master = await MasterLink.ConnectAsync(masterUri, _options.OpenTimeout, hello, _budget,
                 _testInputs?.DeliveryTime ?? TimeProvider.System, _testInputs?.BeforeChildSocketRead, token).ConfigureAwait(false);
 
@@ -1035,7 +1036,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             var memoryLimit = _budget.Limit;
             var (schema, counts) = await ChildLoad.ReceiveSchemaAsync(master, masterUri, memoryLimit, token).ConfigureAwait(false);
-            var parts = Build(schema, master.Master.History, child: true);
+            var parts = Build(schema, master.Master.History, master.Master.Leaderships, child: true);
             var changes = new ReceivedChanges(parts.Arena, parts.Roots, parts.Retired, parts.Clock, _epochs, parts.Tables, parts.Publisher,
                 parts.Writes, _barrier, Fault, _testInputs?.BeforeReceivedRootListGrowth,
                 beforePreparationMember: _testInputs?.BeforeChildPreparationMember);
@@ -1148,7 +1149,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         ?? _options.MemoryLimit
         ?? Math.Max(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 2, LatticeDatabaseOptions.ArenaSegmentSize);
 
-    // Builds the parts of an empty database of the schema in the history given, with the forwarder of its
+    // Builds the parts of an empty database of the schema in the history and the leaderships given, with the forwarder of its
     // writes on a child, publishes them as one and returns them; the caller makes the instance Ready. A
     // close that came meanwhile wins: what was built is freed, and the open fails with
     // ObjectDisposedException.
@@ -1157,7 +1158,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // (Sets.SetOperations) and the sender its open makes beside it; the coordinator made here admits no
     // write but shares the fault path of an automatic turn. Application takes the writes lock itself
     // (Child.Loading.ReceivedChanges).
-    private DatabaseParts Build(LatticeSchema schema, ulong history, bool child, DatabaseLayout? prepared = null)
+    private DatabaseParts Build(LatticeSchema schema, ulong history, LeadershipLine leaderships, bool child, DatabaseLayout? prepared = null)
     {
         // The seed of the hashes of the primary indexes and of the text table, drawn at every open from the
         // random source of the system unless a test fixed it, so that nobody who does not know it can choose
@@ -1169,9 +1170,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         var arenaOptions = _testInputs?.Arena ?? new ArenaOptions { MemoryLimit = _budget.Limit };
 
         // The small fixed bookkeeping of the parts, reserved once, before anything is made for them, with the
-        // bytes of the reserve for one delete: of a master, or of a child for the single delete it forwards.
+        // bytes of the reserve for one delete: of a master, or of a child for the single delete it forwards. The leaderships
+        // are the one part whose size neither the schema nor the options say.
         var deleteReserve = child ? Headroom.ChildDeleteReserveBytes : Headroom.DeleteReserveBytes(schema);
-        _budget.ReserveHeadroom(Headroom.For(schema, _options), deleteReserve);
+        _budget.ReserveHeadroom(Headroom.For(schema, _options) + leaderships.Bytes, deleteReserve);
         var arena = new Arena(arenaOptions, _testInputs?.Allocator ?? new NativeAllocator(), seed, writes,
             _testInputs?.MaintenanceTimeProvider, _budget);
 
@@ -1186,7 +1188,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 BeforeRetirement = _testInputs?.BeforeRetirement,
                 AfterMaintenanceMutation = _testInputs?.AfterMaintenanceMutation,
             };
-            var clock = new PositionClock(history, _lifecycle, _testInputs?.PositionWaitTime);
+            var clock = new PositionClock(history, _lifecycle, _testInputs?.PositionWaitTime) { Leaderships = leaderships, Follows = child };
             var delivery = !child && _options.ListenUri is not null
                 ? new DeliveryTail(_options.PendingDeliveryByteLimit ?? Math.Min(DeliveryTail.DefaultCeiling, _budget.Limit / 5),
                     _options.SlowPeerTimeout, writes, _testInputs?.DeliveryTime ?? TimeProvider.System)
