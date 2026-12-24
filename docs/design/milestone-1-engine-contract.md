@@ -1282,8 +1282,8 @@ A piece waits behind those ahead of it in the line of memory, as long as the one
 waits, up to that one's bound. During a wait within the bound the connection is watched: what
 the child sends meanwhile is received into the room the buffer of the connection has, and the
 end of the child's stream or a reset of the connection ends the wait and the connection at once.
-An end behind more than that room holds is found once the reading goes on, at the bound of the
-wait at the latest.
+A child that has filled that room is there: an end behind it is found once the reading goes on, at
+the bound of the wait at the latest.
 
 ### The tail of the children
 
@@ -1642,6 +1642,7 @@ The timer reads the clock: a stale or early notification arms it again for
 what is left of the current wait. At the timeout it cancels the posted
 receive, and the reader decides when that receive ends: bytes it returned,
 or bytes waiting in the system, are an arrival and the child reads on;
+an end or a reset waiting there ends the link for its own reason;
 otherwise the master is lost. Expiry is inclusive. A starved child thus runs
 past its deadline by the delay of its own continuation, and only while bytes
 keep arriving. Bytes read at the deadline are an arrival, so a malformed

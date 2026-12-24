@@ -30,7 +30,7 @@ public sealed class DeadlineDecisionTests
         Assert.False(reader.Receiving.IsCompleted, "The reader gave its peer up while a byte waited.");
     }
 
-    [Fact(Skip = "The reader asks how many bytes wait, and an end or a reset counts as none.")]
+    [Fact]
     public async Task An_end_or_a_reset_that_waits_at_the_decision_is_what_the_reader_reports()
     {
         await using var ended = await Reader.AtItsTimeoutAsync(PeerActEnum.End);
