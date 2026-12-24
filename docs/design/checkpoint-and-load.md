@@ -85,10 +85,12 @@ a set of changed roots writes only what changed, which suits hot data changed no
    meets the ended connection fails, and the next checkpoint saves again what changed since
    the last confirmed position.
    Saves and moves take effect in the order the checkpoint makes them: once a save or a
-   move follows one whose reply was lost, that earlier transaction can no longer commit,
-   even when the network delivers it to the store later, so a removal never misses a row
-   that save would commit afterwards. A store that only waits for a transaction still open
-   does not keep this rule; it has to refuse one that arrives late.
+   move that follows one whose reply was lost has succeeded or changed anything, that earlier
+   transaction can no longer commit, even when the network delivers it to the store later, so
+   a removal never misses a row that save would commit afterwards. One that failed and changed
+   nothing, for example without a connection, does not have to shut it out. A store that only
+   waits for a transaction still open does not keep this rule; it has to refuse one that
+   arrives late.
 5. A checkpoint starts once `CheckpointJournalBytes` (64 MiB by default) of journal were
    written since the position, or `CheckpointAge` (five seconds) after the oldest change
    the base is missing; both are options of the instance, validated when it opens. It

@@ -206,6 +206,13 @@ that a failure is noticed later. The lookup of an outcome has one deadline of th
 wait included, and returns `Unknown` when it cannot finish in time. On a network that has gone
 silent, ending a call takes longer ([connection settings](#connection-settings)).
 
+**Known limit:** on a very slow network to PostgreSQL, a large value can fail although its data still moves.
+On Linux the last 4 MiB of a call can wait in the send buffer of the system, and nothing counts as progress
+until PostgreSQL has them. With the default timeout that needs about 0.8 MiB/s, by calculation. On a slower
+network the base cannot take a single value of several MiB: `CheckpointFailures` goes on counting and the journal
+grows, though no confirmed write is lost. If PostgreSQL refuses a large write there, the master can become
+Faulted. Increase the timeout on such a network.
+
 ## Connection settings
 
 What you may change in the connection string of the provider, and what you may not. The defaults

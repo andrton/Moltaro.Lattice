@@ -175,13 +175,14 @@ public interface ILatticePersistenceSession
     /// same call, so the order in which a store applies the two within one call does not
     /// matter. Saves and moves take effect in the order the engine makes them: once a call
     /// that follows one reported as <see cref="LatticeErrorEnum.IndeterminateOutcome"/> has
-    /// begun, that earlier transaction can no longer commit, even when the network delivers
-    /// it to the store later, so a removal never misses a row an earlier save commits
-    /// afterwards. Waiting for a transaction still open in the store is not enough: the store
-    /// has to refuse one it receives later. A count of the transactions of the base keeps this
-    /// rule and finds a lost one: a new connection for the base requires at least the count the
-    /// session last saw confirmed and advances it, and every save and move requires that very
-    /// count and advances it.
+    /// succeeded or changed anything, that earlier transaction can no longer commit, even when
+    /// the network delivers it to the store later, so a removal never misses a row an earlier
+    /// save commits afterwards. A call that failed and changed nothing, for example because it
+    /// got no connection, does not have to shut it out. Waiting for a transaction still open in
+    /// the store is not enough: the store has to refuse one it receives later. A count of the
+    /// transactions of the base keeps this rule and finds a lost one: a new connection for the
+    /// base requires at least the count the session last saw confirmed and advances it, and
+    /// every save and move requires that very count and advances it.
     /// </remarks>
     /// <param name="removedRootIds">Stored root IDs whose rows are removed. An ID without a row is ignored.</param>
     /// <param name="roots">Roots to store, with distinct root IDs, none of them among the removed ones.</param>
