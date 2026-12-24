@@ -18,6 +18,17 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Found in S34, part 2, 24 December 2026
+
+Named by the implementer of [S34, part 2](epic-1/sprints/s34.md#record) as the places hardest to follow. Paths are in
+`src/Moltaro.Lattice.PostgreSql`.
+
+- **B22, joined to [S34D](epic-1/sprints/s34d.md).** What a session saw confirmed lies in four fields in two files: `_stored` and
+  `_sent` in `PostgreSqlSession.cs`, `_confirmedBase` and `_confirmedCommits` in `PostgreSqlSession.Base.cs`. Some are compared for
+  equality and others for "at least", and the reason is told in two places. One place should hold them with their rule.
+- **B23, open.** `LatticePostgreSqlProvider.ReopenAsync` is right only by the order of its statements, and the method
+  does not say which order matters where.
+
 ## Found in S34B, 23 December 2026
 
 Found by the implementer, the reviews and the breaker of [S34B](epic-1/sprints/s34b.md), outside its

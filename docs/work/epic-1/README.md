@@ -23,7 +23,8 @@ master that stops on a store that lost anything it saw confirmed ([S34, part 2](
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. Next, in the order the owner approved
 after [the review of 21 December 2026](decisions.md#the-review-of-21-december-2026):
-the end of a slow transfer to PostgreSQL and parts 3 and 4 of [S34](sprints/s34.md#the-parts), and [S34T](sprints/s34t.md).
+the end of a slow transfer to PostgreSQL and parts 3 and 4 of [S34](sprints/s34.md#the-parts), then [S34D](sprints/s34d.md),
+which the planner added on 24 December 2026, and [S34T](sprints/s34t.md).
 
 ## Goal
 
@@ -137,7 +138,7 @@ S01 ground
                                              └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
                                                  └─ S29 fast start, one durable transaction, saved base, recovery under failure
                                                      └─ S33 bounded delivery ── S34A advisory locks ── S33R ── S33D ── S33F review fixes, receipt cleanup, simpler contract ── S33G encoding refusals ── S33H database name ── S33FL load failures ── S33FR
-                                                         └─ S33C documents, release workflow ── S33S waits with an end ── S33E reads that end ── S34B deadlines ── S34L listener ── S34 reconnect ── S34T test causes ── S25Q several values and indexes ── S35 cluster
+                                                         └─ S33C documents, release workflow ── S33S waits with an end ── S33E reads that end ── S34B deadlines ── S34L listener ── S34 reconnect ── S34D synchronous standby ── S34T test causes ── S25Q several values and indexes ── S35 cluster
                                                              └─ S36 restore ── S37 offline migration
                                                                  └─ S39 ── S40 ── S41 ── S42
 ```
@@ -259,6 +260,7 @@ Why this order:
 | [S34B](sprints/s34b.md) | A write's deadline decides its admission ([Q94](../open-questions-answered.md)); re-armed timers; receive deadlines | Full, critical | Done on 23 December 2026. [Record](sprints/s34b.md#record) |
 | [S34L](sprints/s34l.md) | The listener and the deadline of a handshake | Full | Done on 23 December 2026. [Record](sprints/s34l.md#record) |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | In progress: parts 1 and 2 of 4 done on 24 December 2026. [Record](sprints/s34.md#record). The owner answered its questions and approved its Acceptance on 21 December 2026 |
+| [S34D](sprints/s34d.md) | A successful write is on the synchronous standby | Full, critical | Not started. Two gaps found in [S34, part 2](sprints/s34.md#record) |
 | [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
