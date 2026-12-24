@@ -140,10 +140,13 @@ may be stale; a `WaitForPositionAsync` for a position the child has not reached 
 `SynchronizationTimeout` instead of letting you read older data as current.
 To resume:
 
-1. Check the outcome of any write that was in flight
-   ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)).
+1. If a write was in flight, keep its operation ID and its inputs, outside the process if you
+   will restart it.
 2. Dispose the child and open a new one with the same options. It loads the current data.
    If the database comes from dependency injection, restart the process: it opens a new child.
+3. Check the outcome of that write on the new child, since a disconnected one cannot know it
+   ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)). If you held a lock,
+   [take it again first](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent).
 
 ### Delivery settings on the master
 
@@ -205,7 +208,7 @@ new object: check on demand or on a timer, not in a busy loop.
 | Observation | What to check |
 | --- | --- |
 | `Connected` with `Memory` or `RootSlots` | The child waits for space to receive or apply a change. Check its budget and let long reads finish; it resumes when space returns. |
-| `Ready` and `Disconnected` | `MasterClosed` is an orderly end of the stream, `ConnectionLost` a transport loss, `Unknown` no more specific cause. Check write outcomes and replace the child. |
+| `Ready` and `Disconnected` | `MasterClosed` is an orderly end of the stream, `ConnectionLost` a transport loss, `Unknown` no more specific cause. Replace the child, then check the outcome of writes that were in flight. |
 | `MasterTimeout` | The child read no byte from its master in time. Check the connection and the load on both nodes. |
 | `WriteTimeout` | A forwarded write or lookup timed out after the sender took it, and the child disconnected. Check outstanding writes on a connected node. |
 | `Faulted` | The instance cannot serve further data operations. Resolve outstanding write outcomes and close it. |

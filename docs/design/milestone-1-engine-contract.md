@@ -1065,20 +1065,27 @@ than its own timeout after the cut. So it learns of its loss at most
 
 after a lock may have gone on, beside the delays of timers and of the network: a
 third of the timeout when both are equal, and before the lock goes on when the
-child's value is two thirds of the master's or less. Two things make it longer:
+child's value is two thirds of the master's or less. Three things make it longer:
 
 - The child is held up. Its time counts only while it waits for bytes, so a child
   that applies a change or waits for memory begins its wait after that. A frozen
   child notices only after it runs again.
 - The master ends the connection sooner than by silence, for a change left
   unconfirmed for its `SlowPeerTimeout` or for more history than its
-  `PendingDeliveryByteLimit`. The child then still notices no later than its own
-  timeout after the cut.
+  `PendingDeliveryByteLimit`. A burst of writes right after the cut does that to
+  a healthy child.
+- The master stops, faults or is replaced. Its locks end with it, and the next
+  master can grant them as soon as it is open.
 
-No write of the child takes effect after its locks have gone on. The end of the
-connection and the registration of a forwarded write take one gate
+In the last two cases the child still notices no later than its own timeout after
+the cut.
+
+No write over that connection takes effect after its locks have gone on. The end
+of the connection and the registration of a forwarded write take one gate
 (Locks.MasterLockConnection): a write is registered before the end, and the locks
-wait until it has settled, or it is never submitted.
+wait until it is published or definitely refused, or it is never submitted. So
+once the holder has the lock again, a write of the old connection that a lookup
+does not find will not be published later.
 
 A master checks the history claim, the send deadline and any shared
 close deadline before each socket submission, including a partial send
