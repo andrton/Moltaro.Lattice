@@ -300,7 +300,7 @@ internal static class ForwardPayload
 
     // A position of a MemoryOnly master, whose leadership is 0.
     public static LatticePosition PositionOf(ulong history, ulong sequence) =>
-        LatticePosition.Parse(string.Create(CultureInfo.InvariantCulture, $"{history:x16}-0-{sequence:x}"));
+        LatticePosition.Parse(string.Create(CultureInfo.InvariantCulture, $"{history:x16}-{0:x16}-{sequence:x16}"));
 
     private static void AddOptional(List<byte> body, uint? value)
     {

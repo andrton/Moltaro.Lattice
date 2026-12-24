@@ -41,6 +41,10 @@ namespace Moltaro.Lattice;
 /// </remarks>
 public readonly struct LatticePosition : IEquatable<LatticePosition>
 {
+    // The history, the leadership and the sequence, each in this many hexadecimal digits, with a hyphen between them.
+    private const int PartLength = 16;
+    private const int TextLength = (3 * PartLength) + 2;
+
     internal LatticePosition(ulong history, long leadership, ulong sequence)
     {
         History = history;
@@ -64,24 +68,24 @@ public readonly struct LatticePosition : IEquatable<LatticePosition>
     // Number of the last transaction included, within the history. Zero is the empty database.
     internal ulong Sequence { get; }
 
-    /// <summary>Reads a position written by <see cref="ToString"/>.</summary>
+    /// <summary>
+    /// Reads a position written by <see cref="ToString"/>, whole. A text that was cut or padded is
+    /// refused: without its last digits it would name an earlier position, and a wait for that one
+    /// succeeds too soon.
+    /// </summary>
     /// <param name="text">The text form of a position.</param>
     /// <param name="position">The position, when the text is valid.</param>
     /// <returns><see langword="true"/> when the text is a position.</returns>
     public static bool TryParse([NotNullWhen(true)] string? text, out LatticePosition position)
     {
         position = default;
-        if (text is null)
-        {
-            return false;
-        }
-
-        var first = text.IndexOf('-');
-        var last = text.LastIndexOf('-');
-        if (first == last
-            || !TryParsePart(text.AsSpan(0, first), out var history)
-            || !TryParsePart(text.AsSpan(first + 1, last - first - 1), out var leadership)
-            || !TryParsePart(text.AsSpan(last + 1), out var sequence)
+        if (text is null
+            || text.Length != TextLength
+            || !TryParsePart(text, 0, out var history)
+            || text[PartLength] != '-'
+            || !TryParsePart(text, PartLength + 1, out var leadership)
+            || text[(2 * PartLength) + 1] != '-'
+            || !TryParsePart(text, 2 * (PartLength + 1), out var sequence)
             || history == 0
             || leadership > long.MaxValue)
         {
@@ -109,10 +113,11 @@ public readonly struct LatticePosition : IEquatable<LatticePosition>
     public override int GetHashCode() => HashCode.Combine(History, Leadership, Sequence);
 
     /// <summary>
-    /// Returns the text form of the position, suitable for a header, a cookie or a message.
-    /// <see cref="TryParse"/> reads it back. Empty for the default value.
+    /// Returns the text form of the position, suitable for a header, a cookie, a message or a
+    /// column. It always has 50 characters, all of them ASCII. <see cref="TryParse"/> reads it
+    /// back. Empty for the default value.
     /// </summary>
-    public override string ToString() => IsValid ? $"{History:x16}-{Leadership:x}-{Sequence:x}" : "";
+    public override string ToString() => IsValid ? $"{History:x16}-{Leadership:x16}-{Sequence:x16}" : "";
 
     /// <summary>Tests whether two values are the same position of the same history and leadership.</summary>
     public static bool operator ==(LatticePosition left, LatticePosition right) => left.Equals(right);
@@ -120,6 +125,6 @@ public readonly struct LatticePosition : IEquatable<LatticePosition>
     /// <summary>Tests whether two values differ in history, in leadership or in position.</summary>
     public static bool operator !=(LatticePosition left, LatticePosition right) => !left.Equals(right);
 
-    private static bool TryParsePart(ReadOnlySpan<char> text, out ulong part) =>
-        ulong.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out part);
+    private static bool TryParsePart(string text, int start, out ulong part) =>
+        ulong.TryParse(text.AsSpan(start, PartLength), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out part);
 }
