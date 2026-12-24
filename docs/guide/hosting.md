@@ -148,19 +148,25 @@ a store that lost a commit the master already acknowledged, as after a failover 
 to an asynchronous standby that had not received it: the master becomes Faulted at its next
 write or check and writes nothing more to that store.
 
-**A standby that may be promoted is replicated synchronously.** Name it in PostgreSQL's
-`synchronous_standby_names`, so that a commit is confirmed only once the standby has it. A
-promotion that lost confirmed commits is a restore, not a restart: writes your callers saw
-succeed are gone, and the next master writes other data in their place. If a caller then
-waits for the position of a lost write on a node that holds the new data, the wait fails
-with `HistoryMismatch` and never returns the other data as that write. On a child that never
-heard of the master that wrote it, the wait ends in `SynchronizationTimeout` instead.
-Positions from before the loss stay valid. Nothing brings the lost writes back: read what
-the database holds now, and decide whether to make them again.
+**A standby that may be promoted is replicated synchronously.** By default PostgreSQL confirms
+a commit before a standby has it. If the server then fails and the standby takes over, the last
+writes your callers saw succeed are gone. To prevent that, name the standby in PostgreSQL's
+`synchronous_standby_names`: a commit is then confirmed only once the standby has it.
 
-A synchronous standby has a cost: while no listed standby confirms, PostgreSQL makes every
-commit wait, and your writes wait with it. Listing more than one, as
-`ANY 1 (standby1, standby2)`, keeps commits going while one of them is down.
+The cost: while no listed standby confirms, your writes wait. Listing two, as
+`ANY 1 (standby1, standby2)`, keeps commits going while one of them is down. A commit is then
+certain to be on only one of the two, so promote the one that has received more:
+`pg_last_wal_receive_lsn()` on each of them tells.
+
+**Known limit:** today a write can be reported as successful after `PersistenceAttemptTimeout`,
+five seconds by default, although no standby has it. So do not promote a standby that was away
+until it has caught up.
+
+If a failover lost writes all the same, nothing brings them back. Close the master, open it
+again, and replace its children, which still hold the lost writes. A wait for the position of a
+lost write then fails instead of returning other data
+([reading your own writes](reading.md#reading-your-own-writes)); positions from before the loss
+stay valid. Read what the database holds now, and decide whether to make the writes again.
 
 A failed background checkpoint does not affect writes. It is tried again after a pause
 that doubles from 100 ms up to `CheckpointAge`, and `CheckpointFailures` in the

@@ -380,7 +380,7 @@ app.Use(async (context, next) =>
             SameSite = SameSiteMode.Lax,
             Secure = context.Request.IsHttps,
 
-            // Longer than a server is ever behind; it bounds how long a save that was lost can refuse a browser.
+            // Ends the cookie of a save that this server can never reach, so that it does not refuse the browser for good.
             MaxAge = TimeSpan.FromMinutes(10),
         };
         context.Response.Cookies.Append(PositionCookie, protector.Protect(database.Position.ToString()), cookie);
@@ -420,12 +420,13 @@ A request is served, or it is refused in one of three ways:
   browser sends its next request without the cookie, so the user is not locked out, but that request
   does not wait for the user's last save.
 - **`503`, and the cookie stays.** This server has not reached the position within the
-  `SynchronizationTimeout` of its child, 10 seconds by default. A retry waits again. No retry
-  succeeds when this server's child never knew the master that wrote the save: it still follows a
-  master that was replaced since, or PostgreSQL lost the save in a failover. That is why the cookie
-  has a `MaxAge` of ten minutes. Without it the browser would be refused until it is closed. The
-  cookie is needed only for as long as a server can be behind the save, normally far less than ten
-  minutes, and each response starts the time again.
+  `SynchronizationTimeout` of its child, 10 seconds by default. A retry waits again. If every
+  retry fails, this server's child has usually lost its master: restart the server (see "When a
+  child loses its master" below). Rarely, PostgreSQL failed over and lost everything the master of
+  that save wrote, and the child cannot tell such a save from one it has yet to receive. The
+  `MaxAge` of the cookie bounds both: ten minutes after the last request that was served, the
+  browser sends no cookie and is served again. That request does not wait for the user's last save,
+  so a server whose child has lost its master then shows older data.
 - **`503`, and the cookie is deleted.** The database this server has does not hold that save. A
   MemoryOnly master restarted, or PostgreSQL failed over to a standby that had not received the
   save. The next request is served from the database this server has: the current one when the cookie

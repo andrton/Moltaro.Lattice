@@ -122,28 +122,35 @@ public enum LatticeErrorEnum
     /// committed the write. Do not repeat it.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// A child cannot tell a write that a failover of the store lost from one it has yet to
+    /// receive, when it does not know the master that wrote it. If the same position keeps timing
+    /// out on a connected child, wait for it on the master, which answers at once with
+    /// <see cref="HistoryMismatch"/> when it does not hold the write.
+    /// </para>
+    /// <para>
     /// A wait for a position the child has yet to reach ends when it loses its master.
     /// Once the child knows a write committed, it reports this error with the position
     /// if it closes, faults or loses the connection before it can confirm application,
     /// or if the separate synchronization wait expires. The message explains why the
     /// application wait ended when known, and the inner exception preserves the failure of
     /// that wait.
+    /// </para>
     /// </remarks>
     SynchronizationTimeout = 11,
 
     /// <summary>
-    /// The required position or operation ID belongs to another database history, for example to the
-    /// database as it was before a restore. Positions of different histories are never
-    /// compared; carry a position of the current history instead.
+    /// The database does not hold what the position or operation ID names. It belongs to another
+    /// database history, for example to a MemoryOnly master that has restarted, or, for a
+    /// position, a failover of the store lost its write. Waiting again does not help: drop the
+    /// position and read what the database holds now.
     /// </summary>
     /// <remarks>
-    /// A position is also refused when it names a leadership of the master that ended before it:
-    /// a failover of the store lost the commit, and the position must not be taken for what was
-    /// written in its place. A store remembers the last 1,000 leaderships that wrote something, the
-    /// current one among them. A master refuses a position of an older one as well, though its
-    /// write was not lost. A child cannot tell a leadership it does not know from one it has yet to
-    /// learn of: there the wait lasts until its deadline and ends with
-    /// <see cref="SynchronizationTimeout"/>.
+    /// A child that has lost its master may itself hold the replaced database: open a new child
+    /// before you drop the position. Positions of different histories are never compared. A store
+    /// remembers the last 1,000 times a master opened it and wrote something, the current one
+    /// among them. A master refuses a position from before them as well, though its write was not
+    /// lost.
     /// </remarks>
     HistoryMismatch = 12,
 

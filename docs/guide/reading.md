@@ -142,22 +142,25 @@ User? read = child.Set<User>().Get(ada.Id);
   later one.
 - The wait fails with `SynchronizationTimeout` rather than let you read older data as
   current. It is bounded by the timeout you pass, otherwise by the database's
-  `SynchronizationTimeout`, 10 seconds by default. A position that does not belong to what
-  the database holds fails at once with `HistoryMismatch`.
+  `SynchronizationTimeout`, 10 seconds by default. Do not read anyway: answer with an error
+  the caller can retry, or serve the request from a node that has caught up.
+- The wait fails with `HistoryMismatch` when the database does not hold that write. Either
+  the database was replaced since, for example a MemoryOnly master restarted, or PostgreSQL
+  failed over to a standby that had not received the write
+  ([hosting](hosting.md#keeping-data-in-postgresql)). Waiting again does not help.
 
-  When the wait fails, do not read anyway: answer with an error the caller can retry, or
-  serve the request from a node that has caught up.
+  On a child, first look at `GetLocalStatus().Connection` when a wait fails with
+  `HistoryMismatch`, or keeps timing out. If it is `Disconnected`, the child itself is out of
+  date: [open a new child](replication.md#when-a-child-falls-behind-or-disconnects) and wait
+  there. If it is connected and the position still times out, wait for it on the master, which
+  answers `HistoryMismatch` at once when it does not hold the write.
 
-  After `HistoryMismatch` waiting again does not help: drop the position and read what the
-  database holds now. Either the database was replaced since that write, for example a
-  MemoryOnly master restarted, or its store lost the write, when PostgreSQL failed over to a
-  standby that had not received it ([hosting](hosting.md#keeping-data-in-postgresql)). In one
-  rare case the write is still there: a store remembers about the last 1,000 masters that wrote
-  to it, and refuses the positions of those before them.
+  Once a master or a connected child answers `HistoryMismatch`, drop the position, read what
+  the database holds now, and decide whether to make the write again.
 
-  A child can be behind the master that gave you a position, so it does not refuse one whose
-  master it does not know. That wait ends with `SynchronizationTimeout`. When the same
-  position times out again and again, treat it as one after `HistoryMismatch`.
+  A store remembers about the last 1,000 times a master opened it and wrote something. A
+  master refuses a position from before them too, though its write is still there. A position
+  carried from one request to the next does not get that old in ordinary use.
 - A write through a child completes once the child has applied it, so its next read on that
   child sees it without a wait.
 

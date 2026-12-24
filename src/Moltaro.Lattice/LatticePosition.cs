@@ -22,17 +22,16 @@ namespace Moltaro.Lattice;
 /// <see cref="TryParse"/> to carry a position between processes.
 /// </para>
 /// <para>
-/// A position also names the leadership that wrote it: a Durable master begins a new one each
-/// time it opens its store. A write keeps its position after a restart, and a repeat of it
-/// reports the same one. When a failover of the store lost commits, the next master writes
-/// other data in their place. The position of a lost commit is never taken for the new data: a
-/// wait for it fails on a node that holds the new data. Positions from before the loss stay valid.
+/// A position stays valid when a Durable master is restarted. When the store fails over to a
+/// standby that had not received the last writes, the next master writes other data in their
+/// place. The position of a lost write is never taken for that data: a wait for it fails on a
+/// node that holds the new data. Positions from before the loss stay valid. For this a position
+/// also names its leadership: the time one master holds a Durable store, from its open to its
+/// close.
 /// </para>
 /// <para>
-/// This holds for the last 1,000 leaderships that wrote something, the current one among them. A
-/// position of an older one is no longer told from a lost one, and a wait for it fails although its
-/// write is there. A repeat of that write reports a position that names no leadership: it does not
-/// equal the first one, and a wait for it succeeds.
+/// A store remembers the last 1,000 leaderships that wrote something, the current one among them.
+/// A master refuses a position of an older one as well, though its write is there.
 /// </para>
 /// <para>
 /// The default value is not a position of any database; use a nullable
