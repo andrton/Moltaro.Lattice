@@ -1,4 +1,3 @@
-using System.Globalization;
 using Moltaro.Lattice.TestSupport.Lanes;
 using Npgsql;
 
@@ -97,24 +96,6 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
         await connection.OpenAsync();
         await using var number = new NpgsqlCommand($"SELECT number FROM {schemaName}.leadership", connection);
         return (long)(await number.ExecuteScalarAsync())!;
-    }
-
-    // Makes the store the one a standby holds that did not receive the last commit: without its journal entry and
-    // receipt, and with the counters before it. The last commit inserted one entity, which took one root ID. With the
-    // number that the store had before its last open, the standby did not receive that open either.
-    public async Task LoseLastCommitAsync(string schemaName, long? numberBeforeOpen = null)
-    {
-        await using var connection = new NpgsqlConnection(ConnectionString);
-        await connection.OpenAsync();
-        await using var lose = new NpgsqlCommand($"""
-            BEGIN;
-            DELETE FROM {schemaName}.journal WHERE sequence = (SELECT sequence FROM {schemaName}.control);
-            DELETE FROM {schemaName}.receipts WHERE sequence = (SELECT sequence FROM {schemaName}.control);
-            UPDATE {schemaName}.control SET sequence = sequence - 1, last_root_id = last_root_id - 1, commits = commits - 1;
-            UPDATE {schemaName}.leadership SET number = {numberBeforeOpen?.ToString(CultureInfo.InvariantCulture) ?? "number"};
-            COMMIT
-            """, connection);
-        await lose.ExecuteNonQueryAsync();
     }
 
     private static async Task ExecuteAsync(string sql)

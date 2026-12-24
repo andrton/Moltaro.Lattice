@@ -16,15 +16,17 @@ public sealed class LostStateTests(PostgreSqlDatabase database) : IClassFixture<
     public async Task A_write_that_expects_the_state_of_a_lost_commit_conflicts_on_the_next_master(string token, string kind)
     {
         var store = $"lost_state_{kind}";
+        var standby = new Standby(database.ConnectionString, store);
         var write = new ExpectingWrite(token, kind, inABatch: false);
         LatticeWriteResult lost;
         KeptState expected;
         await using (var earlier = await OpenAsync(store))
         {
             await write.InsertAsync(earlier, 1, "kept");
+            await standby.KeepAsync();
             lost = await write.InsertAsync(earlier, 2, "lost");
             expected = write.Read(earlier, 2);
-            await database.LoseLastCommitAsync(store);
+            await standby.FailOverAsync();
         }
 
         await using var master = await OpenAsync(store);

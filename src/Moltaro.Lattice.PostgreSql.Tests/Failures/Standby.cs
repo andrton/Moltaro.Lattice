@@ -1,10 +1,11 @@
 using Npgsql;
 
-namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
+namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 
 // An asynchronous standby of one store. It receives the transactions of the store in their order and may be behind by
 // any number of the last ones, so what it holds is the store as it was between two transactions (KeepAsync). A failover
-// ends the sessions of the master and leaves the store with what the standby holds.
+// ends the sessions of the master and leaves the store with what the standby holds. A master or a session opened with
+// another connection string than the one given here keeps its connections, which then meet the store of the standby.
 internal sealed class Standby(string connectionString, string store)
 {
     private static readonly string[] Tables = ["control", "receipts", "journal", "base", "base_position", "leadership", "leaderships"];

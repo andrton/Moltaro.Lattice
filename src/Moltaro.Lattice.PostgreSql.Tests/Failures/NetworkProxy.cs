@@ -131,6 +131,43 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
+    // Holds what the server sends on the connections open now, until ReleaseReplies; later ones pass.
+    public void HoldReplies()
+    {
+        lock (_gate)
+        {
+            foreach (var pair in _pairs)
+            {
+                pair.Replies = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+    }
+
+    // The connections on which a reply is held.
+    public int HeldReplies
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _pairs.Count(pair => pair.ReplyHeld);
+            }
+        }
+    }
+
+    public void ReleaseReplies()
+    {
+        lock (_gate)
+        {
+            foreach (var pair in _pairs)
+            {
+                pair.Replies?.TrySetResult();
+                pair.Replies = null;
+                pair.ReplyHeld = false;
+            }
+        }
+    }
+
     // Closes each new connection at once and leaves those that are open.
     public void Refuse()
     {
@@ -430,10 +467,18 @@ internal sealed class NetworkProxy : IAsyncDisposable
                 }
 
                 bool dropping;
+                Task? released;
                 lock (_gate)
                 {
                     pair.Answered = true;
                     dropping = _droppingReplies || pair.Unheard;
+                    released = pair.Replies?.Task;
+                    pair.ReplyHeld = released is not null;
+                }
+
+                if (released is not null)
+                {
+                    await released.WaitAsync(_stopping.Token);
                 }
 
                 if (dropping)
@@ -475,6 +520,10 @@ internal sealed class NetworkProxy : IAsyncDisposable
         public bool Answered { get; set; }
         public bool Unheard { get; set; }
         public bool ClientGone { get; set; }
+
+        // Set while the replies are held, and whether one waits for it.
+        public TaskCompletionSource? Replies { get; set; }
+        public bool ReplyHeld { get; set; }
 
         // Since when the rate counts, and what the proxy has taken from the client since.
         public long Since { get; set; } = Stopwatch.GetTimestamp();

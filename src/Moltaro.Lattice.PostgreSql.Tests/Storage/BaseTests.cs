@@ -1,4 +1,5 @@
 using System.Buffers;
+using Moltaro.Lattice.PostgreSql.Tests.Failures;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
@@ -86,6 +87,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
     public async Task A_master_whose_store_lost_a_commit_can_neither_save_the_base_nor_move_its_position(bool ofRefusals)
     {
         var store = ofRefusals ? "base_lost_refusal" : "base_lost_write";
+        var standby = new Standby(database.ConnectionString, store);
         var provider = database.Provider(store);
         var saved = new LatticeSavedRoot(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>(new byte[] { 10 }));
         var newer = saved with { RootId = 2, Image = new ReadOnlySequence<byte>(new byte[] { 20 }) };
@@ -93,21 +95,11 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
         {
             await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, ProgressReports.Ignored, token);
             await session.SaveBaseAsync(default, new[] { saved }, ProgressReports.Ignored, token);
+            await standby.KeepAsync();
             var next = ProviderWrites.Admission(2);
-            if (ofRefusals)
-            {
-                var refusal = new LatticePersistenceDecision(next, new byte[] { 5 }, null);
-                await session.CommitAsync(1, 1, new byte[] { 2 }, new[] { refusal }, ProgressReports.Ignored, token);
-                await ExecuteAsync($"""
-                    DELETE FROM {store}.receipts WHERE sequence IS NULL;
-                    UPDATE {store}.control SET commits = commits - 1
-                    """, token);
-            }
-            else
-            {
-                await session.CommitAsync(1, 2, new byte[] { 2 }, new[] { ProviderWrites.Success(next) }, ProgressReports.Ignored, token);
-                await database.LoseLastCommitAsync(store);
-            }
+            var decision = ofRefusals ? new LatticePersistenceDecision(next, new byte[] { 5 }, null) : ProviderWrites.Success(next);
+            await session.CommitAsync(1, ofRefusals ? 1 : 2, new byte[] { 2 }, new[] { decision }, ProgressReports.Ignored, token);
+            await standby.FailOverAsync();
 
             foreach (var change in new Func<Task>[]
             {
@@ -125,6 +117,34 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
             Assert.True(session.HeadAtOpen.BaseState.IsEmpty);
             Assert.Equal([10], Assert.Single(await ProviderBase.ReadAsync(session, token)));
         });
+    }
+
+    // The session never heard that the commit was made: the check of the leadership found it in the store.
+    [PostgreSqlFact]
+    public async Task A_save_is_refused_after_the_store_lost_a_commit_whose_unknown_outcome_the_check_of_the_leadership_had_settled()
+    {
+        const string store = "base_lost_settled";
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        var standby = new Standby(database.ConnectionString, store);
+        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), async (session, token) =>
+        {
+            await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, ProgressReports.Ignored, token);
+            await standby.KeepAsync();
+            proxy.DropRepliesOfLast();
+            using var attempt = new CancellationTokenSource();
+            var commit = session.CommitAsync(1, 2, new byte[] { 2 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(2)) }, ProgressReports.Ignored, attempt.Token).AsTask();
+            await Eventually.HoldsAsync(async _ => (await standby.ReadAsync()).Commits > standby.Kept.Commits, "The commit was not made.");
+            await attempt.CancelAsync();
+            Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, (await Assert.ThrowsAsync<LatticeException>(() => commit)).Error);
+            Assert.True(await ProviderFailures.ConfirmAsync(session, token));
+            await standby.FailOverAsync();
+
+            var root = new LatticeSavedRoot(1, new byte[] { 1 }, 2, new ReadOnlySequence<byte>(new byte[] { 20 }));
+            var refused = await Assert.ThrowsAsync<LatticeException>(() =>
+                session.SaveBaseAsync(default, new[] { root }, ProgressReports.Ignored, token).AsTask());
+
+            Assert.Equal(LatticeErrorEnum.LeadershipLost, refused.Error);
+        }, create: true);
     }
 
     // Commits run beside a save, so its transaction can find a commit in the store whose reply the session has not
@@ -184,6 +204,96 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
             await release.ExecuteNonQueryAsync(token);
             Assert.Equal(1UL, await commit);
             await session.MoveBaseAsync(1, new byte[] { 1 }, token);
+        }, create: true);
+    }
+
+    // A save under way holds the count of the transactions of the base, which the check of the leadership reads.
+    [PostgreSqlFact]
+    public async Task A_commit_and_a_check_of_the_leadership_do_not_wait_for_a_save_of_the_base_in_progress()
+    {
+        await ProviderWrites.InSessionAsync(database.Provider("base_held"), async (session, token) =>
+        {
+            await using var saving = await ConnectAsync();
+            await using var hold = new NpgsqlCommand("""
+                BEGIN;
+                SELECT FROM base_held.leadership FOR SHARE;
+                UPDATE base_held.base_position SET generation = generation + 1
+                """, saving);
+            await hold.ExecuteNonQueryAsync(token);
+
+            await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, ProgressReports.Ignored, token);
+
+            Assert.True(await session.ConfirmLeadershipAsync(token));
+        }, create: true);
+    }
+
+    // The reply of a save is lost while the save still runs on the server, held at its COMMIT. The next call opens another
+    // connection, before the save ends or after it, and removes the row that the save stored. One that comes to the server
+    // only after that connection is LateBaseSaveProbes.
+    [PostgreSqlTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_save_given_up_while_it_runs_on_the_server_takes_effect_before_the_next_call_whether_it_ends_first_or_not(bool endsFirst)
+    {
+        var store = endsFirst ? "base_ended" : "base_running";
+        var gate = endsFirst ? 403927 : 403928;
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), async (session, token) =>
+        {
+            await session.CommitAsync(0, 2, new byte[] { 1 },
+                new[] { ProviderWrites.Success(ProviderWrites.Admission(1)), ProviderWrites.Success(ProviderWrites.Admission(2)) }, ProgressReports.Ignored, token);
+            var kept = new LatticeSavedRoot(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>(new byte[] { 10 }));
+            var deleted = new LatticeSavedRoot(1, new byte[] { 2 }, 2, new ReadOnlySequence<byte>(new byte[] { 20 }));
+            await session.SaveBaseAsync(default, new[] { kept }, ProgressReports.Ignored, token);
+            await using var observer = await ConnectAsync();
+            await using var hold = new NpgsqlCommand($"""
+                CREATE FUNCTION {store}.pause() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    PERFORM pg_advisory_xact_lock({gate});
+                    RETURN NEW;
+                END $$;
+                CREATE CONSTRAINT TRIGGER hold_save AFTER INSERT ON {store}.base
+                    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {store}.pause();
+                SELECT pg_advisory_lock({gate})
+                """, observer);
+            await hold.ExecuteNonQueryAsync(token);
+
+            using var attempt = new CancellationTokenSource();
+            var given = session.SaveBaseAsync(default, new[] { deleted }, ProgressReports.Ignored, attempt.Token).AsTask();
+            await using var held = new NpgsqlCommand(
+                $"SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = {gate} AND NOT granted)", observer);
+            await Eventually.HoldsAsync(async limit => await held.ExecuteScalarAsync(limit) is true, "The save did not come to its COMMIT.");
+
+            // The cancel request of the client does not reach the server.
+            proxy.Refuse();
+            await attempt.CancelAsync();
+            Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, (await Assert.ThrowsAsync<LatticeException>(() => given)).Error);
+            proxy.Restore();
+
+            // Lets the save go once another connection waits for it, on the server, since that one waits a second at most.
+            var others = endsFirst ? "false" : "NOT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND locktype <> 'advisory')";
+            await using var release = new NpgsqlCommand($"""
+                DO $$ BEGIN
+                    WHILE {others} LOOP
+                        PERFORM pg_sleep(0.01);
+                    END LOOP;
+                    PERFORM pg_advisory_unlock({gate});
+                END $$
+                """, observer);
+            var released = release.ExecuteNonQueryAsync(token);
+            if (endsFirst)
+            {
+                await released;
+                await using var saved = new NpgsqlCommand($"SELECT count(*) = 2 FROM {store}.base", observer);
+                await Eventually.HoldsAsync(async limit => await saved.ExecuteScalarAsync(limit) is true, "The save did not end.");
+            }
+
+            await session.SaveBaseAsync(new long[] { 2 }, default, ProgressReports.Ignored, token);
+            await released;
+            await session.MoveBaseAsync(2, new byte[] { 1 }, token);
+
+            Assert.True(await session.ConfirmLeadershipAsync(token));
+            Assert.Equal([10], Assert.Single(await ProviderBase.ReadAsync(session, token)));
         }, create: true);
     }
 

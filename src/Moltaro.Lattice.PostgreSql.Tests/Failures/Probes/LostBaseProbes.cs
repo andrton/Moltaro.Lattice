@@ -17,6 +17,7 @@ public sealed class LostBaseProbes(PostgreSqlDatabase database) : IClassFixture<
     public async Task A_store_that_lost_a_commit_opens_with_what_it_holds_after_the_master_that_made_the_commit_came_to_save_the_base(bool inTheBackground)
     {
         var store = $"lost_base_{(inTheBackground ? "background" : "close")}";
+        var standby = new Standby(database.ConnectionString, store);
         LatticePosition kept;
         await using (var first = await OpenAsync(store, TimeSpan.FromDays(1)))
         {
@@ -29,11 +30,12 @@ public sealed class LostBaseProbes(PostgreSqlDatabase database) : IClassFixture<
         await using (var earlier = await OpenAsync(store, inTheBackground ? TimeSpan.FromSeconds(5) : TimeSpan.FromDays(1)))
         {
             var items = earlier.Set("Item");
+            await standby.KeepAsync();
             using var batch = earlier.CreateWriteBatch();
             batch.Upsert(Item(items, 1, quantity: 2));
             batch.Insert(Item(items, 2, quantity: 2));
             await batch.CommitAsync();
-            await database.LoseLastCommitAsync(store);
+            await standby.FailOverAsync();
             Assert.Equal(1, await SavedAsync(store));
 
             if (inTheBackground)

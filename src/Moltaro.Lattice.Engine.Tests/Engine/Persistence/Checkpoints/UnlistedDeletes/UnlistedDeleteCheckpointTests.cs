@@ -159,6 +159,39 @@ public sealed class UnlistedDeleteCheckpointTests
         Assert.Null(reopened.Set<PieceSchema.Piece>().Get(Page + 1));
     }
 
+    // The checkpoint forgot the deletes it had read from the journal once its last save was confirmed, and the store then
+    // failed over to a standby that lacks its saves. The next checkpoint would move the base past the deletes.
+    [Fact]
+    public async Task A_failover_that_lost_the_saves_of_a_checkpoint_lets_no_later_one_move_the_base_and_a_reopen_holds_no_deleted_entity()
+    {
+        var provider = new ControlledProvider();
+        var deleted = new List<long>();
+        await using (var master = await OpenAsync(provider))
+        {
+            deleted.AddRange(await FillThePageAsync(master, provider));
+            using (FillTheBudget(master))
+            {
+                deleted.AddRange((await DeleteAsync(master, provider, Page + 1, Page + 1)).RootIds);
+            }
+
+            var standby = provider.Copy();
+            provider.Moving = _ =>
+            {
+                provider.Moving = null;
+                provider.FailOverTo(standby);
+                throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The connection ended at the move.");
+            };
+            await Assert.ThrowsAsync<LatticeException>(() => master.CheckpointAsync().WaitAsync(Bound));
+
+            var refused = await Assert.ThrowsAsync<LatticeException>(() => master.CheckpointAsync().WaitAsync(Bound));
+
+            Assert.Equal(LatticeErrorEnum.LeadershipLost, refused.Error);
+        }
+
+        await using var reopened = await ReopenAsync(provider);
+        Assert.Equal(Stored - deleted.Count, StoredKeys(reopened).Length);
+    }
+
     // Every removal read from the journal is in the base once the last save committed. A reopen before another
     // checkpoint replays the deletes over a base that lost their rows.
     [Fact]

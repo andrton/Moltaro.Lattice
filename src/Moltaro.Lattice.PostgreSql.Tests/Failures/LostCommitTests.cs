@@ -18,6 +18,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
         bool writing)
     {
         var store = writing ? "lost_commit_write" : "lost_commit_idle";
+        var standby = new Standby(database.ConnectionString, store);
         await using (var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -29,8 +30,9 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
         {
             var items = master.Set("Item");
             await items.InsertAsync(Item(items, 1, 1));
+            await standby.KeepAsync();
             await items.InsertAsync(Item(items, 2, 2));
-            await database.LoseLastCommitAsync(store);
+            await standby.FailOverAsync();
 
             if (writing)
             {
@@ -53,6 +55,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
     public async Task A_master_whose_store_lost_a_commit_of_only_its_admission_state_faults_at_its_next_check()
     {
         const string store = "lost_state_commit";
+        var standby = new Standby(database.ConnectionString, store);
         await using (var master = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -64,28 +67,14 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
         {
             var items = master.Set("Item");
             await items.InsertAsync(Item(items, 1, 1));
-            await using var standby = new NpgsqlConnection(database.ConnectionString);
-            await standby.OpenAsync();
-            await using (var save = new NpgsqlCommand($"CREATE TEMP TABLE control_before AS SELECT * FROM {store}.control", standby))
-            {
-                await save.ExecuteNonQueryAsync();
-            }
+            await standby.KeepAsync();
 
             var refused = await Assert.ThrowsAsync<LatticeException>(() => items.InsertAsync(Item(items, 1, 2)).AsTask());
             Assert.Equal(LatticeErrorEnum.DuplicateKey, refused.Error);
             var id = Assert.NotNull(refused.OperationId).ToString();
-            Assert.Equal(1L, await ScalarAsync(standby, $"SELECT count(*) FROM {store}.receipts WHERE operation_id = '{id}'"));
-
-            await using (var lose = new NpgsqlCommand($"""
-                BEGIN;
-                DELETE FROM {store}.control;
-                INSERT INTO {store}.control SELECT * FROM control_before;
-                DELETE FROM {store}.receipts WHERE operation_id = '{id}';
-                COMMIT
-                """, standby))
-            {
-                await lose.ExecuteNonQueryAsync();
-            }
+            Assert.Equal(1L, await ReceiptsAsync(store, id));
+            await standby.FailOverAsync();
+            Assert.Equal(0L, await ReceiptsAsync(store, id));
 
             await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not fault.");
         }
@@ -93,9 +82,12 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
         Assert.Equal(new Dictionary<int, int> { [1] = 1 }, await StoredAsync(database.ConnectionString, store));
     }
 
-    private static async Task<long> ScalarAsync(NpgsqlConnection connection, string sql)
+    private async Task<long> ReceiptsAsync(string store, string operationId)
     {
-        await using var command = new NpgsqlCommand(sql, connection);
-        return Convert.ToInt64(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+        await using var connection = new NpgsqlConnection(database.ConnectionString);
+        await connection.OpenAsync();
+        await using var count = new NpgsqlCommand($"SELECT count(*) FROM {store}.receipts WHERE operation_id = '{operationId}'", connection);
+
+        return (long)(await count.ExecuteScalarAsync())!;
     }
 }
