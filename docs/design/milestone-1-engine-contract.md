@@ -1084,8 +1084,10 @@ No write over that connection takes effect after its locks have gone on. The end
 of the connection and the registration of a forwarded write take one gate
 (Locks.MasterLockConnection): a write is registered before the end, and the locks
 wait until it is published or definitely refused, or it is never submitted. So
-once the holder has the lock again, a write of the old connection that a lookup
-does not find will not be published later.
+once the holder has the name again with an exclusive lock, a write of the old
+connection that a lookup does not find will not be published later. A shared
+lock does not show this: it can be granted beside the shared lock of the old
+connection, before that connection has ended.
 
 A master checks the history claim, the send deadline and any shared
 close deadline before each socket submission, including a partial send

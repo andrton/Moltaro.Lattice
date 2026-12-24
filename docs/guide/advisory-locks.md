@@ -150,16 +150,16 @@ While it holds the lock:
 After the loss:
 
 1. [Open a new child](replication.md#when-a-child-falls-behind-or-disconnects)
-   and take the lock again before you write anything. A write without it can
-   overwrite the work of the next holder.
+   and take the exclusive lock again before you write anything. A write without
+   it can overwrite the work of the next holder.
 2. If a write was in flight,
    [look up its outcome](writes-and-outcomes.md#looking-up-a-write).
    - `Committed`: it was saved. Do not repeat the edit, or the update at the top
      of this page adds the increase twice.
    - `Rejected`, `Pending` or `Unknown`: it was not saved, and now that you hold
-     the lock again it no longer will be. Do not send it again, not even with
-     its ID, since it carries data you read under the old lock. Read the data
-     again and make the edit as a new write.
+     the exclusive lock again it no longer will be. Do not send it again, not
+     even with its ID, since it carries data you read under the old lock. Read
+     the data again and make the edit as a new write.
 
    `Unknown` can also mean that nobody could answer, because the child was
    disconnected or PostgreSQL was unavailable. In that case ask again first.
