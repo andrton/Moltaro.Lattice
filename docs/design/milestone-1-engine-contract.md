@@ -2015,7 +2015,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Position wait (`SynchronizationTimeout`) / reload readiness wait | 10 s / 30 s, configurable; cancellation allowed for position waits |
 | Scan/query temporary memory and execution | No limit by default, by the owner's decision of 15 November 2026. An application may set a limit on the memory an enumeration remembers and on the engine time of a read, for the database (`ReadMemoryLimit`, `ReadTimeLimit`); only time inside the engine counts, not the time a caller spends between two items. That memory is not counted in the instance budget |
 | Child open | 30 s to reach the master and between two parts of the load, configurable; then the open fails with Unavailable |
-| Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable (`LeadershipCheckInterval`). A store remembers the last 1,000 leaderships that wrote something |
+| Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable (`LeadershipCheckInterval`). A store remembers the last 1,000 leaderships that wrote something, the current one among them |
 | Retained operation outcomes of a MemoryOnly master | No limit of its own, by the owner's decision of 15 November 2026: counted in the instance budget; an unexpired outcome is never dropped, and a write is refused only when the budget cannot hold it |
 | Empty native reserve / compaction headroom | One 4-MiB segment / at most 64 KiB for retained relocation copies and the next destination, plus metadata |
 | Checkpoint saves | Up to 1,024 roots or 4 MiB of rows, and 16,384 removals, in one save, each one transaction; between two saves, naps of 100 ms while the share of its work done, times 0.9 (PostgreSQL's `checkpoint_completion_target`), is at least the shares of `CheckpointAge` elapsed and of `CheckpointJournalBytes` written since it began; no pause behind that schedule, at a close or in a checkpoint a test starts; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge`; the failures in a row show in the local status |
@@ -2148,9 +2148,9 @@ The number has two halves of 32 bits. The high one advances at each open, from 1
 store. The low one is random, drawn by the engine for the open, so that a leadership lost by a
 failover and the one that takes its place in the order have different numbers. The same
 transaction enters the leadership with the last committed sequence as its start, and the
-head gives the engine the last 1,000 that wrote something. The engine refuses with
-`Unavailable` a line that does not ascend, or whose last entry is not the leadership of this
-open. Positions name their leadership from it
+head gives the engine the last 1,000 that wrote something, the one of this open among them.
+The engine refuses with `Unavailable` a line that does not ascend, or whose last entry is not
+the leadership of this open. Positions name their leadership from it
 ([the leadership of a position](write-path.md#the-leadership-of-a-position)).
 
 A master that lost its leadership while its process lives must not change the store

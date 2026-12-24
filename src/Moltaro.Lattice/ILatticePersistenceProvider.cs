@@ -38,7 +38,8 @@ public interface ILatticePersistenceProvider
     /// Advance it and store its <see cref="LatticePersistenceLeadership"/> in the one transaction
     /// of the open. Read the last committed sequence, where the leadership starts, only after the
     /// advance has waited for a commit of the earlier master: read before it, the start could
-    /// miss that commit. Replace an entry with the same start, and keep the last 1,000 entries.
+    /// miss that commit. Replace an entry with the same start, and keep the last 1,000 entries, the
+    /// one of this open among them.
     /// </para>
     /// <para>
     /// Release acquired resources before reporting failure or cancellation. A lost

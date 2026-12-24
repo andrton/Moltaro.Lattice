@@ -394,7 +394,7 @@ wait of a caller, of a local write and of a forwarded one.
   statement after the advance: the advance waits for a commit of the earlier master still
   under way, and only a later statement sees it. An entry with the same start is replaced,
   since its leadership wrote nothing, so a master that crashes at each start leaves one
-  entry. The last 1,000 are kept, 16 bytes each.
+  entry. The last 1,000 are kept, the one of this open among them, 16 bytes each.
 - **To a child.** The line travels in the reply to the Hello, and nothing else on the wire
   names a leadership. Within a connection it does not change, so each side finds the
   leadership of a sequence in its own line.

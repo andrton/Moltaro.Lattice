@@ -157,12 +157,12 @@ public sealed class LostPositionTests
         Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, ended.Error);
     }
 
-    // 1,001 masters wrote before this one, and the line keeps the last 1,000. The write of the first was not lost, but the
-    // store no longer remembers its leadership.
+    // 1,000 masters wrote before this one, whose own leadership is the last of the 1,000 the line keeps. The write of the
+    // first was not lost, but the store no longer remembers its leadership.
     [Fact]
     public async Task A_position_of_a_leadership_older_than_the_last_1000_is_refused_by_a_master_and_ends_at_the_deadline_on_a_child()
     {
-        var (store, first) = await LedByAsync(LongestLine + 1);
+        var (store, first) = await LedByAsync(LongestLine);
         var waits = new ControlledTime();
         await using var master = await OpenMasterAsync(store);
         await using var child = await OpenChildAsync(master, waits);

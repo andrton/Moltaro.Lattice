@@ -90,10 +90,15 @@ store, and a child gets them from its master when it connects. Every wait goes b
   child that lost its master, and still answers reads, goes by the same rule.
 - **The same position again.** A repeat of a write and a lookup of its outcome report the
   position of the original, also under a later leadership.
-- **The bound.** A store remembers the last 1,000 leaderships that wrote something. A
-  position of an older one is refused as one whose leadership is not known, though its
-  write was not lost. A repeat of that write, or a lookup of its outcome, gives a position
-  without its leadership instead, and a wait for that one is done.
+- **The bound.** A store remembers the last 1,000 leaderships that wrote something, the
+  current one among them before it writes. A position of an older one is refused as one
+  whose leadership is not known, though its write was not lost. A repeat of that write, or
+  a lookup of its outcome, gives a position without its leadership instead, and a wait for
+  that one is done on the node that gave it and on the children that follow it.
+- **The text.** A position is written with all the digits of its numbers, always 50
+  characters, and only a text of that length is read back. One that lost its last digits, in
+  a column too short for it, would name an earlier position, and a wait for that one would
+  end too soon.
 - **MemoryOnly.** Each open begins a new history, so nothing is lost within one, and its
   positions name no leadership.
 

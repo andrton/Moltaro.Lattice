@@ -152,8 +152,8 @@ User? read = child.Set<User>().Get(ada.Id);
   database holds now. Either the database was replaced since that write, for example a
   MemoryOnly master restarted, or its store lost the write, when PostgreSQL failed over to a
   standby that had not received it ([hosting](hosting.md#keeping-data-in-postgresql)). In one
-  rare case the write is still there: a store remembers the last 1,000 masters that wrote to
-  it, and refuses the positions of those before them.
+  rare case the write is still there: a store remembers about the last 1,000 masters that wrote
+  to it, and refuses the positions of those before them.
 
   A child can be behind the master that gave you a position, so it does not refuse one whose
   master it does not know. That wait ends with `SynchronizationTimeout`. When the same
@@ -162,8 +162,8 @@ User? read = child.Set<User>().Get(ada.Id);
   child sees it without a wait.
 
 Wait once per request, for the position of the last write the request depends on. Between
-HTTP requests, carry that position as text: `written.Position.ToString()`, and on the next
-request `LatticePosition.Parse(text)`. Keep it in trusted server-side storage, or protect it
+HTTP requests, carry that position as text: `written.Position.ToString()`, 50 characters, and on
+the next request `LatticePosition.Parse(text)`. Keep it in trusted server-side storage, or protect it
 against tampering before you send it to the client and verify that on return. Reject a
 malformed position (`LatticePosition.TryParse` returns `false`) instead of reading without
 it and losing the dependency.
