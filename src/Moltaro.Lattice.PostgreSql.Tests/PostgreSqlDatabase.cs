@@ -100,7 +100,7 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
     }
 
     // Makes the store the one a standby holds that did not receive the last commit: without its journal entry and
-    // receipt, and with the counters before it. The last commit stored one entity, which took one root ID. With the
+    // receipt, and with the counters before it. The last commit inserted one entity, which took one root ID. With the
     // number that the store had before its last open, the standby did not receive that open either.
     public async Task LoseLastCommitAsync(string schemaName, long? numberBeforeOpen = null)
     {
