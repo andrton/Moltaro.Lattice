@@ -212,6 +212,62 @@ public sealed class LostCheckpointTests(PostgreSqlDatabase database) : IClassFix
         Assert.Equal(1, await PositionAsync(store));
     }
 
+    // A connection can be refused while nothing is lost, for example when the machine of the master has no socket left. The
+    // call sent nothing, so the store is as it was, and the same call succeeds once connections pass.
+    [PostgreSqlTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_save_or_a_move_whose_new_connection_is_refused_is_unavailable_changes_nothing_and_can_be_made_again(bool moving)
+    {
+        var store = moving ? "refused_move" : "refused_save";
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        var provider = new LatticePostgreSqlProvider(proxy.ConnectionString, store);
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) }, ProgressReports.Ignored, token);
+            await session.SaveBaseAsync(default, _root, ProgressReports.Ignored, token);
+            await session.MoveBaseAsync(1, new byte[] { 1 }, token);
+            await session.CommitAsync(1, 2, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(2)) }, ProgressReports.Ignored, token);
+            if (moving)
+            {
+                await SaveSecondAsync();
+            }
+
+            var before = await BaseAsync(store);
+            proxy.Cut();
+            await MeetEndedConnectionAsync(session);
+            var failure = await Record.ExceptionAsync(CallAsync);
+            var after = await BaseAsync(store);
+            proxy.Restore();
+
+            // The session has a connection again before anything is asserted: its close would otherwise hide what failed.
+            var leads = await ProviderFailures.ConfirmAsync(session, token);
+
+            var refused = Assert.IsType<LatticeException>(failure);
+            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+            Assert.IsType<NpgsqlException>(refused.InnerException);
+            Assert.Equal(before, after);
+            Assert.True(leads, "The session lost the leadership of a store that lost nothing.");
+            await CallAsync();
+
+            Task CallAsync() => moving ? session.MoveBaseAsync(2, new byte[] { 2 }, token).AsTask() : SaveSecondAsync();
+
+            Task SaveSecondAsync() => session.SaveBaseAsync(default,
+                new[] { new LatticeSavedRoot(1, new byte[] { 2 }, 2, new ReadOnlySequence<byte>([20])) }, ProgressReports.Ignored, token).AsTask();
+        }, create: true);
+
+        // The second write is in the base, and in the journal as long as the position is before it.
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            Assert.Equal((2UL, moving ? 2UL : 1UL), (session.HeadAtOpen.Sequence, session.HeadAtOpen.BaseSequence));
+            Assert.Equal([[10], [20]], (await ProviderBase.ReadAsync(session, token)).OrderBy(image => image[0]));
+            if (!moving)
+            {
+                await ReadJournalAsync(session, 2, token);
+            }
+        });
+    }
+
     private static readonly LatticeSavedRoot[] _root = [new(1, new byte[] { 1 }, 1, new ReadOnlySequence<byte>([10]))];
 
     private static async Task ReadJournalAsync(ILatticePersistenceSession session, ulong sequence, CancellationToken token)
@@ -242,6 +298,10 @@ public sealed class LostCheckpointTests(PostgreSqlDatabase database) : IClassFix
     }
 
     private async Task<decimal> PositionAsync(string store) => (decimal)(await RunAsync($"SELECT sequence FROM {store}.base_position"))!;
+
+    // The position with its state and its count of transactions, and every row.
+    private async Task<string> BaseAsync(string store) => (string)(await RunAsync(
+        $"SELECT concat(p, (SELECT array_agg(b ORDER BY b.root_id) FROM {store}.base b)) FROM {store}.base_position p"))!;
 
     private async Task<long> PartitionsAsync(string store) =>
         (long)(await RunAsync($"SELECT count(*) FROM pg_inherits WHERE inhparent = '{store}.journal'::regclass"))!;
