@@ -6,7 +6,8 @@ using Moltaro.Lattice.TestSupport.Lanes;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Processes;
 
-// The parent owns the process and keeps stdin open until the test decides how it ends.
+// The parent owns the process and keeps stdin open until the test decides how it ends. It reads the output on threads
+// of its own: on Windows such a read holds its thread, and a few nodes would take every thread the pool starts with.
 internal sealed class Node : IAsyncDisposable
 {
     private readonly Process _process;
@@ -29,12 +30,12 @@ internal sealed class Node : IAsyncDisposable
 
         info.Environment[PostgreSqlLane.Variable] = connectionString;
         _process = Process.Start(info)!;
-        _errors = _process.StandardError.ReadToEndAsync();
+        _errors = OwnThread.Run(_process.StandardError.ReadToEnd);
     }
 
     public async Task<T> ReadAsync<T>()
     {
-        var line = await _process.StandardOutput.ReadLineAsync().WaitAsync(TestWait.Bound);
+        var line = await OwnThread.Run(_process.StandardOutput.ReadLine).WaitAsync(TestWait.Bound);
         if (line is null)
         {
             throw new InvalidOperationException($"Node stopped before Ready. {await _errors.WaitAsync(TestWait.Bound)}");

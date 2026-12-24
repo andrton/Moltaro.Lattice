@@ -25,17 +25,19 @@ public sealed class FrozenChildTests
             ListenUri = MasterAndChild.Loopback,
             PeerSilenceTimeout = SilenceTimeout,
         });
-        await using var other = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
-        {
-            DatabaseName = TestOptions.DatabaseName,
-            Role = LatticeRoleEnum.Child,
-            MasterUri = master.ListenUri,
-            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-        });
         await using var frozen = new Node("lock-watcher", store: master.ListenUri!.ToString());
         try
         {
             Assert.True(await frozen.ReadAsync<bool>());
+
+            // Opened only now: a child of this process need not give signs of life while the other process starts.
+            await using var other = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+            {
+                DatabaseName = TestOptions.DatabaseName,
+                Role = LatticeRoleEnum.Child,
+                MasterUri = master.ListenUri,
+                PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            });
             Assert.Null(await other.Locks.TryAcquireExclusiveAsync(NodeLock.Name));
 
             frozen.Freeze();
