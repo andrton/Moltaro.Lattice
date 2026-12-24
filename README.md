@@ -41,7 +41,8 @@ Works today:
 - [Named advisory locks](docs/guide/advisory-locks.md) across the master and
   its children. Callers using the same name can share a lock for reading or
   take it exclusively for editing. A child catches up through the grant
-  position before the call succeeds.
+  position before the call succeeds. The locks of a child that dies or
+  freezes go to the next callers.
 - Children that load the whole database over TCP while the master keeps writing, build their
   own indexes, apply changes in order and forward writes.
 - A required database name, the same on the master and its children: a child refuses a master

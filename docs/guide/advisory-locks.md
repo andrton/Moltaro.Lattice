@@ -86,7 +86,8 @@ The same choices exist for `TryAcquireSharedAsync`. Cancellation raises
   If still blocked, these calls raise `LatticeException` with
   `LockAcquisitionTimeout`. Set a positive default of at most one day.
   A per-call timeout can also be zero to check once.
-- A held lock has no lease. Cancelling the acquisition token after success
+- A held lock has no lease: you may hold it as long as you need, and there is
+  nothing to renew. Cancelling the acquisition token after success
   leaves the lock held. Always dispose the handle. Closing or faulting the
   master or detecting a lost connection signals `LockLostToken`. Stop
   protected work when signalled. Cancellation cannot undo an operation
@@ -114,6 +115,39 @@ lose ownership too. Disposal preserves an exception from your code.
 On disconnect, open a new child, acquire again and reread the data.
 The old handle cannot protect work on the new child. A disconnected
 holder may still be running, so guard external effects separately.
+
+## When the holder dies or freezes
+
+Suppose a child holds `department:42` and its machine loses power. The master
+is not told. It waits for a sign of life from the child for its
+`PeerSilenceTimeout`, 30 seconds by default, then ends the connection of the
+child. The lock goes to the next caller once every write that the master had
+accepted from that child has published or can no longer publish.
+
+A child that is only frozen for that long, in a debugger or a suspended
+virtual machine, loses its locks in the same way. When it runs again,
+`LockLostToken` is signalled, but by then another caller may hold the lock, and
+your code may run for a moment before it sees the signal. Pass the token to
+your protected work, as above. Acquire the lock again on a new child and reread
+the data before you go on.
+
+A caller that waits for the lock of a dead child has a limit of its own.
+`LockAcquisitionTimeout` is 30 seconds by default too, so a caller that was
+already waiting when the machine died can give up just before the lock is
+handed on. If your callers should outlast a dead child, do one of these:
+
+- Set `PeerSilenceTimeout` on the master well below the time your callers wait,
+  for example to 10 seconds. A healthy child that pauses for longer then loses
+  its locks and its connection as well.
+- Let the callers wait longer: raise `LockAcquisitionTimeout` where they run, or
+  pass a longer timeout for one request. They then also wait longer for a
+  holder that is alive.
+
+If you change neither, treat the error `LockAcquisitionTimeout` as "try again
+later". The [replication guide](replication.md#when-the-other-end-goes-quiet)
+says how to choose `PeerSilenceTimeout`.
+
+## Names
 
 Names are scoped to a database. Use well-formed Unicode with at least one
 non-whitespace character. The limit is 65,512 bytes in UTF-8. For example,

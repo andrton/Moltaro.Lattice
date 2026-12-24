@@ -638,14 +638,16 @@ Frame header: magic UInt32, protocol version UInt16, kind UInt16, flags UInt32,
 body length UInt32, correlation ID UInt64, stream sequence UInt64 (32 bytes); body has
 an integrity checksum. Hello binds database identity/history, schema fingerprint,
 wire/layout compatibility, role and the database name. Reject unsupported formats before allocation.
-The frame protocol version is 5. A different version is a malformed frame.
+The frame protocol version is 6. A different version is a malformed frame.
 Hello and HelloReply each carry 140 payload bytes. After the role comes the
-heartbeat interval in milliseconds as a little-endian Int32. A child requests
-one third of its `MasterSilenceTimeout`, rounded down to whole milliseconds
-(1 through 28,800,000). The master preserves the order of the other checks,
-including role, then refuses an invalid interval with `Refuse(Format)`
-before registration. A master sends zero. Any other reply interval fails
-the child's open. The data wire format and root layout remain unchanged.
+heartbeat interval in milliseconds as a little-endian Int32: how long the peer
+may send nothing before it owes a `Heartbeat`. Each node asks for one third of
+its own `PeerSilenceTimeout`, rounded down to whole milliseconds (1 through
+28,800,000), so the values of two nodes need not agree. The master preserves
+the order of the other checks, including role, then refuses an invalid interval
+with `Refuse(Format)` before registration. An invalid interval in the reply
+fails the child's open with `Unavailable`. The data wire format and root layout
+remain unchanged.
 
 After the heartbeat interval comes the database name: one byte with its length, then
 63 bytes, the name in ASCII and zeros after it. A length above 63 or a byte after the
@@ -971,7 +973,7 @@ at its other end, from its Hello to the end of the connection. In its order:
    and, beside it, what the child sends (ReceiveAsync): what it has applied, which lets
    the tail release what every child has applied, and the writes it forwards, which the
    receiver submits to the write path (RequestReceiver). Both directions
-   also carry lock messages. Waiting for a grant or settlement leaves the
+   also carry lock messages and heartbeats. Waiting for a grant or settlement leaves the
    receiver free. The two run as two tasks, one
    sending and one receiving on the connection; the end of either ends both, but for the
    close of the master.
@@ -1020,8 +1022,16 @@ would give a silent connection as long. OpenTimeout bounds the wait for a turn a
 for the memory of a load (step 3). SlowPeerTimeout bounds a
 master's stalled send, including a refusal, schema, base data or a reply
 when no change is pending. A positive socket send restarts that interval.
-It cannot extend the time to confirm application. An idle child owes
-no response. The child has its own [deadline for a forwarded write](#a-write-through-a-child).
+It cannot extend the time to confirm application. `PeerSilenceTimeout`
+bounds each wait for the next byte of a child in the stream (ReadProgress, by
+the rules of [the child's own wait](#following-the-master)): every byte starts
+it again, and only the time in which the master waits for bytes counts, not a
+pause of the reading and not the work on what was read. The first wait it
+bounds is the one after the child's first frame. A child sends nothing while it
+builds its indexes and catches up; until that frame it holds no lock and no
+request, and the first change it does not confirm ends it. At the timeout the
+connection is reset, and everything follows as on any loss. The child has its
+own [deadline for a forwarded write](#a-write-through-a-child).
 
 **Heartbeats.** Once the sender has sent LoadEnd and the transactions
 through R, it flushes any pending work before waiting. After one requested
@@ -1031,10 +1041,18 @@ wake. A reply for another child can wake the shared signal but cannot
 restart this connection's interval. A timed wait detaches from that signal
 on timeout or cancellation. Send and shutdown deadlines apply as usual.
 
-Only a master sends kind 13, between whole transactions and replies.
-It has no payload, zero flags and correlation ID, and the usual stream
+The sender of a Ready child does the same for its master, between whole
+requests (ChildSender). It waits neither for the application of a change nor
+for memory, so a child that pauses there still gives its signs of life. One
+timer for the connection wakes it. The timer is set again only once it has
+run, for what is then left of the interval, so a send costs a look at the
+clock and no wait of the sender makes a timer.
+
+Kind 13 has no payload, zero flags and correlation ID, and the usual stream
 sequence and checksum. A malformed or misplaced heartbeat ends the
-connection. It changes no position and requires no acknowledgement.
+connection: one from a master inside a transaction or a reply, one from a
+child inside a request. It changes no position, renews no claim on the
+history and requires no acknowledgement.
 
 A master checks the history claim, the send deadline and any shared
 close deadline before each socket submission, including a partial send
@@ -1437,7 +1455,8 @@ the socket is given, so each part the socket takes starts it again. When
 it passes, the link ends with `ConnectionLost`, or `WriteTimeout` when a
 taken call has expired too. A call admitted before the part began expires
 no later, so the part arms no timer of its own while such a call heads the
-list. A child with nothing to send waits for no deadline.
+list. A child with nothing to send waits for no send deadline. Its sender wakes
+for the next [heartbeat](#a-connection-on-the-master).
 
 **Delivery evidence.** Admitting a send that includes the final byte makes
 delivery possible. Only a short count returned before the terminal decision
@@ -1569,7 +1588,7 @@ Before its HelloReply a child accepts the frame `Waiting`, empty, with no flags 
 no correlation id: no turn to load has come yet, and its OpenTimeout starts again. After one,
 an open that times out says that no turn freed, names `ConcurrentChildLoadLimit` and points
 to the replication guide. A `Waiting` after the HelloReply is a malformed frame.
-After Ready, `MasterSilenceTimeout` bounds each wait for the next byte.
+After Ready, `PeerSilenceTimeout` bounds each wait for the next byte.
 A whole buffered frame needs no wait. Time counts only while the child
 waits for bytes (Replication.ReadProgress), and each byte read starts the
 interval again, a part of a frame too.
@@ -1950,7 +1969,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
 | Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps the pieces of the buffer of transactions of several frames, as many as the largest transaction it applied took, charged to the child until it needs memory for its stream or for a write, a lookup or a lock request of its own (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
 | Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, a third of it the Hello of a new connection there, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
-| Ready child receive deadline | `MasterSilenceTimeout`, 30 s by default, three milliseconds through one day inclusive. Only a child uses it. Both roles validate it. |
+| Silence of a peer | Each node uses its own `PeerSilenceTimeout`, 30 s by default, three milliseconds through one day inclusive: a Ready child for its master, a master for each child from its first frame after the load. The peer sends a `Heartbeat` after a third of it without a send. |
 | Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |
 | Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits. A master accepts again 100 ms after its listening socket failed, a constant |
 

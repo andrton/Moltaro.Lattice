@@ -102,11 +102,11 @@ the master until it is sent. A master that has no memory for a reply reads nothi
 child until the child has taken it, and disconnects a child that keeps its sends waiting for
 `SlowPeerTimeout` in all during such pauses.
 Since [S33H](sprints/s33h.md) every instance sets `DatabaseName`, the same on the master and
-its children, and both send it in the handshake (protocol version 5). A master answers a
+its children, and both send it in the handshake. A master answers a
 child of another name with its HelloReply alone, and the child's open fails at once with
 `InvalidConfiguration`, the address and both names in the message.
 Since [S34B](sprints/s34b.md) a child's receive deadline counts only while it waits for bytes:
-every byte starts `MasterSilenceTimeout` again, or `OpenTimeout` in a load and its catch-up, so a
+every byte starts `PeerSilenceTimeout` again, or `OpenTimeout` in a load and its catch-up, so a
 master that keeps sending, however slowly, is never lost. An operation ID is admitted while its
 generation is open or until the retention that generation began with has passed since its start,
 and an admitted write never expires before its outcome; a Durable master gives the ID of a write
@@ -115,6 +115,12 @@ Since [S34L](sprints/s34l.md) a master looks up the host name of its `ListenUri`
 waits, within `OpenTimeout`, and listens at every address of its machine that the name resolves
 to, all at one port, or its open fails; `ListenUri` reports the host as given. A connection has a
 third of the master's `SlowPeerTimeout` to send its Hello.
+Since [S34](sprints/s34.md), part 1, a master notices a silent child as a child notices its
+master: `PeerSilenceTimeout`, 30 seconds by default, is each node's own wait for the next byte
+of the other, and each asks the other in the handshake for a heartbeat after a third of it
+without a send (protocol version 6). A child that is silent for longer is lost: its connection is
+reset, its waiting lock requests go, and its locks go to the next callers once the writes the
+master accepted from it have settled.
 A child that lost its master serves reads at its position and
 refuses writes; it does not connect again until S34. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes

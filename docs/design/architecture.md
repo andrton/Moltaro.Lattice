@@ -313,12 +313,14 @@ persists, the master can disconnect the child. The child keeps its last applied
 state for local reads. To resume replication, open a new child. Automatic
 reconnection and reload are planned.
 
-After opening, a child waits up to `MasterSilenceTimeout` for the next
-byte from its master. The default is 30 seconds. An idle
-master sends a heartbeat every 10 seconds by default. A heartbeat says
-nothing about freshness and needs no acknowledgement. A child that
+Once a child is open, each node waits up to its own `PeerSilenceTimeout` for
+the next byte from the other. The default is 30 seconds. A node with
+nothing to send gives a heartbeat every 10 seconds by default. A heartbeat
+says nothing about freshness and needs no acknowledgement. A child that
 reads no byte for that time reports `Disconnected` with `MasterTimeout`.
-Bytes that wait for a busy receiver count as arrived. The
+A master ends the connection of a child it read no byte from, and the
+[advisory locks](../decisions/advisory-locks.md) of that child end as on any
+loss. Bytes that wait for a busy receiver count as arrived. The
 [receive deadline](milestone-1-engine-contract.md#following-the-master)
 excludes time spent applying changes or waiting for local space.
 

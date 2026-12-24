@@ -84,18 +84,44 @@ A child requires `MemoryOnly`. When an open child is short of memory or root slo
 at the next change, serves local reads at the position it has applied, and resumes in order
 when capacity returns.
 
-## When the stream goes quiet
+## When the other end goes quiet
 
-An idle master sends a small heartbeat every 10 seconds. A child waits up to
-`MasterSilenceTimeout`, 30 seconds by default, for the next byte from its master. When no byte
-arrives for that long, the child stays `Ready` and reports `Disconnected` with the reason
-`MasterTimeout`. Every byte that arrives starts the wait again, even in the middle of a frame.
-A byte has arrived once it reaches the child's machine, even when the child is too busy to
-read it.
+Suppose a machine loses power, or a network cable is pulled. Nothing tells the other end that
+the connection is gone. So each end listens for the other: a node with nothing to send still
+sends a small heartbeat every 10 seconds, and a node that receives nothing for 30 seconds
+treats the other as lost. That time is `PeerSilenceTimeout`. Every byte that arrives starts it
+again, and a byte has arrived once it reaches the machine, even when the instance there is too
+busy to read it.
 
-Shorten the timeout to detect a stalled stream sooner, or lengthen it for a slow network or a
-busy master; a short one can disconnect a healthy child. The heartbeat interval is a third of
-it. Values from three milliseconds to one day are accepted.
+**A child that hears nothing from its master** stays `Ready` and reports `Disconnected` with
+the reason `MasterTimeout`. It answers local reads at the position it has reached, and they may
+be stale. [Open a new child](#when-a-child-falls-behind-or-disconnects) to go on.
+
+**A master that hears nothing from a child** ends the connection of that child and goes on
+without it. The [locks](advisory-locks.md#when-the-holder-dies-or-freezes) of the child go to
+the next callers. What this means depends on what happened to the child:
+
+| The child | What you see |
+| --- | --- |
+| Its process ended, and its machine runs | The master usually notices at once, since the system closes the connection. |
+| Its machine died, or the network between them did | The master notices after its `PeerSilenceTimeout`. |
+| Its process is frozen, in a debugger or a suspended virtual machine | The same. When the process runs again, the child finds itself `Disconnected` and its locks lost. Open a new child. |
+| It was paused for less than the timeout | Nothing. It goes on where it was. |
+| It is busy with a large change, or waits for memory | It still sends heartbeats, so it is not silent. How long it may take to confirm a change is `SlowPeerTimeout`. |
+
+The default suits most applications. If you change it:
+
+- **Shorten it on the master** when callers wait for locks that a dead child may hold, and on a
+  child to notice a lost master sooner. The price is that a healthy node that pauses for longer
+  than the timeout is disconnected too, and a child then has to be opened again and load all
+  its data. The heartbeats also come more often: at a third of the timeout.
+- **Lengthen it** when your machines or your network pause for longer than 30 seconds and
+  recover, as a virtual machine can while it is moved. The locks of a child that really died
+  are then held for longer.
+
+The master and its children need not set the same value. Each node tells the other how often it
+wants a heartbeat, a third of its own timeout. Values from three milliseconds to one day are
+accepted; others give `InvalidConfiguration`.
 
 ## When a child falls behind or disconnects
 

@@ -349,6 +349,10 @@ public sealed class LatticeDatabaseOptions
     /// subtracted from that total.
     /// </para>
     /// <para>
+    /// This value does not say how soon a node that sends nothing at all is given up. That is
+    /// <see cref="PeerSilenceTimeout"/>.
+    /// </para>
+    /// <para>
     /// A child introduces itself to its master as soon as it is connected. The master disconnects
     /// a new connection that has not done so within a third of this time, 10 seconds by default.
     /// </para>
@@ -477,10 +481,20 @@ public sealed class LatticeDatabaseOptions
     /// holders and earlier waiters at the master. The default is 30 seconds.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Increase this when other callers routinely hold the same name longer.
     /// TryAcquire without a timeout never queues. This setting does not limit the
     /// lifetime of a held lock, network delays or a child's wait for replication.
+    /// </para>
+    /// <para>
+    /// The lock of a child that died or froze is handed on only once the master has given that
+    /// child up, after the master's <see cref="PeerSilenceTimeout"/>. Both are 30 seconds by default,
+    /// so a caller that was already waiting can give up just before it would get the lock. If
+    /// callers should outlast a dead child, raise this value or shorten that one on the master.
+    /// </para>
+    /// <para>
     /// <see cref="Validate"/> requires one tick through one day on either role.
+    /// </para>
     /// </remarks>
     public TimeSpan LockAcquisitionTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
