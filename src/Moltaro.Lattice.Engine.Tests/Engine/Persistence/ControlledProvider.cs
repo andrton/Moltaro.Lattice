@@ -52,6 +52,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
     }
 
+    // Changes the head that an open gives the engine, and not the store, for a line no store may give.
+    public Func<LatticePersistenceHead, LatticePersistenceHead>? GivenHead { get; set; }
+
     public Dictionary<LatticeOperationId, LatticePersistenceReceipt> Receipts { get; } = [];
     public List<LatticeJournalEntry> Journal { get; } = [];
 
@@ -120,6 +123,29 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         return master;
     }
 
+    // The store as a standby holds it that received everything up to this call and nothing later: a store of its own,
+    // without the hooks of this one, for a master that opens it once this one has gone on. The test takes it between
+    // calls or while a hook holds the engine.
+    public ControlledProvider Copy()
+    {
+        lock (_gate)
+        {
+            var copy = new ControlledProvider { Saved = _catalog, Head = _head };
+            copy.Journal.AddRange(Journal);
+            foreach (var (id, receipt) in Receipts)
+            {
+                copy.Receipts.Add(id, receipt);
+            }
+
+            foreach (var (key, row) in Base)
+            {
+                copy.Base.Add(key, row);
+            }
+
+            return copy;
+        }
+    }
+
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
         ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce, CancellationToken cancellationToken)
     {
@@ -148,7 +174,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
 
         _catalog = stored ?? Candidate;
-        HeadAtOpen = Head;
+        var head = Head;
+        Head = head with { Leaderships = LineAfterOpen(head, leadershipNonce) };
+        HeadAtOpen = GivenHead?.Invoke(Head) ?? Head;
         BaseImagesRead = 0;
         JournalEntriesRead = 0;
         return this;
@@ -488,6 +516,17 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         {
             return Base.TryGetValue((typeId, Convert.ToHexString(key)), out var row) ? row : null;
         }
+    }
+
+    // The line with the leadership of this open: the next number with the nonce in its low half, in the place of an entry
+    // with the same start, and the last 1,000 of them.
+    private static LatticePersistenceLeadership[] LineAfterOpen(in LatticePersistenceHead head, uint nonce)
+    {
+        var start = head.Sequence;
+        var line = head.Leaderships.ToArray();
+        var place = line.Length == 0 ? 1 : (line[^1].Number >> 32) + 1;
+
+        return [.. line.Where(entry => entry.StartSequence != start).Append(new((place << 32) | nonce, start)).TakeLast(1_000)];
     }
 
     private void Enter()

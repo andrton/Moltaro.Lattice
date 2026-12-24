@@ -30,7 +30,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
             var items = master.Set("Item");
             await items.InsertAsync(Item(items, 1, 1));
             await items.InsertAsync(Item(items, 2, 2));
-            await LoseLastCommitAsync(store);
+            await database.LoseLastCommitAsync(store);
 
             if (writing)
             {
@@ -97,21 +97,5 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
     {
         await using var command = new NpgsqlCommand(sql, connection);
         return Convert.ToInt64(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
-    }
-
-    // The store as a standby holds it that did not receive the last commit: without its journal entry and
-    // receipt, and with the counters before it. The last commit inserted one entity, which took one root ID.
-    private async Task LoseLastCommitAsync(string store)
-    {
-        await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
-        await using var lose = new NpgsqlCommand($"""
-            BEGIN;
-            DELETE FROM {store}.journal WHERE sequence = (SELECT sequence FROM {store}.control);
-            DELETE FROM {store}.receipts WHERE sequence = (SELECT sequence FROM {store}.control);
-            UPDATE {store}.control SET sequence = sequence - 1, last_root_id = last_root_id - 1;
-            COMMIT
-            """, connection);
-        await lose.ExecuteNonQueryAsync();
     }
 }

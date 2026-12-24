@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Moltaro.Lattice.TestSupport.Replication;
 
@@ -58,6 +59,10 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
     [PostgreSqlFact]
     public Task The_check_of_the_stored_catalog_is_called_once_for_an_existing_store_and_its_refusal_leaves_the_store_and_its_leadership_number_as_they_were() =>
         ProviderConformance.CatalogCheckAsync(database.Provider("catalog_check"), () => database.LeadershipNumberAsync("catalog_check"));
+
+    [Fact(Skip = NotBuiltYet.Leadership)]
+    public Task Each_open_gives_the_line_of_the_leaderships_that_wrote_with_its_own_as_the_last_entry() =>
+        ProviderLeaderships.LineAsync(database.Provider("leaderships"));
 
     [PostgreSqlFact]
     public async Task The_provider_reports_an_unreachable_store()
