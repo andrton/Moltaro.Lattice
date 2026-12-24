@@ -33,4 +33,23 @@ public sealed class RepeatedPositionTests
         Assert.Equal(original, status.Result);
         ExpectApplied(node, repeated.Position);
     }
+
+    // 1,001 masters wrote before this one, and the line keeps the last 1,000. The receipt outlived the entry of the first, so
+    // the repeat no longer says who wrote its position; it lies before the first entry, and the node has the write.
+    [Theory(Skip = NotBuiltYet.Leadership)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_repeat_whose_leadership_was_cut_from_the_line_reports_leadership_0_and_a_wait_for_it_is_done(bool throughAChild)
+    {
+        var (store, original) = await LedByAsync(LongestLine + 1);
+        await using var master = await OpenMasterAsync(store);
+        await using var child = throughAChild ? await OpenChildAsync(master) : null;
+        var node = child ?? master;
+
+        var repeated = await node.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8), original.OperationId);
+
+        Assert.NotEqual(0, original.Position.Leadership);
+        Assert.Equal(new LatticePosition(original.Position.History, leadership: 0, original.Position.Sequence), repeated.Position);
+        ExpectApplied(node, repeated.Position);
+    }
 }

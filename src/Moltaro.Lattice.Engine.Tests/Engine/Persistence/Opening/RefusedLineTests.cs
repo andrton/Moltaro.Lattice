@@ -12,8 +12,10 @@ public sealed class RefusedLineTests
     [Theory(Skip = NotBuiltYet.Leadership)]
     [InlineData("another random half than the one given")]
     [InlineData("no entry")]
-    [InlineData("a number that is not above the one before")]
-    [InlineData("a start that is not above the one before")]
+    [InlineData("a number equal to the one before")]
+    [InlineData("a number below the one before")]
+    [InlineData("a start equal to the one before")]
+    [InlineData("a start below the one before")]
     [InlineData("a first number of 0")]
     [InlineData("a last start that is not the sequence of the head")]
     public async Task A_provider_that_gives_a_line_the_contract_forbids_is_refused_and_its_store_released(string damage)
@@ -56,11 +58,17 @@ public sealed class RefusedLineTests
                 return line;
             case "no entry":
                 return [];
-            case "a number that is not above the one before":
+            case "a number equal to the one before":
                 line[1] = line[1] with { Number = line[0].Number };
                 return line;
-            case "a start that is not above the one before":
+            case "a number below the one before":
+                line[1] = line[1] with { Number = line[0].Number - 1 };
+                return line;
+            case "a start equal to the one before":
                 line[1] = line[1] with { StartSequence = line[0].StartSequence };
+                return line;
+            case "a start below the one before":
+                line[1] = line[1] with { StartSequence = line[2].StartSequence + 1 };
                 return line;
             case "a first number of 0":
                 line[0] = line[0] with { Number = 0 };

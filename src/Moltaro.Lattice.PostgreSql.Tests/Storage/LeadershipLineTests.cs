@@ -51,7 +51,7 @@ public sealed class LeadershipLineTests(PostgreSqlDatabase database) : IClassFix
         const string name = "late_commit";
         var token = TestContext.Current.CancellationToken;
         var provider = database.Provider(name);
-        var earlier = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 5, token);
+        var earlier = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 0x8005_0005, token);
         Assert.Equal(1ul, await CommitAsync(earlier, 0, token));
 
         // The deferred trigger runs once COMMIT has arrived, and waits inside the transaction for the lock that the
@@ -88,7 +88,7 @@ public sealed class LeadershipLineTests(PostgreSqlDatabase database) : IClassFix
         try
         {
             Assert.Equal(2ul, next.HeadAtOpen.Sequence);
-            Assert.Equal([Entry(1, 5, start: 0), Entry(2, 6, start: 2)], next.HeadAtOpen.Leaderships.ToArray());
+            Assert.Equal([Entry(1, 0x8005_0005, start: 0), Entry(2, 6, start: 2)], next.HeadAtOpen.Leaderships.ToArray());
         }
         finally
         {

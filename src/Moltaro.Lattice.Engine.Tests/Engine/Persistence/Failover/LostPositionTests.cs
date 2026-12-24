@@ -1,5 +1,7 @@
+using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover.FailoverNodes;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
 
@@ -61,7 +63,7 @@ public sealed class LostPositionTests
     }
 
     // Both opens took the same place in the order and started at the same position, so only the random half tells the
-    // leaderships apart, and with them the two writes at 2.
+    // leaderships apart, and with them the two writes at 2. It keeps its place when its highest bit is set.
     [Fact(Skip = NotBuiltYet.Leadership)]
     public async Task Two_masters_that_open_the_same_stored_state_refuse_the_positions_of_each_other()
     {
@@ -72,7 +74,7 @@ public sealed class LostPositionTests
         }
 
         var standby = store.Copy();
-        await using var first = await OpenMasterAsync(store, nonce: 5);
+        await using var first = await OpenMasterAsync(store, nonce: 0x8005_0005);
         await using var second = await OpenMasterAsync(standby, nonce: 6);
         var byFirst = await first.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
         var bySecond = await second.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
@@ -125,6 +127,37 @@ public sealed class LostPositionTests
         });
     }
 
+    // The child holds what the second master wrote at 2, and lost that master before the wait for the first master's write at
+    // 2, or during it.
+    [Theory(Skip = NotBuiltYet.Leadership)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_child_that_lost_its_master_does_not_take_a_position_whose_leadership_it_does_not_know_for_one_it_applied(bool duringTheWait)
+    {
+        var store = new ControlledProvider();
+        await using (var earlier = await OpenMasterAsync(store))
+        {
+            await earlier.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
+        }
+
+        var standby = store.Copy();
+        await using var first = await OpenMasterAsync(store, nonce: 5);
+        var lost = await first.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
+        await using var master = await OpenMasterAsync(standby, nonce: 6);
+        await using var child = await OpenChildAsync(master);
+        var waiting = duringTheWait ? child.WaitForPositionAsync(lost.Position, ReplicationNodes.BeyondTheBound).AsTask() : null;
+
+        var passing = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
+        await Eventually.AtAsync(child, passing.Position);
+        await master.DisposeAsync();
+        await Eventually.HoldsAsync(() => child.GetLocalStatus().Connection == LatticeConnectionStateEnum.Disconnected,
+            "The child did not notice that its master closed.");
+
+        var ended = await Assert.ThrowsAsync<LatticeException>(async () =>
+            await (waiting ?? child.WaitForPositionAsync(lost.Position, ReplicationNodes.BeyondTheBound).AsTask()).WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, ended.Error);
+    }
+
     // 1,001 masters wrote before this one, and the line keeps the last 1,000. The write of the first was not lost, but the
     // store no longer remembers its leadership.
     [Fact(Skip = NotBuiltYet.Leadership)]
@@ -136,7 +169,7 @@ public sealed class LostPositionTests
         await using var child = await OpenChildAsync(master, waits);
 
         Assert.NotNull(master.Set<PieceSchema.Piece>().Get(1L));
-        ExpectRefusedAtOnce(master, first);
-        await ExpectDeadlineAsync(child, waits, first);
+        ExpectRefusedAtOnce(master, first.Position);
+        await ExpectDeadlineAsync(child, waits, first.Position);
     }
 }

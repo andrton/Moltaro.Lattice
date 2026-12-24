@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Schema;
@@ -42,15 +43,15 @@ internal static class FailoverNodes
 
     // A closed store as the given number of masters leave it that led it one after another and each inserted one piece, the
     // first of them piece 1. One master inserts them all and saves the base, and the line then says who led when: opening
-    // a thousand masters takes ten seconds. The position is the one the insert of piece 1 returned.
-    public static async Task<(ControlledProvider Store, LatticePosition First)> LedByAsync(int masters)
+    // a thousand masters takes ten seconds. The result is the one the insert of piece 1 returned.
+    public static async Task<(ControlledProvider Store, LatticeWriteResult First)> LedByAsync(int masters)
     {
         var store = new ControlledProvider();
-        LatticePosition first;
+        LatticeWriteResult first;
         await using (var master = await CheckpointMaster.OpenAsync(store, PieceSchema.Schema))
         {
             var pieces = master.Set<PieceSchema.Piece>();
-            first = (await pieces.InsertAsync(PieceSchema.Of(1, 8))).Position;
+            first = await pieces.InsertAsync(PieceSchema.Of(1, 8));
             for (var number = 2; number <= masters; number++)
             {
                 await pieces.InsertAsync(PieceSchema.Of(number, 8));
