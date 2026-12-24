@@ -124,12 +124,14 @@ internal static class FrameCodec
     // Writes the payload of a Hello or a HelloReply: the database identity in the order of
     // Guid.TryWriteBytes, the history, the 32 bytes of the fingerprint in their order, then the wire
     // format, layout format, case table version, role and heartbeat interval, each an Int32, then the field of
-    // the database name (NameField).
+    // the database name (NameField), then the leaderships, oldest first, to the end of the payload.
     public static void WriteHelloBody(IBufferWriter<byte> output, in HelloBody hello)
     {
         ArgumentNullException.ThrowIfNull(output);
 
-        var span = output.GetSpan(Protocol.HelloPayloadSize)[..Protocol.HelloPayloadSize];
+        var leaderships = hello.Leaderships!.Kept;
+        var length = Protocol.HelloPayloadSize + (leaderships.Length * Protocol.LeadershipSize);
+        var span = output.GetSpan(length)[..length];
 
         hello.DatabaseId.TryWriteBytes(span);
         BinaryPrimitives.WriteUInt64LittleEndian(span[16..], hello.History);
@@ -139,24 +141,32 @@ internal static class FrameCodec
         BinaryPrimitives.WriteInt32LittleEndian(span[64..], hello.CaseTableVersion);
         BinaryPrimitives.WriteInt32LittleEndian(span[68..], (int)hello.Role);
         BinaryPrimitives.WriteInt32LittleEndian(span[72..], hello.HeartbeatIntervalMilliseconds);
-        NameField.Write(span[76..], hello.DatabaseName);
+        NameField.Write(span[76..Protocol.HelloPayloadSize], hello.DatabaseName);
 
-        output.Advance(Protocol.HelloPayloadSize);
+        var rest = span[Protocol.HelloPayloadSize..];
+        foreach (var leadership in leaderships)
+        {
+            BinaryPrimitives.WriteInt64LittleEndian(rest, leadership.Number);
+            BinaryPrimitives.WriteUInt64LittleEndian(rest[sizeof(long)..], leadership.StartSequence);
+            rest = rest[Protocol.LeadershipSize..];
+        }
+
+        output.Advance(length);
     }
 
     // Reads the payload of a Hello or a HelloReply, as WriteHelloBody writes it. ValidationFailed when it
-    // is not Protocol.HelloPayloadSize bytes long or its name field does not have the form of one. Whether the
-    // values are acceptable, the name included, is HelloCheck's.
+    // is not Protocol.HelloPayloadSize bytes and whole leaderships long or its name field does not have the form of one.
+    // Whether the values are acceptable, the name and the leaderships included, is HelloCheck's.
     public static HelloBody ReadHelloBody(ReadOnlySequence<byte> body)
     {
-        if (body.Length != Protocol.HelloPayloadSize)
+        if (body.Length < Protocol.HelloPayloadSize || (body.Length - Protocol.HelloPayloadSize) % Protocol.LeadershipSize != 0)
         {
-            throw Protocol.Invalid($"The payload of a Hello has {Protocol.HelloPayloadSize} bytes, not {body.Length}.");
+            throw Protocol.Invalid($"The payload of a Hello has {Protocol.HelloPayloadSize} bytes and {Protocol.LeadershipSize} for each leadership, not {body.Length}.");
         }
 
         Span<byte> span = stackalloc byte[Protocol.HelloPayloadSize];
 
-        body.CopyTo(span);
+        body.Slice(0, Protocol.HelloPayloadSize).CopyTo(span);
 
         var name = NameField.Read(span[76..])
             ?? throw Protocol.Invalid($"The name field of a Hello holds no name of at most {NameField.Size - 1} characters followed by zeros.");
@@ -170,7 +180,8 @@ internal static class FrameCodec
             BinaryPrimitives.ReadInt32LittleEndian(span[64..]),
             (LatticeRoleEnum)BinaryPrimitives.ReadInt32LittleEndian(span[68..]),
             BinaryPrimitives.ReadInt32LittleEndian(span[72..]),
-            name);
+            name,
+            ReadLeaderships(body.Slice(Protocol.HelloPayloadSize)));
     }
 
     // Writes the payload of a Refuse: the reason as a UInt16.
@@ -197,6 +208,21 @@ internal static class FrameCodec
         var reason = (RefuseReasonEnum)BinaryPrimitives.ReadUInt16LittleEndian(span);
 
         return Enum.IsDefined(reason) ? reason : throw Protocol.Invalid($"A Refuse names the reason {(ushort)reason}, which is none.");
+    }
+
+    // The leaderships in the bytes, or null when they are no line.
+    private static LeadershipLine? ReadLeaderships(ReadOnlySequence<byte> bytes)
+    {
+        var leaderships = new LatticePersistenceLeadership[bytes.Length / Protocol.LeadershipSize];
+        var reader = new SequenceReader<byte>(bytes);
+        for (var place = 0; place < leaderships.Length; place++)
+        {
+            reader.TryReadLittleEndian(out long number);
+            reader.TryReadLittleEndian(out long start);
+            leaderships[place] = new LatticePersistenceLeadership(number, (ulong)start);
+        }
+
+        return LeadershipLine.TryCreate(leaderships);
     }
 
     // The fields of a header, checked as the class says.

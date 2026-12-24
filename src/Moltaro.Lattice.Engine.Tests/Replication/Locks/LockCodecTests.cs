@@ -121,7 +121,7 @@ public sealed class LockCodecTests
         var bytes = new byte[hex.Length / 2];
         Assert.Equal(bytes.Length, LockCodec.Write(bytes, reply));
         Assert.Equal(Convert.FromHexString(hex), bytes);
-        Assert.Equal(reply, LockCodec.ReadReply(bytes));
+        Assert.Equal(reply, LockCodec.ReadReply(bytes, LeadershipLine.Empty));
         CheckSize(bytes, InvalidReply);
         InvalidReply([bytes[0], .. new byte[8], .. bytes[9..]]);
     }
@@ -142,5 +142,5 @@ public sealed class LockCodecTests
 
     private static void InvalidReply(byte[] bytes) =>
         Assert.Equal(LatticeErrorEnum.ValidationFailed,
-            Assert.Throws<LatticeException>(() => LockCodec.ReadReply(bytes)).Error);
+            Assert.Throws<LatticeException>(() => LockCodec.ReadReply(bytes, LeadershipLine.Empty)).Error);
 }

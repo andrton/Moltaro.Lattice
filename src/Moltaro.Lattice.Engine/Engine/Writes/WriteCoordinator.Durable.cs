@@ -584,7 +584,7 @@ internal sealed partial class WriteCoordinator
             if (attempt.Receipt is { } receipt)
             {
                 attempt.CheckFingerprint(receipt.Admission.Fingerprint.Span);
-                Replay(write, DurableOutcome.Decode(receipt), ref hold);
+                Replay(write, DurableOutcome.Decode(receipt, _clock.Leaderships), ref hold);
                 return;
             }
         }
@@ -875,7 +875,7 @@ internal sealed partial class WriteCoordinator
         }
 
         return receipt is { } value
-            ? DurableOutcome.Decode(value).Status()
+            ? DurableOutcome.Decode(value, _clock.Leaderships).Status()
             : new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
     }
 }

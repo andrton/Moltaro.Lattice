@@ -36,7 +36,7 @@ internal sealed class PositionClock
     // On lines of its own (SequenceLine).
     private SequenceLine _sequence;
 
-    // The lowest pending target; ulong.MaxValue when none is pending. Written under the gate, and read
+    // The lowest pending target; ulong.MaxValue when none is pending that a publication can reach. Written under the gate, and read
     // by Publish without it (see the class).
     private ulong _lowest = ulong.MaxValue;
 
@@ -63,28 +63,52 @@ internal sealed class PositionClock
 
     public ulong History { get; }
 
+    // The leaderships that wrote the history; a MemoryOnly master has none. Set before the first publication.
+    public LeadershipLine Leaderships { get; init; } = LeadershipLine.Empty;
+
+    // Whether the node follows a master, so that its line can lack a leadership its master's has.
+    public bool Follows { get; init; }
+
     // The sequence of the last published position.
     public ulong Sequence => Volatile.Read(ref _sequence.Value);
 
-    // The last published position.
-    public LatticePosition Position => At(Sequence);
+    // The last published position. The sequence is read first and the line after it: a line is set before the first
+    // publication under it, so the one read holds the leadership of the sequence.
+    public LatticePosition Position
+    {
+        get
+        {
+            var sequence = Sequence;
 
-    // The position of a sequence of this history.
-    public LatticePosition At(ulong sequence) => new(History, leadership: 0, sequence);
+            return At(sequence);
+        }
+    }
 
-    // HistoryMismatch for a position of another history than this database's, which no wait can reach.
-    public void CheckHistory(LatticePosition position)
+    // The position of a sequence of this history, which names the leadership that wrote it.
+    public LatticePosition At(ulong sequence) => Leaderships.PositionOf(History, sequence);
+
+    // The refusal of a position, or of an operation, of another history.
+    public static LatticeException OtherHistory() =>
+        new(LatticeErrorEnum.HistoryMismatch, "The required position belongs to another database history than this database.");
+
+    // The one rule of a position, for every wait (docs/decisions/session-consistency.md, "A position names its leadership"):
+    // the sequence whose publication reaches it, or HistoryMismatch. A child that does not know the leadership may be behind
+    // the master that gave the position, so there no publication reaches it and the wait ends as for one that does not come.
+    private ulong SequenceToReach(LatticePosition position)
     {
         if (position.History != History)
         {
             throw OtherHistory();
         }
-    }
 
-    // The refusal of a position of another history (CheckHistory), for a decision that ranks it against
-    // other conditions before it throws.
-    public static LatticeException OtherHistory() =>
-        new(LatticeErrorEnum.HistoryMismatch, "The required position belongs to another database history than this database.");
+        return Leaderships.EndOf(position.Leadership) switch
+        {
+            { } end when position.Sequence <= end => position.Sequence,
+            null when Follows => ulong.MaxValue,
+            _ => throw new LatticeException(LatticeErrorEnum.HistoryMismatch,
+                $"Position {position} does not belong to what this database holds: a failover of the store lost its write, or too many masters have written since for the store to tell."),
+        };
+    }
 
     // Under the lock of the writes: publishes the coherent sequence and records first reach for the
     // targets it covers, taking the gate only when a target may be covered (see the class). Wake notifies
@@ -174,7 +198,7 @@ internal sealed class PositionClock
 
     // Completes when the position is published: at once for a position up to the last published one.
     // The decision at the call (see the class): cancelled, then Closed (ObjectDisposedException), then
-    // Faulted or not Ready (Unavailable), then a position of another history (HistoryMismatch), then
+    // Faulted or not Ready (Unavailable), then a position that does not belong (HistoryMismatch), then
     // reached, then the loss of the master (SynchronizationTimeout); otherwise the wait registers
     // (WaitForLaterAsync). Each ends only the wait. Every outcome but the token's is thrown at the call.
     public ValueTask WaitAsync(LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
@@ -188,9 +212,9 @@ internal sealed class PositionClock
         }
 
         state.ThrowIfNotReady();
-        CheckHistory(position);
+        var target = SequenceToReach(position);
 
-        if (position.Sequence <= sequence)
+        if (target <= sequence)
         {
             return ValueTask.CompletedTask;
         }
@@ -198,7 +222,7 @@ internal sealed class PositionClock
         if (state.IsLost)
         {
             // The follower publishes what it applied before it marks the loss: this look is final.
-            if (position.Sequence <= Sequence)
+            if (target <= Sequence)
             {
                 return ValueTask.CompletedTask;
             }
@@ -206,7 +230,7 @@ internal sealed class PositionClock
             throw Lost(position);
         }
 
-        return new ValueTask(WaitForLaterAsync(position, timeout, cancellationToken));
+        return new ValueTask(WaitForLaterAsync(position, target, timeout, cancellationToken));
     }
 
     private static LatticeException Lost(LatticePosition position) =>
@@ -286,10 +310,10 @@ internal sealed class PositionClock
         }
     }
 
-    private async Task WaitForLaterAsync(LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
+    private async Task WaitForLaterAsync(LatticePosition position, ulong sequence, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var started = _time.GetTimestamp();
-        var target = Enter(position.Sequence, out var observedAt);
+        var target = Enter(sequence, out var observedAt);
 
         if (target is null)
         {

@@ -179,7 +179,7 @@ public sealed class FrameCodecTests
         byte[] header =
         [
             0x4C, 0x41, 0x54, 0x54,                                 // the magic, the bytes "LATT"
-            0x06, 0x00,                                             // the protocol version, 6
+            0x07, 0x00,                                             // the protocol version, 7
             0x03, 0x00,                                             // the kind, Schema
             0x00, 0x00, 0x00, 0x00,                                 // no flag
             0x07, 0x00, 0x00, 0x00,                                 // the body length: three bytes and the check
@@ -209,7 +209,8 @@ public sealed class FrameCodecTests
             CaseTableVersion: 1,
             LatticeRoleEnum.Child,
             HeartbeatIntervalMilliseconds: 0x01060708,
-            DatabaseName: "orders");
+            DatabaseName: "orders",
+            LeadershipLine.Empty);
         byte[] expected =
         [
             0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66,         // the database identity, in the order of Guid.TryWriteBytes

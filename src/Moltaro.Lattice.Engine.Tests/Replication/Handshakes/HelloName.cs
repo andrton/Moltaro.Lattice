@@ -2,7 +2,7 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Handshakes;
 
 // Where a Hello and a HelloReply carry the name of their database (docs/design/milestone-1-engine-contract.md,
 // "Replication transport and initial loading"): the field of the name (DatabaseNames.Field) follows the 76
-// bytes of the fields before it and ends the payload.
+// bytes of the fields before it and ends the payload, which a MemoryOnly master follows with no leadership.
 internal static class HelloName
 {
     public const int Offset = 76;

@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Opening;
@@ -9,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Opening;
 public sealed class RefusedLineTests
 {
     // Two masters wrote one piece each, so that this open is given three entries, and the test spoils them.
-    [Theory(Skip = NotBuiltYet.Leadership)]
+    [Theory]
     [InlineData("another random half than the one given")]
     [InlineData("no entry")]
     [InlineData("a number equal to the one before")]
@@ -27,7 +26,7 @@ public sealed class RefusedLineTests
     }
 
     // The line of the store is as long as it may be, and the provider gives the entry it dropped with it.
-    [Fact(Skip = NotBuiltYet.Leadership)]
+    [Fact]
     public async Task A_provider_that_gives_1001_leaderships_is_refused_and_its_store_released()
     {
         var (store, _) = await FailoverNodes.LedByAsync(FailoverNodes.LongestLine);

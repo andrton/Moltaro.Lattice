@@ -3,7 +3,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover.FailoverNodes;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
@@ -15,7 +14,7 @@ public sealed class LeadershipLineTests
 {
     // No entry is the line of a MemoryOnly master, one that of a new store, and 1,000 the longest. The master has written
     // under the last leadership of each.
-    [Theory(Skip = NotBuiltYet.Leadership)]
+    [Theory]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(LongestLine)]
@@ -50,7 +49,7 @@ public sealed class LeadershipLineTests
     }
 
     // A relay exchanges the numbers, or the starts, of the first two entries of the line on its way to the child.
-    [Theory(Skip = NotBuiltYet.Leadership)]
+    [Theory]
     [InlineData("numbers")]
     [InlineData("starts")]
     public async Task A_child_refuses_a_line_that_does_not_ascend(string exchanged)

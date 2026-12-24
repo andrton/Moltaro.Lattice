@@ -1,5 +1,4 @@
 using System.Transactions;
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
 
@@ -37,6 +36,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
             ("journal", "p", "p", "sequence,ordinal,operation_id,length,effects"),
             ("journal_0", "r", "p", "sequence,ordinal,operation_id,length,effects"),
             ("leadership", "r", "p", "number"),
+            ("leaderships", "r", "p", "start_sequence,number"),
             ("receipts", "r", "p", "operation_id,generation,fingerprint,admitted_at,expires_at,sequence,outcome")
         ], tables);
     }
@@ -67,7 +67,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
 
         Assert.Equal([("catalog", "data", "bytea", "NO"), ("leadership", "number", "bigint", "NO")], columns);
         await using var number = new NpgsqlCommand("SELECT number FROM metadata.leadership", connection);
-        Assert.Equal(1L, await number.ExecuteScalarAsync());
+        Assert.Equal(1L << 32, await number.ExecuteScalarAsync());
 
         var next = await provider.OpenAsync(new byte[] { 4 }, AnyCatalog.Accepted, 0, default);
         await next.CloseAsync(default);
@@ -77,7 +77,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
         await using var row = await state.ExecuteReaderAsync();
         Assert.True(await row.ReadAsync());
         Assert.Equal(catalog, row.GetFieldValue<byte[]>(0));
-        Assert.Equal(2L, row.GetInt64(1));
+        Assert.Equal(2L << 32, row.GetInt64(1));
         Assert.False(await row.ReadAsync());
     }
 
@@ -153,7 +153,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
     [InlineData("unbound_id", "ALTER TABLE unbound_id.receipts DROP CONSTRAINT receipts_pkey")]
     [InlineData("unbound_entry", "ALTER TABLE unbound_entry.journal DROP CONSTRAINT journal_pkey")]
     [InlineData("wrong_comparison", "ALTER TABLE wrong_comparison.receipts ALTER COLUMN operation_id TYPE text COLLATE \"POSIX\"")]
-    [InlineData("missing_leaderships", "DROP TABLE IF EXISTS missing_leaderships.leaderships", Skip = NotBuiltYet.Leadership)]
+    [InlineData("missing_leaderships", "DROP TABLE IF EXISTS missing_leaderships.leaderships")]
     public Task Damaged_durable_metadata_cannot_be_replaced_on_reopen(string name, string damage) =>
         CheckDamageAsync(name, damage);
 
@@ -259,7 +259,7 @@ public sealed class StoreMetadataTests(PostgreSqlDatabase database) : IClassFixt
             """, connection);
         await repair.ExecuteNonQueryAsync();
         await using var number = new NpgsqlCommand($"SELECT number FROM orders_{table}.leadership", connection);
-        Assert.Equal(1L, await number.ExecuteScalarAsync());
+        Assert.Equal(1L << 32, await number.ExecuteScalarAsync());
         var reopened = await orders.OpenAsync(null, AnyCatalog.Accepted, 0, default);
         try
         {

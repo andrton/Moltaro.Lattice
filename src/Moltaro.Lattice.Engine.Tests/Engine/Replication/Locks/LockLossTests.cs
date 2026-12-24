@@ -184,7 +184,7 @@ public sealed class LockLossTests
         var time = new ControlledTime();
         await using var master = await OpenMasterAsync(PieceSchema.Schema);
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
-            frame.Kind == Reply && LockCodec.ReadReply(frame.Payload).Id == 2 ? [Heartbeat(frame)] : [frame]);
+            frame.Kind == Reply && LockCodec.ReadReply(frame.Payload, LeadershipLine.Empty).Id == 2 ? [Heartbeat(frame)] : [frame]);
         var options = ChildOptions(relay.Address);
         await using var child = await OpenChildAsync(options, new EngineTestInputs { OperationTime = time });
         var owner = await child.Locks.AcquireSharedAsync("other");
@@ -192,7 +192,7 @@ public sealed class LockLossTests
         using var cancel = new CancellationTokenSource();
         var waiting = child.Locks.AcquireExclusiveAsync(Team, cancel.Token).AsTask();
         await Eventually.HoldsAsync(() => relay.FromMaster.Any(frame => IsReply(frame, LockReplyKindEnum.Granted)
-            && LockCodec.ReadReply(frame.Payload).Id == 2), "The grant did not reach the relay.");
+            && LockCodec.ReadReply(frame.Payload, LeadershipLine.Empty).Id == 2), "The grant did not reach the relay.");
         await cancel.CancelAsync();
         await Eventually.HoldsAsync(() => relay.FromMaster.Any(frame => IsReply(frame, LockReplyKindEnum.Retired)),
             "No cancellation acknowledgement reached the relay.");
@@ -235,7 +235,7 @@ public sealed class LockLossTests
             var cancel = Assert.Single(relay.FromChild, frame => frame.Kind == Request
                 && LockCodec.ReadRequest(frame.Payload).Kind == LockRequestKindEnum.Cancel);
             var retired = Assert.Single(relay.ToChild, frame => IsReply(frame, LockReplyKindEnum.Retired));
-            Assert.Equal(LockCodec.ReadRequest(cancel.Payload).Id, LockCodec.ReadReply(retired.Payload).Id);
+            Assert.Equal(LockCodec.ReadRequest(cancel.Payload).Id, LockCodec.ReadReply(retired.Payload, LeadershipLine.Empty).Id);
         }
 
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);

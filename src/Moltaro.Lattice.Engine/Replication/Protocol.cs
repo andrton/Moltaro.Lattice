@@ -21,7 +21,7 @@ internal static class Protocol
     public const uint Magic = 0x5454414C;
 
     // The version of the frame: its header, its check and the meaning of its kinds.
-    public const ushort Version = 6;
+    public const ushort Version = 7;
 
     // The bytes of the header of a frame (FrameHeader).
     public const int HeaderSize = 32;
@@ -43,9 +43,13 @@ internal static class Protocol
     // defined.
     public const uint EndsABody = 1;
 
-    // The payload of Hello and of HelloReply (FrameCodec.WriteHelloBody): a Guid (16), the history (8),
-    // the fingerprint of the schema (32), five Int32 (20) and the field of the database name (NameField).
+    // The payload of Hello (FrameCodec.WriteHelloBody): a Guid (16), the history (8), the fingerprint of the schema (32),
+    // five Int32 (20) and the field of the database name (NameField). That of HelloReply goes on with the leaderships of
+    // the master.
     public const int HelloPayloadSize = 76 + NameField.Size;
+
+    // One leadership in a HelloReply: its number and its start, 8 bytes each.
+    public const int LeadershipSize = 16;
 
     // The payload of Refuse: its reason as a UInt16.
     public const int RefusePayloadSize = 2;
@@ -65,9 +69,9 @@ internal static class Protocol
     // The format of what the bodies of a load and of the stream hold: the envelope of a root, the
     // framing of roots and of the schema, the body of LoadEnd (Replication.Load), the transactions and
     // their effects (Replication.Transactions), and the writes a child forwards with their replies
-    // (Replication.Forwarding). 10 drops the minimum position of a forwarded write, so a status lookup has
-    // a kind of its own, and a write may expect an Int64 version instead of a revision. 9 adds operation IDs,
-    // status, replay, generations and supplied numeric types.
+    // (Replication.Forwarding). 11 gives a child the leaderships of its master, by which both name a position. 10 drops the
+    // minimum position of a forwarded write, so a status lookup has a kind of its own, and a write may expect an Int64
+    // version instead of a revision. 9 adds operation IDs, status, replay, generations and supplied numeric types.
     // 8 carries ordered composite keys
     // and references and the schema with open enums. 7 adds partial update commands,
     // sparse committed effects and correlated command outcomes. 6 carries Map and Set entries in the
@@ -75,7 +79,7 @@ internal static class Protocol
     // write batch in the envelope of a root and the write batch a child forwards; 4 adds to 3 the identity of the unique index a refusal of a
     // forwarded write names; 3 adds to 2 the writes a child forwards on the connection, with their replies;
     // 2 is the format whose LoadEnd carries S and R and whose stream follows the load.
-    public const int WireFormat = 10;
+    public const int WireFormat = 11;
 
     // The bit of LayoutFormat that a node whose numbers are big-endian sets.
     public const int BigEndianLayout = 0x0001_0000;
@@ -106,7 +110,8 @@ internal static class Protocol
     // frame whose header announces more is refused from the header alone, before its body is read.
     public static int MaxBodyOf(FrameKindEnum kind) => kind switch
     {
-        FrameKindEnum.Hello or FrameKindEnum.HelloReply => HelloPayloadSize + CheckSize,
+        FrameKindEnum.Hello => HelloPayloadSize + CheckSize,
+        FrameKindEnum.HelloReply => HelloPayloadSize + LeadershipLine.Longest * LeadershipSize + CheckSize,
         FrameKindEnum.Schema or FrameKindEnum.Blocks or FrameKindEnum.Transaction or FrameKindEnum.WriteRequest or FrameKindEnum.WriteReply => MaxDataBody,
         FrameKindEnum.LoadEnd => LoadEndPayloadSize + CheckSize,
         FrameKindEnum.Refuse => RefusePayloadSize + CheckSize,

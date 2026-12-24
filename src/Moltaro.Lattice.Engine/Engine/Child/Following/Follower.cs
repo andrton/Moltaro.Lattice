@@ -97,7 +97,7 @@ internal sealed class Follower
         _link = link;
         _forwarder = forwarder;
         _pending = pending;
-        _replies = new ReplyReceiver(clock.History, budget, pending);
+        _replies = new ReplyReceiver(clock, budget, pending);
         _sender = sender;
         _clock = clock;
         _changes = changes;
@@ -302,7 +302,7 @@ internal sealed class Follower
                     throw Protocol.Invalid("A lock reply must follow readiness and cannot split a write reply.");
                 }
 
-                _pending.Locks!.Receive(LockCodec.ReadReply(frame.Payload.Span));
+                _pending.Locks!.Receive(LockCodec.ReadReply(frame.Payload.Span, _clock.Leaderships));
                 continue;
             }
 

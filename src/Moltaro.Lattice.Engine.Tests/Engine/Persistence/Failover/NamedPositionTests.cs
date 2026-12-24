@@ -2,7 +2,6 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover.FailoverNodes;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
@@ -11,7 +10,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
 // is an earlier one than the master's until the master writes.
 public sealed class NamedPositionTests
 {
-    [Fact(Skip = NotBuiltYet.Leadership)]
+    [Fact]
     public async Task The_status_of_a_node_reports_its_position_as_the_write_that_reached_it_did()
     {
         var store = new ControlledProvider();
@@ -32,7 +31,7 @@ public sealed class NamedPositionTests
 
     // A relay replaces the reply of the master with a refusal that carries a committed position, as it does when the write was
     // committed and could not be answered with its result.
-    [Fact(Skip = NotBuiltYet.Leadership)]
+    [Fact]
     public async Task A_refusal_of_the_master_reaches_a_caller_of_the_child_with_the_position_as_its_write_reported_it()
     {
         var store = new ControlledProvider();

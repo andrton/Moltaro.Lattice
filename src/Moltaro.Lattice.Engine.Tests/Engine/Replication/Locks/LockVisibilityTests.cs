@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Batches;
 using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Batches.BatchSchema;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
@@ -54,7 +55,7 @@ public sealed class LockVisibilityTests
             : right.Locks.TryAcquireExclusiveAsync(Team).AsTask();
         await Eventually.HoldsAsync(() => time.ArmCount > before, "The child did not begin its position wait.");
         var frame = Assert.Single(relay.ToChild, frame => IsReply(frame, LockReplyKindEnum.Granted));
-        Assert.Equal(atGrant, LockCodec.ReadReply(frame.Payload).Position);
+        Assert.Equal(atGrant, LockCodec.ReadReply(frame.Payload, LeadershipLine.Empty).Position);
         Assert.False(pending.IsCompleted);
         Assert.Null(await left.Locks.TryAcquireExclusiveAsync(Team));
         Assert.Equal(104UL, right.Position.Sequence);
@@ -104,7 +105,7 @@ public sealed class LockVisibilityTests
         var pending = child.Locks.AcquireSharedAsync(Team).AsTask();
         await Eventually.HoldsAsync(() => time.ArmCount > arms, "The child never began its position wait.");
         var grant = Assert.Single(relay.ToChild, frame => IsReply(frame, LockReplyKindEnum.Granted));
-        Assert.Equal(target, LockCodec.ReadReply(grant.Payload).Position);
+        Assert.Equal(target, LockCodec.ReadReply(grant.Payload, LeadershipLine.Empty).Position);
         Assert.Equal(104UL, child.Position.Sequence);
         Assert.False(pending.IsCompleted);
 

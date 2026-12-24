@@ -4,7 +4,7 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// A slot in the master's table. Neither caller data nor exception objects
+// A slot in the table of a MemoryOnly master, whose leadership is 0. Neither caller data nor exception objects
 // survive an attempt. A sequence of zero means there has been no commit.
 internal struct OperationReceipt
 {

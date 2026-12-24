@@ -396,7 +396,7 @@ internal static class ForwardEncoding
         }
     }
 
-    private static LatticeOperationStatus ReadStatus(ref SequenceReader<byte> body, LatticeOperationId id)
+    private static LatticeOperationStatus ReadStatus(ref SequenceReader<byte> body, LeadershipLine leaderships, LatticeOperationId id)
     {
         if (!body.TryRead(out var code) || !Enum.IsDefined((LatticeOperationStateEnum)code))
         {
@@ -411,7 +411,7 @@ internal static class ForwardEncoding
                 throw Protocol.Invalid("A commit status must carry a result.");
             }
 
-            var position = ReadBarePosition(ref body, "its commit position");
+            var position = ReadBarePosition(ref body, leaderships, "its commit position");
             var changed = ReadMark(ref body, "Changed");
             if (position.History != id.History || position.Sequence == 0
                 || !body.TryReadLittleEndian(out int count) || count < 0 || count != body.Remaining)
@@ -467,8 +467,9 @@ internal static class ForwardEncoding
         return new LatticeOperationStatus(state);
     }
 
-    // The reply in the body (see the class).
-    public static ForwardedReply ReadReply(ReadOnlySequence<byte> body, LatticeOperationId id, bool status, int commands, bool onlyUpdates)
+    // The reply in the body (see the class). A position travels without its leadership, which the line of the child names.
+    public static ForwardedReply ReadReply(ReadOnlySequence<byte> body, LeadershipLine leaderships, LatticeOperationId id, bool status, int commands,
+        bool onlyUpdates)
     {
         var reader = new SequenceReader<byte>(body);
         reader.TryPeek(out var tag);
@@ -483,7 +484,7 @@ internal static class ForwardEncoding
 
             if (status)
             {
-                var observation = ReadStatus(ref reader, id);
+                var observation = ReadStatus(ref reader, leaderships, id);
                 ExpectEndOfReply(reader);
                 return new ForwardedReply(null, null, null, Status: observation);
             }
@@ -495,7 +496,7 @@ internal static class ForwardEncoding
 
         if (!ReadMark(ref reader, "a reply"))
         {
-            var position = ReadBarePosition(ref reader, "its position");
+            var position = ReadBarePosition(ref reader, leaderships, "its position");
 
             if (!reader.TryRead(out var changed) || changed > 1)
             {
@@ -560,7 +561,7 @@ internal static class ForwardEncoding
             operationIndex = index;
         }
 
-        var committed = ReadPosition(ref reader, "its committed position");
+        var committed = ReadPosition(ref reader, leaderships, "its committed position");
         int? indexId = null;
 
         if (ReadMark(ref reader, "its unique index"))
@@ -689,11 +690,11 @@ internal static class ForwardEncoding
     }
 
     // An optional position: its mark, then the position.
-    private static LatticePosition? ReadPosition(ref SequenceReader<byte> reader, string part) =>
-        ReadMark(ref reader, part) ? ReadBarePosition(ref reader, part) : null;
+    private static LatticePosition? ReadPosition(ref SequenceReader<byte> reader, LeadershipLine leaderships, string part) =>
+        ReadMark(ref reader, part) ? ReadBarePosition(ref reader, leaderships, part) : null;
 
     // A position without its mark; one whose history is 0 is no position.
-    private static LatticePosition ReadBarePosition(ref SequenceReader<byte> reader, string part)
+    private static LatticePosition ReadBarePosition(ref SequenceReader<byte> reader, LeadershipLine leaderships, string part)
     {
         if (!reader.TryReadLittleEndian(out long history) || !reader.TryReadLittleEndian(out long sequence))
         {
@@ -705,6 +706,6 @@ internal static class ForwardEncoding
             throw Protocol.Invalid($"A forwarded write or its reply gives {part} with the history 0, which is no position.");
         }
 
-        return new LatticePosition((ulong)history, leadership: 0, (ulong)sequence);
+        return leaderships.PositionOf((ulong)history, (ulong)sequence);
     }
 }

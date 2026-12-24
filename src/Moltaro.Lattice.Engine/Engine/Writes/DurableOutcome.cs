@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Updates;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 
 namespace Moltaro.Lattice.Engine.Writes;
@@ -39,7 +40,9 @@ internal static class DurableOutcome
         return bytes;
     }
 
-    public static OperationAnswer Decode(LatticePersistenceReceipt receipt)
+    // The receipt keeps the sequence of the write and not its leadership, which the line of the master names; a write whose
+    // leadership the line no longer holds has the position of leadership 0.
+    public static OperationAnswer Decode(LatticePersistenceReceipt receipt, LeadershipLine leaderships)
     {
         var bytes = receipt.Outcome.Span;
         if (bytes.Length < Header + Digest || bytes[0] != Version || bytes[2] > 1 ||
@@ -61,7 +64,7 @@ internal static class DurableOutcome
                 throw Damaged();
             }
 
-            var position = new LatticePosition(id.History, leadership: 0, receipt.Sequence.Value);
+            var position = leaderships.PositionOf(id.History, receipt.Sequence.Value);
             var result = new LatticeWriteResult(position, bytes[2] != 0).WithOperation(id);
             var updates = number == 0 ? default : new UpdateBitmap(number, payload.ToArray());
             return new OperationAnswer(result, updates, default, null, null);

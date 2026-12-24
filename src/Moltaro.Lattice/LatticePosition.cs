@@ -29,6 +29,12 @@ namespace Moltaro.Lattice;
 /// wait for it fails. Positions from before the loss stay valid.
 /// </para>
 /// <para>
+/// This holds for the last 1,000 leaderships that wrote something. A position of an older one is
+/// no longer told from a lost one, and a wait for it fails although its write is there. A repeat
+/// of that write reports a position that names no leadership: it does not equal the first one,
+/// and a wait for it succeeds.
+/// </para>
+/// <para>
 /// The default value is not a position of any database; use a nullable
 /// <see cref="LatticePosition"/> to express "no position".
 /// </para>

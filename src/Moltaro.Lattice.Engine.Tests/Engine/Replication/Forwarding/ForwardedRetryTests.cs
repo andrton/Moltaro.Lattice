@@ -29,7 +29,7 @@ public sealed class ForwardedRetryTests
         ForwardEncoding.WriteStatus(buffer, id, new LatticeOperationStatus(LatticeOperationStateEnum.Rejected, error: error));
 
         Assert.Throws<LatticeException>(() => ForwardEncoding.ReadReply(
-            new ReadOnlySequence<byte>(buffer.WrittenMemory), id, status: true, commands: 0, onlyUpdates: false));
+            new ReadOnlySequence<byte>(buffer.WrittenMemory), LeadershipLine.Empty, id, status: true, commands: 0, onlyUpdates: false));
     }
 
     // A write through a child carries no dependency, so its request has no position part.

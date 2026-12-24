@@ -39,8 +39,8 @@ internal sealed class EngineTestInputs
     public IPersistence? Persistence { get; init; }
 
     // The random half of the leadership number, asked for once at each open of a Durable master
-    // (ILatticePersistenceProvider.OpenAsync), so that a test can name it, and give two masters the same one. Null: the
-    // engine's own.
+    // (ILatticePersistenceProvider.OpenAsync), so that a test can name it, and give two masters the same one. Null: drawn
+    // at each open.
     public Func<uint>? LeadershipNonce { get; init; }
 
     // Seed the durable reservation counter after replay so a small fixture can

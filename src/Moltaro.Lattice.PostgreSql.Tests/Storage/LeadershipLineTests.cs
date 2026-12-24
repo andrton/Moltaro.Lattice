@@ -1,4 +1,3 @@
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
@@ -12,7 +11,7 @@ public sealed class LeadershipLineTests(PostgreSqlDatabase database) : IClassFix
 {
     // With the open of the test, that many leaderships wrote or are about to: the rows of those between the first and the
     // last are written here, each with one commit.
-    [Theory(Skip = NotBuiltYet.Leadership)]
+    [PostgreSqlTheory]
     [InlineData(1_000, 0)]
     [InlineData(1_001, 1)]
     public async Task The_store_keeps_the_last_1000_leaderships(int leaderships, int firstStart)
@@ -45,7 +44,7 @@ public sealed class LeadershipLineTests(PostgreSqlDatabase database) : IClassFix
     // The lock of the store left its session while the commit of the earlier master was under way, as a pooler or an
     // administrator can take it. The next open then goes as far as the advance, which waits for that commit. What it reads
     // after the wait has to count it.
-    [Fact(Skip = NotBuiltYet.Leadership)]
+    [PostgreSqlFact]
     public async Task A_leadership_ends_after_the_last_commit_of_its_master_also_when_that_commits_while_the_next_master_opens()
     {
         const string name = "late_commit";

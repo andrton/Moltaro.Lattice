@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover.FailoverNodes;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Replay;
@@ -8,7 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Replay;
 // it reports names the leadership that wrote it, not the one that answers.
 public sealed class RepeatedPositionTests
 {
-    [Theory(Skip = NotBuiltYet.Leadership)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_repeat_after_a_restart_reports_the_position_of_its_original(bool throughAChild)
@@ -36,7 +35,7 @@ public sealed class RepeatedPositionTests
 
     // 1,001 masters wrote before this one, and the line keeps the last 1,000. The receipt outlived the entry of the first, so
     // the repeat no longer says who wrote its position; it lies before the first entry, and the node has the write.
-    [Theory(Skip = NotBuiltYet.Leadership)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_repeat_whose_leadership_was_cut_from_the_line_reports_leadership_0_and_a_wait_for_it_is_done(bool throughAChild)

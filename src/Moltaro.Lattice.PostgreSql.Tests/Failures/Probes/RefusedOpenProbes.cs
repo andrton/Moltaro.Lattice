@@ -35,7 +35,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
         Assert.Same(thrown, refused);
         Assert.Equal(number, await database.LeadershipNumberAsync(store));
         await using var reopened = await OpenAsync(store, TestOptions.DatabaseName);
-        Assert.Equal(number + 1, await database.LeadershipNumberAsync(store));
+        Assert.Equal((number >> 32) + 1, await database.LeadershipNumberAsync(store) >> 32);
     }
 
     // A check that cancels the open it runs in: the open ends as cancelled, the number is unchanged and the store
@@ -84,7 +84,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
         release.Set();
         var session = await slow.WaitAsync(TestWait.Bound);
         await session.CloseAsync(limit.Token);
-        Assert.Equal(number + 1, await database.LeadershipNumberAsync(store));
+        Assert.Equal((number >> 32) + 1, await database.LeadershipNumberAsync(store) >> 32);
     }
 
     // Two masters of two names open one existing store at once, round after round: the one of another name never
@@ -94,7 +94,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
     {
         const string store = "two_at_once";
         var position = await CreateAsync(store);
-        var number = await database.LeadershipNumberAsync(store);
+        var opens = await database.LeadershipNumberAsync(store) >> 32;
 
         for (var round = 0; round < Rounds; round++)
         {
@@ -114,7 +114,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
             {
                 await using var master = await right;
                 Assert.Equal(position, master.Position);
-                number++;
+                opens++;
             }
             catch (LatticeException error) when (error.Error == LatticeErrorEnum.Unavailable)
             {
@@ -123,7 +123,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
 
             var refusal = await Assert.ThrowsAsync<LatticeException>(() => wrong);
             Assert.True(refusal.Error is LatticeErrorEnum.InvalidConfiguration or LatticeErrorEnum.Unavailable, refusal.ToString());
-            Assert.Equal(number, await database.LeadershipNumberAsync(store));
+            Assert.Equal(opens, await database.LeadershipNumberAsync(store) >> 32);
         }
     }
 

@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
-using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover.FailoverNodes;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -12,7 +11,7 @@ public sealed class LostPositionTests
 {
     // The standby received the write at 1 and not those at 2 and 3. So the first leadership ends at 1, and 2, the first
     // position above its end, is refused by a node at 1, which has not reached it, and by one at 3, which has.
-    [Theory(Skip = NotBuiltYet.Leadership)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_position_of_a_lost_commit_is_refused_at_once_before_and_after_the_next_master_passes_it(bool onAChild)
@@ -64,7 +63,7 @@ public sealed class LostPositionTests
 
     // Both opens took the same place in the order and started at the same position, so only the random half tells the
     // leaderships apart, and with them the two writes at 2. It keeps its place when its highest bit is set.
-    [Fact(Skip = NotBuiltYet.Leadership)]
+    [Fact]
     public async Task Two_masters_that_open_the_same_stored_state_refuse_the_positions_of_each_other()
     {
         var store = new ControlledProvider();
@@ -84,7 +83,7 @@ public sealed class LostPositionTests
         ExpectRefusedAtOnce(second, byFirst.Position);
     }
 
-    [Fact(Skip = NotBuiltYet.Leadership)]
+    [Fact]
     public async Task The_engine_draws_another_random_half_at_every_open()
     {
         var store = new ControlledProvider();
@@ -100,7 +99,7 @@ public sealed class LostPositionTests
 
     // The child holds what the second master wrote. The first master's write at 2 has a position the child is at, and its
     // write at 3 one that the child passes during the wait: neither is what the child holds.
-    [Fact(Skip = NotBuiltYet.Leadership)]
+    [Fact]
     public async Task A_child_waits_for_a_position_whose_leadership_it_does_not_know_until_the_deadline()
     {
         var store = new ControlledProvider();
@@ -129,7 +128,7 @@ public sealed class LostPositionTests
 
     // The child holds what the second master wrote at 2, and lost that master before the wait for the first master's write at
     // 2, or during it.
-    [Theory(Skip = NotBuiltYet.Leadership)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_child_that_lost_its_master_does_not_take_a_position_whose_leadership_it_does_not_know_for_one_it_applied(bool duringTheWait)
@@ -160,7 +159,7 @@ public sealed class LostPositionTests
 
     // 1,001 masters wrote before this one, and the line keeps the last 1,000. The write of the first was not lost, but the
     // store no longer remembers its leadership.
-    [Fact(Skip = NotBuiltYet.Leadership)]
+    [Fact]
     public async Task A_position_of_a_leadership_older_than_the_last_1000_is_refused_by_a_master_and_ends_at_the_deadline_on_a_child()
     {
         var (store, first) = await LedByAsync(LongestLine + 1);
