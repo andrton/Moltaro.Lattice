@@ -154,7 +154,7 @@ internal sealed class Peer : IDisposable
             {
                 read = await ReceiveAsync(buffer, began);
             }
-            catch (SocketException exception) when (exception.SocketErrorCode == SocketError.ConnectionReset)
+            catch (SocketException exception) when (IsReset(exception))
             {
                 return (frames, true);
             }
@@ -193,7 +193,7 @@ internal sealed class Peer : IDisposable
                 received.AddRange(buffer.AsSpan(0, read));
             }
         }
-        catch (SocketException exception) when (exception.SocketErrorCode == SocketError.ConnectionReset)
+        catch (SocketException exception) when (IsReset(exception))
         {
             return (WireFrame.TakeAll([.. received]), false);
         }
@@ -214,7 +214,7 @@ internal sealed class Peer : IDisposable
 
             return true;
         }
-        catch (SocketException exception) when (exception.SocketErrorCode == SocketError.ConnectionReset)
+        catch (SocketException exception) when (IsReset(exception))
         {
             return false;
         }
@@ -244,7 +244,7 @@ internal sealed class Peer : IDisposable
                 received.AddRange(buffer.AsSpan(0, read));
             }
         }
-        catch (SocketException exception) when (exception.SocketErrorCode == SocketError.ConnectionReset)
+        catch (SocketException exception) when (IsReset(exception))
         {
             // A reset ends the connection as well.
         }
@@ -262,6 +262,10 @@ internal sealed class Peer : IDisposable
     }
 
     public void Dispose() => _socket.Dispose();
+
+    // Whether the failure is the reset of the master, which Windows reports as an abort to a peer whose own send met it.
+    private static bool IsReset(SocketException exception) =>
+        exception.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted;
 
     // One read of a wait that began at the instant given. The bound is for the whole wait: a master that goes on sending
     // heartbeats would keep a wait whose reads are bounded one by one from ever ending.
