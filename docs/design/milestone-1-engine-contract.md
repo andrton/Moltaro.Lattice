@@ -1054,6 +1054,32 @@ connection: one from a master inside a transaction or a reply, one from a
 child inside a request. It changes no position, renews no claim on the
 history and requires no acknowledgement.
 
+**A child that is cut off and runs on.** Each node counts from the last byte it
+received itself. The child sends at least every third of the master's timeout, so
+the master's last byte from it is at most that much older than the cut. Silence
+therefore ends the connection, and can hand the locks of the child on, no sooner
+than two thirds of the master's timeout after the cut. The child notices no later
+than its own timeout after the cut. So it learns of its loss at most
+
+    child's PeerSilenceTimeout - 2/3 * master's PeerSilenceTimeout
+
+after a lock may have gone on, beside the delays of timers and of the network: a
+third of the timeout when both are equal, and before the lock goes on when the
+child's value is two thirds of the master's or less. Two things make it longer:
+
+- The child is held up. Its time counts only while it waits for bytes, so a child
+  that applies a change or waits for memory begins its wait after that. A frozen
+  child notices only after it runs again.
+- The master ends the connection sooner than by silence, for a change left
+  unconfirmed for its `SlowPeerTimeout` or for more history than its
+  `PendingDeliveryByteLimit`. The child then still notices no later than its own
+  timeout after the cut.
+
+No write of the child takes effect after its locks have gone on. The end of the
+connection and the registration of a forwarded write take one gate
+(Locks.MasterLockConnection): a write is registered before the end, and the locks
+wait until it has settled, or it is never submitted.
+
 A master checks the history claim, the send deadline and any shared
 close deadline before each socket submission, including a partial send
 or a final Closed. Previously admitted bytes can still arrive. A sender

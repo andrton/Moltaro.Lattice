@@ -86,12 +86,13 @@ The same choices exist for `TryAcquireSharedAsync`. Cancellation raises
   If still blocked, these calls raise `LatticeException` with
   `LockAcquisitionTimeout`. Set a positive default of at most one day.
   A per-call timeout can also be zero to check once.
-- A held lock has no lease: you may hold it as long as you need, and there is
-  nothing to renew. Cancelling the acquisition token after success
-  leaves the lock held. Always dispose the handle. Closing or faulting the
-  master or detecting a lost connection signals `LockLostToken`. Stop
-  protected work when signalled. Cancellation cannot undo an operation
-  already sent.
+- A held lock has no lease, and there is nothing to renew. You may hold it as
+  long as you need while this node is open and, on a child, stays
+  [connected to its master](#when-the-child-that-holds-a-lock-goes-silent).
+  Cancelling the acquisition token after success leaves the lock held. Always
+  dispose the handle. Closing or faulting the master or detecting a lost
+  connection signals `LockLostToken`. Stop protected work when signalled.
+  Cancellation cannot undo an operation already sent.
 - A retry can stop waiting while the original write can still publish. In
   that case, even an unrelated edit can delay release if it used the same
   connection or was also submitted locally on the master.
@@ -112,40 +113,59 @@ The child also waits for confirmation when cancelling a request or
 releasing a grant. If confirmation takes longer than `SlowPeerTimeout`,
 the child retires the connection. Other handles on that connection can
 lose ownership too. Disposal preserves an exception from your code.
-On disconnect, open a new child, acquire again and reread the data.
-The old handle cannot protect work on the new child. A disconnected
-holder may still be running, so guard external effects separately.
 
-## When the holder dies or freezes
+## When the child that holds a lock goes silent
 
-Suppose a child holds `department:42` and its machine loses power. The master
-is not told. It waits for a sign of life from the child for its
-`PeerSilenceTimeout`, 30 seconds by default, then ends the connection of the
-child. The lock goes to the next caller once every write that the master had
-accepted from that child has published or can no longer publish.
+Suppose a child holds `department:42` and its machine loses power. Nothing tells
+the master. Once it has heard nothing from the child for its
+`PeerSilenceTimeout`, 30 seconds by default, it ends the connection of the
+child. The lock goes to the next caller when every write that the master had
+accepted from the child has taken effect or failed for good. That can take
+longer while PostgreSQL is unavailable.
 
-A child that is only frozen for that long, in a debugger or a suspended
-virtual machine, loses its locks in the same way. When it runs again,
-`LockLostToken` is signalled, but by then another caller may hold the lock, and
-your code may run for a moment before it sees the signal. Pass the token to
-your protected work, as above. Acquire the lock again on a new child and reread
-the data before you go on.
+A child that still runs can lose its lock in the same way:
 
-A caller that waits for the lock of a dead child has a limit of its own.
-`LockAcquisitionTimeout` is 30 seconds by default too, so a caller that was
-already waiting when the machine died can give up just before the lock is
-handed on. If your callers should outlast a dead child, do one of these:
+- **Its process was frozen,** in a debugger or a suspended virtual machine. It
+  learns of the loss soon after it runs again.
+- **It is cut off from the network.** It goes on running, and learns of the loss
+  only after its own `PeerSilenceTimeout`. With the defaults, that can be up to
+  about 10 seconds after the next caller got the lock, because the master may
+  have heard from the child for the last time 10 seconds before the cut. It can
+  take longer if the child was busy or had fallen behind.
 
-- Set `PeerSilenceTimeout` on the master well below the time your callers wait,
-  for example to 10 seconds. A healthy child that pauses for longer then loses
-  its locks and its connection as well.
+Until the old holder learns of it, two callers can work under one exclusive lock.
+The data in Lattice is safe even so: the master takes no write over a connection
+it has ended, and it hands the lock on only when the earlier ones have settled.
+So the old holder cannot overwrite the work of the next one. But an effect outside Lattice, such as an
+e-mail or a call to another system, can happen twice. `LockLostToken` lets you
+stop such work, and because it can come late, guard the effect itself as well,
+for example by making it safe to repeat.
+
+In the code that holds the lock:
+
+1. Pass a token linked to `LockLostToken` to the protected work, as the
+   [example above](#skip-work-if-someone-else-is-busy) does, and stop when it is
+   signalled.
+2. [Open a new child](replication.md#when-a-child-falls-behind-or-disconnects)
+   and take the lock again. The old handle protects nothing any more.
+3. [Check the outcome](writes-and-outcomes.md#when-the-reply-is-lost) of a write
+   that was in flight. If it was saved, do not repeat the edit: the update at the
+   top of this page would add the increase twice. If it was not, read the data
+   again and make the edit again.
+
+A caller that waits for the lock of a silent child can give up before the lock
+is handed on, because `LockAcquisitionTimeout` is 30 seconds by default too. A
+second attempt with the same wait normally gets it. If the first should, choose
+one:
+
 - Let the callers wait longer: raise `LockAcquisitionTimeout` where they run, or
   pass a longer timeout for one request. They then also wait longer for a
   holder that is alive.
-
-If you change neither, treat the error `LockAcquisitionTimeout` as "try again
-later". The [replication guide](replication.md#when-the-other-end-goes-quiet)
-says how to choose `PeerSilenceTimeout`.
+- Shorten `PeerSilenceTimeout`, for example to 10 seconds, on the master **and**
+  on its children. On the master alone, a child that is cut off would go on for
+  longer under a lock that another caller already holds. A healthy child that
+  pauses for more than about 6 seconds can then lose its locks as well. See
+  [how to choose the value](replication.md#when-the-other-end-goes-quiet).
 
 ## Names
 

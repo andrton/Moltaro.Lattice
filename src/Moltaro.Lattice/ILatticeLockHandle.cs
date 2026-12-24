@@ -37,8 +37,9 @@ public interface ILatticeLockHandle : IAsyncDisposable
     /// </para>
     /// <para>
     /// A master gives up a child it has heard nothing from for the master's
-    /// <see cref="LatticeDatabaseOptions.PeerSilenceTimeout"/>. A child whose process was frozen for
-    /// longer learns of it here once it runs again. Another caller may hold the lock by then.
+    /// <see cref="LatticeDatabaseOptions.PeerSilenceTimeout"/>. A child whose process was frozen
+    /// learns of it here after it runs again, a child that is cut off from the network after its
+    /// own value. Another caller may hold the lock by then.
     /// </para>
     /// </remarks>
     CancellationToken LockLostToken { get; }

@@ -94,34 +94,40 @@ again, and a byte has arrived once it reaches the machine, even when the instanc
 busy to read it.
 
 **A child that hears nothing from its master** stays `Ready` and reports `Disconnected` with
-the reason `MasterTimeout`. It answers local reads at the position it has reached, and they may
-be stale. [Open a new child](#when-a-child-falls-behind-or-disconnects) to go on.
+the reason `MasterTimeout`. It still answers local reads, which may be stale.
 
 **A master that hears nothing from a child** ends the connection of that child and goes on
-without it. The [locks](advisory-locks.md#when-the-holder-dies-or-freezes) of the child go to
-the next callers. What this means depends on what happened to the child:
+without it.
 
-| The child | What you see |
+Either way the child has lost its [locks](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent),
+and you [open a new child](#when-a-child-falls-behind-or-disconnects) to go on.
+
+| What happened to the child | What follows |
 | --- | --- |
-| Its process ended, and its machine runs | The master usually notices at once, since the system closes the connection. |
-| Its machine died, or the network between them did | The master notices after its `PeerSilenceTimeout`. |
-| Its process is frozen, in a debugger or a suspended virtual machine | The same. When the process runs again, the child finds itself `Disconnected` and its locks lost. Open a new child. |
-| It was paused for less than the timeout | Nothing. It goes on where it was. |
-| It is busy with a large change, or waits for memory | It still sends heartbeats, so it is not silent. How long it may take to confirm a change is `SlowPeerTimeout`. |
+| Its process ended, and its machine runs | The system closes the connection, so the master usually notices at once. |
+| Its machine died | The master notices after its `PeerSilenceTimeout`. |
+| It is cut off from the network, but still runs | Each end notices by itself, after its own `PeerSilenceTimeout`. Until then the child believes that it is connected. |
+| Its process was frozen, in a debugger or a suspended virtual machine | A pause of less than two thirds of the timeout, 20 seconds by default, usually changes nothing. After a longer one the child can find itself disconnected. |
+| It is busy with a large change, or waits for memory | It still sends heartbeats, so it is not silent. But the master disconnects it if it has not applied a change within the master's `SlowPeerTimeout`. |
 
-The default suits most applications. If you change it:
+The default suits most applications. If you change it, change it on the node that waits:
 
-- **Shorten it on the master** when callers wait for locks that a dead child may hold, and on a
-  child to notice a lost master sooner. The price is that a healthy node that pauses for longer
-  than the timeout is disconnected too, and a child then has to be opened again and load all
-  its data. The heartbeats also come more often: at a third of the timeout.
-- **Lengthen it** when your machines or your network pause for longer than 30 seconds and
-  recover, as a virtual machine can while it is moved. The locks of a child that really died
-  are then held for longer.
+- **Shorten it** when callers wait for locks that a dead child may hold. Do so on the master and
+  on its children alike, since a child that is cut off goes on working
+  [under a lock it has lost](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent)
+  until it notices by itself. The price is that a healthy node that pauses can be disconnected
+  too, and a child then has to load all its data again.
+- **Lengthen it** when your machines or your network pause for longer and recover, as a virtual
+  machine can while it is moved: on the master for children that pause, on the children for a
+  master that pauses, on all of them for the network. Raise `SlowPeerTimeout` on the same nodes.
+  It is 30 seconds too, and while writes go on it ends the connection just the same: on the
+  master when a child has not confirmed a change, on a child when a write through it has no
+  answer. [Delivery settings](#delivery-settings-on-the-master) says what else it changes. The
+  locks of a child that really died are then held for longer.
 
-The master and its children need not set the same value. Each node tells the other how often it
-wants a heartbeat, a third of its own timeout. Values from three milliseconds to one day are
-accepted; others give `InvalidConfiguration`.
+The values need not be equal. Each node tells the other how often it wants a heartbeat, a third
+of its own timeout. Values from three milliseconds to one day are accepted; others give
+`InvalidConfiguration`.
 
 ## When a child falls behind or disconnects
 
@@ -137,6 +143,7 @@ To resume:
 1. Check the outcome of any write that was in flight
    ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)).
 2. Dispose the child and open a new one with the same options. It loads the current data.
+   If the database comes from dependency injection, restart the process: it opens a new child.
 
 ### Delivery settings on the master
 

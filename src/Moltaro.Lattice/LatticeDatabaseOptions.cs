@@ -349,8 +349,8 @@ public sealed class LatticeDatabaseOptions
     /// subtracted from that total.
     /// </para>
     /// <para>
-    /// This value does not say how soon a node that sends nothing at all is given up. That is
-    /// <see cref="PeerSilenceTimeout"/>.
+    /// A child that sends nothing is given up after <see cref="PeerSilenceTimeout"/>, or after this
+    /// time if it leaves a change unconfirmed, whichever comes first.
     /// </para>
     /// <para>
     /// A child introduces itself to its master as soon as it is connected. The master disconnects
@@ -428,7 +428,7 @@ public sealed class LatticeDatabaseOptions
     /// a sign of life: a node that has sent nothing for one third of the value, rounded down to
     /// whole milliseconds, sends a heartbeat. The values of a master and its children therefore
     /// need not agree. Every byte that arrives starts the wait again, even in the middle of a
-    /// frame. A byte has arrived once it reaches this machine, even when this instance is too busy
+    /// message. A byte has arrived once it reaches this machine, even when this instance is too busy
     /// to read it. Time in which this instance does not read, because it applies changes or waits
     /// for memory, is not part of the wait. The wait begins once the child is ready; opening uses
     /// <see cref="OpenTimeout"/>. A heartbeat does not extend the time a child has to confirm a
@@ -441,17 +441,21 @@ public sealed class LatticeDatabaseOptions
     /// applied position and can be stale. Reopen the child to resume replication.
     /// </para>
     /// <para>
-    /// A master ends the connection of the child. The lock requests of that child leave the line,
-    /// and its locks go to the next callers once every write the master had accepted from it has
-    /// published or can no longer publish. A child that was only paused, and not dead, has lost
-    /// its locks as well: it learns of it through <see cref="ILatticeLockHandle.LockLostToken"/>
-    /// once it runs again.
+    /// A master ends the connection of the child. The waiting lock requests of that child are
+    /// removed from the queue, and its locks go to the next callers once every write the master
+    /// had accepted from it has taken effect or failed for good. A child that still runs learns of
+    /// the loss through <see cref="ILatticeLockHandle.LockLostToken"/>: one that was frozen after it
+    /// runs again, one that is cut off from the network after its own value. Until then another
+    /// caller can hold the same lock.
     /// </para>
     /// <para>
-    /// Shorten the value on the master so that the lock of a dead child reaches the next caller
-    /// sooner, and on a child to notice a stalled stream sooner. Lengthen it for machines or
-    /// networks that pause, such as a virtual machine that is moved: a node that is silent for
-    /// longer loses its connection, and a child its locks. Scheduling can delay detection.
+    /// Shorten the value so that the lock of a dead child reaches the next caller sooner, on the
+    /// master and on its children alike: a child that is cut off works on under its lock until its
+    /// own value has passed. Lengthen it for machines or networks that pause, such as a virtual
+    /// machine that is moved, on the node that waits, and raise <see cref="SlowPeerTimeout"/> there
+    /// as well, which ends the connection too while writes go on. The last byte can be a third of
+    /// this value old when a pause begins, so only a pause of less than two thirds is usually
+    /// harmless. Scheduling can delay detection.
     /// </para>
     /// <para>
     /// <see cref="Validate"/> and opening reject values below three milliseconds
@@ -489,8 +493,9 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// The lock of a child that died or froze is handed on only once the master has given that
     /// child up, after the master's <see cref="PeerSilenceTimeout"/>. Both are 30 seconds by default,
-    /// so a caller that was already waiting can give up just before it would get the lock. If
-    /// callers should outlast a dead child, raise this value or shorten that one on the master.
+    /// so a caller that was already waiting can give up before it would get the lock. If callers
+    /// should outlast a dead child, raise this value, or shorten that one on the master and its
+    /// children.
     /// </para>
     /// <para>
     /// <see cref="Validate"/> requires one tick through one day on either role.
