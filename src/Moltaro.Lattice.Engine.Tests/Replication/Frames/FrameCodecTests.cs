@@ -173,7 +173,7 @@ public sealed class FrameCodecTests
         Assert.Equal(Crc32C.Of(frame.Bytes.AsSpan(0, frame.Bytes.Length - Protocol.CheckSize)), frame.Check);
     }
 
-    [Fact(Skip = ChildSilence.Pending)]
+    [Fact]
     public void Header_and_check_of_a_frame_are_the_same_little_endian_bytes_on_every_machine()
     {
         byte[] header =

@@ -49,7 +49,7 @@ public sealed class LockFrameTests
         Assert.Equal(request.Id, LockCodec.ReadReply(response.Payload).Id);
     }
 
-    [Theory(Skip = ChildSilence.Pending)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task One_maximum_size_request_fits_a_frame_and_write_ids_stay_contiguous(bool supplementary)

@@ -16,7 +16,7 @@ public sealed class WaitingFrameTests
 
     private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
-    [Fact(Skip = ChildSilence.Pending)]
+    [Fact]
     public async Task Each_freed_turn_sends_Waiting_to_every_child_still_waiting_and_none_to_the_child_granted_the_turn()
     {
         var time = new ControlledTime();

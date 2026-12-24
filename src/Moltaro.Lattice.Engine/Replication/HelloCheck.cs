@@ -67,9 +67,8 @@ internal static class HelloCheck
             return RefuseReasonEnum.Schema;
         }
 
-        // The child's timeout ranges from three milliseconds through one day.
-        // Check the interval last so a malformed request cannot hide a prior refusal.
-        if (child.HeartbeatIntervalMilliseconds is < 1 or > 28_800_000)
+        // Checked last so that a malformed request cannot hide a prior refusal.
+        if (!AsksForHeartbeats(child))
         {
             return RefuseReasonEnum.Format;
         }
@@ -101,13 +100,16 @@ internal static class HelloCheck
             return "The master named no database, history or schema in its reply.";
         }
 
-        if (master.HeartbeatIntervalMilliseconds != 0)
+        if (!AsksForHeartbeats(master))
         {
-            return "A master cannot request heartbeats from a child.";
+            return $"The master asked for a heartbeat every {master.HeartbeatIntervalMilliseconds} ms, which no {nameof(LatticeDatabaseOptions.PeerSilenceTimeout)} gives.";
         }
 
         return null;
     }
+
+    // A third of a PeerSilenceTimeout, which is three milliseconds at least and a day at most.
+    private static bool AsksForHeartbeats(in HelloBody hello) => hello.HeartbeatIntervalMilliseconds is >= 1 and <= 28_800_000;
 
     private static bool SameFormats(in HelloBody first, in HelloBody second) =>
         first.WireFormat == second.WireFormat && first.LayoutFormat == second.LayoutFormat && first.CaseTableVersion == second.CaseTableVersion;

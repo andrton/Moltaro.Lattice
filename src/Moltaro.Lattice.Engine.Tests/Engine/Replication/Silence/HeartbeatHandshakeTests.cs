@@ -79,7 +79,7 @@ public sealed class HeartbeatHandshakeTests
     }
 
     // The Hello and the HelloReply carry the current protocol version. The child has a timeout of its own.
-    [Theory(Skip = ChildSilence.Pending)]
+    [Theory]
     [InlineData(30_000, 1)]
     [InlineData(30_001, 1)]
     [InlineData(89_999, 2)]
@@ -102,7 +102,7 @@ public sealed class HeartbeatHandshakeTests
 
     [Theory]
     [InlineData(-1)]
-    [InlineData(0, Skip = ChildSilence.Pending)]
+    [InlineData(0)]
     [InlineData(28_800_001)]
     public async Task A_child_refuses_a_reply_whose_interval_no_master_can_ask_for(int interval)
     {
@@ -116,7 +116,7 @@ public sealed class HeartbeatHandshakeTests
         Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
     }
 
-    [Theory(Skip = ChildSilence.Pending)]
+    [Theory]
     [InlineData(1)]
     [InlineData(28_800_000)]
     public async Task A_child_takes_the_shortest_and_the_longest_interval_a_master_can_ask_for(int interval)

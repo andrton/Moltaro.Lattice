@@ -43,7 +43,7 @@ public sealed class NameFieldProbes
         }
     }
 
-    [Theory(Skip = ChildSilence.Pending)]
+    [Theory]
     [MemberData(nameof(Names))]
     public void Every_byte_at_every_place_of_the_name_of_a_HelloReply_is_read_or_refused_by_the_child_as_the_rule_says(string name)
     {

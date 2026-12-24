@@ -6,8 +6,8 @@ namespace Moltaro.Lattice.Replication;
 // history zero and an empty schema fingerprint: it has no schema before it loads one. Both name their database, which
 // is configured, so a child has its name before it holds anything. WireFormat,
 // LayoutFormat and CaseTableVersion are those of the sender (Protocol, Schema.CaseTable); HelloCheck says
-// what a master and a child require of each other. Only the child requests
-// a heartbeat interval. The master's reply carries zero.
+// what a master and a child require of each other. Each asks the other for a Heartbeat whenever it has sent nothing for
+// the interval, a third of its own PeerSilenceTimeout.
 internal readonly record struct HelloBody(
     Guid DatabaseId,
     ulong History,
