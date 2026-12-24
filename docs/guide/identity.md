@@ -362,8 +362,9 @@ app.Use(async (context, next) =>
         }
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.HistoryMismatch)
         {
-            // Not served: the position and this server belong to two histories, because the master was
-            // replaced. The cookie goes, so that a retry is served from what this server has.
+            // Not served: the database this server has does not hold that save, because the master was
+            // replaced or its store lost the save. The cookie goes, so that a retry is served from what
+            // this server has.
             context.Response.Cookies.Delete(PositionCookie);
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return;
@@ -411,12 +412,16 @@ A request is served, or it is refused in one of three ways:
   browser sends its next request without the cookie, so the user is not locked out, but that request
   does not wait for the user's last save.
 - **`503`, and the cookie stays.** This server has not reached the position within the
-  `SynchronizationTimeout` of its child, 10 seconds by default. A retry waits again.
-- **`503`, and the cookie is deleted.** The position and this server belong to two histories of the
-  database, because the master was replaced, for example a MemoryOnly master that restarted. The
-  next request is served from the database this server has: the current one when the cookie was the
-  older, the replaced one when this server's child still follows the old master, until that server
-  is restarted (see "When a child loses its master" below).
+  `SynchronizationTimeout` of its child, 10 seconds by default. A retry waits again. In one case no
+  retry succeeds: PostgreSQL lost the save in a failover, and this server's child never knew the
+  master that wrote it. The browser is then refused until it drops the cookie, which it does when it
+  is closed. To bound that time, set `MaxAge` in the `CookieOptions`, for example to ten minutes. A
+  request that comes later than that does not wait for the user's last save.
+- **`503`, and the cookie is deleted.** The database this server has does not hold that save. The
+  master was replaced, for example a MemoryOnly master that restarted, or PostgreSQL failed over to
+  a standby that had not received the save. The next request is served from the database this server
+  has: the current one when the cookie was the older, the replaced one when this server's child still
+  follows the old master, until that server is restarted (see "When a child loses its master" below).
 
 The servers must share the keys of Data Protection, as they already must for the cookies of Identity.
 

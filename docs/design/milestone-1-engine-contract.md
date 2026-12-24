@@ -542,12 +542,12 @@ the owner, 27 November 2026). The tables and transactions named here are the con
 the PostgreSQL provider keeps for those operations. Another provider keeps the same
 content in a form of its own.
 
-The PostgreSQL provider has tables for the catalog, the leadership, the control row
-(position, last stored root ID, admission state), the journal partitioned by sequence,
-the saved base with its position, and operation receipts. A base row is keyed by
-`(type ID, canonical primary key)`, a key longer than 2,048 bytes by its SHA-256, and
-holds a provider-local Int64 stored root ID and the root image with its last mutation
-sequence; the layout version and the schema fingerprint are saved once, with the position.
+The PostgreSQL provider has tables for the catalog, the leadership, the leaderships that
+wrote something with the start of each, the control row (position, last stored root ID,
+admission state), the journal partitioned by sequence, the saved base with its position,
+and operation receipts. A base row is keyed by `(type ID, canonical primary key)`, a key
+longer than 2,048 bytes by its SHA-256, and holds a provider-local Int64 stored root ID
+and the root image with its last mutation sequence; the layout version and the schema fingerprint are saved once, with the position.
 Stored root IDs are not public keys or native handles. The master reserves IDs for
 insertions from a transactional counter and records them in journal effects;
 reinsertions allocate a new ID. A checkpoint removes the row of a deleted root by its
@@ -638,8 +638,12 @@ Frame header: magic UInt32, protocol version UInt16, kind UInt16, flags UInt32,
 body length UInt32, correlation ID UInt64, stream sequence UInt64 (32 bytes); body has
 an integrity checksum. Hello binds database identity/history, schema fingerprint,
 wire/layout compatibility, role and the database name. Reject unsupported formats before allocation.
-The frame protocol version is 6. A different version is a malformed frame.
-Hello and HelloReply each carry 140 payload bytes. After the role comes the
+The frame protocol version is 7. A different version is a malformed frame.
+Hello carries 140 payload bytes. HelloReply carries the same 140, and after them the
+leaderships of the master, oldest first: for each its number and its start, two
+little-endian 64-bit integers, at most 1,000 of them. A MemoryOnly master sends none.
+A child refuses with `Unavailable` a reply whose leaderships do not ascend in both
+members. After the role comes the
 heartbeat interval in milliseconds as a little-endian Int32: how long the peer
 may send nothing before it owes a `Heartbeat`. Each node asks for one third of
 its own `PeerSilenceTimeout`, rounded down to whole milliseconds (1 through
@@ -725,7 +729,7 @@ published clock does not show yet. `LoadEnd` carries S, R, the number of
 roots sent and the operation generation the master confirmed last, which it reads without
 waiting for the store ([expiry, cleanup and crash ordering](operation-retry-protocol.md#expiry-cleanup-and-crash-ordering)).
 
-Wire format 10 forwards a write with its operation ID and its expectation, a revision or
+Wire format 11 forwards a write with its operation ID and its expectation, a revision or
 an `Int64` version, and carries status lookups and replay; a forwarded write carries no
 position ([the requests of a child](#the-requests-of-a-child-on-the-master)). It keeps the existing frame envelope and whole-root layout
 version 2. Lookup keys travel in schema order. Each integer uses eight
@@ -939,10 +943,10 @@ at its other end, from its Hello to the end of the connection. In its order:
 2. The check (Replication.HelloCheck). A peer the master does not accept is sent a Refuse
    with the reason and nothing else, and the connection is closed. Nothing has been
    registered for it. A child whose Hello names another database is sent the master's
-   HelloReply at once and nothing else, and the connection is closed in order, as after a
-   Refuse, so that no reset overtakes the reply: it takes no turn, is sent no `Waiting`
-   and no schema, and the master reserves no memory of a load and registers no capture
-   for it. The child refuses the master for the name. The name is compared right after
+   HelloReply at once, without leaderships, and nothing else, and the connection is closed
+   in order, as after a Refuse, so that no reset overtakes the reply: it takes no turn, is
+   sent no `Waiting` and no schema, and the master reserves no memory of a load and
+   registers no capture for it. The child refuses the master for the name. The name is compared right after
    the formats and the rule of the name, before the role, the database, the history and
    the schema, so that a child of another database learns that the name differs,
    whatever it holds.
@@ -1893,7 +1897,7 @@ or CatchingUp.
 
 | Kind and stage | Order at the decision, with outcomes |
 | --- | --- |
-| Position wait, at the call | cancelled OCE > Closed ODE > Faulted or not Ready U > another history `HistoryMismatch` > reached, success > Lost ST |
+| Position wait, at the call | cancelled OCE > Closed ODE > Faulted or not Ready U > another history, or a leadership the position does not belong to, `HistoryMismatch` > reached, success > Lost ST |
 | Position wait, registered | Closed U > Faulted U > cancelled OCE > reached within its budget, success > Lost ST > timed out ST |
 | A read, at its entry | Closed ODE > Faulted U. The token counts only while the read waits for a free slot |
 | A read inside the protection that waits for a publication in progress | Faulted U > cancelled OCE. Closed is no condition: the close waits for the read and for that publication |
@@ -2006,7 +2010,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Position wait (`SynchronizationTimeout`) / reload readiness wait | 10 s / 30 s, configurable; cancellation allowed for position waits |
 | Scan/query temporary memory and execution | No limit by default, by the owner's decision of 15 November 2026. An application may set a limit on the memory an enumeration remembers and on the engine time of a read, for the database (`ReadMemoryLimit`, `ReadTimeLimit`); only time inside the engine counts, not the time a caller spends between two items. That memory is not counted in the instance budget |
 | Child open | 30 s to reach the master and between two parts of the load, configurable; then the open fails with Unavailable |
-| Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable (`LeadershipCheckInterval`) |
+| Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable (`LeadershipCheckInterval`). A store remembers the last 1,000 leaderships that wrote something |
 | Retained operation outcomes of a MemoryOnly master | No limit of its own, by the owner's decision of 15 November 2026: counted in the instance budget; an unexpired outcome is never dropped, and a write is refused only when the budget cannot hold it |
 | Empty native reserve / compaction headroom | One 4-MiB segment / at most 64 KiB for retained relocation copies and the next destination, plus metadata |
 | Checkpoint saves | Up to 1,024 roots or 4 MiB of rows, and 16,384 removals, in one save, each one transaction; between two saves, naps of 100 ms while the share of its work done, times 0.9 (PostgreSQL's `checkpoint_completion_target`), is at least the shares of `CheckpointAge` elapsed and of `CheckpointJournalBytes` written since it began; no pause behind that schedule, at a close or in a checkpoint a test starts; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge`; the failures in a row show in the local status |
@@ -2133,7 +2137,16 @@ or of another schema ends the open there: the provider's transaction rolls back,
 lock is released, and the error reaches the caller unchanged. The leadership number is
 the one it was, so a master running on the store, or taking its leadership back after
 its session ended, keeps leading. The PostgreSQL provider reads the catalog alone, after
-the check of the layout, and reads the head after the advance.
+the check of the layout, and enters the leadership and reads the head after the advance.
+
+The number has two halves of 32 bits. The high one advances at each open, from 1 in a new
+store. The low one is random, drawn by the engine for the open, so that a leadership lost by a
+failover and the one that takes its place in the order have different numbers. The same
+transaction enters the leadership with the last committed sequence as its start, and the
+head gives the engine the last 1,000 that wrote something. The engine refuses with
+`Unavailable` a line that does not ascend, or whose last entry is not the leadership of this
+open. Positions name their leadership from it
+([the leadership of a position](write-path.md#the-leadership-of-a-position)).
 
 A master that lost its leadership while its process lives must not change the store
 either. Taking the leadership advances a leadership number kept in a row of its own.

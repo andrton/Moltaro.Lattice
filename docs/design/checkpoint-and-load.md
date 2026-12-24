@@ -170,9 +170,9 @@ the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
   connection was the alternative; it was not taken, because it ends only once the server
   notices that the session of the old connection ended, while the token refuses the late
   transaction whenever it arrives.
-- A master that takes the store advances the leadership number and reads the head in the
-  next statement. The advance waits for a move of the previous master still open; a
-  statement started before that wait would read the old position, behind partitions the
+- A master that takes the store advances the leadership number, and enters its leadership
+  and reads the head in later statements. The advance waits for a move of the previous
+  master still open; a statement started before that wait would read the old position, behind partitions the
   previous master may drop after its move.
 - Storage of the image was decided by measurement: `COMPRESSION lz4` **[O]**. Images of
   the reference fixture, about 190 bytes, stay inline in every form, and every form is

@@ -331,6 +331,11 @@ token takes precedence over reach, loss of the master or expiry. The token can a
 cancelled while another callback delays notification. When the token callback resumes
 the wait, the clock reads the lifecycle word before propagating cancellation.
 
+The target of a wait is the sequence of its position once the position belongs to what the
+node holds ([below](#the-leadership-of-a-position)). A child waits for a position whose
+leadership it does not know with the target 2^64 - 1, which no publication reaches, so
+only its deadline, a loss of the master, a cancellation or a mark ends that wait.
+
 Close sets `Closed` in the lifecycle word first; from then on new reads, and new
 submissions to the forwarder of a child, are refused. Then it takes the read mark, and
 the master closes its operations barrier, which tracks admitted writes until they
@@ -375,6 +380,38 @@ and waits outside it. The notifying thread holds neither lock when it completes
 signals.
 The [session-consistency decision](../decisions/session-consistency.md) owns the
 guarantee exposed to the application.
+
+### The leadership of a position
+
+A position names the leadership that wrote its sequence, and the
+[decision](../decisions/session-consistency.md#a-position-names-its-leadership) says what a
+wait does with it. A node keeps the leaderships that wrote something as one immutable line
+(`LeadershipLine`), each with its start, and `PositionClock` holds the rule once, for a
+wait of a caller, of a local write and of a forwarded one.
+
+- **From the store.** The transaction of an open advances the leadership number and then
+  enters the leadership with the last committed sequence as its start. The entry is a
+  statement after the advance: the advance waits for a commit of the earlier master still
+  under way, and only a later statement sees it. An entry with the same start is replaced,
+  since its leadership wrote nothing, so a master that crashes at each start leaves one
+  entry. The last 1,000 are kept, 16 bytes each.
+- **To a child.** The line travels in the reply to the Hello, and nothing else on the wire
+  names a leadership. Within a connection it does not change, so each side finds the
+  leadership of a sequence in its own line.
+- **A read of the position** takes the sequence first and the line after it, without a
+  lock: a line is set before the first publication under it.
+- **What it costs.** A search starts at the newest leadership, so a write and the local
+  status find theirs at the first step. Only a sequence of an earlier leadership, in a
+  repeat or in a wait for an old position, looks further.
+
+**Why half of the number is random.** The number is one 64-bit value: its high half
+advances at each open, its low half is drawn at random by the engine. The order alone does
+not name a leadership. A standby that did not receive the last open holds the number from
+before it, and its next master advances to the number the lost leadership had. Both would
+then write under one number, and a position of the lost one would look like one of the
+other. The random half tells them apart, and it strengthens the fence of the store, which
+compares the whole number. The engine draws it, gives it to the provider with the open and
+checks it in the line it gets back, so a provider that forgets it fails at the first open.
 
 ## Inside the coordinator
 

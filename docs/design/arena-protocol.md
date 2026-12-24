@@ -185,8 +185,9 @@ entries a List would use. Export substitutes the entries descriptor for the loca
 Lookup descriptor in the containing payload. Both stored export and write forwarding
 use an out-of-line descriptor for short packed entries of a hashed collection. The
 receiver rejects an inline descriptor for a hashed collection. Existing List bodies
-retain their byte layout. Ordered key parts have travelled since wire format 8; wire format 10 keeps them,
-sparse committed effects and whole-root layout version 2.
+retain their byte layout. Ordered key parts have travelled since wire format 8; wire
+format 11 keeps them, sparse committed effects and whole-root layout version 2, and gives
+a child the leaderships of its master.
 Peers with older wire formats are refused at the
 handshake. [Replication transport](milestone-1-engine-contract.md#replication-transport-and-initial-loading)
 

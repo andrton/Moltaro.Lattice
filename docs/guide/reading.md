@@ -142,13 +142,22 @@ User? read = child.Set<User>().Get(ada.Id);
   later one.
 - The wait fails with `SynchronizationTimeout` rather than let you read older data as
   current. It is bounded by the timeout you pass, otherwise by the database's
-  `SynchronizationTimeout`, 10 seconds by default. A position of another database history
-  fails with `HistoryMismatch`.
+  `SynchronizationTimeout`, 10 seconds by default. A position that does not belong to what
+  the database holds fails at once with `HistoryMismatch`.
 
   When the wait fails, do not read anyway: answer with an error the caller can retry, or
-  serve the request from a node that has caught up. `HistoryMismatch` means the database was
-  replaced since that write, for example a MemoryOnly master restarted, and the write is not
-  part of it.
+  serve the request from a node that has caught up.
+
+  After `HistoryMismatch` waiting again does not help: drop the position and read what the
+  database holds now. Either the database was replaced since that write, for example a
+  MemoryOnly master restarted, or its store lost the write, when PostgreSQL failed over to a
+  standby that had not received it ([hosting](hosting.md#keeping-data-in-postgresql)). In one
+  rare case the write is still there: a store remembers the last 1,000 masters that wrote to
+  it, and refuses the positions of those before them.
+
+  A child can be behind the master that gave you a position, so it does not refuse one whose
+  master it does not know. That wait ends with `SynchronizationTimeout`. When the same
+  position times out again and again, treat it as one after `HistoryMismatch`.
 - A write through a child completes once the child has applied it, so its next read on that
   child sees it without a wait.
 

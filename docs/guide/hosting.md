@@ -151,10 +151,20 @@ write or check and writes nothing more to that store.
 **A standby that may be promoted is replicated synchronously.** Name it in PostgreSQL's
 `synchronous_standby_names`, so that a commit is confirmed only once the standby has it. A
 promotion that lost confirmed commits is a restore, not a restart: writes your callers saw
-succeed are gone, and once a master writes there again, a position they kept can name
-other data. The cost: while no listed standby confirms, PostgreSQL makes every commit wait,
-and your writes wait with it. Listing more than one, as `ANY 1 (standby1, standby2)`, keeps
-commits going while one of them is down.
+succeed are gone, and the next master writes other data in their place. If a caller then
+waits for the position of a lost write, the wait fails with `HistoryMismatch` and never
+returns the other data as that write. On a child that never heard of the master that wrote
+it, the wait ends in `SynchronizationTimeout` instead. Positions from before the loss stay
+valid. Nothing brings the lost writes back: read what the database holds now, and decide
+whether to make them again.
+
+Only a position is checked in this way. A revision or an `Int64` version that a caller kept
+from a lost write can equal the one of other data the next master wrote. After such a
+promotion, read an entity again before you write it with a condition.
+
+A synchronous standby has a cost: while no listed standby confirms, PostgreSQL makes every
+commit wait, and your writes wait with it. Listing more than one, as
+`ANY 1 (standby1, standby2)`, keeps commits going while one of them is down.
 
 A failed background checkpoint does not affect writes. It is tried again after a pause
 that doubles from 100 ms up to `CheckpointAge`, and `CheckpointFailures` in the

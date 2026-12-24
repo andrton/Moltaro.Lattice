@@ -115,7 +115,7 @@ names are internal and are not public SDK signatures.
 | Admission generation | Monotonic Int64 ID, admission-close time, configured window captured at creation, maximum promised expiry |
 | Operation receipt | Unique `(generation, operation UUID)`; fingerprint; first-admitted UTC; expiry UTC; Committed/Rejected state; compact outcome; committed position for a success |
 | Mutation journal | Whole transaction boundary, position, versioned effects and integrity information; independent of receipt cleanup |
-| Leadership | A monotonic leadership number in a row of its own; advanced by a master when it takes the store, read under a shared lock by every transaction that changes the store |
+| Leadership | A monotonic leadership number in a row of its own; advanced by a master when it takes the store, read under a shared lock by every transaction that changes the store. The last 1,000 leaderships that wrote something, each with the position after which it wrote, in a table of their own |
 
 There is no durable Admitted or Executing state. Until the transaction of its group
 commits, an operation exists only as an active attempt in the master's memory. That

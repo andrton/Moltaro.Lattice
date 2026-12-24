@@ -481,12 +481,18 @@ its own included, has the same <code>SlowPeerTimeout</code>, started again by ea
 the socket takes; when it passes, the child reports <code>Disconnected</code> with
 <code>ConnectionLost</code> and keeps serving its reads.</p>
 <p>After a confirmed commit the child waits separately for local application.
-The next request carries that position, which includes its history, to any child and waits
+The next request carries that position, which includes its history and the leadership that
+wrote it, to any child and waits
 there once for at least that position with <code>WaitForPositionAsync</code>, with a timeout; then it
 reads and writes as usual. No read or write takes a position. If the
 child does not apply a committed write in time, or closes, faults or loses its master
 before it has, <code>SynchronizationTimeout</code> carries the committed position.
 The message explains how the wait ended. Never submit the write again.</p>
+<p>If the store fails over and loses commits, the next master writes other data under their
+sequences. A wait for the position of a lost commit fails with <code>HistoryMismatch</code>, or on a
+child that does not know its leadership with <code>SynchronizationTimeout</code>; it never succeeds on the
+other data. The <a href="../decisions/session-consistency.md#a-position-names-its-leadership">decision</a>
+has the rule.</p>
 <figure class="diagram" aria-labelledby="session-caption">
   <figcaption class="diagram-head" id="session-caption"><span class="diagram-title">The next request can use another pod</span><span class="diagram-label">Same history H</span></figcaption>
   <div class="session-grid">
@@ -523,8 +529,8 @@ Multiple stores in the same physical database have independent catalogs
 and leadership. Initialization creates the schema, catalog, leadership record,
 control row, receipt table and journal atomically. A direct session holds an advisory lock
 for that store. While held, another master is refused. Each acquisition
-advances a store-local leadership number. Each transaction that changes the store checks this number. The
-master checks its session every <code>LeadershipCheckInterval</code> (five seconds by default). A master whose
+advances a store-local leadership number, half of it random. Each transaction that changes the
+store checks this number. The master checks its session every <code>LeadershipCheckInterval</code> (five seconds by default). A master whose
 session ended takes the store back while the number is still its own; otherwise it faults and has to be
 reopened. A faulted master closes its session as soon as the turn of the store and the checkpoint in progress
 end, so that a replacement can open the store at once. MemoryOnly

@@ -439,6 +439,7 @@ schema and the options (`Engine/Headroom`):
 | A child | 19,456 |
 | The advisory lock directory on a master | 6,168 |
 | A master that listens for children | 3,584 |
+| The leaderships of the store, on a Durable master and its children | 24 + 16 × (1 + their number), 16,040 at most |
 | The reserve for one delete, on a master | computed from the schema (below) |
 | The reserve for one delete, on a child | 69,244 |
 
