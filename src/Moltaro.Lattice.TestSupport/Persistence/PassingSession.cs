@@ -1,0 +1,42 @@
+using System.Buffers;
+
+namespace Moltaro.Lattice.TestSupport.Persistence;
+
+// A session that passes every call to another one. A provider of the tests derives its session from it and replaces the
+// calls it watches or holds.
+internal abstract class PassingSession(ILatticePersistenceSession inner) : ILatticePersistenceSession
+{
+    public ReadOnlyMemory<byte> Catalog => inner.Catalog;
+
+    public LatticePersistenceHead HeadAtOpen => inner.HeadAtOpen;
+
+    public virtual ValueTask<ulong> CommitAsync(
+        ulong expectedSequence, long lastRootId, ReadOnlyMemory<byte> admissionState,
+        ReadOnlyMemory<LatticePersistenceDecision> decisions, Action reportProgress, CancellationToken cancellationToken) =>
+        inner.CommitAsync(expectedSequence, lastRootId, admissionState, decisions, reportProgress, cancellationToken);
+
+    public ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(LatticeOperationId operationId, CancellationToken cancellationToken) =>
+        inner.FindReceiptAsync(operationId, cancellationToken);
+
+    public IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
+        ulong afterSequence, ulong throughSequence, CancellationToken cancellationToken) =>
+        inner.ReadJournalAsync(afterSequence, throughSequence, cancellationToken);
+
+    public IAsyncEnumerable<ReadOnlySequence<byte>> ReadBaseAsync(CancellationToken cancellationToken) =>
+        inner.ReadBaseAsync(cancellationToken);
+
+    public virtual ValueTask SaveBaseAsync(
+        ReadOnlyMemory<long> removedRootIds, ReadOnlyMemory<LatticeSavedRoot> roots, Action reportProgress,
+        CancellationToken cancellationToken) =>
+        inner.SaveBaseAsync(removedRootIds, roots, reportProgress, cancellationToken);
+
+    public virtual ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken) =>
+        inner.MoveBaseAsync(sequence, state, cancellationToken);
+
+    public ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken) =>
+        inner.RemoveReceiptsAsync(throughGeneration, limit, cancellationToken);
+
+    public ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken) => inner.ConfirmLeadershipAsync(cancellationToken);
+
+    public ValueTask CloseAsync(CancellationToken cancellationToken) => inner.CloseAsync(cancellationToken);
+}

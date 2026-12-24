@@ -1,4 +1,4 @@
-using System.Buffers;
+using Moltaro.Lattice.TestSupport.Persistence;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 
@@ -27,13 +27,9 @@ internal sealed class WatchedProvider(ILatticePersistenceProvider store, long la
         return call;
     }
 
-    private sealed class Session(ILatticePersistenceSession inner, WatchedProvider provider) : ILatticePersistenceSession
+    private sealed class Session(ILatticePersistenceSession inner, WatchedProvider provider) : PassingSession(inner)
     {
-        public ReadOnlyMemory<byte> Catalog => inner.Catalog;
-
-        public LatticePersistenceHead HeadAtOpen => inner.HeadAtOpen;
-
-        public async ValueTask<ulong> CommitAsync(
+        public override async ValueTask<ulong> CommitAsync(
             ulong expectedSequence, long lastRootId, ReadOnlyMemory<byte> admissionState,
             ReadOnlyMemory<LatticePersistenceDecision> decisions, Action reportProgress, CancellationToken cancellationToken)
         {
@@ -46,7 +42,7 @@ internal sealed class WatchedProvider(ILatticePersistenceProvider store, long la
             var call = provider.Watch(bytes);
             try
             {
-                return await inner.CommitAsync(expectedSequence, lastRootId, admissionState, decisions,
+                return await base.CommitAsync(expectedSequence, lastRootId, admissionState, decisions,
                     Watched(call, reportProgress), cancellationToken);
             }
             finally
@@ -55,7 +51,7 @@ internal sealed class WatchedProvider(ILatticePersistenceProvider store, long la
             }
         }
 
-        public async ValueTask SaveBaseAsync(
+        public override async ValueTask SaveBaseAsync(
             ReadOnlyMemory<long> removedRootIds, ReadOnlyMemory<LatticeSavedRoot> roots, Action reportProgress,
             CancellationToken cancellationToken)
         {
@@ -68,35 +64,13 @@ internal sealed class WatchedProvider(ILatticePersistenceProvider store, long la
             var call = provider.Watch(bytes);
             try
             {
-                await inner.SaveBaseAsync(removedRootIds, roots, Watched(call, reportProgress), cancellationToken);
+                await base.SaveBaseAsync(removedRootIds, roots, Watched(call, reportProgress), cancellationToken);
             }
             finally
             {
                 call?.End();
             }
         }
-
-        public ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(
-            LatticeOperationId operationId, CancellationToken cancellationToken) =>
-            inner.FindReceiptAsync(operationId, cancellationToken);
-
-        public IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
-            ulong afterSequence, ulong throughSequence, CancellationToken cancellationToken) =>
-            inner.ReadJournalAsync(afterSequence, throughSequence, cancellationToken);
-
-        public IAsyncEnumerable<ReadOnlySequence<byte>> ReadBaseAsync(CancellationToken cancellationToken) =>
-            inner.ReadBaseAsync(cancellationToken);
-
-        public ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken) =>
-            inner.MoveBaseAsync(sequence, state, cancellationToken);
-
-        public ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken) =>
-            inner.RemoveReceiptsAsync(throughGeneration, limit, cancellationToken);
-
-        public ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken) =>
-            inner.ConfirmLeadershipAsync(cancellationToken);
-
-        public ValueTask CloseAsync(CancellationToken cancellationToken) => inner.CloseAsync(cancellationToken);
 
         private static Action Watched(WatchedCall? call, Action reportProgress) =>
             call is null
