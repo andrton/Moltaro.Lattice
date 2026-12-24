@@ -850,25 +850,40 @@ allocates only when the tail takes a block it has no spare for. With no child an
 nothing is encoded.
 
 A revision is composed by `RevisionParts` from the history, the root entry's
-`LastMutationSequence` and the number of the member of the batch that made it, which the root
-entry keeps beside it (`RevisionParts.MemberNumber`: 0 for a single write and for a batch of
-one, from 1 in their order for the members of a larger batch). A position changes one entity,
-or the members of one batch, each with its own number, so the revision of one entity never
-satisfies a condition on another, and a recreated entity has a new one. `LatticeRevision` is
-two opaque 64-bit values, so this composition is internal and can change.
+`LastMutationSequence` and its member mark, which the root entry keeps beside it. The mark is
+the number of the member of the batch that made the state (`RevisionParts.MemberNumber`: 0 for
+a single write and for a batch of one, from 1 in their order for the members of a larger batch)
+XOR the random half of the
+[leadership](../decisions/session-consistency.md#a-position-names-its-leadership) that wrote it.
+A position changes one entity, or the members of one batch, each with its own number, so the
+revision of one entity never satisfies a condition on another, and a recreated entity has a new
+one. After a failover that lost commits the next master uses their sequences again, under
+another leadership: a revision of a lost state matches the state written in its place by a
+chance of 1 in 2^32. `LatticeRevision` is two opaque 64-bit values, so this composition is
+internal and can change.
+
+The mark is made by the master that writes the state, for its root entry and for the children,
+and again by the recovery of a Durable master, from the leadership and the plain number that the
+[journal](milestone-1-engine-contract.md#independent-base-journal-and-recovery) holds
+(`RevisionParts.MemberMarkOf`). Every other path — the load and the stream of a child, a saved
+root, the open of a base — carries the four bytes as they are, so a state keeps its revision for
+as long as it lives, whoever leads and whatever the store still knows of the leaderships.
+Everything that orders or names members — `OperationIndex`, the sparse effects, the check of
+recovery that the numbers ascend — uses the plain number. A MemoryOnly master has the leadership
+0, and its marks are the numbers.
 
 The condition of a write is an `ExpectedState`: a revision, given to a partial update or
 spelled by a `String` version, or an `Int64` version. `WriteExecutor.CheckCondition` compares
 it, under the lock of the writes, with the parts of the state the lookup found. No version is
 stored: the root keeps the field unset, and a read fills it from the parts of the state it
-read. An `Int64` version (`RevisionParts.Int64Version`) puts the member number into the high
-16 bits of the sequence, mixes that with the 64-bit finalizer of MurmurHash3 and multiplies
-it by an odd number made of the history; both steps are one-to-one. Its bounds follow: two
-states of one entity have different values, and no state has the value 0, while its history
-has fewer than 2^48 positions; the states of two entities of one history never have the same
-value while a batch has fewer than 65,536 members, beyond which members 65,536 apart share a
-value; a value of another history is equal only by chance. A `String` version has no such
-bounds.
+read. An `Int64` version (`RevisionParts.Int64Version`) puts the low 16 bits of the member
+mark into the high 16 bits of the sequence, mixes that with the 64-bit finalizer of MurmurHash3
+and multiplies it by an odd number made of the history and the high 16 bits of the mark; both
+steps are one-to-one. Its bounds follow, while the history has fewer than 2^48 positions: no
+state has the value 0; two states of one leadership have different values, except members of one
+batch 65,536 or more apart, whose values are equal only by chance; states of two leaderships or
+of two histories have equal values only by chance. A `String` version has none of these bounds
+but the chance of a lost state above.
 
 ## What an application can rely on
 

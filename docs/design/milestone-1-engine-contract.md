@@ -513,10 +513,13 @@ The host process need not exit.
 
 Each logical root change receives the operation position as its new revision component.
 The opaque revision binds history, type/key and that position; a revision from another
-identity cannot match accidentally. The entities of one WriteBatch share its position, so
-the revision of each also holds the number of its member, from 1 in the order of the
-members for a batch of two or more, and 0 for a single write and for a batch of one, which
-travels to a child with the root. For a caller it stays opaque: two revisions of one
+identity cannot match accidentally. The entities of one WriteBatch share its position, and
+after a failover that lost commits two masters have used one position. So the revision of each
+entity also holds its member mark: the number of its member, from 1 in the order of the
+members for a batch of two or more, and 0 for a single write and for a batch of one, XOR the
+random half of the leadership that wrote it. The mark travels to a child with the root, and only
+the state of a lost commit can share a revision with another one, by a chance of 1 in 2^32. The
+rule is in the [write path](write-path.md#what-the-executor-does). For a caller it stays opaque: two revisions of one
 entity can be compared for equality and nothing else — no order, no conversion to a
 position, no meaning across entities. Recreated roots receive a new position. Confirmed
 collection/absence no-ops retain root revisions but receive a durable result and stream
@@ -579,7 +582,9 @@ field itself. This avoids machine-dependent checksums or checksum-algorithm nego
 in format 1; its CPU cost belongs in readiness/write measurements.
 
 A foreground journal transaction contains complete effects, token,
-position and transaction boundaries. Large payloads are fragmented with length and
+position, the leadership that wrote it and transaction boundaries. An effect keeps the plain
+number of its member; recovery makes the member mark of the state from it and from that
+leadership, so a state replayed by a later master has the revision its writer gave it. Large payloads are fragmented with length and
 digest; header/fragments/receipt/cursor commit atomically. Schema-invalid or incomplete
 transactions are never replayed partially. Positions come from provider control inside
 the commit transaction, not a nontransactional SQL sequence.
@@ -771,7 +776,7 @@ experiment tested the earlier state-selection model with deletion watermarks, wh
 owner withdrew on 17 November 2026; binary/shared-block integration remains a release
 test.
 
-A sparse committed effect names the type, key, original batch member, sequence of the
+A sparse committed effect names the type, key, member mark, sequence of the
 root it extends and the ordered actions that changed the entity. Forwarded requests and
 sparse effects use the common checked lookup-key encoding. The lookup spelling can
 have a different byte length from an equal stored key. The stored-value limits

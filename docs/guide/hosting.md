@@ -158,10 +158,6 @@ heard of the master that wrote it, the wait ends in `SynchronizationTimeout` ins
 Positions from before the loss stay valid. Nothing brings the lost writes back: read what
 the database holds now, and decide whether to make them again.
 
-Only a position is checked in this way. A revision or an `Int64` version that a caller kept
-from a lost write can equal the one of other data the next master wrote. After such a
-promotion, read an entity again before you write it with a condition.
-
 A synchronous standby has a cost: while no listed standby confirms, PostgreSQL makes every
 commit wait, and your writes wait with it. Listing more than one, as
 `ANY 1 (standby1, standby2)`, keeps commits going while one of them is down.
