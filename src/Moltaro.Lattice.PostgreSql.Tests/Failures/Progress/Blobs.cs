@@ -30,7 +30,7 @@ internal static class Blobs
         return new(blobs.EntityType) { ["Id"] = id, ["Data"] = data };
     }
 
-    // An entity whose key takes the characters given, one byte each, and which has nothing else.
+    // An entity whose key has the characters given, two bytes each in a save, and which has nothing else.
     public static LatticeRecord Named(ILatticeSet names, long id, int characters) =>
         new(names.EntityType) { ["Name"] = id.ToString(CultureInfo.InvariantCulture).PadRight(characters, 'n') };
 

@@ -53,7 +53,7 @@ a set of changed roots writes only what changed, which suits hot data changed no
    checkpoint removes, and a store may apply the removals and the rows of a save in any
    order.
 3. Write in bounded PostgreSQL transactions, each of at most 1,024 roots or 4 MiB of
-   images and 16,384 removals. Move the checkpoint position to P only after the last of
+   keys and images, which hold the key as well, and 16,384 removals. Move the checkpoint position to P only after the last of
    them committed: the position is written last, as every system studied does. After a
    crash between batches, newer rows lie under the old position, and replay from it with
    the skip rule below is still exact. The deleted IDs are forgotten only after the
@@ -155,8 +155,8 @@ the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
   third of a page a B-tree entry may hold, is keyed by the SHA-256 of its canonical form
   **[O]**; a first byte tells the two forms apart, so a short key never equals a digest.
   The loader reads the key from the image.
-- Writes are one statement per batch of at most 2 MiB of images: `INSERT … SELECT FROM
-  unnest(…) ON CONFLICT … DO UPDATE` with binary array parameters, a larger image alone in a
+- Writes are one statement per batch of at most 2 MiB of keys and images: `INSERT … SELECT FROM
+  unnest(…) ON CONFLICT … DO UPDATE` with binary array parameters, a larger root alone in a
   statement of its own. A batch of more is a large save: it reports its progress at each
   stretch it sent and each statement that completed, as a large commit does
   ([milestone-1-engine-contract.md](milestone-1-engine-contract.md), "How a failure of the store
@@ -252,8 +252,8 @@ A child and a reopened master check and place a root the same way; the reader, t
 and the overlap of reading and placing (1) are built for a reopen so far.
 
 1. **Pipeline [E].** Built for a reopen as one reader and one placer. A task of its own
-   reads the base into runs of up to 1,024 roots or 4 MiB of images, as a checkpoint
-   saves them, checking each row's digest and copying its image out of the driver's
+   reads the base into runs of up to 1,024 roots or 4 MiB of images, the bounds of
+   a save without its keys, checking each row's digest and copying its image out of the driver's
    buffer; the opening task places a run under one hold of the lock of the writes and
    publishes it once, each root with its own last mutation, so every revision is kept.
    Two runs alternate, so the store sends one run while the other is placed: placed one

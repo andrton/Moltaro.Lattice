@@ -148,15 +148,15 @@ internal sealed partial class PostgreSqlSession
                 batch.BatchCommands.Add(remove);
             }
 
-            // Statements of at most LargeBytes of images in the order of the roots, or one root alone.
+            // Statements of at most LargeBytes of keys and images in the order of the roots, or one root alone.
             var largeProgress = Carried(roots.Span) > LargeBytes ? reportProgress : null;
             while (!roots.IsEmpty)
             {
                 var count = 1;
-                var bytes = roots.Span[0].Image.Length;
-                while (count < roots.Length && bytes + roots.Span[count].Image.Length <= LargeBytes)
+                var bytes = Carried(roots.Span[0]);
+                while (count < roots.Length && bytes + Carried(roots.Span[count]) <= LargeBytes)
                 {
-                    bytes += roots.Span[count].Image.Length;
+                    bytes += Carried(roots.Span[count]);
                     count++;
                 }
 
@@ -200,7 +200,7 @@ internal sealed partial class PostgreSqlSession
         if (roots.Length == 1)
         {
             save.Parameters.AddWithValue(roots[0].TypeId);
-            save.Parameters.AddWithValue(roots[0].Key);
+            save.Parameters.AddWithValue(Sent(roots[0].Key, reportProgress));
             save.Parameters.AddWithValue(roots[0].RootId);
             save.Parameters.AddWithValue(Sent(Image(roots[0]), reportProgress));
             return save;
@@ -219,23 +219,25 @@ internal sealed partial class PostgreSqlSession
         }
 
         save.Parameters.AddWithValue(types);
-        save.Parameters.AddWithValue(keys);
+        save.Parameters.AddWithValue(Sent(keys, reportProgress));
         save.Parameters.AddWithValue(ids);
         save.Parameters.AddWithValue(Sent(images, reportProgress));
         return save;
     }
 
-    // The bytes a save carries: its images.
+    // The bytes a save carries: the keys of its roots and their images, each of which holds the key as well.
     private static long Carried(ReadOnlySpan<LatticeSavedRoot> roots)
     {
         var bytes = 0L;
         foreach (var root in roots)
         {
-            bytes += root.Image.Length;
+            bytes += Carried(root);
         }
 
         return bytes;
     }
+
+    private static long Carried(LatticeSavedRoot root) => root.Key.Length + root.Image.Length;
 
     private static ReadOnlyMemory<byte> Image(LatticeSavedRoot root) =>
         root.Image.IsSingleSegment ? root.Image.First : root.Image.ToArray();

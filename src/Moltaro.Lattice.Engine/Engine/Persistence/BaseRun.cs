@@ -31,7 +31,7 @@ internal sealed class BaseRun : IDisposable
     public int Count { get; private set; }
 
     // Whether the run has room for the row given within the bounds of one save of a checkpoint
-    // (CheckpointBatch), counted in whole rows as a save counts them; an empty run takes any row. The room
+    // (CheckpointBatch), counted in whole rows without the keys beside them; an empty run takes any row. The room
     // of the images grows as the base needs, so that a small base takes a small run.
     public bool Fits(in ReadOnlySequence<byte> row) =>
         Count == 0 || (Count < CheckpointBatch.MostRoots && _rowBytes + row.Length <= CheckpointBatch.MostBytes);

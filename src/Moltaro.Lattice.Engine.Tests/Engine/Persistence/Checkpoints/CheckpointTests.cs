@@ -176,18 +176,18 @@ public sealed class CheckpointTests
     }
 
     // A save sends the key of a root beside its row, however long it is (docs/design/checkpoint-and-load.md, Checkpoint, 3).
-    [Fact(Skip = "A save of the base does not count the long keys of its roots yet.")]
+    [Fact]
     public async Task The_keys_of_the_roots_count_in_the_size_of_a_save()
     {
         const int Entities = 40;
-        const int KeyBytes = 200 * 1024;
+        const int KeyCharacters = 200 * 1024;
         const int SaveBytes = 4 * 1024 * 1024;
         var provider = new ControlledProvider();
         await using var master = await CheckpointMaster.OpenAsync(provider, UpdateSchema.Schema);
         var items = master.Set<UpdateItem>();
         for (var id = 0; id < Entities; id++)
         {
-            await items.InsertAsync(UpdateSchema.Item($"{id:D2}".PadRight(KeyBytes, 'n')));
+            await items.InsertAsync(UpdateSchema.Item($"{id:D2}".PadRight(KeyCharacters, 'n')));
         }
 
         await master.CheckpointAsync();
