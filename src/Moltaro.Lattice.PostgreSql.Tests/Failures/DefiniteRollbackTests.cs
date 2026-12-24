@@ -1,4 +1,5 @@
 using Moltaro.Lattice.TestSupport.Persistence;
+using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -31,6 +32,42 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
         }
 
         Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 2, [3] = 3 }, await StoredAsync(database.ConnectionString, "rolled_back"));
+    }
+
+    // The provider takes an error for the store's word when the driver names a statement for it, the COMMIT included, whether
+    // the call has error barriers or not; an error that follows a commit that stands has none (CommittedErrorProbes).
+    [PostgreSqlTheory]
+    [InlineData("commit", 1, nameof(RefusedAtEnum.LastStatement))]
+    [InlineData("commit", 5, nameof(RefusedAtEnum.LastStatement))]
+    [InlineData("save", 1, nameof(RefusedAtEnum.LastStatement))]
+    [InlineData("save", 5, nameof(RefusedAtEnum.LastStatement))]
+    [InlineData("move", 0, nameof(RefusedAtEnum.LastStatement))]
+    [InlineData("commit", 1, nameof(RefusedAtEnum.Commit))]
+    [InlineData("commit", 5, nameof(RefusedAtEnum.Commit))]
+    [InlineData("save", 1, nameof(RefusedAtEnum.Commit))]
+    [InlineData("save", 5, nameof(RefusedAtEnum.Commit))]
+    [InlineData("move", 0, nameof(RefusedAtEnum.Commit))]
+    public async Task A_change_refused_at_its_last_statement_or_at_its_COMMIT_names_it_reports_Unavailable_and_changes_nothing(
+        string change, int values, string at)
+    {
+        var refusedAt = Enum.Parse<RefusedAtEnum>(at);
+        var store = $"{at}_{change}_{values}".ToLowerInvariant();
+        await using var reading = new NpgsqlConnection(database.ConnectionString);
+        await reading.OpenAsync(TestContext.Current.CancellationToken);
+        await ProviderWrites.InSessionAsync(database.Provider(store), async (session, token) =>
+        {
+            await StoreChange.PrepareAsync(session, change, token);
+            var refusal = await StoreRefusal.OfAsync(database.ConnectionString, store, change, refusedAt, values);
+
+            var refused = await Assert.ThrowsAsync<LatticeException>(() => StoreChange.SendAsync(session, change, values, token));
+            var named = refusedAt == RefusedAtEnum.Commit ? "COMMIT" : $"\"{store}\".{StoreChange.LastRowsOf(change).Table}";
+            Assert.Contains(named, StoreChange.StatementOf(refused));
+            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+            Assert.Equal(0, await StoreChange.StoredAsync(reading, store, change));
+
+            await refusal.LiftAsync();
+            await StoreChange.SendAsync(session, change, values, token);
+        }, create: true);
     }
 
     // The connection ends once the refusal is read, before the provider has rolled the transaction back.

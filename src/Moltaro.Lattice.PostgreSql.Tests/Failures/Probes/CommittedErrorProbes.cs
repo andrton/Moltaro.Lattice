@@ -39,20 +39,52 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
                 using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
                 var decisions = Enumerable.Range(1, halfStatements).Select(n => new LatticePersistenceDecision(ProviderWrites.Admission((byte)n),
                     new[] { (byte)n }, new ReadOnlySequence<byte>(new byte[Transfer.LargeGroupBytes / 2]))).ToArray();
-                failure = await CancelledAsync(gate, store, administrator ? null : attempt,
+                failure = await CancelledAsync(gate, store, "commit", administrator ? null : attempt,
                     () => session.CommitAsync(0, halfStatements, new byte[] { 1 }, decisions, ProgressReports.Ignored, attempt.Token).AsTask());
             }, create: true);
 
-            var stored = await CountAsync(gate, store);
+            var stored = await StoreChange.StoredAsync(gate, store, "commit");
             Assert.False(stored > 0 && failure is LatticeException { Error: LatticeErrorEnum.Unavailable },
                 $"Round {round}: the store holds the {stored} receipts of a commit that was told as {failure}");
             if (stored > 0 && failure is not null)
             {
+                Assert.True(!administrator || StoreChange.StatementOf(failure) is null, "The driver names a statement for an error after the COMMIT.");
                 return;
             }
         }
 
         Assert.Fail($"No cancel met a commit on its way to the disk in {Rounds} rounds.");
+    }
+
+    // The checkpoint tries again after either answer, but Unavailable is the store's word that nothing changed here too.
+    [PostgreSqlTheory]
+    [InlineData("save", 1, Skip = Broken)]
+    [InlineData("save", 5, Skip = Broken)]
+    [InlineData("move", 0, Skip = Broken)]
+    public async Task A_save_or_a_move_of_the_base_cancelled_while_it_is_written_to_the_disk_never_reports_Unavailable(string call, int halfStatements)
+    {
+        await using var gate = await GateAsync();
+        for (var round = 1; round <= Rounds; round++)
+        {
+            var store = $"{call}_{halfStatements}_{round}";
+            Exception? failure = null;
+            await ProviderWrites.InSessionAsync(database.Provider(store), async (session, token) =>
+            {
+                await StoreChange.PrepareAsync(session, call, token);
+                failure = await CancelledAsync(gate, store, call, null, () => StoreChange.SendAsync(session, call, halfStatements, token));
+            }, create: true);
+
+            var stored = await StoreChange.StoredAsync(gate, store, call);
+            Assert.False(stored > 0 && failure is LatticeException { Error: LatticeErrorEnum.Unavailable },
+                $"Round {round}: the store holds a {call} that was told as {failure}");
+            if (stored > 0 && failure is not null)
+            {
+                Assert.True(StoreChange.StatementOf(failure) is null, "The driver names a statement for an error after the COMMIT.");
+                return;
+            }
+        }
+
+        Assert.Fail($"No cancel met a {call} on its way to the disk in {Rounds} rounds.");
     }
 
     [PostgreSqlFact(Skip = Broken)]
@@ -69,7 +101,7 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
             {
                 var items = master.Set("Item");
                 await items.InsertAsync(Item(items, 1, 1));
-                told = await CancelledAsync(gate, store, null, () => items.InsertAsync(Item(items, 2, 2)).AsTask());
+                told = await CancelledAsync(gate, store, "commit", null, () => items.InsertAsync(Item(items, 2, 2)).AsTask());
                 next = await Record.ExceptionAsync(() => items.InsertAsync(Item(items, 3, 3)).AsTask().WaitAsync(TestWait.Bound));
                 state = master.State;
             }
@@ -87,25 +119,31 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
         Assert.Fail($"No cancel met a commit on its way to the disk in {Rounds} rounds.");
     }
 
-    // Cancels the call at its COMMIT, just after its last trigger has ended, by the token given or, without one, as an
-    // administrator does, and returns what the call reported; null when it succeeded.
-    private async Task<Exception?> CancelledAsync(NpgsqlConnection gate, string store, CancellationTokenSource? attempt, Func<Task> call)
+    // Cancels the call, which makes the change given (StoreChange), at its COMMIT, just after its last trigger has ended, by the
+    // token given or, without one, as an administrator does, and returns what the call reported; null when it succeeded.
+    private static async Task<Exception?> CancelledAsync(NpgsqlConnection gate, string store, string change,
+        CancellationTokenSource? attempt, Func<Task> call)
     {
+        var (table, rows) = StoreChange.RowsOf(change);
         await ExecuteAsync(gate, $"""
             CREATE FUNCTION {store}.wait_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN PERFORM pg_advisory_xact_lock_shared({Gate}); RETURN NEW; END $$;
-            CREATE CONSTRAINT TRIGGER wait_at_commit AFTER INSERT ON {store}.receipts
+            CREATE CONSTRAINT TRIGGER wait_at_commit AFTER {rows} ON {store}.{table}
                 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {store}.wait_at_commit();
             SELECT pg_advisory_lock({Gate})
             """);
-        var (leader, _) = await database.LeadershipBackendAsync(store);
         var called = call();
-        await using (var waiting = new NpgsqlCommand($"SELECT pg_backend_pid() = ANY(pg_blocking_pids({leader}))", gate))
+        var backend = 0;
+        await using (var waiting = new NpgsqlCommand("SELECT pid FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))", gate))
         {
-            await Eventually.HoldsAsync(async limit => await waiting.ExecuteScalarAsync(limit) is true, "The commit did not wait at its end.");
+            await Eventually.HoldsAsync(async limit =>
+            {
+                backend = await waiting.ExecuteScalarAsync(limit) as int? ?? 0;
+                return backend != 0;
+            }, "The commit did not wait at its end.");
         }
 
-        var end = attempt is null ? $"; SELECT pg_cancel_backend({leader})" : "";
+        var end = attempt is null ? $"; SELECT pg_cancel_backend({backend})" : "";
         await ExecuteAsync(gate, $"SELECT pg_advisory_unlock({Gate}); SELECT pg_sleep(0.02){end}");
         attempt?.Cancel();
         return await Record.ExceptionAsync(() => called.WaitAsync(TestWait.Bound));
@@ -123,12 +161,6 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
             ALTER DATABASE {gate.Database} SET log_min_duration_statement = 0
             """);
         return gate;
-    }
-
-    private static async Task<long> CountAsync(NpgsqlConnection gate, string store)
-    {
-        await using var count = new NpgsqlCommand($"SELECT count(*) FROM {store}.receipts", gate);
-        return (long)(await count.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
     }
 
     private static async Task ExecuteAsync(NpgsqlConnection connection, string sql)

@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Diagnostics;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.TestSupport.Concurrency;
@@ -88,7 +87,7 @@ public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFi
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
             using (refusal.WhenRead(attempt.Cancel))
             {
-                Assert.Equal(LatticeErrorEnum.Unavailable, await ErrorOfAsync(SendAsync(session, call, attempt.Token)));
+                Assert.Equal(LatticeErrorEnum.Unavailable, await ErrorOfAsync(StoreChange.SendAsync(session, call, Values, attempt.Token)));
                 Assert.True(attempt.IsCancellationRequested, "The driver read no refusal.");
             }
 
@@ -110,7 +109,7 @@ public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFi
             var refusal = await StoreRefusal.OfAsync(database.ConnectionString, store, call);
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
             proxy.HoldRepliesFrom(refusal.Message);
-            var sent = SendAsync(session, call, attempt.Token);
+            var sent = StoreChange.SendAsync(session, call, Values, attempt.Token);
             await Eventually.HoldsAsync(() => proxy.HeldReplies == 1, "The proxy held no refusal.");
             await attempt.CancelAsync();
             var error = await ErrorOfAsync(sent);
@@ -158,24 +157,12 @@ public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFi
         return new WatchedProvider(new LatticePostgreSqlProvider(connection, store), Transfer.LargeGroupBytes);
     }
 
-    // The first commit of a store, or a save of its base, of the values.
-    private static Task SendAsync(ILatticePersistenceSession session, string call, CancellationToken token)
-    {
-        var values = Enumerable.Range(1, Values).Select(n => (Id: (byte)n, Bytes: new ReadOnlySequence<byte>(new byte[ValueBytes])));
-        return call == "commit"
-            ? session.CommitAsync(0, Values, new byte[] { 1 },
-                values.Select(value => new LatticePersistenceDecision(ProviderWrites.Admission(value.Id), new[] { value.Id }, value.Bytes)).ToArray(),
-                ProgressReports.Ignored, token).AsTask()
-            : session.SaveBaseAsync(default, values.Select(value => new LatticeSavedRoot(1, new[] { value.Id }, value.Id, value.Bytes)).ToArray(),
-                ProgressReports.Ignored, token).AsTask();
-    }
-
     // The same call again. A commit gives the counters and the operations of the first one, so it would fail had that one
     // taken effect.
     private static async Task SucceedsOnceLeadingAsync(ILatticePersistenceSession session, string call, CancellationToken token)
     {
         Assert.True(await ProviderFailures.ConfirmAsync(session, token));
-        await SendAsync(session, call, token);
+        await StoreChange.SendAsync(session, call, Values, token);
     }
 
     private static async Task<LatticeErrorEnum> ErrorOfAsync(Task call) =>

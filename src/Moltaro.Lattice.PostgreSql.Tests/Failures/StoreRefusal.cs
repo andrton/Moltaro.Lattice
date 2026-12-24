@@ -2,8 +2,8 @@ using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 
-// A store that refuses one kind of call from the first rows it writes, as a full disk does, until LiftAsync: a trigger
-// raises an error that names the store.
+// A store that refuses one kind of call (StoreChange) until LiftAsync, from the first rows it writes, as a full disk does, or
+// later: a trigger raises an error that names the store.
 internal sealed class StoreRefusal
 {
     private readonly string _connectionString;
@@ -18,20 +18,24 @@ internal sealed class StoreRefusal
 
     public string Message { get; }
 
-    // Refuses each "commit", "save" of the base or "move" of its position.
-    public static async Task<StoreRefusal> OfAsync(string connectionString, string store, string call)
+    // values is how many values the call carries, for a refusal of its last statement (StoreChange.SendAsync).
+    public static async Task<StoreRefusal> OfAsync(string connectionString, string store, string change,
+        RefusedAtEnum at = RefusedAtEnum.FirstRows, int values = 0)
     {
-        var (table, change) = call switch
+        var last = at == RefusedAtEnum.LastStatement;
+        var (table, rows) = last ? StoreChange.LastRowsOf(change) : StoreChange.RowsOf(change);
+        var trigger = at == RefusedAtEnum.Commit
+            ? $"CREATE CONSTRAINT TRIGGER refuse AFTER {rows} ON {store}.{table} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW"
+            : $"CREATE TRIGGER refuse BEFORE {rows} ON {store}.{table} FOR EACH ROW";
+        if (last)
         {
-            "commit" => ("receipts", "INSERT"),
-            "save" => ("base", "INSERT"),
-            "move" => ("base_position", "UPDATE OF sequence"),
-            _ => throw new ArgumentOutOfRangeException(nameof(call)),
-        };
+            trigger += $" WHEN ({StoreChange.IsLastRow(change, values)})";
+        }
+
         var refusal = new StoreRefusal(connectionString, store, table);
         await refusal.ExecuteAsync($"""
             CREATE OR REPLACE FUNCTION {store}.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '{refusal.Message}'; END $$;
-            CREATE TRIGGER refuse BEFORE {change} ON {refusal._table} FOR EACH ROW EXECUTE FUNCTION {store}.refuse()
+            {trigger} EXECUTE FUNCTION {store}.refuse()
             """);
         return refusal;
     }
