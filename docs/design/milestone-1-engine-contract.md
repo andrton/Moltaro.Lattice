@@ -1001,7 +1001,8 @@ the stream; the receiver goes on until the child ends its side, and from Closed 
 reads every frame of a request and drops it, with no reply. A connection before its stream
 ends at once. The listener gives all connections one shared SlowPeerTimeout to finish,
 then resets remaining sockets and joins their tasks. A previously started
-send or history deadline can end the connection sooner.
+send or history deadline, or the silence of the child, can end the connection
+sooner.
 
 **Why Closed is true when it is sent.** It is sent after the barrier of the close has drained:
 every write that entered it, forwarded ones included, had its reply recorded before it
@@ -1050,8 +1051,9 @@ what is left of the interval since the last send, so no wait makes a timer.
 Kind 13 has no payload, zero flags and correlation ID, and the usual stream
 sequence and checksum. A malformed or misplaced heartbeat ends the
 connection: one from a master inside a transaction or a reply, one from a
-child inside a request. It changes no position, renews no claim on the
-history and requires no acknowledgement.
+child inside a request, unless the master has sent Closed and drops the rest of
+that request. It changes no position, renews no claim on the history and
+requires no acknowledgement.
 
 **A child that is cut off and runs on.** Each node counts from the last byte it
 received itself. The child sends at least every third of the master's timeout, so

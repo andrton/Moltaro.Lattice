@@ -455,7 +455,8 @@ public sealed class LatticeDatabaseOptions
     /// machine that is moved, on the node that waits, and raise <see cref="SlowPeerTimeout"/> there
     /// as well, which ends the connection too while writes go on. The last byte can be a third of
     /// this value old when a pause begins, so only a pause of less than two thirds is usually
-    /// harmless. Scheduling can delay detection.
+    /// harmless. Scheduling can delay detection. Values far below a second leave no room for the
+    /// timers of the system and disconnect healthy nodes.
     /// </para>
     /// <para>
     /// <see cref="Validate"/> and opening reject values below three milliseconds

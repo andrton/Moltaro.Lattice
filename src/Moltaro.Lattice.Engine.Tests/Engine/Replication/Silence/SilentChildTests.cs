@@ -188,6 +188,38 @@ public sealed class SilentChildTests
         Assert.Null(reply.Refusal);
     }
 
+    // The master closes with the first of two frames read and drops the second, so the request never ends for it. The clock
+    // moves a tick before each send, so that a wait begun at the present time shows that the master has read that frame.
+    [Fact]
+    public async Task A_heartbeat_after_a_request_that_the_close_of_the_master_cut_in_two_is_passed_over()
+    {
+        var silence = new ControlledTime();
+        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { ChildSilenceTime = silence });
+        using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
+        await loaded.Peer.SendAppliedAsync(master.Position.Sequence);
+        await MasterWaitsAsync(silence);
+        var body = loaded.UpsertOfCode();
+        var request = loaded.RequestFrames(1, body, framePayload: body.Length);
+        Assert.Equal(2, request.Count);
+        silence.Advance(Tick);
+        await loaded.Peer.SendAsync(request[0]);
+        await MasterWaitsAsync(silence);
+
+        var closing = master.CloseAsync().AsTask();
+        await loaded.Peer.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.Closed);
+        silence.Advance(Tick);
+        await loaded.Peer.SendAsync(request[1]);
+        await MasterWaitsAsync(silence);
+        silence.Advance(Tick);
+        await loaded.Peer.SendAsync(MasterSilence.Heartbeat(loaded.Peer.NextStreamSequence));
+
+        await MasterWaitsAsync(silence);
+        Assert.False(closing.IsCompleted, "The master ended the connection before its child ended its side.");
+        Assert.True(await loaded.Peer.EndedInOrderAsync(), "The master reset the connection at the heartbeat of its child.");
+        loaded.Dispose();
+        await closing.WaitAsync(Bound);
+    }
+
     // A heartbeat carries nothing, and between the frames of a request it splits a message.
     [Theory]
     [InlineData("body")]
