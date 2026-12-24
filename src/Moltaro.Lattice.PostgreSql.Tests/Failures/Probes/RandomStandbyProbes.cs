@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
@@ -52,10 +53,11 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
         {
             // Closes its connection with the run.
             await using var standby = _standby;
+            var provider = new UnchangedBaseProvider(new LatticePostgreSqlProvider(_standby.ConnectionString, _store), _standby);
             _master = EngineDatabase.Create(new LatticeDatabaseOptions
             {
                 DatabaseName = TestOptions.DatabaseName,
-                PersistenceProvider = new UnchangedBaseProvider(new LatticePostgreSqlProvider(_standby.ConnectionString, _store), _standby),
+                PersistenceProvider = provider,
                 Schema = DurableSchema.Compile(),
                 LeadershipCheckInterval = TimeSpan.FromDays(1),
                 CheckpointAge = TimeSpan.FromDays(1),
@@ -82,6 +84,7 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
                 await Record.ExceptionAsync(() => _master.CloseAsync().AsTask());
             }
 
+            Assert.True(provider.Violation is null, provider.Violation);
             var stored = await StoredAsync(connectionString, _store);
             Assert.Equal(_model.OrderBy(item => item.Key), stored.OrderBy(item => item.Key));
         }
@@ -193,6 +196,10 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
                 var allowed = failure is OperationCanceledException
                     or LatticeException { Error: LatticeErrorEnum.IndeterminateOutcome or LatticeErrorEnum.Unavailable };
                 Assert.True(allowed, failure.ToString());
+
+                // The failed cast is how a check of the provider refuses: of the leadership, of the commits or of the count.
+                var refused = failure.InnerException is PostgresException { SqlState: PostgresErrorCodes.InvalidTextRepresentation };
+                Assert.False(refused, failure.ToString());
                 Assert.True(attempt < 4, $"Four checkpoints failed one after another, the last one with {failure}");
             }
         }

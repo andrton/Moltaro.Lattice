@@ -280,16 +280,28 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
                     PERFORM pg_advisory_unlock({gate});
                 END $$
                 """, observer);
-            var released = release.ExecuteNonQueryAsync(token);
-            if (endsFirst)
+            using var releasing = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var released = release.ExecuteNonQueryAsync(releasing.Token);
+            try
             {
+                if (endsFirst)
+                {
+                    await released;
+                    await using var saved = new NpgsqlCommand($"SELECT count(*) = 2 FROM {store}.base", observer);
+                    await Eventually.HoldsAsync(async limit => await saved.ExecuteScalarAsync(limit) is true, "The save did not end.");
+                }
+
+                await session.SaveBaseAsync(new long[] { 2 }, default, ProgressReports.Ignored, token);
                 await released;
-                await using var saved = new NpgsqlCommand($"SELECT count(*) = 2 FROM {store}.base", observer);
-                await Eventually.HoldsAsync(async limit => await saved.ExecuteScalarAsync(limit) is true, "The save did not end.");
+            }
+            finally
+            {
+                // A save that failed before it waited leaves the loop on the server without an end, and the close of the
+                // observer would wait for it.
+                await releasing.CancelAsync();
+                await Record.ExceptionAsync(() => released);
             }
 
-            await session.SaveBaseAsync(new long[] { 2 }, default, ProgressReports.Ignored, token);
-            await released;
             await session.MoveBaseAsync(2, new byte[] { 1 }, token);
 
             Assert.True(await session.ConfirmLeadershipAsync(token));
