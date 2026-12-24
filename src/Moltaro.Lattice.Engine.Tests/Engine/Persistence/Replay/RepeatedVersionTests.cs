@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.TestSupport.Versions;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover.FailoverNodes;
 
@@ -8,16 +9,18 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Replay;
 public sealed class RepeatedVersionTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_repeat_after_a_restart_writes_back_the_versions_its_original_wrote(bool throughAChild)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_repeat_after_a_restart_writes_back_the_versions_its_original_wrote(bool inABatch, bool throughAChild)
     {
         var store = new ControlledProvider();
-        LatticeOperationId id;
+        LatticeOperationId[] ids;
         object?[] original;
-        await using (var earlier = await OpenMasterAsync(store, nonce: 0x5_0005, VersionedTypes.Schema))
+        await using (var earlier = await OpenMasterAsync(store, nonce: 0x8005_0005, VersionedTypes.Schema))
         {
-            (id, original) = await InsertAsync(earlier, repeatOf: null);
+            (ids, original) = await InsertAsync(earlier, inABatch, repeatOf: null);
             Assert.Equal(original[0], VersionedTypes.Read(earlier, VersionedTypes.Numbered, 1).Version);
             Assert.Equal(original[1], VersionedTypes.Read(earlier, VersionedTypes.Stamped, 1).Version);
         }
@@ -26,22 +29,41 @@ public sealed class RepeatedVersionTests
         await using var child = throughAChild ? await OpenChildAsync(master) : null;
         await master.Set(VersionedTypes.Numbered).InsertAsync(VersionedTypes.Of(master, VersionedTypes.Numbered, 2, "later"));
 
-        var (repeated, versions) = await InsertAsync(child ?? master, repeatOf: id);
+        var (repeated, versions) = await InsertAsync(child ?? master, inABatch, repeatOf: ids);
 
-        Assert.Equal(id, repeated);
+        Assert.Equal(ids, repeated);
         Assert.Equal(original, versions);
     }
 
-    // Inserts an entity of each type in one batch and returns the versions it wrote into the records.
-    private static async Task<(LatticeOperationId Id, object?[] Versions)> InsertAsync(EngineDatabase node, LatticeOperationId? repeatOf)
+    // Inserts an entity of each type, in one batch or each by a write of its own, or repeats those writes. Returns them and
+    // the versions they wrote into the records.
+    private static async Task<(LatticeOperationId[] Ids, object?[] Versions)> InsertAsync(EngineDatabase node, bool inABatch, LatticeOperationId[]? repeatOf)
     {
-        var numbered = VersionedTypes.Of(node, VersionedTypes.Numbered, 1, "original");
-        var stamped = VersionedTypes.Of(node, VersionedTypes.Stamped, 1, "original");
-        using var batch = node.CreateWriteBatch();
-        batch.Insert(numbered);
-        batch.Insert(stamped);
-        var result = repeatOf is { } id ? await batch.CommitAsync(id) : await batch.CommitAsync();
+        LatticeRecord[] records =
+        [
+            VersionedTypes.Of(node, VersionedTypes.Numbered, 1, "original"),
+            VersionedTypes.Of(node, VersionedTypes.Stamped, 1, "original"),
+        ];
+        var ids = new List<LatticeOperationId>();
+        if (inABatch)
+        {
+            using var batch = node.CreateWriteBatch();
+            foreach (var record in records)
+            {
+                batch.Insert(record);
+            }
 
-        return (result.OperationId, [numbered["Version"], stamped["Version"]]);
+            ids.Add((repeatOf is null ? await batch.CommitAsync() : await batch.CommitAsync(repeatOf[0])).OperationId);
+        }
+        else
+        {
+            foreach (var record in records)
+            {
+                var set = node.Set(record.EntityType.Name);
+                ids.Add((repeatOf is null ? await set.InsertAsync(record) : await set.InsertAsync(record, repeatOf[ids.Count])).OperationId);
+            }
+        }
+
+        return ([.. ids], [.. records.Select(record => record["Version"])]);
     }
 }

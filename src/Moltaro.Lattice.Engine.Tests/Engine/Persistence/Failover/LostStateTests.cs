@@ -10,8 +10,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
 public sealed class LostStateTests
 {
     // The random halves of the two leaderships differ above their low 16 bits only, which an Int64 version carries apart
-    // from the others.
-    private const uint EarlierNonce = 0x5_0000;
+    // from the others, one of them in the highest bit too.
+    private const uint EarlierNonce = 0x8005_0000;
     private const uint NextNonce = 0x6_0000;
 
     public static IEnumerable<TheoryDataRow<string, string, bool, bool>> Writes

@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.TestSupport.Versions;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover.FailoverNodes;
 
@@ -10,6 +11,9 @@ public sealed class ManyLeaderships : IAsyncLifetime
 {
     private readonly ControlledProvider _store = new();
 
+    // The write that inserted the entities 1.
+    internal LatticeOperationId FirstInsert { get; private set; }
+
     // The states of the entities as their masters read them, and those of the entities 2 as the child received them from
     // the stream.
     internal KeptState[] InTheBase { get; private set; } = [];
@@ -18,9 +22,9 @@ public sealed class ManyLeaderships : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        await using (var first = await OpenMasterAsync(_store, schema: VersionedTypes.Schema))
+        await using (var first = await OpenMasterAsync(_store, nonce: 0x8005_0005, VersionedTypes.Schema))
         {
-            await InsertAsync(first, 1);
+            FirstInsert = (await InsertAsync(first, Entities(first, 1))).OperationId;
             InTheBase = Read(first, 1);
             await first.CheckpointAsync();
         }
@@ -28,9 +32,9 @@ public sealed class ManyLeaderships : IAsyncLifetime
         await using (var second = await OpenMasterAsync(_store, schema: VersionedTypes.Schema))
         {
             await using var child = await OpenChildAsync(second);
-            var inserted = await InsertAsync(second, 2);
+            var inserted = await InsertAsync(second, Entities(second, 2));
             InTheJournal = Read(second, 2);
-            await child.WaitForPositionAsync(inserted);
+            await child.WaitForPositionAsync(inserted.Position);
             FromTheStream = Read(child, 2);
         }
 
@@ -55,12 +59,19 @@ public sealed class ManyLeaderships : IAsyncLifetime
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private static async Task<LatticePosition> InsertAsync(EngineDatabase master, long id)
-    {
-        using var batch = master.CreateWriteBatch();
-        batch.Insert(VersionedTypes.Of(master, VersionedTypes.Numbered, id, "unchanged"));
-        batch.Insert(VersionedTypes.Of(master, VersionedTypes.Stamped, id, "unchanged"));
+    // The entity of each type with the number, as it was inserted.
+    internal static LatticeRecord[] Entities(EngineDatabase node, long id) =>
+        [VersionedTypes.Of(node, VersionedTypes.Numbered, id, "unchanged"), VersionedTypes.Of(node, VersionedTypes.Stamped, id, "unchanged")];
 
-        return (await batch.CommitAsync()).Position;
+    // Inserts the entities in one batch, or repeats the one that did.
+    internal static async Task<LatticeWriteResult> InsertAsync(EngineDatabase node, LatticeRecord[] entities, LatticeOperationId? repeatOf = null)
+    {
+        using var batch = node.CreateWriteBatch();
+        foreach (var entity in entities)
+        {
+            batch.Insert(entity);
+        }
+
+        return repeatOf is { } id ? await batch.CommitAsync(id) : await batch.CommitAsync();
     }
 }
