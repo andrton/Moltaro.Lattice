@@ -26,6 +26,23 @@ public sealed class VersionInt64FormTests
         Assert.NotEqual(ledgers.Get(2L)!.Version, ledgers.Get(65_537L)!.Version);
     }
 
+    // Takes the place of the first assertion above.
+    [Fact(Skip = NotBuiltYet.Revision)]
+    public async Task Members_of_one_batch_65_536_apart_have_different_Int64_versions()
+    {
+        await using var database = await VersionSchema.OpenMasterAsync();
+        var ledgers = database.Set<Ledger>();
+        using var batch = database.CreateWriteBatch();
+        for (var id = 1L; id <= 65_537; id++)
+        {
+            batch.Insert(new Ledger { Id = id, Name = $"member {id}" });
+        }
+
+        await batch.CommitAsync();
+
+        Assert.NotEqual(ledgers.Get(1L)!.Version, ledgers.Get(65_537L)!.Version);
+    }
+
     [Fact]
     public async Task Int64_version_of_the_first_write_and_of_the_first_member_of_a_batch_is_not_0()
     {
