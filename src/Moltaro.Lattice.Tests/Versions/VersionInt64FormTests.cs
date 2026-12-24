@@ -3,9 +3,9 @@ using Moltaro.Lattice.TestSupport.Positions;
 namespace Moltaro.Lattice.Tests.Versions;
 
 // The bounds of the Int64 version (the remarks of LatticeEntityType.Version): it keeps the sequence of a
-// state in 48 bits and the number of its batch member in two parts of 16, so two members of one batch fewer than
-// 65,536 apart never share a value, members further apart do only by chance, and no state has the value 0. Ledger n is
-// member n of a batch.
+// state in 48 bits and the number of its batch member in two parts of 16, so two states never share a value while a batch
+// has fewer than 65,536 members, beyond that they do only by chance, and no state has the value 0. Ledger n is member n
+// of a batch.
 public sealed class VersionInt64FormTests
 {
     [Fact]

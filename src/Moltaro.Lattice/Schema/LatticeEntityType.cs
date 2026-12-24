@@ -129,9 +129,9 @@ public sealed class LatticeEntityType
     /// </para>
     /// <list type="bullet">
     /// <item>No state has the value 0.</item>
-    /// <item>Two states written by one master between its open and its close have different values:
-    /// two states of one entity always, and the states of two entities while a batch has fewer than
-    /// 65,536 members.</item>
+    /// <item>Two states written by one master between its open and its close, of one entity or of
+    /// two, have different values while a batch has fewer than 65,536 members. Beyond that they can
+    /// be equal by chance.</item>
     /// <item>Two states with an open of the store between them have equal values only by chance,
     /// about 1 in 2^60. So does a state of another history.</item>
     /// <item>When a failover of the store lost commits, the next master uses their positions again. A

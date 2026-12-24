@@ -42,8 +42,9 @@ internal readonly record struct RevisionParts(ulong History, ulong Sequence, uin
     // The mark of the state that the member of the number made under the leadership: the number with the random half
     // of the leadership over it. A master that opens the store after a failover can use the sequence of a lost commit
     // again, and by its mark the state it makes there is told from the lost one. The master that writes a state makes
-    // the mark, or the one that recovers it from the journal; every other path carries the four bytes as they are, and
-    // no one reads the number back from them.
+    // the mark, or the one that recovers it from the journal, and so does the write-back of a version, on a child too
+    // (OfWrite, OfMember); every other path carries the four bytes as they are, and no one reads the number back from
+    // them.
     public static uint MemberMarkOf(uint member, long leadership) => member ^ (uint)leadership;
 
     // The number of the member at the place given among the members of a batch: from 1, in the order of the

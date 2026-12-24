@@ -930,10 +930,10 @@ their explicit expected revision.
   data. Without the leadership a write that expected a lost state could match the state written
   in its place. The owner accepted that two statements become a chance:
 
-  - Two states that one master wrote between its open and its close differ always, as before.
-    Two `Int64` versions with an open of the store between them are equal by a chance of about
-    1 in 2^60. Members of one batch 65,536 or more apart no longer share a value; theirs is
-    equal by chance too.
+  - Two states that one master wrote between its open and its close always have different
+    revisions, and different `Int64` versions while a batch has fewer than 65,536 members.
+    Beyond that, and with an open of the store between the two states, two `Int64` versions can
+    be equal by chance, about 1 in 2^60. Before, members 65,536 apart always shared a value.
   - The token of a lost state, in either form, is equal to that of the state written at the same
     position by a chance of 1 in 2^32.
 

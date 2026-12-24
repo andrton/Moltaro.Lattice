@@ -209,7 +209,8 @@ as a whole, before anything is written.
   Later writes use binary search from the first question (`Engine/Entities/UniqueClaims.cs`).
   A batch with only one change answers directly, even if it also has no-op members.
 - **Published whole.** Its changes are published at one sequence as one publication (below),
-  and its transaction carries one effect for each change, with the number of its member.
+  and its transaction carries one effect for each change, with the member mark of the state
+  it makes ([below](#what-the-executor-does)).
   A partial effect carries the commands that changed the entity and the sequence of the
   root they extend. The successful result gives the outcome of every submitted command,
   including no-ops.
@@ -865,12 +866,13 @@ internal and can change.
 The mark is made by the master that writes the state, for its root entry and for the children,
 and again by the recovery of a Durable master, from the leadership and the plain number that the
 [journal](milestone-1-engine-contract.md#independent-base-journal-and-recovery) holds
-(`RevisionParts.MemberMarkOf`). Every other path — the load and the stream of a child, a saved
-root, the open of a base — carries the four bytes as they are, so a state keeps its revision for
-as long as it lives, whoever leads and whatever the store still knows of the leaderships.
-Everything that orders or names members — `OperationIndex`, the sparse effects, the check of
-recovery that the numbers ascend — uses the plain number. A MemoryOnly master has the leadership
-0, and its marks are the numbers.
+(`RevisionParts.MemberMarkOf`). The write-back of a version into the entity a caller gave makes
+it too, on a child as well, from the position of the result. Every other path — the load and the
+stream of a child, a saved root, the open of a base — carries the four bytes as they are, so a
+state keeps its revision for as long as it lives, whoever leads and whatever the store still
+knows of the leaderships. Everything that orders or names members — `OperationIndex`, the
+effects of a journal transaction, the check of recovery that their numbers ascend — uses the
+plain number. A MemoryOnly master has the leadership 0, and its marks are the numbers.
 
 The condition of a write is an `ExpectedState`: a revision, given to a partial update or
 spelled by a `String` version, or an `Int64` version. `WriteExecutor.CheckCondition` compares
@@ -880,9 +882,9 @@ read. An `Int64` version (`RevisionParts.Int64Version`) puts the low 16 bits of 
 mark into the high 16 bits of the sequence, mixes that with the 64-bit finalizer of MurmurHash3
 and multiplies it by an odd number made of the history and the high 16 bits of the mark; both
 steps are one-to-one. Its bounds follow, while the history has fewer than 2^48 positions: no
-state has the value 0; two states of one leadership have different values, except members of one
-batch 65,536 or more apart, whose values are equal only by chance; states of two leaderships or
-of two histories have equal values only by chance. A `String` version has none of these bounds
+state has the value 0; two states of one leadership, of one entity or of two, have different
+values while a batch has fewer than 65,536 members; beyond that, and for two leaderships or two
+histories, values are equal only by chance. A `String` version has none of these bounds
 but the chance of a lost state above.
 
 ## What an application can rely on

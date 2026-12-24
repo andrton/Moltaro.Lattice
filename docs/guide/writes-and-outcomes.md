@@ -122,14 +122,13 @@ want a number. An `Int64` version creates no string, but it keeps 64 of the revi
 and does not convert back to a revision: a partial update takes its revision from `TryGet`. Its
 promises have bounds:
 
-- No state has the value 0, and two states of one entity that one master wrote between its open
-  and its close have different values, while the history has fewer than 2^48 positions: about
-  nine years at a million writes a second. A history is the sequence of writes of one store; a
-  new MemoryOnly master starts a new one.
-- With a restart or a failover between two states, their values are equal only by chance, about
-  1 in 2^60. So is a value of another history.
-- Two entities can share a value by that chance, or when one batch of 65,536 or more members
-  wrote them. Do not use an `Int64` version to tell entities apart.
+- No state has the value 0, and two states that one master wrote between its open and its close
+  have different values while no batch has 65,536 members or more. Both hold while the history
+  has fewer than 2^48 positions: about nine years at a million writes a second. A history is the
+  sequence of writes of one store; a new MemoryOnly master starts a new one.
+- With such a batch, or with a restart or a failover between two states, their values are equal
+  only by chance, about 1 in 2^60. So is a value of another history. Do not use an `Int64`
+  version to tell entities apart.
 
 Past these bounds nothing is refused, a larger batch included; only these promises stop
 holding. If a store may reach them, choose `String`.

@@ -115,7 +115,8 @@ namespace Moltaro.Lattice.Access;
 /// <see cref="ILatticeDatabase.GetOperationStatusAsync"/> to check the whole batch.
 /// To repeat it, rebuild the original batch in order, the version each replace and each
 /// delete given an entity carries included, and pass the ID as <c>repeatOf</c> to
-/// <see cref="CommitAsync(LatticeOperationId, CancellationToken)"/>.
+/// <see cref="CommitAsync(LatticeOperationId, CancellationToken)"/>. The versions a repeat writes
+/// back have the one exception that <see cref="ILatticeSet{TEntity}"/> states.
 /// </para>
 /// <para>
 /// After a confirmed commit the child waits separately for local application. If it
