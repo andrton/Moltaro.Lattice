@@ -14,9 +14,13 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
     private long _timestamp;
     private long _utcAdjustment;
     private int _armCount;
+    private int _lookCount;
 
     // Distinguish the next wait from an earlier one on the same connection.
     public int ArmCount => Volatile.Read(ref _armCount);
+
+    // How often the time was read or a timer armed: a loop that waits by this clock has gone on once it grows.
+    public int LookCount => Volatile.Read(ref _lookCount);
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
@@ -33,6 +37,7 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
     public override long GetTimestamp()
     {
         var timestamp = Volatile.Read(ref _timestamp);
+        Interlocked.Increment(ref _lookCount);
         Interlocked.Exchange(ref _afterNextTimestamp, null)?.Invoke();
 
         return timestamp;
@@ -169,6 +174,7 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
                 if (Armed)
                 {
                     Interlocked.Increment(ref owner._armCount);
+                    Interlocked.Increment(ref owner._lookCount);
                 }
 
                 return true;

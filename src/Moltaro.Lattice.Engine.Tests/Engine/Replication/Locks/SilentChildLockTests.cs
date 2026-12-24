@@ -20,10 +20,11 @@ public sealed class SilentChildLockTests
         var silence = new ControlledTime();
         var operations = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(ChildSilence.MasterOptions(PieceSchema.Schema),
-            new EngineTestInputs { SilenceTime = silence, OperationTime = operations });
+            new EngineTestInputs { ChildSilenceTime = silence, OperationTime = operations });
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var silent = await OpenStandingStillAsync(link.Address);
         await using var other = await OpenStandingStillAsync(master.ListenUri!);
+        await ChildSilence.MasterWaitsAsync(silence, children: 2);
         await using var held = await silent.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         link.Hold();
         await ChildSilence.MasterWaitsAsync(silence, children: 2);
@@ -59,7 +60,7 @@ public sealed class SilentChildLockTests
         var taken = 0;
         await using var master = await LoadedPeer.OpenMasterAsync(ChildSilence.MasterOptions(MarkedRoot.Schema), new EngineTestInputs
         {
-            SilenceTime = silence,
+            ChildSilenceTime = silence,
             OperationTime = operations,
             ObserveMasterRequestFrame = _ => Interlocked.Increment(ref taken),
         });
@@ -72,6 +73,8 @@ public sealed class SilentChildLockTests
         using var silent = await LoadedPeer.ConnectAsync(master, handshake);
         await silent.Peer.SendAppliedAsync(master.Position.Sequence);
         await AcquireAsync(silent.Peer);
+        await ChildSilence.MasterWaitsAsync(silence, children: 2);
+        var connected = master.Budget.Charged;
         var frames = silent.RequestFrames(1, silent.UpsertOfCode(), framePayload: 8);
         var whole = insideAFrame ? frames.Count - 1 : frames.Count - 2;
         foreach (var frame in frames.Take(whole))
@@ -80,6 +83,7 @@ public sealed class SilentChildLockTests
         }
 
         await Eventually.HoldsAsync(() => Volatile.Read(ref taken) == whole, () => $"The master took {Volatile.Read(ref taken)} frames of the request, not {whole}.");
+        await ChildSilence.MasterWaitsAsync(silence, children: 2);
 
         // The last bytes come an interval later, so that the wait that begins with them is told from the ones before.
         // Then the other child asks, an interval later again.
@@ -93,7 +97,7 @@ public sealed class SilentChildLockTests
 
         ChildSilence.PassAllButATick(silence, ChildSilence.SilenceTimeout - ChildSilence.Interval);
         Assert.False(waiting.IsCompleted);
-        Assert.True(master.Budget.Charged > charged, "The incomplete request is not charged.");
+        Assert.True(master.Budget.Charged > connected, "The incomplete request is not charged.");
 
         ChildSilence.PassTheLastTick(silence);
         await BoundedWait.ForAsync(waiting, "The wait for the lock of the silent child");
@@ -113,17 +117,17 @@ public sealed class SilentChildLockTests
     {
         var silence = new ControlledTime();
         var operations = new ControlledTime();
-        var time = new ControlledTime();
+        var signs = new SignsOfLife();
         using var reader = new HeldEngineCallback();
         using var sender = new HeldEngineCallback();
         var grantArrives = false;
         var granted = false;
         var freezing = false;
         await using var master = await ReplicationNodes.OpenMasterAsync(ChildSilence.MasterOptions(PieceSchema.Schema),
-            new EngineTestInputs { SilenceTime = silence, OperationTime = operations });
+            new EngineTestInputs { ChildSilenceTime = silence, OperationTime = operations });
         await using var frozen = await ReplicationNodes.OpenChildAsync(ChildSilence.ChildOptions(master.ListenUri!), new EngineTestInputs
         {
-            SilenceTime = time,
+            ChildSilenceTime = signs.Time,
             BeforeChildReceiveCompletion = _ =>
             {
                 Volatile.Write(ref granted, Volatile.Read(ref grantArrives));
@@ -136,8 +140,9 @@ public sealed class SilentChildLockTests
                     reader.Hold();
                 }
             },
-            BeforeChildSendAdmission = _ =>
+            BeforeChildSendAdmission = bytes =>
             {
+                signs.Sending(bytes);
                 if (Volatile.Read(ref freezing))
                 {
                     sender.Hold();
@@ -153,9 +158,13 @@ public sealed class SilentChildLockTests
             Volatile.Write(ref grantArrives, true);
             await using var held = await frozen.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
             await reader.ReachedAsync();
+            await signs.CountFromTheLastSendAsync();
             Volatile.Write(ref freezing, true);
-            Advance(time, ChildSilence.Interval);
+
+            // The timer may run the sender on the thread that delivers it, which then stands still with it.
+            var beating = Task.Run(() => Advance(signs.Time, ChildSilence.Interval));
             await BoundedWait.ForAsync(sender.ReachedAsync(), "The wait for the sign of life of the child");
+            await ChildSilence.MasterWaitsAsync(silence, children: 2);
 
             Advance(silence, ChildSilence.Interval);
             var waiting = await QueueAsync(other, operations);
@@ -172,6 +181,7 @@ public sealed class SilentChildLockTests
             await DisconnectedAsync(frozen);
             Assert.True(held.LockLostToken.IsCancellationRequested);
             Assert.False(next.LockLostToken.IsCancellationRequested);
+            await beating.WaitAsync(Bound);
         }
         finally
         {
@@ -187,10 +197,11 @@ public sealed class SilentChildLockTests
         var operations = new ControlledTime();
         var storage = new HeldPersistence();
         await using var master = await ReplicationNodes.OpenMasterAsync(ChildSilence.MasterOptions(PieceSchema.Schema),
-            new EngineTestInputs { SilenceTime = silence, OperationTime = operations, Persistence = storage });
+            new EngineTestInputs { ChildSilenceTime = silence, OperationTime = operations, Persistence = storage });
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var silent = await OpenStandingStillAsync(link.Address);
         await using var other = await OpenStandingStillAsync(master.ListenUri!);
+        await ChildSilence.MasterWaitsAsync(silence, children: 2);
         try
         {
             await using var held = await silent.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
@@ -223,7 +234,7 @@ public sealed class SilentChildLockTests
 
     // A child that sends no sign of life by its own clock, which stands still.
     private static Task<EngineDatabase> OpenStandingStillAsync(Uri address) =>
-        ReplicationNodes.OpenChildAsync(ChildSilence.ChildOptions(address), new EngineTestInputs { SilenceTime = new ControlledTime() });
+        ReplicationNodes.OpenChildAsync(ChildSilence.ChildOptions(address), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
 
     private static async Task AcquireAsync(Peer peer)
     {

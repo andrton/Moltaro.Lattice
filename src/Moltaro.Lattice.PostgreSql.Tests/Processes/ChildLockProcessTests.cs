@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestNode;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Moltaro.Lattice.TestSupport.Replication;
 
@@ -23,7 +24,7 @@ public sealed class ChildLockProcessTests
         Assert.Equal(master.Position.ToString(), position);
         await using var reader = new Node("lock-reader", store: address);
         Assert.True(await reader.ReadAsync<bool>());
-        Assert.Null(await master.Locks.TryAcquireSharedAsync("warehouse:1"));
+        Assert.Null(await master.Locks.TryAcquireSharedAsync(NodeLock.Name));
 
         if (kill)
         {

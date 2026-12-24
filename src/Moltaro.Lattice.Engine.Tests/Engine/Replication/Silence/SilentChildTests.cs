@@ -1,7 +1,7 @@
 using System.Net.Sockets;
-using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory.Breaker;
+using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 using Moltaro.Lattice.Replication;
@@ -20,9 +20,11 @@ public sealed class SilentChildTests
     public async Task A_child_is_waited_for_from_its_first_frame_after_the_load_and_reset_a_timeout_after_its_last_one()
     {
         var silence = new ControlledTime();
-        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { SilenceTime = silence });
+        var sends = new ControlledTime();
+        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { ChildSilenceTime = silence, SilenceTime = sends });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
-        await Eventually.HoldsAsync(() => silence.ArmedTimers > 0, "The connection of the loaded child did not go idle.");
+        await Eventually.HoldsAsync(() => sends.ArmedTimers == 1, "The master does not wait for something to send to the loaded child.");
+        Assert.Equal(0, silence.ArmedTimers);
 
         silence.Advance(3 * SilenceTimeout);
         silence.DeliverDueTimers();
@@ -41,7 +43,7 @@ public sealed class SilentChildTests
     public async Task A_frame_whose_parts_come_less_than_the_timeout_apart_is_taken_although_it_takes_longer_than_the_timeout()
     {
         var silence = new ControlledTime();
-        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { SilenceTime = silence });
+        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { ChildSilenceTime = silence });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
         await loaded.Peer.SendAppliedAsync(master.Position.Sequence);
         await MasterWaitsAsync(silence);
@@ -69,7 +71,7 @@ public sealed class SilentChildTests
         Func<Socket, Task>? atDecision = null;
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs
         {
-            SilenceTime = silence,
+            ChildSilenceTime = silence,
             BeforeMasterReceiveDecision = async socket =>
             {
                 if (Interlocked.Exchange(ref atDecision, null) is { } arrive)
@@ -79,7 +81,8 @@ public sealed class SilentChildTests
             },
         });
         await using var link = HeldChildLink.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(link.Address), new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(link.Address), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+        await MasterWaitsAsync(silence);
         await using var first = await child.Locks.AcquireExclusiveAsync("first").AsTask().WaitAsync(Bound);
         await MasterWaitsAsync(silence);
         link.Hold();
@@ -102,36 +105,43 @@ public sealed class SilentChildTests
         await MasterWaitsAsync(silence);
     }
 
-    // The request of a write waits for the memory of the master, which reads nothing of its child meanwhile. The clock of
-    // that wait stands still, so that only the clock of silence could end it.
+    // The request of the child waits for the memory of the master, which reads nothing of its child meanwhile. The other
+    // clocks of the master stand still, so that only this one could end the wait, and the child, made by hand, sends
+    // nothing after its request that would begin another.
     [Fact(Skip = Pending)]
     public async Task A_pause_of_the_masters_own_reading_longer_than_the_timeout_costs_the_child_nothing_and_the_wait_after_it_is_a_whole_one()
     {
-        await using var nodes = await BreakerNodes.OpenAsync(masterSilenceTimeout: SilenceTimeout);
-        var master = nodes.Master;
-        await MasterWaitsAsync(nodes.Silence);
-        Task<LatticeWriteResult> writing;
+        var silence = new ControlledTime();
+        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema, memoryLimit: 16L * InstanceBudget.Segment), new EngineTestInputs
+        {
+            ChildSilenceTime = silence,
+            OperationTime = new ControlledTime(),
+            DeliveryTime = new ControlledTime(),
+            DisableBackgroundMaintenance = true,
+        });
+        using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
+        await loaded.Peer.SendAppliedAsync(master.Position.Sequence);
+        await MasterWaitsAsync(silence);
 
         using (LoadRoom.Leave(master, 0))
         {
-            writing = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask();
-            await Eventually.HoldsAsync(() => writing.IsCompleted || (nodes.PieceAttempts.Count == 1 && master.Budget.HasWaiter),
-                "The request did not come to wait for the memory of the master.");
-            nodes.Silence.Advance(3 * SilenceTimeout);
-            nodes.Silence.DeliverDueTimers();
-            Assert.False(writing.IsCompleted, "The write ended while the master waited for memory.");
+            await loaded.SendRequestAsync(1, loaded.UpsertOfCode());
+            await Eventually.HoldsAsync(() => master.Budget.HasWaiter, "The request did not come to wait for the memory of the master.");
+            silence.Advance(3 * SilenceTimeout);
+            silence.DeliverDueTimers();
         }
 
-        Assert.True((await writing.WaitAsync(Bound)).Changed);
-        Assert.Equal(LatticeConnectionStateEnum.Connected, nodes.Child.GetLocalStatus().Connection);
+        var reply = await loaded.ReceiveReplyOrTheEndAsync(1);
+        Assert.True(reply is not null, "The master ended the child for its own pause.");
+        Assert.True(reply.Changed);
+        await MasterWaitsAsync(silence);
 
-        // The child confirms its write, the last frame it sends.
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
-        await MasterWaitsAsync(nodes.Silence);
-        PassAllButATick(nodes.Silence, SilenceTimeout);
-        Assert.Equal(LatticeConnectionStateEnum.Connected, nodes.Child.GetLocalStatus().Connection);
-        PassTheLastTick(nodes.Silence);
+        PassAllButATick(silence, SilenceTimeout);
+        Assert.Equal(1, ConnectionProbe.Count(master));
+        PassTheLastTick(silence);
+
         await MasterServesAsync(master, children: 0);
+        Assert.False(await loaded.Peer.EndedInOrderAsync(), "The master ended the silent child in order, not by a reset.");
     }
 
     [Theory(Skip = Pending)]
@@ -140,29 +150,31 @@ public sealed class SilentChildTests
     public async Task Once_either_node_has_closed_no_timer_of_the_silence_lives_on_either_side(LatticeRoleEnum closes)
     {
         var silence = new ControlledTime();
-        var time = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { SilenceTime = silence });
+        var signs = new SignsOfLife();
+        await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { ChildSilenceTime = silence });
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        var before = silence.LiveTimers;
-        await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address), new EngineTestInputs { SilenceTime = time });
-        await MasterWaitsAsync(silence);
-        await PassAnIntervalAsync(silence, time, relay);
-        await ChildIsIdleAsync(time, relay);
+        await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address), new EngineTestInputs
+        {
+            ChildSilenceTime = signs.Time,
+            BeforeChildSendAdmission = signs.Sending,
+        });
+        await PassAnIntervalAsync(silence, signs, relay);
+        await signs.CountFromTheLastSendAsync();
         var following = child.FollowingTask!;
 
         await (closes == LatticeRoleEnum.Master ? master : child).CloseAsync().AsTask().WaitAsync(Bound);
 
         await following.WaitAsync(Bound);
-        Assert.Equal(0, time.LiveTimers);
+        Assert.Equal(0, signs.Time.LiveTimers);
         await MasterServesAsync(master, children: 0);
-        Assert.Equal(before, silence.LiveTimers);
+        Assert.Equal(0, silence.LiveTimers);
     }
 
     // The heartbeat and the request after it reach the master together.
     [Fact(Skip = Pending)]
     public async Task A_heartbeat_of_a_child_passes_between_two_whole_requests()
     {
-        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
         await loaded.SendRequestAsync(1, loaded.UpsertOfCode());
         Assert.Null((await loaded.ReceiveReplyAsync(1)).Refusal);
@@ -184,7 +196,7 @@ public sealed class SilentChildTests
     [InlineData("inside a request")]
     public async Task A_damaged_or_misplaced_heartbeat_of_a_child_ends_its_connection(string damage)
     {
-        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
         if (damage == "inside a request")
         {

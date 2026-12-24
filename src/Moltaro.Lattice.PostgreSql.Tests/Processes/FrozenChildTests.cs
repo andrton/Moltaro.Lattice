@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestNode;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Moltaro.Lattice.TestSupport.Replication;
 
@@ -6,8 +7,6 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Processes;
 // A child process that the system stops keeps its connection and says nothing more, on the clocks of the machine.
 public sealed class FrozenChildTests
 {
-    private const string Lock = "warehouse:1";
-
     // Long enough for the signs of life of a child on a busy machine, a third of it apart.
     private static readonly TimeSpan SilenceTimeout = TimeSpan.FromSeconds(5);
 
@@ -37,10 +36,10 @@ public sealed class FrozenChildTests
         try
         {
             Assert.True(await frozen.ReadAsync<bool>());
-            Assert.Null(await other.Locks.TryAcquireExclusiveAsync(Lock));
+            Assert.Null(await other.Locks.TryAcquireExclusiveAsync(NodeLock.Name));
 
             frozen.Freeze();
-            await using var next = await other.Locks.AcquireExclusiveAsync(Lock, Patience);
+            await using var next = await other.Locks.AcquireExclusiveAsync(NodeLock.Name, Patience);
             frozen.GoOn();
 
             Assert.True(await frozen.ReadAsync<bool>(), "The loss token of the stopped child was not set.");

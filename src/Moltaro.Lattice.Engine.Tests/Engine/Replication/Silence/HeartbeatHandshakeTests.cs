@@ -89,10 +89,10 @@ public sealed class HeartbeatHandshakeTests
     public async Task The_master_requests_one_third_of_its_timeout_in_whole_milliseconds_from_every_child(long ticks, int milliseconds)
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(ChildSilence.MasterOptions(PieceSchema.Schema, TimeSpan.FromTicks(ticks)),
-            new EngineTestInputs { SilenceTime = new ControlledTime() });
+            new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(ChildSilence.ChildOptions(relay.Address, TimeSpan.FromSeconds(12)),
-            new EngineTestInputs { SilenceTime = new ControlledTime() });
+            new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
 
         Assert.Equal(milliseconds, ReadInterval(relay.FromMaster[0]));
         Assert.Equal(4_000, ReadInterval(relay.FromChild[0]));
@@ -106,7 +106,7 @@ public sealed class HeartbeatHandshakeTests
     [InlineData(28_800_001)]
     public async Task A_child_refuses_a_reply_whose_interval_no_master_can_ask_for(int interval)
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var relay = FrameRelay.Start(master.ListenUri!, frame => [WithReplyInterval(frame, interval)]);
         await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.BeyondTheBound));
 
@@ -121,9 +121,9 @@ public sealed class HeartbeatHandshakeTests
     [InlineData(28_800_000)]
     public async Task A_child_takes_the_shortest_and_the_longest_interval_a_master_can_ask_for(int interval)
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var relay = FrameRelay.Start(master.ListenUri!, frame => [WithReplyInterval(frame, interval)]);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
 
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
     }

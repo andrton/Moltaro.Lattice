@@ -68,9 +68,13 @@ internal sealed class EngineTestInputs
     // included) and forwarding on a child.
     public TimeProvider? DeliveryTime { get; init; }
 
-    // Independent of write and delivery deadlines. Controls the idle sends of either node and the wait of either for the
-    // next byte of the other, once the child is ready. Null uses system time.
+    // Independent of write and delivery deadlines. Controls idle sends on a
+    // master and the waits of a ready child for bytes. Null uses system time.
     public TimeProvider? SilenceTime { get; init; }
+
+    // The other direction, apart from SilenceTime so that a test can move one and count its timers alone: the signs of
+    // life of a ready child, and the wait of its master for its next byte. Null uses system time.
+    public TimeProvider? ChildSilenceTime { get; init; }
 
     // Outside locks, after a socket read on a ready child and before consuming
     // the bytes. A test can delay the receive continuation past the deadline: that time does not count.

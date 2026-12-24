@@ -62,11 +62,10 @@ internal static class Program
             MasterUri = address,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         });
-        const string name = "warehouse:1";
         var items = child.Set("Item");
         if (owner)
         {
-            await using var edit = await child.Locks.AcquireExclusiveAsync(name, TestWait.Bound);
+            await using var edit = await child.Locks.AcquireExclusiveAsync(NodeLock.Name, TestWait.Bound);
             using var batch = child.CreateWriteBatch();
             batch.Insert(Item(items, 1, 21));
             batch.Insert(Item(items, 2, 34));
@@ -76,9 +75,9 @@ internal static class Program
             return;
         }
 
-        await using var attempt = await child.Locks.TryAcquireSharedAsync(name);
+        await using var attempt = await child.Locks.TryAcquireSharedAsync(NodeLock.Name);
         Console.WriteLine(JsonSerializer.Serialize(attempt is null));
-        await using var read = await child.Locks.AcquireSharedAsync(name, TestWait.Bound);
+        await using var read = await child.Locks.AcquireSharedAsync(NodeLock.Name, TestWait.Bound);
         Console.WriteLine(JsonSerializer.Serialize(child.Position.ToString()));
         Console.WriteLine(JsonSerializer.Serialize(new[]
         {
@@ -97,7 +96,7 @@ internal static class Program
             MasterUri = address,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         });
-        await using var held = await child.Locks.AcquireExclusiveAsync("warehouse:1", TestWait.Bound);
+        await using var held = await child.Locks.AcquireExclusiveAsync(NodeLock.Name, TestWait.Bound);
         Console.WriteLine(JsonSerializer.Serialize(true));
         Console.WriteLine(JsonSerializer.Serialize(held.LockLostToken.WaitHandle.WaitOne(TestWait.Bound)));
         SpinWait.SpinUntil(() => child.GetLocalStatus().Connection == LatticeConnectionStateEnum.Disconnected, TestWait.Bound);
