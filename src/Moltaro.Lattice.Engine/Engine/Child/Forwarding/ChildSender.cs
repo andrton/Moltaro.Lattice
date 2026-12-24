@@ -22,10 +22,8 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
 
     private readonly TimeProvider _time = inputs?.ChildSilenceTime ?? TimeProvider.System;
 
-    // When the last send ended, and whether the timer of the next Heartbeat has run since it was set.
+    // When the last send ended.
     private long _lastSent;
-
-    private volatile bool _timerRan;
 
     public bool Ended => pending.Ended;
 
@@ -60,12 +58,11 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
     {
         var token = ending.Token;
 
-        // One timer for the connection, set again only once it has run, so that a send costs a look at the clock. A wait
-        // with a timeout instead allocated about 110 bytes more for each forwarded write.
+        // One timer for the connection, set before each wait for what is left of the interval. A wait with a timeout
+        // instead allocated about 110 bytes more for each forwarded write.
         var interval = TimeSpan.FromMilliseconds(link.Master.HeartbeatIntervalMilliseconds);
-        await using var timer = PeerDeadline.CreateTimer(_time, static state => ((ChildSender)state!).OnTimer(), this);
+        await using var timer = PeerDeadline.CreateTimer(_time, static state => ((ChildSender)state!).Wake(), this);
         _lastSent = _time.GetTimestamp();
-        timer.Change(interval, Timeout.InfiniteTimeSpan);
         pending.Start(ending);
         try
         {
@@ -93,22 +90,15 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
                 {
                     await FlushAsync(final: false, token).ConfigureAwait(false);
                 }
-                else if (_timerRan)
+                else if (interval - _time.GetElapsedTime(_lastSent) is var left && left > TimeSpan.Zero)
                 {
-                    _timerRan = false;
-                    var left = interval - _time.GetElapsedTime(_lastSent);
-                    if (left <= TimeSpan.Zero)
-                    {
-                        link.Connection.Add(FrameKindEnum.Heartbeat, 0, []);
-                        await FlushAsync(final: false, token).ConfigureAwait(false);
-                        left = interval;
-                    }
-
                     timer.Change(PeerDeadline.TimerDelay(left), Timeout.InfiniteTimeSpan);
+                    await signal.Task.WaitAsync(token).ConfigureAwait(false);
                 }
                 else
                 {
-                    await signal.Task.WaitAsync(token).ConfigureAwait(false);
+                    link.Connection.Add(FrameKindEnum.Heartbeat, 0, []);
+                    await FlushAsync(final: false, token).ConfigureAwait(false);
                 }
             }
         }
@@ -191,10 +181,4 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
     }
 
     public void Wake() => Interlocked.Exchange(ref _signal, null)?.TrySetResult();
-
-    private void OnTimer()
-    {
-        _timerRan = true;
-        Wake();
-    }
 }

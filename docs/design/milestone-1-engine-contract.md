@@ -1044,9 +1044,8 @@ on timeout or cancellation. Send and shutdown deadlines apply as usual.
 The sender of a Ready child does the same for its master, between whole
 requests (ChildSender). It waits neither for the application of a change nor
 for memory, so a child that pauses there still gives its signs of life. One
-timer for the connection wakes it. The timer is set again only once it has
-run, for what is then left of the interval, so a send costs a look at the
-clock and no wait of the sender makes a timer.
+timer for the connection wakes it. The sender sets it before each wait, for
+what is left of the interval since the last send, so no wait makes a timer.
 
 Kind 13 has no payload, zero flags and correlation ID, and the usual stream
 sequence and checksum. A malformed or misplaced heartbeat ends the
