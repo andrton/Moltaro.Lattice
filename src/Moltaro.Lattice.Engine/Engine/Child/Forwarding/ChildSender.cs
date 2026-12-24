@@ -57,15 +57,14 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
     public async Task RunAsync(CancellationTokenSource ending)
     {
         var token = ending.Token;
-
-        // One timer for the connection, set before each wait for what is left of the interval. A wait with a timeout
-        // instead allocated about 110 bytes more for each forwarded write.
-        var interval = TimeSpan.FromMilliseconds(link.Master.HeartbeatIntervalMilliseconds);
-        await using var timer = PeerDeadline.CreateTimer(_time, static state => ((ChildSender)state!).Wake(), this);
-        _lastSent = _time.GetTimestamp();
-        pending.Start(ending);
         try
         {
+            // One timer for the connection, set before each wait for what is left of the interval. A wait with a
+            // timeout instead allocated about 110 bytes more for each forwarded write.
+            var interval = TimeSpan.FromMilliseconds(link.Master.HeartbeatIntervalMilliseconds);
+            await using var timer = PeerDeadline.CreateTimer(_time, static state => ((ChildSender)state!).Wake(), this);
+            _lastSent = _time.GetTimestamp();
+            pending.Start(ending);
             while (!token.IsCancellationRequested)
             {
                 var signal = Signal();

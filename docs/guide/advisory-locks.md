@@ -131,10 +131,10 @@ A child that still runs can lose its lock in the same way:
   only after its own `PeerSilenceTimeout`. With the defaults, that can be up to
   about 10 seconds after the next caller got the lock, because the master may
   have heard from the child for the last time 10 seconds before the cut. It can
-  take longer, up to the child's whole timeout, if the operating system of the
-  master gives up the connection early, or if the master writes a lot right
-  after the cut, stops or is replaced, and longer still if the child is busy
-  with a large change.
+  take longer, up to the child's whole timeout, if the network fails in one
+  direction first, if the operating system of the master gives up the
+  connection early, or if the master writes a lot right after the cut, stops or
+  is replaced. It takes longer still if the child is busy with a large change.
 
 Until the old holder learns of it, two callers can work under one exclusive
 lock. The master takes no write over a connection it has ended, and it hands the

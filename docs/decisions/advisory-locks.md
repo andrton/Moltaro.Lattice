@@ -80,8 +80,8 @@ renews. The application learns of it through the loss token of the handle
 ([Q99](../work/open-questions-answered.md#q99-does-a-frozen-child-keep-its-advisory-locks)).
 A child that is cut off from the network but still runs can learn of it after the
 lock has gone on: up to a third of the timeout later when both nodes set the same
-value, unless the child is held up, or the master ended the connection sooner for
-another reason or was itself replaced
+value, unless the child is held up, the network failed in one direction first, or
+the master ended the connection sooner for another reason or was itself replaced
 ([the bound](../design/milestone-1-engine-contract.md#a-connection-on-the-master)).
 
 ## Release, uncertain writes and loss

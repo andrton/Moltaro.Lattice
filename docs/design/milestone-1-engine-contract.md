@@ -1066,11 +1066,15 @@ than its own timeout after the cut. So it learns of its loss at most
 
 after a lock may have gone on, beside the delays of timers and of the network: a
 third of the timeout when both are equal, and before the lock goes on when the
-child's value is two thirds of the master's or less. Three things make it longer:
+child's value is two thirds of the master's or less. Four things make it longer:
 
 - The child is held up. Its time counts only while it waits for bytes, so a child
   that applies a change or waits for memory begins its wait after that. A frozen
   child notices only after it runs again.
+- The network fails in one direction first. When it loses what the child sends,
+  and what the master sends only just before the master gives up, the child has
+  heard its master until then and learns of its loss up to its whole timeout
+  after the lock may have gone on.
 - The master ends the connection sooner than by silence: for a change left
   unconfirmed for its `SlowPeerTimeout`, because its system gave up a send, or
   for more history than its `PendingDeliveryByteLimit`, as a burst of writes
@@ -1078,8 +1082,8 @@ child's value is two thirds of the master's or less. Three things make it longer
 - The master stops, faults or is replaced. Its locks end with it, and the next
   master can grant them as soon as it is open.
 
-In the last two cases the child still notices no later than its own timeout after
-the cut.
+In every case but the first the child still notices no later than its own timeout
+after the last byte it received.
 
 No write over that connection takes effect after its locks have gone on. The end
 of the connection and the registration of a forwarded write take one gate
