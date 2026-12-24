@@ -59,6 +59,32 @@ public sealed class LostStateTests
         Assert.Equal("written", master.Set(write.EntityType).Get(2L)!["Name"]);
     }
 
+    // The two masters open the same stored state, so they take the same place in the order of the leaderships, and only the
+    // random half tells apart the states they write at one sequence.
+    [Fact]
+    public async Task A_write_that_expects_a_state_conflicts_on_another_master_that_opened_the_same_stored_state()
+    {
+        var write = new ExpectingWrite("Revision", "update", inABatch: false);
+        var store = new ControlledProvider();
+        await using (var before = await OpenMasterAsync(store, schema: VersionedTypes.Schema))
+        {
+            await write.InsertAsync(before, 1, "kept");
+        }
+
+        var standby = store.Copy();
+        await using var earlier = await OpenMasterAsync(store, EarlierNonce, VersionedTypes.Schema);
+        var lost = await write.InsertAsync(earlier, 2, "lost");
+        var expected = write.Read(earlier, 2);
+        await using var master = await OpenMasterAsync(standby, NextNonce, VersionedTypes.Schema);
+        var written = await write.InsertAsync(master, 2, "written");
+        Assert.Equal(PositionSequence.Of(lost.Position), PositionSequence.Of(written.Position));
+        Assert.Equal(lost.Position.Leadership >> 32, written.Position.Leadership >> 32);
+
+        var refused = await Assert.ThrowsAsync<LatticeException>(() => write.WriteAsync(master, expected, "changed"));
+
+        Assert.Equal(LatticeErrorEnum.RevisionConflict, refused.Error);
+    }
+
     [Theory]
     [InlineData("Int64", "replace")]
     [InlineData("String", "delete")]

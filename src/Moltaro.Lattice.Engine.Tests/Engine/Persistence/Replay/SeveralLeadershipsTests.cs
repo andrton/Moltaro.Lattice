@@ -26,6 +26,7 @@ public sealed class SeveralLeadershipsTests
             await set.InsertAsync(VersionedTypes.Of(master, VersionedTypes.Numbered, before + 1, "single"));
             await InsertThreeAsync(master, before + 2);
             written.AddRange(Enumerable.Range(before + 1, 4).Select(id => VersionedTypes.Read(master, VersionedTypes.Numbered, id)));
+            Assert.Equal(3, written.TakeLast(3).Select(member => member.Revision).Distinct().Count());
 
             // The kill: what the store holds while the master is open.
             store = store.Copy();
