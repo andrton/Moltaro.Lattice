@@ -374,7 +374,15 @@ app.Use(async (context, next) =>
     // Served: the response carries the position this server has when the response starts.
     context.Response.OnStarting(() =>
     {
-        var cookie = new CookieOptions { HttpOnly = true, SameSite = SameSiteMode.Lax, Secure = context.Request.IsHttps };
+        var cookie = new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Secure = context.Request.IsHttps,
+
+            // Longer than a server is ever behind; it bounds how long a save that was lost can refuse a browser.
+            MaxAge = TimeSpan.FromMinutes(10),
+        };
         context.Response.Cookies.Append(PositionCookie, protector.Protect(database.Position.ToString()), cookie);
         return Task.CompletedTask;
     });
@@ -414,9 +422,9 @@ A request is served, or it is refused in one of three ways:
 - **`503`, and the cookie stays.** This server has not reached the position within the
   `SynchronizationTimeout` of its child, 10 seconds by default. A retry waits again. In one case no
   retry succeeds: PostgreSQL lost the save in a failover, and this server's child never knew the
-  master that wrote it. The browser is then refused until it drops the cookie, which it does when it
-  is closed. To bound that time, set `MaxAge` in the `CookieOptions`, for example to ten minutes. A
-  request that comes later than that does not wait for the user's last save.
+  master that wrote it. That is why the cookie has a `MaxAge` of ten minutes. Without it the browser
+  would be refused until it is closed. The cookie is needed only for as long as a server can be
+  behind the save, normally far less than ten minutes, and each response starts the time again.
 - **`503`, and the cookie is deleted.** The database this server has does not hold that save. The
   master was replaced, for example a MemoryOnly master that restarted, or PostgreSQL failed over to
   a standby that had not received the save. The next request is served from the database this server
