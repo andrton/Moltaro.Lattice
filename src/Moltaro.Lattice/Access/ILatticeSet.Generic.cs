@@ -69,11 +69,11 @@ namespace Moltaro.Lattice.Access;
 /// new write.
 /// </para>
 /// <para>
-/// There is one exception to the version a repeat writes back. When about 1,000 other masters have
-/// written to the store since the original write, the database no longer knows which master made
-/// it, and the version written back does not match the entity: the next replace, or delete
-/// given the entity, fails with <see cref="LatticeErrorEnum.RevisionConflict"/> although nobody
-/// changed it. Read the entity again, as after any conflict.
+/// If about 1,000 masters opened the store and wrote to it between the original write and its
+/// repeat, all within <see cref="LatticeDatabaseOptions.OperationRetention"/>, the version written
+/// back does not match the entity. The next replace, or delete given the entity, then fails with
+/// <see cref="LatticeErrorEnum.RevisionConflict"/>: read the entity again. It never lets a stale
+/// write through.
 /// </para>
 /// <para>
 /// An uncancelled write with valid arguments called after the database reaches

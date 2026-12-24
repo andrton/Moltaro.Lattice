@@ -118,26 +118,23 @@ merge the change into them, and save the new copy.
 
 The two forms differ in what they can promise. A `String` version is the text of the whole
 revision, 32 characters: `LatticeRevision.Parse` gives the revision back. Choose it unless you
-want a number. An `Int64` version creates no string, but it keeps 64 of the revision's 128 bits
-and does not convert back to a revision: a partial update takes its revision from `TryGet`. Its
-promises have bounds:
+want a number. An `Int64` version creates no string, but it keeps 64 of the revision's 128 bits:
 
-- No state has the value 0, and two states that one master wrote between its open and its close
-  have different values while no batch has 65,536 members or more. Both hold while the history
-  has fewer than 2^48 positions: about nine years at a million writes a second. A history is the
-  sequence of writes of one store; a new MemoryOnly master starts a new one.
-- With such a batch, or with a restart or a failover between two states, their values are equal
-  only by chance, about 1 in 2^60. So is a value of another history. Do not use an `Int64`
-  version to tell entities apart.
+- It does not convert back to a revision: a partial update takes its revision from `TryGet`.
+- It is never 0. Two states that one master wrote between its open and its close have different
+  values, unless a batch has 65,536 members or more. With such a batch, or with a restart
+  between the two states, they are equal by a chance of about 1 in 2^60. A stale copy would be
+  saved only if they are equal. For ordinary use that is no reason to avoid this form.
+- Do not use it to tell entities apart.
 
-Past these bounds nothing is refused, a larger batch included; only these promises stop
-holding. If a store may reach them, choose `String`.
+This holds for the first 2^48 writes and batches of a store, about nine years at a million a
+second. Beyond that nothing is refused, but the promises end: choose `String` for such a store.
 
-A save is also checked against data that a failover lost. Suppose a user reads Ada, the database
-server fails, and its standby takes over without the last writes, the one the user saw included.
-The new master writes other data in their place. The user's save then fails with
-`RevisionConflict`, as after any change by someone else. The version of a lost write equals the
-one written in its place by a chance of 1 in 2^32, with either form.
+The check also holds when PostgreSQL fails over to a standby that had not received the last
+writes. A copy read from a lost write no longer matches the entity in the store, so saving it
+fails with `RevisionConflict`, even if nobody has changed the entity since: read it again. If the
+new master wrote the entity at the very position of the lost write, the two versions are equal by
+a chance of 1 in 2^32, in either form.
 [Hosting](hosting.md#keeping-data-in-postgresql) says how to keep a failover from losing writes.
 
 See the [versions sample](../../src/Moltaro.Lattice.Samples/Writes/VersionSample.cs).

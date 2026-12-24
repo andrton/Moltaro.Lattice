@@ -17,10 +17,10 @@ namespace Moltaro.Lattice;
 /// <para>
 /// A revision is read together with an entity and can be required by a later write to
 /// detect intervening changes. It has no numerical meaning. A token never matches another
-/// entity, an entity recreated under the same key or another database history, with one
-/// exception: when a failover of the store lost commits, the next master writes other data
-/// in their place, and the token of a lost state matches the state written there by a chance
-/// of 1 in 2^32. Two different tokens do not prove that the entity contents differ. The
+/// entity, an entity recreated under the same key or another database history. After a failover
+/// of the store lost writes, a token of a lost state no longer matches either. Only a state that
+/// the next master wrote at the very position of the lost write can have an equal token, by a
+/// chance of 1 in 2^32. Two different tokens do not prove that the entity contents differ. The
 /// default value matches no stored entity.
 /// </para>
 /// <para>
