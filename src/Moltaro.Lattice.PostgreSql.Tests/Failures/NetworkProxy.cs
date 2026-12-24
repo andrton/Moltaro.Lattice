@@ -262,7 +262,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
             {
                 if (pending.Length > 0)
                 {
-                    await pair.Server.GetStream().WriteAsync(pending);
+                    await pair.ServerStream.WriteAsync(pending);
                 }
 
                 if (gone)
@@ -379,7 +379,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
             while (true)
             {
                 var allowed = await AllowanceAsync(pair, buffer.Length);
-                var read = await pair.Client.GetStream().ReadAsync(buffer.AsMemory(0, allowed), _stopping.Token);
+                var read = await pair.ClientStream.ReadAsync(buffer.AsMemory(0, allowed), _stopping.Token);
                 if (read == 0)
                 {
                     break;
@@ -399,7 +399,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
                 if (!held)
                 {
-                    await pair.Server.GetStream().WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
+                    await pair.ServerStream.WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
                 }
             }
         }
@@ -460,7 +460,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
         {
             while (true)
             {
-                var read = await pair.Server.GetStream().ReadAsync(buffer, _stopping.Token);
+                var read = await pair.ServerStream.ReadAsync(buffer, _stopping.Token);
                 if (read == 0)
                 {
                     break;
@@ -488,9 +488,9 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
                 try
                 {
-                    await pair.Client.GetStream().WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
+                    await pair.ClientStream.WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
                 }
-                catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or InvalidOperationException)
+                catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException)
                 {
                     // The client left; what the server says is dropped until the server ends the connection.
                 }
@@ -515,6 +515,12 @@ internal sealed class NetworkProxy : IAsyncDisposable
     {
         public TcpClient Client { get; } = client;
         public TcpClient Server { get; } = server;
+
+        // Taken once: TcpClient gives no stream any more once a write to a side that has left failed, and what that side
+        // had sent before still passes on, with its end.
+        public NetworkStream ClientStream { get; } = client.GetStream();
+        public NetworkStream ServerStream { get; } = server.GetStream();
+
         public MemoryStream Pending { get; } = new();
         public bool Held { get; set; }
         public bool Answered { get; set; }
