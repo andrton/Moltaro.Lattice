@@ -131,10 +131,11 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         await ExpectBaseAsync("base_tail", TailBytes);
     }
 
-    // A save sends the key of a root beside its image, which holds the key as well. The first key alone takes 6 s at this
-    // rate; the four are sent in 8 s and make a large save only when their keys count.
+    // A save sends the key of a root beside its image, which holds the key as well. The first key alone takes 12 s at this
+    // rate, so its bytes have to be reported while they are sent: what the system and the proxy hold of a key hides a
+    // silence of a few seconds. The four are sent in 8 s and make a large save only when their keys count.
     [PostgreSqlTheory]
-    [InlineData("base_long_key", 1, 3 * 1024 * 1024 / 2)]
+    [InlineData("base_long_key", 1, 3 * 1024 * 1024)]
     [InlineData("base_long_keys", 4, 330 * 1024)]
     public async Task A_base_of_long_keys_is_saved_at_the_default_attempt_timeout_over_a_path_that_carries_a_statement_in_it(
         string store, int entities, int characters)

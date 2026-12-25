@@ -164,7 +164,9 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
     }
 
     // Cancels the call, which makes the change given (StoreChange), at its COMMIT, just after its last trigger has ended, by the
-    // token given or, without one, as an administrator does, and returns what the call reported; null when it succeeded.
+    // token given or, without one, as an administrator does, and returns what the call reported; null when it succeeded. A
+    // token can end the call while the server still writes the commit, so it returns once the server is done with it: what
+    // the store holds then is the outcome.
     private static async Task<Exception?> CancelledAsync(NpgsqlConnection gate, string store, string change,
         CancellationTokenSource? attempt, Func<Task> call)
     {
@@ -190,7 +192,10 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
         var end = attempt is null ? $"; SELECT pg_cancel_backend({backend})" : "";
         await ExecuteAsync(gate, $"SELECT pg_advisory_unlock({Gate}); SELECT pg_sleep(0.02){end}");
         attempt?.Cancel();
-        return await Record.ExceptionAsync(() => called.WaitAsync(TestWait.Bound));
+        var reported = await Record.ExceptionAsync(() => called.WaitAsync(TestWait.Bound));
+        await using var writing = new NpgsqlCommand($"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = {backend} AND state = 'active')", gate);
+        await Eventually.HoldsAsync(async limit => await writing.ExecuteScalarAsync(limit) is false, "The server did not end the commit.");
+        return reported;
     }
 
     // A connection of the probe to a database whose sessions wait 100 ms before they write a commit to the disk, and log
