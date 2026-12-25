@@ -112,12 +112,11 @@ internal sealed class EntityTable
 
     public RootLayout Layout { get; }
 
-    // The secondary indexes of the entity type, in the order the schema declares them. Declared after
-    // the properties above, because the runtime lays out the
-    // references of a class in the order of their declaration: so this one, which a read by key never
-    // loads, lies after the references it loads, Layout among them, which keep their offsets in the table
-    // (JIT listing at full optimization). Keys, held by value, lies after every reference wherever it is
-    // declared.
+    // The secondary indexes of the entity type, in the order the schema declares them. Declared after the
+    // properties above, because the runtime lays out the references of a class in the order of their
+    // declaration: so this one and _views, which a read by key never loads, lie after the references it
+    // loads, Layout among them, which keep their offsets in the table (JIT listing at full optimization).
+    // Only Keys, held by value and so after every reference, moves by the 8 bytes of each one added.
     private readonly SecondaryIndex[] _indexes;
 
     // What a protected view reads a root through, one for all the tables. A read by key never loads it, so it

@@ -9,20 +9,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
-// One ordered list for a connection. All calls get the same interval on
-// admission, so the oldest outstanding call has the earliest deadline, but for
-// a delete that waited for the reserve of its child, whose interval runs from
-// its call (_waited). Taken requests precede the queue. Their correlations can be answered in
-// any order. An early answer leaves the current send in the list until it
-// finishes. See "A write through a child" in milestone-1-engine-contract.md.
-//
-// The lock protects membership, the decision on each outcome, possible
-// delivery, timer changes and shutdown. It can take the budget's notification
-// lock when returning a body. The budget never calls back under that lock.
-// Publish outcomes and cancel the link outside the lock. Only the sender
-// releases its current request, even if a deadline ends the caller first.
-// A ready child that read no byte for its PeerSilenceTimeout ends the link here
-// (ExpireReceive): stopping admission and freezing delivery evidence are one decision.
+// The calls of one connection to the master, in one list in the order of admission, from the queue to the
+// answer: which is sent next, and how each ends. The lock protects the membership of the list, the decision
+// on each outcome, possible delivery, the timers and the end of the link; outcomes are published and the
+// link is cancelled outside it. See "A write through a child" in milestone-1-engine-contract.md, with the
+// order of the locks.
 internal sealed class PendingRequests
 {
     private readonly InstanceLifecycle _lifecycle;
@@ -102,7 +93,8 @@ internal sealed class PendingRequests
         return signal;
     }
 
-    // There is work for the sender: a call or a lock request in the queue, or a newer applied sequence.
+    // There may be work for the sender: a call or a lock request in the queue, a newer applied sequence, or a
+    // heartbeat that is due (the timer of ChildSender.RunAsync).
     public void Wake() => Interlocked.Exchange(ref _signal, null)?.TrySetResult();
 
     public void LoseLocks()
@@ -162,7 +154,8 @@ internal sealed class PendingRequests
     }
 
     // For a ready child whose reader read no byte from its master for PeerSilenceTimeout (Replication.ReadProgress):
-    // the link ends with MasterTimeout, unless it has ended already.
+    // the link ends with MasterTimeout, unless it has ended already. Under the lock here, because stopping
+    // admission and freezing delivery evidence are one decision.
     public void ExpireReceive()
     {
         ForwardedCall? failed;
@@ -726,6 +719,8 @@ internal sealed class PendingRequests
 
         call.Previous = null;
         call.Next = null;
+
+        // The request being sent is released by the sender alone (FinishSend).
         if (call != _sending)
         {
             call.ReleaseRequest(_budget);

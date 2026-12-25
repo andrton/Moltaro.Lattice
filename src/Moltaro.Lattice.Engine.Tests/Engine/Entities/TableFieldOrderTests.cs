@@ -15,8 +15,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Entities;
 // so the field of the secondary indexes, which a read by key never loads, is declared after the references
 // a read by key loads at every call: the arena, the root table, the protection of reads, the clock, the
 // primary index and the root layout. State added to the table after the indexes then leaves those
-// references at their offsets, and with them the code of the read by key that was measured (EntityTable.
-// TryRead, its JIT listing at full optimization); a reference declared before them would move them all.
+// references at the offsets the read by key was measured with (EntityTable.TryRead, its JIT listing at
+// full optimization); a reference declared before them would move them all.
 // The primary keys, held by value, are not among them: the runtime puts a field of a struct after every
 // reference wherever it is declared. The test measures where the runtime puts each field in a table it
 // opens, as the bytes from a reference to the field to a reference to _indexes, taken through the fields

@@ -1495,7 +1495,10 @@ cause that ended the wait, even if the state changes before delivery.
 `SlowPeerTimeout` from admission through validation of a complete reply.
 The whole batch shares it. Neither progress nor unrelated traffic renews it.
 Expiry is inclusive. Queue order is deadline order because all calls have
-the same allowance. One timer wakes the connection for the oldest call.
+the same allowance, but for a delete that waited for the reserve: its
+interval runs from its call (step 2 of a call), so its deadline can come
+before that of the oldest call. One timer wakes the connection for the
+earliest deadline.
 The timer can run late, so the sender checks again at take, on every
 socket send attempt and at send completion. An expired queued call leaves
 with `Unavailable` unless a higher-priority condition decides it. Expiry
@@ -1526,6 +1529,13 @@ else; otherwise the reply releases it. The master sends a write's reply
 before its transaction, so the child's `Applied` of that transaction
 always follows the release.
 
+**The lock of the calls.** The lock of PendingRequests may take the lock of
+the memory budget inside it: a request released under it returns its bytes,
+which may wake a waiter of the budget. The budget never calls back under its
+own lock, so the order is never reversed. Outcomes are published and the
+link is cancelled outside the lock of the calls. Only the sender releases
+the request it is sending, even if a deadline ends the caller first.
+
 **Loss, close and expiry.** For each unanswered call, proof the master could
 not execute it gives `Unavailable`. Otherwise the result is
 `IndeterminateOutcome`. Nothing is replayed. A confirmed answer stands.
@@ -1549,10 +1559,10 @@ acknowledges the last one it applied (Applied(sequence), once for each burst it 
 within a transaction of several frames as well; ApplyNextAsync). So under a stream that never
 pauses it still sends an Applied at least once for each fill of its receive buffer. An Applied
 sent only at the end of a transaction would wait as long as each transaction ended with a
-whole frame of the next one already received. It does not send the
-Applied itself: one task sends on the connection, the sender of the child
-(Forwarding.ChildSender), which also sends lock requests and forwarded writes. The follower
-publishes its applied sequence to it and wakes it, and the sender sends the newest one.
+whole frame of the next one already received. The follower does not send the Applied
+itself: one task sends on the connection, the sender of the child (Forwarding.ChildSender),
+which also sends lock requests and forwarded writes. The follower publishes its applied
+sequence to it and wakes it, and the sender sends the newest one.
 Reads go on meanwhile: they are protected by epochs, as on a master, and never wait for an
 application. Retired memory is freed by the applying thread (ReceivedChanges.Publish).
 
