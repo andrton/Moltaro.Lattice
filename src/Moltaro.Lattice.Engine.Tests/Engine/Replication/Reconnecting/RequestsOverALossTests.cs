@@ -136,6 +136,7 @@ public sealed class RequestsOverALossTests
         Assert.Equal(LatticeOperationStateEnum.Committed, status.State);
         Assert.Equal(1UL, Assert.Single(RequestsOf(pass)).CorrelationId);
         var next = await InsertAsync(child, 2);
+        Assert.Equal(status.Result!.Value.Position.Sequence + 1, next.Position.Sequence);
         Assert.Equal(next.Position, master.Position);
     }
 
