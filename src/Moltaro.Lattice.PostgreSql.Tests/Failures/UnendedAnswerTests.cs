@@ -10,9 +10,6 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 // same (docs/design/milestone-1-engine-contract.md, "How a failure of the store ends").
 public sealed class UnendedAnswerTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    // The connect timeout of the provider's connections, which bounds the cancel request of Npgsql.
-    private const int ConnectSeconds = 3;
-
     // By then the driver has read what did arrive of the answer.
     private static readonly TimeSpan _token = TimeSpan.FromSeconds(1);
 
@@ -111,8 +108,7 @@ public sealed class UnendedAnswerTests(PostgreSqlDatabase database) : IClassFixt
             using var bound = new CancellationTokenSource(TestWait.Bound);
             await using var proxy = new NetworkProxy(database.ConnectionString);
             var store = $"{name}_{failures.Count + 1}";
-            var provider = new LatticePostgreSqlProvider(
-                new NpgsqlConnectionStringBuilder(proxy.ConnectionString) { Timeout = ConnectSeconds }.ConnectionString, store);
+            var provider = new LatticePostgreSqlProvider(proxy.ConnectionString, store);
             var session = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 0, bound.Token);
             await session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(1)) },
                 ProgressReports.Ignored, bound.Token);
