@@ -233,14 +233,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         Enter();
         try
         {
-            var head = Head;
-            Assert.Equal(head.Sequence, expectedSequence);
-            Assert.True(lastRootId >= head.LastRootId);
-            Assert.False(admissionState.IsEmpty);
-            var state = admissionState.ToArray();
+            // Counted before the checks: the engine takes a failed one for an unknown outcome and may recover from it.
             var group = decisions.ToArray();
             var ids = group.Select(decision => decision.Admission.OperationId).ToArray();
-            Assert.Equal(ids.Length, ids.Distinct().Count());
             if (ids.Length == 0)
             {
                 StateCommits++;
@@ -249,6 +244,13 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             {
                 Commits.Add(ids);
             }
+
+            var head = Head;
+            Assert.Equal(head.Sequence, expectedSequence);
+            Assert.True(lastRootId >= head.LastRootId);
+            Assert.False(admissionState.IsEmpty);
+            var state = admissionState.ToArray();
+            Assert.Equal(ids.Length, ids.Distinct().Count());
 
             CommitProgress = reportProgress;
             if (Committing is not null)
