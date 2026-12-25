@@ -335,6 +335,8 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         DisableBackgroundMaintenance = true,
         OperationTime = Time,
         DeliveryTime = delivery,
+        // Nobody moves it: a request of several frames has as long as the test needs to be whole.
+        ChildSilenceTime = new ControlledTime(),
         Persistence = persistence,
         BeforeChildLoadReservation = bytes =>
         {

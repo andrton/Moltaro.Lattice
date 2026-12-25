@@ -5,7 +5,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 // Move only the child's clock. Master delivery and local application have separate budgets.
 internal static class ForwardingDeadline
 {
-    internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
+    // Longer than any test runs: the master counts on the system's clock within what time a request has to be whole.
+    internal static readonly TimeSpan Interval = TimeSpan.FromHours(1);
+
     internal static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     internal static LatticeDatabaseOptions Options(Uri address) => new()
