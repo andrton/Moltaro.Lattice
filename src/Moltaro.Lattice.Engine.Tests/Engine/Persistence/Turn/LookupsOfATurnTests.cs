@@ -1,0 +1,103 @@
+using Moltaro.Lattice.Access;
+using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Turn;
+
+// A turn of the store asks for the receipts of every retry that waits for it in one query
+// (ILatticePersistenceSession.FindReceiptsAsync), and a status request that waits with them goes in the same one. A commit
+// is held in the store while they gather, so that they all wait for the next turn.
+public sealed class LookupsOfATurnTests
+{
+    // One place of admission is the held commit's, so 31 retries are the most that wait for one turn.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(31)]
+    public async Task The_retries_that_wait_for_one_turn_are_looked_up_in_one_query_and_each_gets_its_original_result(int retries)
+    {
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider);
+        var originals = await InsertAsync(master, retries);
+
+        var repeats = await GatherAsync(master, provider, () => RepeatAll(master, originals));
+
+        Assert.Equal(originals, await Task.WhenAll(repeats).WaitAsync(Bound));
+        Assert.Equal(originals.Select(original => original.OperationId).ToHashSet(), Assert.Single(provider.LookupCalls).ToHashSet());
+        Assert.Equal(retries + 1, provider.Journal.Count);
+    }
+
+    [Fact]
+    public async Task A_status_request_that_waits_for_the_turn_with_retries_goes_in_their_query()
+    {
+        var waits = 0;
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider, waitingForTurn: () => Interlocked.Increment(ref waits));
+        var originals = await InsertAsync(master, 4);
+        Task<LatticeOperationStatus> asking = null!;
+
+        var repeats = await GatherAsync(master, provider, () =>
+        {
+            var before = Volatile.Read(ref waits);
+            asking = master.GetOperationStatusAsync(originals[0].OperationId).AsTask();
+            Assert.True(Volatile.Read(ref waits) > before, "The status request did not wait for the turn.");
+            return RepeatAll(master, originals[1..]);
+        });
+
+        Assert.Equal(originals[0], (await asking.WaitAsync(Bound)).Result);
+        Assert.Equal(originals[1..], await Task.WhenAll(repeats).WaitAsync(Bound));
+        Assert.Equal(originals.Select(original => original.OperationId).ToHashSet(), Assert.Single(provider.LookupCalls).ToHashSet());
+    }
+
+    // The connection to the store fails under the query. The master takes the store back and asks again for all of them.
+    [Fact]
+    public async Task A_query_that_lost_the_store_is_made_again_for_every_retry_of_the_turn()
+    {
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider);
+        var originals = await InsertAsync(master, 4);
+        provider.LookingUp = _ =>
+        {
+            provider.LookingUp = null;
+            throw new IOException("The connection to the store failed.");
+        };
+
+        var repeats = await GatherAsync(master, provider, () => RepeatAll(master, originals));
+
+        Assert.Equal(originals, await Task.WhenAll(repeats).WaitAsync(Bound));
+        Assert.Equal(2, provider.LookupCalls.Count);
+        Assert.All(provider.LookupCalls, query => Assert.Equal(originals.Length, query.Length));
+        Assert.Equal(originals.Length + 1, provider.Journal.Count);
+    }
+
+    // One piece each, from 1.
+    private static async Task<LatticeWriteResult[]> InsertAsync(EngineDatabase master, int count)
+    {
+        var results = new LatticeWriteResult[count];
+        for (var place = 0; place < count; place++)
+        {
+            results[place] = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(place + 1, 4));
+        }
+
+        return results;
+    }
+
+    private static Task<LatticeWriteResult>[] RepeatAll(EngineDatabase master, LatticeWriteResult[] originals) =>
+        [.. originals.Select(original =>
+            master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of((long)original.Position.Sequence, 4), original.OperationId).AsTask())];
+
+    // Makes the requests while a commit is held in the store, and lets the commit end.
+    private static async Task<Task<LatticeWriteResult>[]> GatherAsync(EngineDatabase master, ControlledProvider provider,
+        Func<Task<LatticeWriteResult>[]> request)
+    {
+        using var commit = new HeldEngineCallback();
+        provider.Committing = _ => commit.HoldAsync();
+        var held = master.Set("Piece").DeleteAsync(1_000L).AsTask();
+        await commit.ReachedAsync(held);
+        provider.Committing = null;
+        Assert.Empty(provider.LookupCalls);
+        var requests = request();
+        commit.Release();
+        await held.WaitAsync(Bound);
+        return requests;
+    }
+}

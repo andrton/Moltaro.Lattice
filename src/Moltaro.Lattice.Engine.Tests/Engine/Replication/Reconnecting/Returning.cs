@@ -1,0 +1,97 @@
+using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Replication;
+using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
+
+// The children of the tests of a reconnect: how they open, and what those tests expect of a child that is away and of
+// one that came back. The rows of the status are those of the guide on replication.
+internal static class Returning
+{
+    // Its pauses are short, so that a child on the clock of the machine soon tries again. Its SlowPeerTimeout lies beyond
+    // the bound: a request that ends within the bound did not end because its time was up.
+    public static LatticeDatabaseOptions ChildOptions(Uri address, TimeSpan? shortest = null, TimeSpan? longest = null,
+        TimeSpan? openTimeout = null, TimeSpan? synchronization = null, Action<LatticeOperationId>? submitting = null, long? memoryLimit = null) => new()
+        {
+            DatabaseName = TestOptions.DatabaseName,
+            Role = LatticeRoleEnum.Child,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            MasterUri = address,
+            OpenTimeout = openTimeout ?? Bound,
+            SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
+            SynchronizationTimeout = synchronization ?? Bound,
+            ShortestReconnectPause = shortest ?? TimeSpan.FromMilliseconds(10),
+            LongestReconnectPause = longest ?? TimeSpan.FromMilliseconds(50),
+            OperationSubmitting = submitting,
+            MemoryLimit = memoryLimit,
+        };
+
+    public static Task<EngineDatabase> OpenChildAsync(ReturningLink link, EngineTestInputs? inputs = null, TimeSpan? synchronization = null,
+        Action<LatticeOperationId>? submitting = null) =>
+        ReplicationNodes.OpenChildAsync(ChildOptions(link.Address, synchronization: synchronization, submitting: submitting), inputs ?? new EngineTestInputs());
+
+    // It keeps what a lost child lacks, and waits for a child's Hello, for longer than any test takes.
+    public static Task<EngineDatabase> OpenMasterAsync(EngineTestInputs? inputs = null) =>
+        DeliveryMaster.OpenAsync(timeout: ReplicationNodes.BeyondTheBound, inputs: inputs);
+
+    public static Task<LatticeWriteResult> InsertAsync(EngineDatabase node, long key, CancellationToken token = default) =>
+        node.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(key, 8), token).AsTask();
+
+    // The same instance has come back over the connection of the number given and follows its master again.
+    public static async Task<LinkPass> BackAsync(EngineDatabase child, ReturningLink link, int pass)
+    {
+        var next = await link.PassAsync(pass);
+        await Eventually.HoldsAsync(() => IsIn(child, LatticeConnectionStateEnum.Connected, LatticeStatusReasonEnum.None),
+            () => $"The child connected again and does not follow its master: {Describe(child)}.");
+        return next;
+    }
+
+    // As above, from the position it had: nothing of the database was sent to it a second time.
+    public static async Task<LinkPass> ResumedAsync(EngineDatabase child, ReturningLink link, int pass = 2)
+    {
+        var next = await BackAsync(child, link, pass);
+        Assert.DoesNotContain(next.FromMaster, frame => frame.Kind is FrameKindEnum.Schema or FrameKindEnum.Blocks);
+        return next;
+    }
+
+    // The child is away for the reason given and says so.
+    public static Task AwayAsync(EngineDatabase child, LatticeStatusReasonEnum reason) =>
+        Eventually.HoldsAsync(() => IsIn(child, LatticeConnectionStateEnum.Disconnected, reason),
+            () => $"The child is not Ready and Disconnected for {reason}: {Describe(child)}.");
+
+    // The row of a child without its master, for the reason given: it answers reads from the last state it applied, here
+    // the piece of the key held, refuses writes and lock requests, and goes on waiting for the position.
+    public static async Task ExpectAwayAsync(EngineDatabase child, LatticeStatusReasonEnum reason, long held, Task waiting)
+    {
+        await AwayAsync(child, reason);
+        Assert.NotNull(child.Set<PieceSchema.Piece>().Get(held));
+        await ErrorAsync(InsertAsync(child, 1_000), LatticeErrorEnum.Unavailable);
+        await ErrorAsync(child.Locks.AcquireExclusiveAsync("away").AsTask(), LatticeErrorEnum.Unavailable);
+        Assert.False(waiting.IsCompleted, "A wait for a position ended while the child had no master.");
+    }
+
+    // The sequences of the transactions the master sent over the connection, each of one frame, in their order.
+    public static ulong[] TransactionsOf(LinkPass pass) =>
+        [.. pass.FromMaster.Where(frame => frame.Kind == FrameKindEnum.Transaction).Select(TransactionPayload.SequenceOf)];
+
+    public static LatticePosition Ahead(LatticePosition position, ulong by) => new(position.History, position.Leadership, position.Sequence + by);
+
+    public static long[] KeysOf(EngineDatabase node) => [.. node.Set<PieceSchema.Piece>().Enumerate().Select(piece => piece.Id).Order()];
+
+    // The master learned that its connections ended; it runs so many.
+    public static Task MasterServesAsync(EngineDatabase master, int children) => Silence.ChildSilence.MasterServesAsync(master, children);
+
+    private static string Describe(EngineDatabase child)
+    {
+        var status = child.GetLocalStatus();
+        return $"{status.State}, {status.Connection}, {status.Reason}";
+    }
+
+    private static bool IsIn(EngineDatabase child, LatticeConnectionStateEnum connection, LatticeStatusReasonEnum reason)
+    {
+        var status = child.GetLocalStatus();
+        return status.State == LatticeDatabaseStateEnum.Ready && status.Connection == connection && status.Reason == reason;
+    }
+}
