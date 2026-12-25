@@ -138,7 +138,7 @@ internal sealed class Follower
         {
             while (_applied < end.Readiness)
             {
-                if (!await ApplyNextAsync(reading, acknowledges: false, cancellationToken).ConfigureAwait(false))
+                if (!await ApplyNextAsync(reading, ready: false, cancellationToken).ConfigureAwait(false))
                 {
                     throw new LatticeException(LatticeErrorEnum.Unavailable, "The master closed before this child had applied the transactions up to its readiness position.");
                 }
@@ -183,7 +183,7 @@ internal sealed class Follower
 
             while (following)
             {
-                following = await ApplyNextAsync(reading, acknowledges: true, ending.Token).ConfigureAwait(false);
+                following = await ApplyNextAsync(reading, ready: true, ending.Token).ConfigureAwait(false);
             }
 
             _pending.Closed();
@@ -253,7 +253,7 @@ internal sealed class Follower
     // than the transactions whose last frames one fill of the buffer holds (Replication.FrameConnection). An
     // Applied sent only at the end of a transaction would wait as long as each transaction ended with a whole
     // frame of the next one already received, which a stream of transactions of several frames can keep up.
-    private async Task<bool> ApplyNextAsync(ReadProgress reading, bool acknowledges, CancellationToken cancellationToken)
+    private async Task<bool> ApplyNextAsync(ReadProgress reading, bool ready, CancellationToken cancellationToken)
     {
         ulong sequence = 0;
         uint effectCount = 0;
@@ -264,7 +264,7 @@ internal sealed class Follower
         {
             // A buffered frame needs no socket operation to observe cancellation.
             cancellationToken.ThrowIfCancellationRequested();
-            if (acknowledges && !_link.Connection.HoldsFrame)
+            if (ready && !_link.Connection.HoldsFrame)
             {
                 Acknowledge();
             }
@@ -274,7 +274,7 @@ internal sealed class Follower
             {
                 frame = await _link.Connection.ReceiveAsync(reading, cancellationToken).ConfigureAwait(false);
             }
-            catch (TimeoutException) when (acknowledges)
+            catch (TimeoutException) when (ready)
             {
                 // No byte was read from the master for PeerSilenceTimeout.
                 _pending.ExpireReceive();
@@ -301,7 +301,7 @@ internal sealed class Follower
 
             if (frame.Kind == FrameKindEnum.LockReply)
             {
-                if (!acknowledges || _replies.ReplyInProgress)
+                if (!ready || _replies.ReplyInProgress)
                 {
                     throw Protocol.Invalid("A lock reply must follow readiness and cannot split a write reply.");
                 }
@@ -312,7 +312,7 @@ internal sealed class Follower
 
             if (frame.Kind == FrameKindEnum.Heartbeat)
             {
-                if (!acknowledges || _assembler.InProgress || _replies.ReplyInProgress)
+                if (!ready || _assembler.InProgress || _replies.ReplyInProgress)
                 {
                     throw Protocol.Invalid("A heartbeat is valid only after readiness, between whole transactions and replies.");
                 }
@@ -336,13 +336,13 @@ internal sealed class Follower
             }
 
             // Before Ready the child has sent no requests, so even a first reply fragment is invalid.
-            if (frame.Kind != FrameKindEnum.Transaction && !(acknowledges && frame.Kind == FrameKindEnum.WriteReply))
+            if (frame.Kind != FrameKindEnum.Transaction && !(ready && frame.Kind == FrameKindEnum.WriteReply))
             {
                 throw Protocol.Invalid($"The master sent a {frame.Kind} frame where the stream of its transactions comes.");
             }
 
             var refused = AcceptFrame(frame, received, out var complete, out sequence, out effectCount, out effects);
-            if (refused is { } beforeReady && !acknowledges)
+            if (refused is { } beforeReady && !ready)
             {
                 // Before Ready a frame the child cannot hold ends the open Unavailable (ChildLoad.OpenFailure).
                 throw new BudgetRefusedException(beforeReady);
@@ -405,7 +405,7 @@ internal sealed class Follower
 
         // The effects stay where they were received: no frame is received while the suspension lasts.
         await WhileSuspendedAsync(cancellationToken).ConfigureAwait(false);
-        var pressure = _changes.Apply(sequence, effects, effectCount, ready: acknowledges, retry: false, cancellationToken);
+        var pressure = _changes.Apply(sequence, effects, effectCount, ready, retry: false, cancellationToken);
 
         // Once Ready, a transaction the child cannot hold waits for memory, after the idle pieces of the buffer of
         // transactions are returned (docs/design/milestone-1-engine-contract.md, "Assembly", "Capacity"). The pressure
