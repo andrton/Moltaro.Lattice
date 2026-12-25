@@ -119,6 +119,28 @@ public sealed class UnreadTimeTests
         _tail.ReadOn(child);
     }
 
+    // Another child goes on confirming, so the master has let go of what the ended one lacked before it reads that one on.
+    [Fact]
+    public void A_child_ended_by_the_byte_limit_while_it_is_not_read_leaves_the_other_child_alone()
+    {
+        var unread = Subscribe(0);
+        var other = Subscribe(0);
+        _tail.StopReading(unread);
+        for (var sequence = 1UL; sequence <= 1000; sequence++)
+        {
+            Append(_tail, sequence, 1);
+            other.Sent = sequence;
+            Assert.True(_tail.Acknowledge(other, sequence - 1));
+        }
+
+        _tail.ReadOn(unread);
+        Assert.Equal(1, _tail.CursorCount);
+        Pass(Timeout - Tick);
+        Assert.Equal(1, _tail.CursorCount);
+        Pass(Tick);
+        Assert.False(_tail.Retains);
+    }
+
     // The timer wakes for nobody while the only child that owes a confirmation is not read.
     [Fact]
     public void No_timer_is_armed_for_a_child_that_is_not_read()
