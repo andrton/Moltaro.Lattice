@@ -27,15 +27,8 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
 
     public CancellationToken Disconnected => _disconnected.Token;
 
-    public ValueTask<ILatticeLockHandle?> AcquireAsync(string name, LatticeLockModeEnum mode,
-        TimeSpan timeout, bool tryOnly, CancellationToken cancellationToken = default)
-    {
-        LockCodec.Validate(name, timeout);
-        return AcquireValidatedAsync(name, mode, timeout, tryOnly, cancellationToken);
-    }
-
-    internal ValueTask<ILatticeLockHandle?> AcquireValidatedAsync(string name, LatticeLockModeEnum mode,
-        TimeSpan timeout, bool tryOnly, CancellationToken cancellationToken)
+    // Null only once the master has said that the lock is busy. The caller has validated the name and the timeout.
+    public ValueTask<ILatticeLockHandle?> AcquireAsync(string name, LatticeLockModeEnum mode, TimeSpan timeout, CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
         {
@@ -66,11 +59,11 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
         }
 
         Notify();
-        return DeliverAsync(exchange, name, mode, tryOnly, cancellationToken);
+        return DeliverAsync(exchange, name, mode, cancellationToken);
     }
 
     private async ValueTask<ILatticeLockHandle?> DeliverAsync(LockExchange exchange, string name, LatticeLockModeEnum mode,
-        bool tryOnly, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         var cleanup = true;
         try
@@ -86,8 +79,7 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
                     throw Unavailable();
                 }
 
-                return tryOnly ? null : throw new LatticeException(
-                    LatticeErrorEnum.LockAcquisitionTimeout, "The advisory lock was still busy when its wait expired.");
+                return null;
             }
 
             if (reply is not { Kind: LockReplyKindEnum.Granted } grant)
@@ -111,13 +103,6 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
                 cleanup = false;
                 return handle;
             }
-        }
-        catch (LatticeException error) when (error.Error == LatticeErrorEnum.SynchronizationTimeout && _ended)
-        {
-            // The position clock can observe a lost master before the linked
-            // cancellation reaches this waiter.
-            cancellationToken.ThrowIfCancellationRequested();
-            throw Unavailable();
         }
         catch (OperationCanceledException)
         {

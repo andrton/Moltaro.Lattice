@@ -90,7 +90,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
             return child is null
                 ? ValueTask.FromException<ILatticeLockHandle?>(new LatticeException(LatticeErrorEnum.Unavailable,
                     "This child has no connection to its master."))
-                : child.AcquireValidatedAsync(name, mode, timeout, tryOnly: true, token);
+                : child.AcquireAsync(name, mode, timeout, token);
         }
 
         var segment = Segment(name);

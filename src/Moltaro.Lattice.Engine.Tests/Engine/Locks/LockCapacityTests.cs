@@ -25,7 +25,7 @@ public sealed class LockCapacityTests
         for (var index = 0; index < Count; index++)
         {
             var name = distinct ? $"department:{index}" : "team";
-            acquiring[index] = client.AcquireAsync(name, LatticeLockModeEnum.Shared, Bound, tryOnly: false).AsTask();
+            acquiring[index] = client.AcquireAsync(name, LatticeLockModeEnum.Shared, Bound, CancellationToken.None).AsTask();
         }
 
         await ExchangeAsync();
