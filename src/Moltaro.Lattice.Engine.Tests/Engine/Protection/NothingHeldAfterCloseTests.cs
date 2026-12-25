@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Engine.Text;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -99,6 +100,29 @@ public sealed class NothingHeldAfterCloseTests
 
         await child.CloseAsync().AsTask().WaitAsync(Bound);
 
+        await ExpectNoneHeldAsync(parts);
+        GC.KeepAlive(child);
+    }
+
+    // A child whose master is away spends its time in the pause between two attempts to reach it. The pause ends with the
+    // close and leaves no timer.
+    [Fact]
+    public async Task Child_closed_while_it_waits_for_its_next_attempt_closes_at_once_and_holds_none_of_its_parts()
+    {
+        var pause = TimeSpan.FromSeconds(3);
+        var time = new ControlledTime();
+        await using var master = await Returning.OpenMasterAsync();
+        await Returning.InsertAsync(master, 1);
+        await using var link = ReturningLink.Start(master.ListenUri!);
+        var child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(link.Address, pause, pause), StoppedClocks(time));
+        var parts = ReferenceChild(child);
+        link.Cut(refusing: true);
+        await link.AttemptAsync(2);
+        await Eventually.HoldsAsync(() => time.HasTimerDueIn(pause), "The child does not pause before its next attempt.");
+
+        await child.CloseAsync().AsTask().WaitAsync(Bound);
+
+        Assert.Equal(0, time.LiveTimers);
         await ExpectNoneHeldAsync(parts);
         GC.KeepAlive(child);
     }
@@ -253,9 +277,9 @@ public sealed class NothingHeldAfterCloseTests
     }
 
     // An instance whose clocks stand still: a timer that keeps a part for some time after the close keeps it for good.
-    private static EngineTestInputs StoppedClocks()
+    private static EngineTestInputs StoppedClocks(ControlledTime? clock = null)
     {
-        var time = new ControlledTime();
+        var time = clock ?? new ControlledTime();
 
         return new EngineTestInputs
         {
