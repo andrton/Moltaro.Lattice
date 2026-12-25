@@ -290,9 +290,14 @@ public sealed class LatticeDatabaseOptions
     /// </para>
     /// <para>
     /// Raise the limit to let a child catch up after a burst of writes at the cost of
-    /// retaining more memory. When a child exceeds the limit, the master disconnects it.
-    /// A ready child can still serve local reads that may be stale. Reopen it to load
-    /// current data. The time limit in <see cref="SlowPeerTimeout"/> still applies.
+    /// retaining more memory. When a child exceeds the limit, the master disconnects it and
+    /// keeps nothing more for it. The child still serves local reads that may be stale, and
+    /// reports <see cref="LatticeStatusReasonEnum.ReloadRequired"/> once its master has told it:
+    /// close it and open a new one. The time limit in <see cref="SlowPeerTimeout"/> still applies.
+    /// </para>
+    /// <para>
+    /// A child that lost its connection keeps its place within the same two limits, so it can go on
+    /// from its position when it is back.
     /// </para>
     /// <para>
     /// <see cref="Validate"/> rejects a nonpositive value with
@@ -360,8 +365,14 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// Allow more time if children regularly need longer to apply a large write. This
     /// can delay shutdown and keep changes in memory longer. The byte limit in
-    /// <see cref="PendingDeliveryByteLimit"/> still applies. Reopen a disconnected child
-    /// to resume replication.
+    /// <see cref="PendingDeliveryByteLimit"/> still applies.
+    /// </para>
+    /// <para>
+    /// The master keeps the changes of a child that lost its connection for this long too, counted
+    /// from the oldest change the child lacks, or from the loss while nobody writes. A child that
+    /// is back within that time resumes from its position; a later one can need a load
+    /// (<see cref="LatticeStatusReasonEnum.ReloadRequired"/>). A child that was closed leaves
+    /// nothing behind.
     /// </para>
     /// <para>
     /// A write through a child needs the window of its ID to hold the sum of three times: two
@@ -496,7 +507,8 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// When the time has passed, a child disconnects with
     /// <see cref="LatticeStatusReasonEnum.MasterTimeout"/>. Local reads remain available at the last
-    /// applied position and can be stale. Reopen the child to resume replication.
+    /// applied position and can be stale, and the child connects again by itself
+    /// (<see cref="ShortestReconnectPause"/>).
     /// </para>
     /// <para>
     /// A master ends the connection of the child. The waiting lock requests of that child are
@@ -545,9 +557,9 @@ public sealed class LatticeDatabaseOptions
     /// </summary>
     /// <remarks>
     /// This value does not travel with a write through a child: the master orders the write by
-    /// what it has itself. On a child that has lost its master the wait ends at once, because the
-    /// position cannot arrive; so does the wait of a write through a child that has faulted after
-    /// its master committed the write.
+    /// what it has itself. On a child that has lost its master the wait goes on, because the child
+    /// connects again by itself and can reach the position in time. The wait of a write through a
+    /// child that has faulted after its master committed the write ends at once.
     /// </remarks>
     public TimeSpan SynchronizationTimeout { get; init; } = TimeSpan.FromSeconds(10);
 

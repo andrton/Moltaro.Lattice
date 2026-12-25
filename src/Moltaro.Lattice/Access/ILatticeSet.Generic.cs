@@ -89,10 +89,11 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// After a confirmed commit the child waits separately for local application, so the
 /// next read sees the write or a later change. If the child cannot confirm application
-/// before the synchronization wait expires, or because it closes, faults or loses its
-/// master, the call reports <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with
+/// before the synchronization wait expires, or because it closes or faults, the call reports
+/// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with
 /// <see cref="LatticeException.CommittedPosition"/> set. The message explains why the wait
-/// ended when known. Do not repeat the write.
+/// ended when known. Do not repeat the write. A child that loses its master during this wait
+/// goes on waiting: the call succeeds when it is back in time.
 /// </para>
 /// <para>
 /// Do not change the entity, its collections or its byte arrays until the write completes:

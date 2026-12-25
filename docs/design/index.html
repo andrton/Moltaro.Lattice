@@ -426,8 +426,14 @@ keeps its applied position and local reads. It retains the blocked frame or asse
 transaction and retries in order on the same connection when useful capacity returns.
 Only a fully applied transaction advances its applied position. If the shortage
 persists, the master can disconnect the child. The child keeps its last applied
-state for local reads. To resume replication, open a new child. Automatic
-reconnection and reload are planned.</p>
+state for local reads.</p>
+<p>A child that loses its master connects again by itself, at once and then with growing
+pauses, and never gives up while it is open. It names the position it has applied. The master
+holds what the child lacks for up to <code>SlowPeerTimeout</code> and within the same byte limit as for
+a connected child, so a short interruption needs no load. When the
+master no longer holds it, or the child holds a state the master does not have, the child
+reports <code>ReloadRequired</code> and serves what it has: close it and open it again. Automatic reload
+is planned. See <a href="milestone-1-engine-contract.md#coming-back">coming back</a>.</p>
 <p>Once a child is open, each node waits up to its own <code>PeerSilenceTimeout</code> for
 the next byte from the other. The default is 30 seconds on a master and
 20 seconds on a child. A node with nothing to send gives a heartbeat after a
@@ -487,13 +493,14 @@ The next request carries that position, which includes its history and the leade
 wrote it, to any child and waits
 there once for at least that position with <code>WaitForPositionAsync</code>, with a timeout; then it
 reads and writes as usual. No read or write takes a position. If the
-child does not apply a committed write in time, or closes, faults or loses its master
+child does not apply a committed write in time, or closes or faults
 before it has, <code>SynchronizationTimeout</code> carries the committed position.
 The message explains how the wait ended. Never submit the write again.</p>
 <p>If the store fails over and loses commits, the next master writes other data under their
 sequences. A wait for the position of a lost commit fails with <code>HistoryMismatch</code>, or on a
 child that does not know its leadership with <code>SynchronizationTimeout</code>; it never succeeds on the
-other data. The <a href="../decisions/session-consistency.md#a-position-names-its-leadership">decision</a>
+other data. A loss of the master does not end a wait: it succeeds when the child is back in
+time. The <a href="../decisions/session-consistency.md#a-position-names-its-leadership">decision</a>
 has the rule.</p>
 <figure class="diagram" aria-labelledby="session-caption">
   <figcaption class="diagram-head" id="session-caption"><span class="diagram-title">The next request can use another pod</span><span class="diagram-label">Same history H</span></figcaption>
@@ -519,10 +526,9 @@ bounds the encoded bytes beyond its one largest unconfirmed transaction.
 <code>SlowPeerTimeout</code> limits the age of the oldest such transaction, a stalled
 send and the time all connections get to finish together during shutdown.
 The time in which the master does not read a child is left out of that age.
-A child that crosses a bound loses its claim. See
+A child that crosses a bound loses its claim, connected or not. See
 <a href="milestone-1-engine-contract.md#the-tail-of-the-children">delivery and release</a>.
-In the planned reconnect flow a child that needs changes the master no longer
-holds reloads fully. An empty restarted child cannot serve data offline.</p>
+An empty restarted child cannot serve data offline.</p>
 <p><a id="deployment"></a>
 <a id="control-and-maintenance"></a></p>
 <h2 id="operations-and-milestone-scope">Operations and milestone scope</h2>

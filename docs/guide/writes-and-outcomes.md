@@ -181,9 +181,9 @@ write refused before it got one: it never executed.
   [repeating the original request](#repeating-the-original-request) shows. If an earlier
   attempt with that ID did run, the repeat returns its outcome instead of running it
   twice. Submit a write without an ID again as a new write. On a child, check
-  `GetLocalStatus().Connection` first: a `Disconnected` child does not reconnect by itself,
-  so open a new child and repeat through it
-  ([master and children](replication.md#when-a-child-falls-behind-or-disconnects)).
+  `GetLocalStatus()` first: a `Disconnected` child connects again by itself, so repeat once it
+  is `Connected`. With the `Reason` `ReloadRequired` or `MasterRefused` it does not come back
+  without you ([master and children](replication.md#when-a-child-falls-behind-or-disconnects)).
 - **`Closed`.** The instance was closed while the write waited. Repeat on an open instance.
 - **Any other state.** The instance is not open yet. Call `OpenAsync`, or await the call
   already made, then repeat.

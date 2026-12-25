@@ -33,6 +33,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// answer, including a lost reply, leaves the outcome <see cref="LatticeOperationStateEnum.Unknown"/>.
     /// </summary>
     /// <remarks>
+    /// A child that has lost its master answers <see cref="LatticeOperationStateEnum.Unknown"/> at
+    /// once; ask again when it is connected.
     /// A Durable master reports <see cref="LatticeOperationStateEnum.Unknown"/> until the
     /// group of the write commits; it never reports
     /// <see cref="LatticeOperationStateEnum.Pending"/>. For an inactive ID the master consults
@@ -120,6 +122,12 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// nothing is locked. Once the wait has succeeded, the reads that follow on this
     /// instance see that position or a later one. A reload or a change of history between
     /// the wait and a read never gives that read older or unrelated data as current.
+    /// </para>
+    /// <para>
+    /// A child that loses its master connects again by itself, and a wait goes on meanwhile: it
+    /// succeeds when the child is back and reaches the position in time. When the child comes back
+    /// to a master whose store lost the write of the position in a failover, the wait ends in
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/>.
     /// </para>
     /// <para>
     /// A wait in flight when the instance is closed ends in <see cref="LatticeErrorEnum.Unavailable"/>.

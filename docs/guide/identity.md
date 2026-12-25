@@ -421,8 +421,8 @@ A request is served, or it is refused in one of three ways:
   does not wait for the user's last save.
 - **`503`, and the cookie stays.** This server has not reached the position within the
   `SynchronizationTimeout` of its child, 10 seconds by default. A retry waits again. If every
-  retry fails, this server's child has usually lost its master: restart the server (see "When a
-  child loses its master" below). Rarely, PostgreSQL failed over and lost everything the master of
+  retry fails, this server's child has usually lost its master (see "When a child loses its
+  master" below). Rarely, PostgreSQL failed over and lost everything the master of
   that save wrote, and the child cannot tell such a save from one it has yet to receive. The
   `MaxAge` of the cookie bounds both: ten minutes after the last request that was served, the
   browser sends no cookie and is served again. That request does not wait for the user's last save,
@@ -440,13 +440,15 @@ may carry the older position. The next request then waits only for that one and 
 other request saved. A page whose next step depends on its save should not send other requests at
 the same time.
 
-**When a child loses its master.** A child does not reconnect by itself
+**When a child loses its master.** The child connects again by itself
 ([when a child falls behind or disconnects](replication.md#when-a-child-falls-behind-or-disconnects)).
-It still answers reads, but registrations and every other save on that server fail, and a request
-whose cookie carries a position the child has not reached gets `503`, at once when the child knows
-it has lost its master, and the cookie stays. After a restart of a MemoryOnly master the cookie is
-deleted instead, and the requests after it are served from the replaced data. Restart the process
-of that server: it opens a new child, which loads the current data.
+Until it is back it still answers reads, but registrations and every other save on that server fail,
+and a request whose cookie carries a position the child has not reached waits for the
+`SynchronizationTimeout` and then gets `503`; the cookie stays. After a longer outage or a restart of
+the master the child can report `ReloadRequired` in `GetLocalStatus()`: it cannot go on by itself.
+After a restart of a MemoryOnly master the cookie is then deleted instead, and the requests after it
+are served from the replaced data. Restart the process of that server: it opens a new child, which
+loads the current data.
 
 The [Identity sample](../../src/Moltaro.Lattice.Samples/Hosting/IdentitySample.cs) registers a user,
 checks a password, and adds a role, an external login and a passkey.

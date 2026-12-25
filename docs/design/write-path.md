@@ -328,14 +328,23 @@ independent of `Wake`. A registered waiter reads the target's reach time or the
 remaining budget, then the token, then the lifecycle word, and decides by the precedence
 of [the lifecycle of an instance](milestone-1-engine-contract.md#the-lifecycle-of-an-instance):
 `Closed` and `Faulted` outrank the token, and while the instance is healthy a cancelled
-token takes precedence over reach, loss of the master or expiry. The token can already be
+token takes precedence over reach or expiry. The token can already be
 cancelled while another callback delays notification. When the token callback resumes
 the wait, the clock reads the lifecycle word before propagating cancellation.
 
 The target of a wait is the sequence of its position once the position belongs to what the
 node holds ([below](#the-leadership-of-a-position)). A child waits for a position whose
 leadership it does not know with the target 2^64 - 1, which no publication reaches, so
-only its deadline, a loss of the master, a cancellation or a mark ends that wait.
+only its deadline, a cancellation, a mark or another line of leaderships ends that wait.
+
+The loss of the master decides nothing and wakes nobody: the child may come back in time. A
+child that comes back after a failover of its master takes the new line of leaderships before
+it publishes anything under it (`PositionClock.Continue`), and every registered wait is
+completed. Each compares the line it registered with to the one in force after it has read
+the evidence of its reach, and when they differ it decides again whether its position belongs
+to the new line: it ends with `HistoryMismatch` or registers again within the budget it
+began with. So none is reached by the same sequence of another leadership. A child that comes
+back to the same leaderships changes no wait.
 
 Close sets `Closed` in the lifecycle word first; from then on new reads, and new
 submissions to the forwarder of a child, are refused. Then it takes the read mark, and
@@ -356,8 +365,8 @@ After setting `Closed`, close wakes the position waiters outside the state lock
 before that wake. A result decided before `Closed` remains available to the
 caller. A forwarded write whose master reply has arrived and whose wait for its
 application on the child has not ended in success when the child closes ends in
-`SynchronizationTimeout` with the committed position, as at a fault, a loss of the
-master or a timeout ([replication and
+`SynchronizationTimeout` with the committed position, as at a fault or a timeout
+([replication and
 hosting](../decisions/replication-and-hosting.md), "Completion of a write forwarded
 through a child"). Successful completion of `CloseAsync` follows the end of protected
 operations and the release of the instance's native memory.
@@ -373,7 +382,7 @@ follows the mark has reached the clock.
 When the master has confirmed a forwarded write, an application timeout reports the
 committed position and the missed synchronization deadline. The child may have
 applied the position by the time the caller observes the error. The underlying failure
-identifies a lost master, a fault or the close when one of them ends the wait early.
+identifies a fault or the close when one of them ends the wait early.
 
 The clock gate protects in-memory waiter bookkeeping and its order is always the
 lock of the writes followed by the clock gate. A waiter takes only the clock gate
@@ -398,7 +407,9 @@ wait of a caller, of a local write and of a forwarded one.
   entry. The last 1,000 are kept, the one of this open among them, 16 bytes each.
 - **To a child.** The line travels in the reply to the Hello, and nothing else on the wire
   names a leadership. Within a connection it does not change, so each side finds the
-  leadership of a sequence in its own line.
+  leadership of a sequence in its own line. A child that comes back takes the line of the
+  new answer. The master resumes it only when its position belongs to that line, so what
+  the child holds keeps its meaning.
 - **A read of the position** takes the sequence first and the line after it, without a
   lock: a line is set before the first publication under it.
 - **What it costs.** A search starts at the newest leadership, so a write and the local

@@ -183,7 +183,9 @@ five seconds by default, although no standby has it. So do not promote a standby
 until it has caught up.
 
 If a failover lost writes all the same, nothing brings them back. Close the master, open it
-again, and replace its children, which still hold the lost writes. A wait for the position of a
+again, and replace the children that report `ReloadRequired`: they still hold the lost writes
+([when a child has to load again](replication.md#when-a-child-has-to-load-again)). A child without
+any goes on by itself. A wait for the position of a
 lost write then fails instead of returning other data
 ([reading your own writes](reading.md#reading-your-own-writes)); positions from before the loss
 stay valid. Read what the database holds now, and decide whether to make the writes again.
@@ -435,7 +437,9 @@ not taken yet. In any of these pauses it disconnects the child when:
 - the changes the child has not confirmed pass the master's `PendingDeliveryByteLimit`; or
 - the oldest of those changes becomes `SlowPeerTimeout` old.
 
-Open a new child to resume. If this repeats, raise the master's `MemoryLimit`.
+The child connects again by itself, or reports `ReloadRequired` when the master kept too little for
+it ([when a child has to load again](replication.md#when-a-child-has-to-load-again)). If this
+repeats, raise the master's `MemoryLimit`.
 
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).
 

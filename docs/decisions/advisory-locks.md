@@ -5,8 +5,8 @@
 The [sprint brief](../work/epic-1/sprints/s34a.md) gives the signatures, timeout
 policy and acceptance cases. The [S34 handoff](../work/epic-1/sprints/s34a-handoff.md)
 covers integration with reconnect and reload. [Acquisition](../guide/advisory-locks.md)
-works on the master and on connected children. Automatic reconnection is
-still planned.
+works on the master and on connected children. A child connects again by itself and takes
+no lock with it.
 
 ## Problem and scope
 
@@ -135,3 +135,6 @@ Resolve an uncertain write by its operation ID before deciding whether to repeat
   alternative checks one root version before and after the reads. It stays local
   when every writer changes that root in the same batch and the reader can retry.
   A remote lock instead requires the master even for an uncontended shared read.
+- A child could refuse every write after a loss until its lost handles are disposed. That
+  would protect a caller who ignores the loss token, but one long holder would stop all
+  writes of its node. Not built.

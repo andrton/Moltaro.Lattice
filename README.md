@@ -57,7 +57,8 @@ Works today:
 Not yet:
 
 - A master that cannot reach PostgreSQL within its recovery wait faults; you close and reopen it.
-- A child does not reconnect by itself; you open a new one.
+- A child that loses its master connects again by itself and goes on from its position. When the
+  master no longer holds what it lacks, it reports `ReloadRequired` and you open a new one.
 - There is no schema migration.
 
 > **The replication port has no authentication and no TLS.** Whoever reaches it can read the
@@ -321,9 +322,9 @@ open fails at once with `InvalidConfiguration`, so a wrong address cannot fill i
 database.
 
 A child answers reads from what it has applied, which may lag behind the master. If it loses
-its master it keeps answering local reads; open a new child to resume.
+its master it keeps answering local reads and connects again by itself.
 [Master and children](docs/guide/replication.md) covers the database name, delivery settings,
-local status and what to do when a child falls behind.
+local status and what to do when a child cannot go on.
 
 ## Reading your own writes
 

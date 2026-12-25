@@ -47,6 +47,7 @@ LatticeSchema schema = null!;
     (PostgreSqlSample.RunAsync, Implemented),
     (IdentitySample.RunAsync, Implemented),
     (AdvisoryLocksSample.RunAsync, Implemented),
+    (ReconnectSample.RunAsync, Implemented),
 ];
 
 string[] files = [.. samples.Select(sample => FileOf(sample.Run.Method.DeclaringType!))];

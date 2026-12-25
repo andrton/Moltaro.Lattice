@@ -36,7 +36,7 @@ public enum LatticeStatusReasonEnum
     /// <summary>
     /// A ready child waited <see cref="LatticeDatabaseOptions.PeerSilenceTimeout"/>
     /// and read no byte from its master. The child stays ready for local reads but is disconnected.
-    /// Reopen it to resume replication.
+    /// It connects again by itself.
     /// </summary>
     MasterTimeout = 8,
 
