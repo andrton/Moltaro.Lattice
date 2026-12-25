@@ -25,6 +25,8 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private byte[]? _heldFrom;
     private long? _bytesPerSecond;
     private long _forwarded;
+    private long _actionAt;
+    private Action? _action;
 
     public NetworkProxy(string connectionString)
     {
@@ -103,6 +105,17 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     pair.Taken = 0;
                 }
             }
+        }
+    }
+
+    // Runs the action once, when the server has been given that many bytes of what the clients send from now on and
+    // before it is given more; null disarms it. The action runs outside the gate, on the thread that forwards.
+    public void AtByte(long bytes, Action? action)
+    {
+        lock (_gate)
+        {
+            _actionAt = _forwarded + bytes;
+            _action = action;
         }
     }
 
@@ -412,6 +425,8 @@ internal sealed class NetworkProxy : IAsyncDisposable
                 {
                     await pair.ServerStream.WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
                 }
+
+                DueAction()?.Invoke();
             }
         }
         catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
@@ -439,6 +454,21 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
+    private Action? DueAction()
+    {
+        lock (_gate)
+        {
+            if (_action is null || _forwarded < _actionAt)
+            {
+                return null;
+            }
+
+            var due = _action;
+            _action = null;
+            return due;
+        }
+    }
+
     // Waits until the proxy may take more from the client of the connection, and returns how much: nothing while it
     // has stopped receiving, what the rate allows since it was set, and a whole buffer without a rate.
     private async Task<int> AllowanceAsync(Pair pair, int most)
@@ -453,6 +483,10 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     : _bytesPerSecond is { } rate
                         ? (long)(rate * Stopwatch.GetElapsedTime(pair.Since).TotalSeconds) - pair.Taken
                         : most;
+                if (_action is not null)
+                {
+                    allowed = Math.Min(allowed, _actionAt - _forwarded);
+                }
             }
 
             if (allowed > 0)
