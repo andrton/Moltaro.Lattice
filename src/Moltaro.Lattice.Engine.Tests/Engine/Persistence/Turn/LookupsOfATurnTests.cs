@@ -75,6 +75,30 @@ public sealed class LookupsOfATurnTests
         Assert.Equal(originals.Select(original => original.OperationId).ToHashSet(), provider.LookupCalls[1].ToHashSet());
     }
 
+    // The retry in the middle has an ID the store has no receipt of: the write was never committed.
+    [Fact]
+    public async Task A_retry_without_a_receipt_runs_as_a_new_write_and_the_others_of_the_turn_get_their_own_original_results()
+    {
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider);
+        var originals = await InsertAsync(master, 4);
+        var unknown = WithoutReceipt(originals[0]);
+
+        var repeats = await GatherAsync(master, provider, () =>
+        [
+            .. RepeatAll(master, originals[..2]),
+            master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(5, 4), unknown).AsTask(),
+            .. RepeatAll(master, originals[2..]),
+        ]);
+
+        var results = await Task.WhenAll(repeats).WaitAsync(Bound);
+        Assert.Equal(originals, [.. results[..2], .. results[3..]]);
+        Assert.Equal((true, unknown), (results[2].Changed, results[2].OperationId));
+        Assert.NotNull(master.Set<PieceSchema.Piece>().Get(5L));
+        Assert.Equal(5, Assert.Single(provider.LookupCalls).Length);
+        Assert.Equal(originals.Length + 2, provider.Journal.Count);
+    }
+
     [Fact]
     public async Task A_query_the_store_refuses_ends_every_write_that_waited_for_it_not_executed_and_each_can_be_repeated()
     {
@@ -98,6 +122,35 @@ public sealed class LookupsOfATurnTests
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         Assert.Equal(originals, await Task.WhenAll(RepeatAll(master, originals)).WaitAsync(Bound));
         Assert.Equal(originals.Length + 1, provider.Journal.Count);
+    }
+
+    // The store has no receipt of these writes. The master cannot know that, so it runs none of them.
+    [Fact]
+    public async Task No_write_runs_whose_receipt_the_store_refused_to_look_up()
+    {
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider);
+        var pieces = master.Set<PieceSchema.Piece>();
+        var original = Assert.Single(await InsertAsync(master, 1));
+        var unknown = new[] { WithoutReceipt(original), WithoutReceipt(original), WithoutReceipt(original) };
+        provider.LookingUp = _ =>
+        {
+            provider.LookingUp = null;
+            throw new LatticeException(LatticeErrorEnum.Unavailable, "The store refused the query.");
+        };
+
+        var refused = await GatherAsync(master, provider, Retry);
+
+        foreach (var retry in refused)
+        {
+            Assert.Equal(LatticeErrorEnum.Unavailable, (await Assert.ThrowsAsync<LatticeException>(() => retry.WaitAsync(Bound))).Error);
+        }
+
+        Assert.Equal([1L], pieces.Enumerate().Select(piece => piece.Id));
+        Assert.All(await Task.WhenAll(Retry()).WaitAsync(Bound), written => Assert.True(written.Changed));
+
+        Task<LatticeWriteResult>[] Retry() =>
+            [.. unknown.Select((id, place) => pieces.InsertAsync(PieceSchema.Of(place + 2, 4), id).AsTask())];
     }
 
     // The connection to the store fails under the query. The master takes the store back and asks again for all of them.
@@ -132,6 +185,10 @@ public sealed class LookupsOfATurnTests
 
         return results;
     }
+
+    // The ID of a write of the same master that was never committed.
+    private static LatticeOperationId WithoutReceipt(LatticeWriteResult other) =>
+        new(other.OperationId.History, other.OperationId.Generation, Guid.NewGuid());
 
     private static Task<LatticeWriteResult>[] RepeatAll(EngineDatabase master, LatticeWriteResult[] originals) =>
         [.. originals.Select(original =>

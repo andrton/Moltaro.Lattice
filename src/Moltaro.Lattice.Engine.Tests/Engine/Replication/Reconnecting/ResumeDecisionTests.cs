@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
@@ -190,6 +191,30 @@ public sealed class ResumeDecisionTests
         await Eventually.AtAsync(child, written.Position);
         Assert.Equal([written.Position.Sequence], TransactionsOf(pass));
         FailoverNodes.ExpectApplied(child, last.Position);
+    }
+
+    // Another child loads and holds the one turn.
+    [Fact]
+    public async Task A_child_that_resumes_does_not_wait_for_a_turn_of_the_ConcurrentChildLoadLimit()
+    {
+        using var loading = new HeldEngineCallback();
+        Action? atLoad = null;
+        await using var master = await TurnMaster.OpenAsync(limit: 1,
+            new EngineTestInputs { BeforeChildLoadReservation = _ => Interlocked.Exchange(ref atLoad, null)?.Invoke() });
+        await using var link = ReturningLink.Start(master.ListenUri!);
+        await using var child = await OpenChildAsync(link);
+        link.Cut(refusing: true);
+        await MasterServesAsync(master, 0);
+        Volatile.Write(ref atLoad, loading.Hold);
+        var opening = ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs());
+        await loading.ReachedAsync(opening);
+
+        link.Refusing = false;
+        await ResumedAsync(child, link);
+        Assert.False(loading.HasContinued);
+
+        loading.Release();
+        await (await opening).DisposeAsync();
     }
 
     // The connection is cut at any frame while the master writes. It writes no further ahead of the child than a small part

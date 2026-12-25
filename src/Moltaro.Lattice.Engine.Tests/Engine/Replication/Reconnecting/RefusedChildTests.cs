@@ -16,25 +16,20 @@ public sealed class RefusedChildTests
 
     private const int Longest = 5_000;
 
-    // name: a master of another database name. history: one that was opened again and holds another database. The other
-    // three are answers of a master of another version, or of a node that is no master, made by the link.
+    // name: a master of another database name. history: one that was opened again and holds another database. The others are
+    // answers of a master of another version or schema, or of a node that is no master, made by the link.
     [Theory]
     [InlineData("name", LatticeStatusReasonEnum.MasterRefused)]
     [InlineData("refused format", LatticeStatusReasonEnum.MasterRefused)]
     [InlineData("refused role", LatticeStatusReasonEnum.MasterRefused)]
     [InlineData("replied format", LatticeStatusReasonEnum.MasterRefused)]
     [InlineData("history", LatticeStatusReasonEnum.ReloadRequired)]
+    [InlineData("refused schema", LatticeStatusReasonEnum.ReloadRequired)]
     public async Task A_ready_child_that_its_master_does_not_accept_says_why_asks_after_the_longest_pause_and_comes_back_once_it_is_accepted(
         string difference, LatticeStatusReasonEnum reason)
     {
         await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
-        await using var stranger = await ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
-        {
-            DatabaseName = difference == "name" ? "another" : TestOptions.DatabaseName,
-            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
-        }, new EngineTestInputs());
+        await using var stranger = await OpenStrangerAsync(difference);
         if (difference is "name" or "history")
         {
             nodes.Link.LeadTo(stranger.ListenUri!);
@@ -65,6 +60,59 @@ public sealed class RefusedChildTests
         await Eventually.AtAsync(nodes.Child, nodes.Master.Position);
     }
 
+    // Nobody is there to say that the reason has gone.
+    [Theory]
+    [InlineData("name", LatticeStatusReasonEnum.MasterRefused)]
+    [InlineData("history", LatticeStatusReasonEnum.ReloadRequired)]
+    public async Task The_reason_of_a_refusal_stays_while_the_next_attempts_reach_nobody(string difference, LatticeStatusReasonEnum reason)
+    {
+        await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
+        await using var stranger = await OpenStrangerAsync(difference);
+        nodes.Link.LeadTo(stranger.ListenUri!);
+        nodes.Link.Cut();
+        await nodes.PauseArmedAsync(Longest);
+        await AwayAsync(nodes.Child, reason);
+
+        nodes.Link.Refusing = true;
+        for (var attempt = 1; attempt <= 2; attempt++)
+        {
+            await nodes.PassPauseAsync(Longest);
+            await nodes.PauseArmedAsync(Longest);
+            await AwayAsync(nodes.Child, reason);
+        }
+    }
+
+    // A master of another version of the protocol cannot read the Hello and ends the connection without an answer
+    // (Silence.HeartbeatHandshakeTests), which the child cannot tell from a network that fails.
+    [Fact]
+    public async Task A_child_whose_master_speaks_another_version_of_the_protocol_says_ConnectionLost_and_goes_on_trying()
+    {
+        await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
+        var mended = false;
+        nodes.Link.FromChild = (pass, frame) => ValueTask.FromResult<WireFrame?>(
+            pass.Number > 1 && !Volatile.Read(ref mended) ? frame.WithProtocolVersion((ushort)(frame.ProtocolVersion + 1)) : frame);
+        nodes.Link.Cut();
+
+        foreach (var pause in new[] { Shortest, 2 * Shortest, 4 * Shortest })
+        {
+            await nodes.PauseArmedAsync(pause);
+            await AwayAsync(nodes.Child, LatticeStatusReasonEnum.ConnectionLost);
+            Volatile.Write(ref mended, pause == 4 * Shortest);
+            await nodes.PassPauseAsync(pause);
+        }
+
+        await ResumedAsync(nodes.Child, nodes.Link, pass: 5);
+    }
+
+    private static Task<EngineDatabase> OpenStrangerAsync(string difference) =>
+        ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
+        {
+            DatabaseName = difference == "name" ? "another" : TestOptions.DatabaseName,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            Schema = PieceSchema.Schema,
+            ListenUri = MasterAndChild.Loopback,
+        }, new EngineTestInputs());
+
     private static WireFrame AnswerOf(string difference, WireFrame reply)
     {
         if (difference is "name" or "history")
@@ -80,7 +128,12 @@ public sealed class RefusedChildTests
             return reply.WithPayload(body.WrittenSpan);
         }
 
-        FrameCodec.WriteRefuseBody(body, difference == "refused role" ? RefuseReasonEnum.Role : RefuseReasonEnum.Format);
+        FrameCodec.WriteRefuseBody(body, difference switch
+        {
+            "refused role" => RefuseReasonEnum.Role,
+            "refused schema" => RefuseReasonEnum.Schema,
+            _ => RefuseReasonEnum.Format,
+        });
         return reply.WithKind((ushort)FrameKindEnum.Refuse).WithPayload(body.WrittenSpan);
     }
 }

@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
@@ -76,6 +77,16 @@ internal static class Returning
     public static ulong[] TransactionsOf(LinkPass pass) =>
         [.. pass.FromMaster.Where(frame => frame.Kind == FrameKindEnum.Transaction).Select(TransactionPayload.SequenceOf)];
 
+    // The child gives its master up because it hears nothing of it for as long as it waits for a sign of life, and stays
+    // away. The silence is the clock of that wait.
+    public static async Task GiveUpAsync(ReturningLink link, ControlledTime silence)
+    {
+        await Eventually.HoldsAsync(() => silence.HasTimerDueIn(MasterSilence.DefaultTimeout), "The child does not wait for its master.");
+        link.Refusing = true;
+        silence.Advance(MasterSilence.DefaultTimeout);
+        silence.DeliverDueTimers();
+    }
+
     // The master knows that the child applied the position. The link sees the child say so before the master does, so the
     // child then asks for a lock: the master takes in what came before a request before it answers it.
     public static async Task AcknowledgedAsync(EngineDatabase child, LinkPass pass, LatticePosition position)
@@ -90,7 +101,7 @@ internal static class Returning
     public static long[] KeysOf(EngineDatabase node) => [.. node.Set<PieceSchema.Piece>().Enumerate().Select(piece => piece.Id).Order()];
 
     // The master learned that its connections ended; it runs so many.
-    public static Task MasterServesAsync(EngineDatabase master, int children) => Silence.ChildSilence.MasterServesAsync(master, children);
+    public static Task MasterServesAsync(EngineDatabase master, int children) => ChildSilence.MasterServesAsync(master, children);
 
     private static string Describe(EngineDatabase child)
     {

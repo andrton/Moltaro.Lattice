@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
@@ -62,6 +63,7 @@ public sealed class HundredLossesTests
         {
             await MasterServesAsync(master, 1);
             connections.AddRange(ConnectionProbe.Weak(master));
+            connections.Add(Following(child));
             await using var handle = await child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
             var locking = child.Locks.AcquireSharedAsync("held by the master").AsTask();
             Task[] writes = [InsertAsync(child, 100), child.Set<PieceSchema.Piece>().DeleteAsync(1L).AsTask()];
@@ -109,6 +111,10 @@ public sealed class HundredLossesTests
 
         Held Now() => new(master.Budget.Charged, child.Budget.Charged, string.Join(' ', clocks.Select(clock => clock.LiveTimers)));
     }
+
+    // What follows the master on the connection the child has now. No strong reference leaves the method.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference Following(EngineDatabase child) => new(child.Follower);
 
     // The charges of both nodes and the timers of each of their clocks.
     private readonly record struct Held(long Master, long Child, string Timers);

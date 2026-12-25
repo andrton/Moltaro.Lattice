@@ -58,6 +58,27 @@ public sealed class RequestsOverALossTests
         await using var released = await nodes.Master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
     }
 
+    // The write is begun before the loss and stands just before the queue of the child until the child is back: it belongs
+    // to the connection it was begun on.
+    [Fact]
+    public async Task A_write_begun_before_the_loss_ends_Unavailable_and_is_not_sent_on_the_next_connection()
+    {
+        using var queueing = new HeldEngineCallback();
+        await using var nodes = await HeldReturn.OpenAsync(ReturnPhaseEnum.Back, (_, _) => queueing.Hold());
+        var begun = Task.Run(() => InsertAsync(nodes.Child, 3));
+        await queueing.ReachedAsync(begun);
+
+        var missed = await nodes.LoseAsync();
+        var pass = await nodes.ReturnAsync(missed);
+        queueing.Release();
+
+        await ErrorAsync(begun, LatticeErrorEnum.Unavailable);
+        var next = await InsertAsync(nodes.Child, 4);
+        Assert.Single(RequestsOf(pass));
+        Assert.Equal(next.Position, nodes.Master.Position);
+        Assert.Equal([1, 2, 4], KeysOf(nodes.Master));
+    }
+
     // The network fails when the child has sent a part of the write.
     [Fact]
     public async Task A_write_that_was_not_sent_whole_ends_Unavailable_and_is_not_sent_again_when_the_child_is_back()

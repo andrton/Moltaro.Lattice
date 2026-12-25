@@ -137,7 +137,61 @@ public sealed class LostClaimTests
         await Eventually.HoldsAsync(() => nodes.Kept == 0, "A claim that nobody took holds the changes both children have acknowledged.");
     }
 
-    // A master that holds piece 1, whose clock of delivery the test moves, and a child of it behind a link.
+    // The child ahead was opened once the child behind had missed its first change, so its claim lies one change higher.
+    [Fact]
+    public async Task A_child_that_returns_takes_no_claim_another_one_behind_it_still_needs()
+    {
+        await using var nodes = await ClaimNodes.OpenAsync();
+        await nodes.LoseAsync();
+        await InsertAsync(nodes.Master, 2);
+        await using var aheadLink = ReturningLink.Start(nodes.Master.ListenUri!);
+        await using var ahead = await OpenChildAsync(aheadLink);
+        aheadLink.Cut(refusing: true);
+        await MasterServesAsync(nodes.Master, 0);
+        var missed = await InsertAsync(nodes.Master, 3);
+
+        aheadLink.Refusing = false;
+        await AcknowledgedAsync(ahead, await ResumedAsync(ahead, aheadLink), missed.Position);
+        await InsertAsync(nodes.Master, 4);
+
+        await nodes.ExpectReturnAsync(resumes: true, changes: 3);
+    }
+
+    // A child that closes ends its connection in order and does not come back, so nothing is kept for it. Every other end
+    // leaves the claim: here the network fails, or the child gives up a master it hears nothing of.
+    [Theory]
+    [InlineData("the child closes", false)]
+    [InlineData("the network fails", true)]
+    [InlineData("the child gives up", true)]
+    public async Task A_master_keeps_changes_for_a_child_whose_connection_failed_and_none_for_one_that_closed(string end, bool kept)
+    {
+        var silence = new ControlledTime();
+        await using var nodes = await ClaimNodes.OpenAsync(silence: silence);
+
+        if (end == "the child closes")
+        {
+            await nodes.Child.CloseAsync().AsTask().WaitAsync(Bound);
+        }
+        else if (end == "the network fails")
+        {
+            nodes.Link.Cut(refusing: true);
+        }
+        else
+        {
+            await GiveUpAsync(nodes.Link, silence);
+        }
+
+        await MasterServesAsync(nodes.Master, 0);
+        await InsertAsync(nodes.Master, 2);
+        Assert.Equal(kept, nodes.Kept > 0);
+        if (kept)
+        {
+            await nodes.ExpectReturnAsync(resumes: true, changes: 1);
+        }
+    }
+
+    // A master that holds piece 1, whose clock of delivery the test moves, and a child of it behind a link. The master sends
+    // no sign of life by itself: one the child has not read when it closes would turn its end in order into a reset.
     private sealed class ClaimNodes : IAsyncDisposable
     {
         private readonly ControlledTime _delivery = new();
@@ -151,15 +205,16 @@ public sealed class LostClaimTests
         // The bytes the master keeps for children that have not confirmed them.
         public long Kept => Master.Counters.PendingDeliveryBytes;
 
-        public static async Task<ClaimNodes> OpenAsync(long? limit = null)
+        public static async Task<ClaimNodes> OpenAsync(long? limit = null, ControlledTime? silence = null)
         {
             var nodes = new ClaimNodes();
             try
             {
-                nodes.Master = await DeliveryMaster.OpenAsync(limit, timeout: Timeout, inputs: new EngineTestInputs { DeliveryTime = nodes._delivery });
+                nodes.Master = await DeliveryMaster.OpenAsync(limit, timeout: Timeout,
+                    inputs: new EngineTestInputs { DeliveryTime = nodes._delivery, SilenceTime = new ControlledTime() });
                 await InsertAsync(nodes.Master, 1);
                 nodes.Link = ReturningLink.Start(nodes.Master.ListenUri!);
-                nodes.Child = await OpenChildAsync(nodes.Link);
+                nodes.Child = await OpenChildAsync(nodes.Link, new EngineTestInputs { SilenceTime = silence ?? new ControlledTime() });
                 await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
                 return nodes;
             }

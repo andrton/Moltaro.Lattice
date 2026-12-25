@@ -1,4 +1,3 @@
-using Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -45,10 +44,7 @@ public sealed class ReconnectLoopTests
 
         if (reason == LatticeStatusReasonEnum.MasterTimeout)
         {
-            await Eventually.HoldsAsync(() => silence.HasTimerDueIn(MasterSilence.DefaultTimeout), "The child does not wait for its master.");
-            link.Refusing = true;
-            silence.Advance(MasterSilence.DefaultTimeout);
-            silence.DeliverDueTimers();
+            await GiveUpAsync(link, silence);
         }
         else
         {
@@ -61,6 +57,22 @@ public sealed class ReconnectLoopTests
         link.Refusing = false;
         await ResumedAsync(child, link);
         await InsertAsync(child, 2);
+        await waiting.WaitAsync(Bound);
+    }
+
+    // A connection that stands is no master yet: the Hello of the child has not reached it, or its answer the child.
+    [Theory]
+    [InlineData(ReturnPhaseEnum.Asking)]
+    [InlineData(ReturnPhaseEnum.Answered)]
+    public async Task A_child_stays_away_until_it_has_the_answer_of_its_master(int moment)
+    {
+        await using var nodes = await HeldReturn.OpenAsync((ReturnPhaseEnum)moment);
+        var missed = await nodes.LoseAsync();
+        var waiting = nodes.Child.WaitForPositionAsync(missed.Position, ReplicationNodes.BeyondTheBound).AsTask();
+
+        await ExpectAwayAsync(nodes.Child, LatticeStatusReasonEnum.ConnectionLost, held: 1, waiting);
+
+        await nodes.ReturnAsync(missed);
         await waiting.WaitAsync(Bound);
     }
 
