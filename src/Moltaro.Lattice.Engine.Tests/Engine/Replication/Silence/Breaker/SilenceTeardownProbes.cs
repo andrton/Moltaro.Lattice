@@ -27,6 +27,7 @@ public sealed class SilenceTeardownProbes
         {
             var silence = new ControlledTime();
             var signs = new SignsOfLife();
+            var positions = new ControlledTime();
             var onMaster = new CountingNativeAllocator();
             var onChild = new CountingNativeAllocator();
             var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { ChildSilenceTime = silence, Allocator = onMaster });
@@ -35,6 +36,7 @@ public sealed class SilenceTeardownProbes
             {
                 ChildSilenceTime = signs.Time,
                 BeforeChildSendAdmission = signs.Sending,
+                PositionWaitTime = positions,
                 Allocator = onChild,
             });
             var following = child.FollowingTask!;
@@ -50,7 +52,17 @@ public sealed class SilenceTeardownProbes
                 At(start, random.Next(3_000), () => end is "the child closes" or "both close" ? child.CloseAsync().AsTask() : Cut(end, relay)),
                 At(start, random.Next(3_000), () => end is "the master closes" or "both close" ? master.CloseAsync().AsTask() : Task.CompletedTask)).WaitAsync(Bound);
 
-            await Eventually.HoldsAsync(() => write.IsCompleted, "The write has no outcome.");
+            // The cut can take the transaction of a write whose reply came: no connection brings it any more, and the write
+            // waits for its position until its SynchronizationTimeout, which is the bound of this test.
+            await Eventually.HoldsAsync(() =>
+            {
+                if (end is "the link is cut")
+                {
+                    Advance(positions, Bound);
+                }
+
+                return write.IsCompleted;
+            }, "The write has no outcome.");
             await BoundedWait.ForAsync(held.DisposeAsync().AsTask(), "The release of the lock");
             await BoundedWait.ForAsync(child.CloseAsync().AsTask(), "The close of the child");
             await BoundedWait.ForAsync(following, "The following of the child");

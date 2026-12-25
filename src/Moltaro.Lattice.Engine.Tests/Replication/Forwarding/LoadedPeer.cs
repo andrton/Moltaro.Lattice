@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -123,9 +124,10 @@ internal sealed class LoadedPeer : IDisposable
         master.Set("Marked").TryGet("code", out _, out var revision) ? revision : null;
 
     // Waits until the master holds nothing for a hand-made child any more (NothingRegistered), with
-    // writes of the record "filler".
-    public static Task ExpectNothingRegisteredAsync(EngineDatabase master) =>
-        NothingRegistered.ExpectAsync(master, async () => await master.Set("Marked").UpsertAsync(MarkedRoot.RecordOf(master.Set("Marked").EntityType, "filler")));
+    // writes of the record "filler" and the clock of delivery of the master, when the test gave it one.
+    public static Task ExpectNothingRegisteredAsync(EngineDatabase master, ControlledTime? delivery = null) =>
+        NothingRegistered.ExpectAsync(master,
+            async () => await master.Set("Marked").UpsertAsync(MarkedRoot.RecordOf(master.Set("Marked").EntityType, "filler")), delivery);
 
     private static bool IsLastOfReply(WireFrame frame, ulong correlationId) =>
         frame.Kind == ForwardPayload.WriteReply && frame.CorrelationId == correlationId && frame.EndsABody;

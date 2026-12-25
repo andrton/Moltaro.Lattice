@@ -33,7 +33,8 @@ public sealed class ChildApplyBudgetTests
         int member, string effect, string end)
     {
         var masterAllocator = new CountingNativeAllocator();
-        await using var master = await OpenAsync(64L * Segment, masterAllocator, listen: true, schema: IndexSchema.Utf8);
+        var masterDelivery = new ControlledTime();
+        await using var master = await OpenAsync(64L * Segment, masterAllocator, listen: true, schema: IndexSchema.Utf8, delivery: masterDelivery);
         var rows = master.Set<IndexSchema.Counted>();
         var readiness = await rows.InsertAsync(new IndexSchema.Counted { Id = ExistingKey, Number = 7 });
         var requestRoom = end == "disconnect"
@@ -166,7 +167,7 @@ public sealed class ChildApplyBudgetTests
                 Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
                 allocator.ExpectEverythingReturned();
                 await NothingRegistered.ExpectAsync(master, async () =>
-                    await rows.UpsertAsync(new IndexSchema.Counted { Id = 1_000, Number = 3 }));
+                    await rows.UpsertAsync(new IndexSchema.Counted { Id = 1_000, Number = 3 }), masterDelivery);
                 return;
             }
 
@@ -192,7 +193,7 @@ public sealed class ChildApplyBudgetTests
                 Assert.Equal(NativeBytes(loaded), NativeBytes(released));
                 OwnershipAudit.Expect(child);
                 await NothingRegistered.ExpectAsync(master, async () =>
-                    await rows.UpsertAsync(new IndexSchema.Counted { Id = 1_000, Number = 3 }));
+                    await rows.UpsertAsync(new IndexSchema.Counted { Id = 1_000, Number = 3 }), masterDelivery);
                 return;
             }
 

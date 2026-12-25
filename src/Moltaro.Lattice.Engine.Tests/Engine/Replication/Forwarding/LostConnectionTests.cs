@@ -31,7 +31,8 @@ public sealed class LostConnectionTests
     [Fact]
     public async Task Connection_that_ends_while_the_child_sends_a_request_gives_Unavailable_and_the_master_executes_nothing()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        var delivery = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { DeliveryTime = delivery });
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address);
         await link.HoldOnceAcknowledgedAsync();
@@ -43,7 +44,7 @@ public sealed class LostConnectionTests
         var exception = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
 
         Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
-        await NothingRegistered.ExpectAsync(master, 100);
+        await NothingRegistered.ExpectAsync(master, 100, delivery);
         Assert.Null(master.Set<PieceSchema.Piece>().Get(1L));
         Assert.Equal(LatticeDatabaseStateEnum.Ready, child.State);
     }

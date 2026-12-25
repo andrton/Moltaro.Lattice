@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Replication;
@@ -60,7 +61,8 @@ public sealed class AnnouncedLengthTests
     [Fact]
     public async Task Request_whose_frames_hold_more_than_it_announced_ends_the_connection_and_is_not_executed()
     {
-        await using var master = await LoadedPeer.OpenMasterAsync();
+        var delivery = new ControlledTime();
+        await using var master = await LoadedPeer.OpenMasterAsync(inputs: new EngineTestInputs { DeliveryTime = delivery });
         var revision = LoadedPeer.RevisionOfCode(master);
         using var child = await LoadedPeer.ConnectAsync(master);
         var body = LoadedPeer.DeleteOfCode();
@@ -69,7 +71,7 @@ public sealed class AnnouncedLengthTests
 
         Assert.Null(await child.ReceiveReplyOrTheEndAsync(1));
 
-        await LoadedPeer.ExpectNothingRegisteredAsync(master);
+        await LoadedPeer.ExpectNothingRegisteredAsync(master, delivery);
         Assert.Equal(revision, LoadedPeer.RevisionOfCode(master));
     }
 
@@ -77,6 +79,7 @@ public sealed class AnnouncedLengthTests
     public async Task Master_takes_no_memory_for_what_a_request_announces_before_its_bytes_arrive()
     {
         const long Announced = 1024 * Mebibyte;
+        var delivery = new ControlledTime();
         var options = ReplicationNodes.MasterOptions(MarkedRoot.Schema, MasterAndChild.Loopback);
         await using var master = await LoadedPeer.OpenMasterAsync(new LatticeDatabaseOptions
         {
@@ -85,14 +88,14 @@ public sealed class AnnouncedLengthTests
             Schema = options.Schema,
             ListenUri = options.ListenUri,
             MemoryLimit = 2 * Announced,
-        });
+        }, new EngineTestInputs { DeliveryTime = delivery });
         using var child = await LoadedPeer.ConnectAsync(master);
         var first = child.RequestFrames(1, new byte[Protocol.MaxDataPayload - sizeof(ulong)], announcedLength: Announced)[0];
         var before = GC.GetTotalAllocatedBytes(precise: true);
 
         await child.Peer.SendAsync(first.WithFlags(0));
         child.Dispose();
-        await LoadedPeer.ExpectNothingRegisteredAsync(master);
+        await LoadedPeer.ExpectNothingRegisteredAsync(master, delivery);
 
         var allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
 

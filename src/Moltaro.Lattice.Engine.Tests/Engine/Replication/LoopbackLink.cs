@@ -42,6 +42,8 @@ internal sealed class LoopbackLink : IAsyncDisposable
 
     private readonly Func<Socket, Socket, CancellationToken, Task> _toMaster;
 
+    private readonly Action? _childEnded;
+
     private readonly CancellationTokenSource _ended = new();
 
     private readonly Task _run;
@@ -53,12 +55,15 @@ internal sealed class LoopbackLink : IAsyncDisposable
     // fails; an exception of a socket or of the token ends the copy and so the link. A link whose socket
     // the system refuses fails with the state of the system in the message (ListenFailure): when it
     // listens, at once; when it accepts the child or connects to the master, in DisposeAsync, as a copy
-    // that fails otherwise does.
-    public LoopbackLink(Uri masterUri, Func<Socket, Socket, CancellationToken, Task> toChild, Func<Socket, Socket, CancellationToken, Task>? toMaster = null)
+    // that fails otherwise does. childEnded is called when the child has ended its connection in order, once
+    // the master has been told.
+    public LoopbackLink(Uri masterUri, Func<Socket, Socket, CancellationToken, Task> toChild,
+        Func<Socket, Socket, CancellationToken, Task>? toMaster = null, Action? childEnded = null)
     {
         _master = new IPEndPoint(IPAddress.Parse(masterUri.Host), masterUri.Port);
         _toChild = toChild;
         _toMaster = toMaster ?? CopyAsync;
+        _childEnded = childEnded;
 
         try
         {
@@ -207,11 +212,15 @@ internal sealed class LoopbackLink : IAsyncDisposable
             var toMaster = RunCopyAsync(_toMaster, child, master);
             var toChild = RunCopyAsync(_toChild, master, child);
 
-            if (await Task.WhenAny(toMaster, toChild) == toMaster && await toMaster)
+            // A child that has closed refuses what is still sent to it, which the link can see before the end of that child:
+            // how the child ended is what the copy from it tells.
+            if ((await Task.WhenAny(toMaster, toChild) == toMaster || !child.Connected) && await toMaster)
             {
                 // What the master still sends goes on to the child, whose system refuses it once it has closed.
                 master.Shutdown(SocketShutdown.Send);
+                _childEnded?.Invoke();
                 await toChild;
+                await ReadToTheEndAsync(master, _ended.Token);
             }
 
             Cut();
@@ -224,6 +233,16 @@ internal sealed class LoopbackLink : IAsyncDisposable
         finally
         {
             Cut();
+        }
+    }
+
+    // Drops what the master sends until it has ended its connection too: a reset could overtake the end in order it was told.
+    private static async Task ReadToTheEndAsync(Socket master, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[64 * 1024];
+
+        while (await master.ReceiveAsync(buffer, SocketFlags.None, cancellationToken) > 0)
+        {
         }
     }
 

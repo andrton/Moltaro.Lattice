@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Storage;
@@ -37,28 +38,30 @@ public sealed class MalformedRequestTests
     [MemberData(nameof(Damages))]
     public async Task Request_that_is_not_valid_ends_the_connection_and_is_never_executed(string damage)
     {
-        await using var master = await LoadedPeer.OpenMasterAsync();
+        var delivery = new ControlledTime();
+        await using var master = await LoadedPeer.OpenMasterAsync(inputs: new EngineTestInputs { DeliveryTime = delivery });
         var revision = LoadedPeer.RevisionOfCode(master);
         using var child = await LoadedPeer.ConnectAsync(master);
 
         await child.SendRequestAsync(1, Damaged(child, damage, revision!.Value));
 
         Assert.Null(await child.ReceiveReplyOrTheEndAsync(1));
-        await LoadedPeer.ExpectNothingRegisteredAsync(master);
+        await LoadedPeer.ExpectNothingRegisteredAsync(master, delivery);
         Assert.Equal(revision, LoadedPeer.RevisionOfCode(master));
     }
 
     [Fact]
     public async Task Request_with_the_correlation_id_0_ends_the_connection_and_is_not_executed()
     {
-        await using var master = await LoadedPeer.OpenMasterAsync();
+        var delivery = new ControlledTime();
+        await using var master = await LoadedPeer.OpenMasterAsync(inputs: new EngineTestInputs { DeliveryTime = delivery });
         var revision = LoadedPeer.RevisionOfCode(master);
         using var child = await LoadedPeer.ConnectAsync(master);
 
         await child.SendRequestAsync(0, LoadedPeer.DeleteOfCode());
 
         Assert.Null(await child.ReceiveReplyOrTheEndAsync(0));
-        await LoadedPeer.ExpectNothingRegisteredAsync(master);
+        await LoadedPeer.ExpectNothingRegisteredAsync(master, delivery);
         Assert.Equal(revision, LoadedPeer.RevisionOfCode(master));
     }
 
@@ -66,7 +69,8 @@ public sealed class MalformedRequestTests
     public async Task Request_with_the_correlation_id_of_a_request_not_answered_yet_ends_the_connection_and_is_not_executed()
     {
         var storage = new HeldPersistence(holding: false);
-        await using var master = await LoadedPeer.OpenMasterAsync(inputs: new EngineTestInputs { Persistence = storage });
+        var delivery = new ControlledTime();
+        await using var master = await LoadedPeer.OpenMasterAsync(inputs: new EngineTestInputs { Persistence = storage, DeliveryTime = delivery });
 
         try
         {
@@ -81,7 +85,7 @@ public sealed class MalformedRequestTests
             Assert.Null(await child.ReceiveReplyOrTheEndAsync(1));
 
             storage.ReleaseAll();
-            await LoadedPeer.ExpectNothingRegisteredAsync(master);
+            await LoadedPeer.ExpectNothingRegisteredAsync(master, delivery);
 
             // The upsert, received whole, ran; the delete did not.
             var upserted = LoadedPeer.RevisionOfCode(master);
