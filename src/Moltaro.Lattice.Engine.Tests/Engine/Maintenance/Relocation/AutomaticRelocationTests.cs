@@ -961,7 +961,7 @@ public sealed class AutomaticRelocationTests
         var result = default(ArenaAddress);
         Assert.True(node.TryRunMaintenanceStep(parts =>
         {
-            var tree = parts.Operations[entityType].Table.Indexes[0].Tree;
+            var tree = parts.Tables.Stored((uint)entityType.Id).Indexes[0].Tree;
             var address = tree.Root;
             result = new ArenaAddress((uint)(address >> 32), (uint)address);
             Assert.Equal(BlockKindEnum.IndexNode, parts.Arena.Header(result).Kind);

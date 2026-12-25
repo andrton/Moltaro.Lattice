@@ -122,7 +122,7 @@ public sealed class DueGenerationRetryProbes
         Assert.True(await nodes.StepAsync(Retry, wakes: null) > 0, "No sender tried again a second after the due time.");
         foreach (var link in nodes.Links)
         {
-            await Eventually.HoldsAsync(() => link.Child.Parts!.Forwarder!.Generation == next,
+            await Eventually.HoldsAsync(() => link.Child.Forwarder!.Generation == next,
                 "A child did not hold the next generation a second after the due time.");
             Assert.Equal(1, link.Received(FrameKindEnum.Generation));
         }

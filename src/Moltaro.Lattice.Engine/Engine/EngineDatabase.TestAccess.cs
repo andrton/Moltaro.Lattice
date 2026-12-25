@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Access.Values;
 using Moltaro.Lattice.Engine.Child.Following;
+using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Children;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
@@ -47,7 +48,7 @@ internal sealed partial class EngineDatabase
         _listener?.ReportHeld(held);
         _master?.ReportHeld(held);
         _follower?.ReportHeld(held);
-        parts.Forwarder?.ReportHeld(held);
+        _instance?.Forwarder?.ReportHeld(held);
         if (_heldBackings is { } backings)
         {
             lock (backings)
@@ -65,9 +66,12 @@ internal sealed partial class EngineDatabase
 
     internal void ResetBudgetPeak() => _budget.ResetPeak();
 
-    // For the tests of the engine: the parts of the instance, null before the open and after the close, its
-    // budget, its read epochs, its close barrier, and on a child the follower and the task that follows.
-    internal DatabaseParts? Parts => _parts;
+    // For the tests of the engine: the data of the instance, null before the open and after the close, the
+    // forwarder of a child, the budget, the read epochs, the close barrier, and on a child the follower and
+    // the task that follows.
+    internal DatabaseParts? Parts => _instance?.Data;
+
+    internal Forwarder? Forwarder => _instance?.Forwarder;
 
     internal MemoryBudget Budget => _budget;
 
@@ -151,10 +155,10 @@ internal sealed partial class EngineDatabase
         var indexBytes = 0L;
         var replacementBytes = 0L;
 
-        foreach (var operations in parts.Operations.Values)
+        foreach (var table in parts.Tables.InSchemaOrder)
         {
-            indexBytes += operations.Table.IndexBytes;
-            replacementBytes += operations.Table.ReplacementIndexBytes;
+            indexBytes += table.IndexBytes;
+            replacementBytes += table.ReplacementIndexBytes;
         }
 
         return new EngineCounters(
@@ -199,7 +203,7 @@ internal sealed partial class EngineDatabase
         return InTestWriteLock(parts =>
         {
             var declaredIndex = definition!;
-            var table = parts.Operations[entityType].Table;
+            var table = parts.Tables.Stored((uint)entityType.Id);
             var nodes = new List<(int Level, List<(object?[] Key, object? Entity)> Items, int RunLength)>();
 
             var index = table.IndexOf(declaredIndex);
@@ -250,9 +254,9 @@ internal sealed partial class EngineDatabase
     {
         var bytes = 0L;
 
-        foreach (var operations in parts.Operations.Values)
+        foreach (var table in parts.Tables.InSchemaOrder)
         {
-            foreach (var index in operations.Table.Indexes)
+            foreach (var index in table.Indexes)
             {
                 bytes += (long)index.Tree.ReservedNodes * index.Layout.NodeBytes;
             }
@@ -350,7 +354,7 @@ internal sealed partial class EngineDatabase
 
         using (_barrier.Enter())
         {
-            var parts = Part(_parts);
+            var parts = Part(_instance).Data;
 
             lock (parts.Writes)
             {
@@ -403,7 +407,7 @@ internal sealed partial class EngineDatabase
         ArgumentNullException.ThrowIfNull(action);
         ThrowIfNotReady();
 
-        Part(_parts).Operations[entityType].Table.ArmGrowthSwitch(action);
+        Part(_instance).Operations[entityType].Table.ArmGrowthSwitch(action);
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next write that the arena
@@ -423,7 +427,7 @@ internal sealed partial class EngineDatabase
         ArgumentNullException.ThrowIfNull(action);
         ThrowIfNotReady();
 
-        Part(_parts).Retired.ArmWaitSwitch(action);
+        Part(_instance).Data.Retired.ArmWaitSwitch(action);
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next pass of a write through
@@ -455,7 +459,7 @@ internal sealed partial class EngineDatabase
         ArgumentOutOfRangeException.ThrowIfNegative(timesToLetThrough);
         ThrowIfNotReady();
 
-        Part(_parts).Coordinator.ArmFault(point, timesToLetThrough);
+        Part(_instance).Data.Coordinator.ArmFault(point, timesToLetThrough);
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next publication that passes
@@ -471,7 +475,7 @@ internal sealed partial class EngineDatabase
         ArgumentNullException.ThrowIfNull(action);
         ThrowIfNotReady();
 
-        Part(_parts).Publisher.ArmPublicationSwitch(point, action);
+        Part(_instance).Data.Publisher.ArmPublicationSwitch(point, action);
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the internal switch that holds
@@ -518,7 +522,7 @@ internal sealed partial class EngineDatabase
     // For the tests of the engine: runs the retirement of the receipts of expired generations of a Durable master
     // once now, as the master's own work does, and returns how many receipts it removed.
     internal Task<int> RetireReceiptsAsync(CancellationToken cancellationToken = default) =>
-        Part(_parts).Coordinator.RetireReceiptsAsync(cancellationToken);
+        Part(_instance).Data.Coordinator.RetireReceiptsAsync(cancellationToken);
 
     // For the tests of the engine and the measurement program: what the open of a Durable master loaded;
     // null on any other instance. Set before the state becomes Ready and never changed afterwards.
