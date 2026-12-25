@@ -113,13 +113,16 @@ public interface ILatticePersistenceSession
     /// </exception>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> when the store refused the group itself and
-    /// nothing committed: an existing receipt, a counter rewind, an overflow or another failed
-    /// check, even if the connection ended afterwards.
+    /// nothing committed: an existing receipt, a counter rewind, an overflow or another check
+    /// that the group failed, even if the connection ended once that was known.
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the commit is uncertain, even
     /// when cancelled. <see cref="LatticeErrorEnum.LeadershipLost"/> when nothing committed because
     /// the session no longer leads: its connection had ended before anything was sent, another
     /// master advanced the leadership number, or the store no longer holds what this session
-    /// committed, as after a failover to a standby that had not received a commit.
+    /// committed, as after a failover to a standby that had not received a commit. Report
+    /// <see cref="LatticeErrorEnum.LeadershipLost"/> also when a check that covers the
+    /// leadership failed and the connection ended before the cause could be read, even if that
+    /// cause was a counter rewind.
     /// </exception>
     /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing committed.</exception>
     ValueTask<ulong> CommitAsync(

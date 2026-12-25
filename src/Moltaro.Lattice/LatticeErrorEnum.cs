@@ -93,10 +93,14 @@ public enum LatticeErrorEnum
     /// </para>
     /// <para>
     /// On a Durable master a write reports this error, and the master stays Ready, when storage
-    /// rolled back its commit with certainty: nothing of it was written, it stored no operation
-    /// receipt, and the same request may be submitted again. A master that could not take the
-    /// leadership of its store back within <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/>
-    /// faults and reports this error to the writes that waited for it.
+    /// rolled back its commit with certainty: nothing of this call was written, it stored no
+    /// operation receipt, and the same request may be submitted again. A repeat reports it too
+    /// when storage did not answer whether an earlier call with its operation ID is stored. That
+    /// call may have run, so send the same request again with the same ID, never as a new write:
+    /// the repeat then returns its outcome instead of running it twice. A master that could not
+    /// take the leadership of its store back within
+    /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/> faults and reports this
+    /// error to the writes that waited for it.
     /// </para>
     /// <para>
     /// For a write through a child this means the master could not have executed it.

@@ -219,11 +219,16 @@ things can then make the master Faulted, although PostgreSQL works:
   4 MiB on Linux, and your writes wait meanwhile. With the default timeouts we saw a wait of about
   30 seconds at 0.5 Mbit/s, and a Faulted master at 0.4 Mbit/s and below.
 
+A background save of the base can fail for the same reason, even if all your writes are small. The
+master stays Ready and no confirmed write is lost, but `CheckpointFailures` goes on counting and the
+journal grows. The longer timeout below helps here too.
+
 The waiting writes then end as they do when the server cannot be reached
-([when storage fails](#keeping-data-in-postgresql)): no confirmed write is lost, and you close the
-master and open the store again. To avoid it, set `PersistenceAttemptTimeout` to the time your
-network needs for 4 MiB, by calculation about 34 seconds at 1 Mbit/s. The cost is that a failure is
-noticed that much later.
+([when storage fails](#keeping-data-in-postgresql)): no confirmed write is lost. Close the master and
+open the store again with a longer `PersistenceAttemptTimeout`; with the old value the same write
+fails again. Set it to the time your network needs for 4 MiB, by calculation about 34 seconds at
+1 Mbit/s. On such a network, set it before you see a failure. The cost is that a failure is noticed
+that much later.
 
 ## Connection settings
 

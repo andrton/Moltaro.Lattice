@@ -53,21 +53,21 @@ a set of changed roots writes only what changed, which suits hot data changed no
    checkpoint removes, and a store may apply the removals and the rows of a save in any
    order.
 3. Write in bounded PostgreSQL transactions, each of at most 1,024 roots or 4 MiB of
-   keys and images, which hold the key as well, and 16,384 removals. Move the checkpoint position to P only after the last of
-   them committed: the position is written last, as every system studied does. After a
-   crash between batches, newer rows lie under the old position, and replay from it with
-   the skip rule below is still exact. The deleted IDs are forgotten only after the
-   move: a checkpoint that fails leaves them, and its journal bytes, missing again, gives
-   back the memory it charged, and is started again after a pause that doubles from
-   100 ms up to the age trigger. One that fails before its last save committed also gives
-   `UnlistedSince` back, the older of the value it took and the current one, even when the
-   saves of some of its reads committed: the next checkpoint reads the whole span again.
-   Once its last save committed, every ID it read is in the base, and it gives back
-   nothing, whatever the move does. **Invariant: no journal entry from a taken or current
-   `UnlistedSince` on is discarded before a checkpoint that read it saved its
-   removals.** A provider discards journal only at or below a position a move committed,
-   a value is set above the base, and one taken is given back only before its move was
-   sent.
+   keys and images, which hold the key as well, and 16,384 removals. Move the checkpoint
+   position to P only after the last of them committed: the position is written last, as
+   every system studied does. After a crash between batches, newer rows lie under the old
+   position, and replay from it with the skip rule below is still exact. The deleted IDs
+   are forgotten only after the move: a checkpoint that fails leaves them, and its journal
+   bytes, missing again, gives back the memory it charged, and is started again after a
+   pause that doubles from 100 ms up to the age trigger. One that fails before its last
+   save committed also gives `UnlistedSince` back, the older of the value it took and the
+   current one, even when the saves of some of its reads committed: the next checkpoint
+   reads the whole span again. Once its last save committed, every ID it read is in the
+   base, and it gives back nothing, whatever the move does. **Invariant: no journal entry
+   from a taken or current `UnlistedSince` on is discarded before a checkpoint that read
+   it saved its removals.** A provider discards journal only at or below a position a move
+   committed, a value is set above the base, and one taken is given back only before its
+   move was sent.
 4. Every checkpoint transaction checks the leadership number, as a journal commit does,
    so a master that lost the store cannot write older images over a newer master's rows.
    It also requires that the store holds everything this master saw confirmed, each commit

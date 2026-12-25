@@ -2240,14 +2240,15 @@ write.
   ([checkpoint-and-load.md](checkpoint-and-load.md), Checkpoint, 4). A save or a move of the
   base that comes before the check is refused by the same two counts.
 
-The PostgreSQL provider sorts the errors of its driver so. After an error of severity ERROR
-that names a statement of the transaction it sends a ROLLBACK on the same connection, and
-keeps the connection when that is answered. There are three kinds of such an error, whatever
-their code, for a commit, a save and a move of the base alike:
+The PostgreSQL provider sorts the errors of severity ERROR into three kinds, whatever their
+code, for a commit, a save and a move of the base alike. After one that names a statement of
+the transaction it sends a ROLLBACK on the same connection. The connection that holds the
+leadership is kept when the ROLLBACK is answered and discarded otherwise; the next call that
+needs it then reports the loss of the leadership. The connection of the base is discarded after
+every failure, and the next save or move opens another.
 
-- It names a statement before the COMMIT. The transaction rolled back, and the call is a
-  definite rejection, also when the ROLLBACK gets no answer. The connection is then discarded,
-  and the next call that needs it reports the loss of the leadership.
+- The error names a statement before the COMMIT. The transaction rolled back, and the call is a
+  definite rejection, also when the ROLLBACK gets no answer.
 - It names the COMMIT. That is a definite rejection only when the ROLLBACK after it is
   answered. PostgreSQL also reports an error of what it cleans up once the commit is durable;
   its process then finds that it cannot abort a committed transaction and ends in a PANIC
