@@ -1061,7 +1061,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var pending = new PendingRequests(_lifecycle, _budget, _options.SlowPeerTimeout, _testInputs);
             var sender = new ChildSender(master, pending, _testInputs);
             pending.Locks = new ChildLockConnection(_options, parts.Clock, _testInputs?.OperationTime ?? TimeProvider.System,
-                sender.Wake, pending.LoseLocks, _budget);
+                pending.Wake, pending.LoseLocks, _budget);
             var follower = new Follower(master, sender, pending, parts.Forwarder!, parts.Clock, changes, _budget,
                 _options, _testInputs);
 

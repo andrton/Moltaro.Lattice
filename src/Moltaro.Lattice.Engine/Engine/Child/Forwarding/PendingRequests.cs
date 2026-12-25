@@ -51,6 +51,9 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
     // only queued calls can expire, and they never cancel the connection.
     private CancellationTokenSource? _ending;
 
+    // Completed by the next wake; not under the lock.
+    private TaskCompletionSource? _signal;
+
     public ChildLockConnection? Locks { get; set; }
 
     public void Start(CancellationTokenSource ending)
@@ -65,6 +68,25 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             ending.Cancel();
         }
     }
+
+    // For the sender, which takes the signal before it looks for work, so that a wake after the look
+    // completes the signal it waits on.
+    public TaskCompletionSource Signal()
+    {
+        var signal = Volatile.Read(ref _signal);
+
+        if (signal is null)
+        {
+            var made = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            signal = Interlocked.CompareExchange(ref _signal, made, null) ?? made;
+        }
+
+        return signal;
+    }
+
+    // There is work for the sender: a call or a lock request in the queue, or a newer applied sequence.
+    public void Wake() => Interlocked.Exchange(ref _signal, null)?.TrySetResult();
 
     public void LoseLocks()
     {
