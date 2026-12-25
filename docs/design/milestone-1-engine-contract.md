@@ -1445,7 +1445,9 @@ at or above its claim. It takes over the highest claim that is not above its pos
 one may be the claim of another child, which then finds the lower one: what both lack is
 held either way. It takes over the age of that claim with it. Without a claim a child can
 still go on when the tail holds the change after its position for another child, or when it
-has applied everything published.
+has applied everything published. What it lacks then counts from its return: a change held
+only for a child the master does not read can be older than SlowPeerTimeout, and the child
+would be ended as soon as it is back, again and again.
 
 **Physical capacity.** Count managed backing outside instance admission.
 For block size B = 1,048,576, P pending bytes and W the full length of

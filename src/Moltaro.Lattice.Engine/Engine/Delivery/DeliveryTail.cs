@@ -265,7 +265,8 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     // own or that of another child, which then finds the lower one.
     public DeliveryCursor? Resume(ulong applied, ulong published, Action reset)
     {
-        Enforce(Time.GetTimestamp());
+        var now = Time.GetTimestamp();
+        Enforce(now);
         var pending = _history is { PendingBytes: > 0 } history ? history : null;
         if (applied != published && (pending is null || applied + 1 < pending.FirstSequence))
         {
@@ -288,9 +289,10 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
             (resumed.Block, resumed.Offset) = PlaceAfter(applied);
         }
 
+        // Without a claim from now on: the change can be held only for a child the master does not read, and be of age.
+        resumed.CountsFrom = claim?.CountsFrom ?? now;
         if (claim is not null)
         {
-            resumed.CountsFrom = claim.CountsFrom;
             _cursors.Remove(claim);
             Release();
         }
