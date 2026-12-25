@@ -257,6 +257,47 @@ public sealed class DurableLifetimeTests
     }
 
     [Fact]
+    public async Task A_close_whose_store_does_not_answer_the_release_within_OpenTimeout_reports_Unavailable_and_no_cancellation()
+    {
+        var time = new ControlledTime();
+        var allocator = new CountingNativeAllocator();
+        var releasing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new ControlledProvider
+        {
+            Releasing = token =>
+            {
+                releasing.SetResult();
+                return Task.Delay(Timeout.Infinite, token);
+            },
+        };
+        var master = EngineDatabase.Create(provider.Options(PieceSchema.Schema, TimeSpan.FromSeconds(10)),
+            new EngineTestInputs { Allocator = allocator, DeliveryTime = time });
+        await master.OpenAsync().AsTask().WaitAsync(Bound);
+        using var cancel = new CancellationTokenSource();
+        var left = master.CloseAsync(cancel.Token).AsTask();
+        var closing = master.CloseAsync().AsTask();
+        await releasing.Task.WaitAsync(Bound);
+
+        // Only the caller that cancels gets a cancellation, and the close goes on.
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => left.WaitAsync(Bound));
+        time.Advance(TimeSpan.FromMilliseconds(9999));
+        time.DeliverDueTimers();
+        Assert.False(closing.IsCompleted);
+
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        time.DeliverDueTimers();
+        var failure = await Assert.ThrowsAsync<LatticeException>(() => closing.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+        Assert.IsAssignableFrom<OperationCanceledException>(failure.InnerException);
+        Assert.Same(failure, await Assert.ThrowsAsync<LatticeException>(() => master.DisposeAsync().AsTask().WaitAsync(Bound)));
+        Assert.True(provider.Released);
+        Assert.Equal(1, provider.CloseCalls);
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
+        allocator.ExpectEverythingReturned();
+    }
+
+    [Fact]
     public async Task Cancelling_one_close_waiter_leaves_the_shared_release_running_with_its_own_budget()
     {
         var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);

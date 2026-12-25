@@ -456,18 +456,17 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// native memory has been released. A Durable master releases leadership once with
     /// a fresh <see cref="LatticeDatabaseOptions.OpenTimeout"/> budget. Ending that call can take the
     /// provider longer; its documentation says how long. A caller's cancellation token ends only that
-    /// caller's wait. The synchronous <see cref="IDisposable.Dispose"/> blocks its thread until the
-    /// close has completed.
+    /// caller's wait, with <see cref="OperationCanceledException"/>, and the close goes on. The
+    /// synchronous <see cref="IDisposable.Dispose"/> blocks its thread until the close has completed.
     /// </para>
     /// <para>
-    /// A Durable master cannot release its leadership when its store ended the session, or the
-    /// connection was lost, shortly before. The close, a dispose included, then throws
-    /// <see cref="LatticeException"/> with <see cref="LatticeErrorEnum.Unavailable"/>, or
-    /// <see cref="OperationCanceledException"/> when the store did not answer within that budget.
-    /// The instance is closed all the same: its native memory is released, and every confirmed
-    /// write is in the store. The store is free for the next open as soon as it has noticed that
-    /// the session ended, which after a network failure takes it a while; an open before that
-    /// reports <see cref="LatticeErrorEnum.Unavailable"/> and can be repeated.
+    /// If a Durable master cannot release its leadership, because the store ended the session shortly
+    /// before, the connection was lost, or the store did not answer within
+    /// <see cref="LatticeDatabaseOptions.OpenTimeout"/>, the close, a dispose included, throws
+    /// <see cref="LatticeException"/> with <see cref="LatticeErrorEnum.Unavailable"/>. The instance is
+    /// closed all the same, and every confirmed write is in the store. An open that follows reports
+    /// <see cref="LatticeErrorEnum.Unavailable"/> until the store has noticed the end of the session:
+    /// try it again.
     /// </para>
     /// <para>
     /// If automatic maintenance failed unexpectedly, close reports the original

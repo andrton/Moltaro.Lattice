@@ -206,10 +206,19 @@ internal sealed partial class EngineDatabase
     }
 
     // Releases the leadership within OpenTimeout, and discards the connection that held it after that; on the system clock
-    // the deadline, armed once, may end up to a millisecond early.
+    // the deadline, armed once, may end up to a millisecond early. No token of a caller reaches it, so its end is no
+    // cancellation to anyone who waits for the close.
     private async Task CloseSessionAsync(ILatticePersistenceSession session)
     {
         using var deadline = new CancellationTokenSource(_options.OpenTimeout, _testInputs?.DeliveryTime ?? TimeProvider.System);
-        await session.CloseAsync(deadline.Token).ConfigureAwait(false);
+        try
+        {
+            await session.CloseAsync(deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception)
+        {
+            throw new LatticeException(LatticeErrorEnum.Unavailable,
+                $"The durable store did not confirm the release of its leadership within {_options.OpenTimeout}.", exception);
+        }
     }
 }

@@ -309,10 +309,8 @@ public interface ILatticePersistenceSession
     /// leadership connection to a pool.
     /// </summary>
     /// <remarks>
-    /// Report a failed release only once everything of the session is let go, the leadership
-    /// connection included: the store then frees itself when it notices the end of that connection.
-    /// The engine calls this last, after it has released the memory of the database, and gives the
-    /// failure to every caller of its close.
+    /// Report a failed or cancelled release only once everything of the session is let go: the
+    /// engine does not call the session again.
     /// </remarks>
     /// <exception cref="OperationCanceledException">Graceful release was cancelled.</exception>
     /// <exception cref="LatticeException">
