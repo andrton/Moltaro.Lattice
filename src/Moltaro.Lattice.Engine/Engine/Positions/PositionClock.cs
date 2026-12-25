@@ -156,28 +156,27 @@ internal sealed class PositionClock
             return;
         }
 
-        Volatile.Write(ref _leaderships, leaderships);
-        WakeAll();
+        Target? taken;
+
+        lock (_lock)
+        {
+            // In the hold that takes the targets: one registered with the new line is not among them.
+            Volatile.Write(ref _leaderships, leaderships);
+            taken = TakeAll();
+        }
+
+        Complete(taken);
     }
 
-    // After the database set a mark of the lifecycle or the line of leaderships, outside every lock: completes every
-    // target, so that each waiter decides again (see the design). A target taken here is no longer reached by a publication.
+    // After the database set a mark of the lifecycle, outside every lock: completes every target, so that each waiter
+    // decides again (see the design).
     public void WakeAll()
     {
         Target? taken;
 
         lock (_lock)
         {
-            taken = DetachReady();
-
-            while (_targets.Count > 0)
-            {
-                var target = Take(_targets.Min);
-                target.Next = taken;
-                taken = target;
-            }
-
-            UpdateLowest();
+            taken = TakeAll();
         }
 
         Complete(taken);
@@ -410,6 +409,23 @@ internal sealed class PositionClock
                 UpdateLowest();
             }
         }
+    }
+
+    // Under the gate: the reached targets and all pending ones, which no publication reaches from now on.
+    private Target? TakeAll()
+    {
+        var taken = DetachReady();
+
+        while (_targets.Count > 0)
+        {
+            var target = Take(_targets.Min);
+            target.Next = taken;
+            taken = target;
+        }
+
+        UpdateLowest();
+
+        return taken;
     }
 
     // Under the gate: takes a target out of the pending set.

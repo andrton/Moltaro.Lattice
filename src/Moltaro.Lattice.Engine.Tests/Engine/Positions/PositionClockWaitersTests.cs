@@ -20,6 +20,8 @@ public sealed class PositionClockWaitersTests
 
     private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
 
+    private static readonly LeadershipLine Before = LeadershipLine.TryCreate([new LatticePersistenceLeadership(1, 0)])!;
+
     [Fact]
     public async Task One_publication_completes_every_waiter_of_its_target()
     {
@@ -73,6 +75,45 @@ public sealed class PositionClockWaitersTests
         await higher.WaitAsync(Bound);
     }
 
+    // The position belongs to both lines. The first wait reads its clock at the gate, and what it runs there comes on the
+    // thread that holds the gate: a child comes back under the next line, as far as the gate lets it, and the second wait
+    // registers. So this wait begins while the line changes, and before the others are decided again.
+    [Fact]
+    public async Task Wait_that_begins_while_another_line_of_leaderships_comes_is_reached_by_the_publication_of_its_position()
+    {
+        var after = LeadershipLine.TryCreate([new LatticePersistenceLeadership(1, 0), new LatticePersistenceLeadership(2, 3)])!;
+        var time = new ControlledTime();
+        var clock = new PositionClock(History, ReadyLifecycle.Of(this), time) { Leaderships = Before, Follows = true };
+        clock.Publish(1);
+        using var ending = new CancellationTokenSource();
+        var returning = new Thread(() => clock.Continue(after)) { IsBackground = true };
+        var stoodAtTheGate = false;
+        var second = Task.CompletedTask;
+
+        // The first time a wait reads is that of its beginning, and the next one that it reads at the gate.
+        time.OnNextTimestamp(() => time.OnNextTimestamp(() =>
+        {
+            returning.Start();
+            stoodAtTheGate = SpinWait.SpinUntil(() => returning.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin), Bound);
+            second = clock.WaitAsync(new LatticePosition(History, 1, 3), Hour, ending.Token).AsTask();
+        }));
+        var first = clock.WaitAsync(new LatticePosition(History, 1, 2), Hour, ending.Token).AsTask();
+
+        try
+        {
+            Assert.True(stoodAtTheGate, "The new line did not come while the first wait held the gate.");
+            Assert.True(returning.Join(Bound));
+            clock.Publish(3);
+            clock.Wake();
+            await first.WaitAsync(Bound);
+            await second.WaitAsync(Bound);
+        }
+        finally
+        {
+            await ending.CancelAsync();
+        }
+    }
+
     // A wait for a position that a failover lost races the return of its child: the line of the new master comes, and then
     // the same sequence under the next leadership. Whichever the wait sees first, it never succeeds. A wrong order of the
     // reads of a wait shows itself rarely, so the test is a guard of that order more than a proof. Each round hands
@@ -88,7 +129,6 @@ public sealed class PositionClockWaitersTests
         var racing = Stopwatch.StartNew();
         var waiting = new ConcurrentQueue<Task>();
         var rounds = 0;
-        var before = LeadershipLine.TryCreate([new LatticePersistenceLeadership(1, 0)])!;
         var after = LeadershipLine.TryCreate([new LatticePersistenceLeadership(1, 0), new LatticePersistenceLeadership(2, 1)])!;
         var lost = new LatticePosition(History, 1, 2);
         var succeeded = 0;
@@ -102,7 +142,7 @@ public sealed class PositionClockWaitersTests
 
             if (!ended)
             {
-                clock = new PositionClock(History, ReadyLifecycle.Of(this)) { Leaderships = before, Follows = true };
+                clock = new PositionClock(History, ReadyLifecycle.Of(this)) { Leaderships = Before, Follows = true };
                 clock.Publish(1);
                 rounds++;
             }
