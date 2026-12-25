@@ -236,9 +236,9 @@ public sealed class NothingHeldAfterCloseTests
         return references;
     }
 
-    // A full garbage collection finds no reference to a part any more. The thread that completes the close still has the
-    // parts on its stack, and may stand there for a while on a busy computer, so the collection is repeated. What a timer
-    // of the instance holds stays held, since its clocks stand still (StoppedClocks).
+    // A full garbage collection finds no reference to a part any more. The thread that completes the close, and the one this
+    // test runs on after the open, may still have the parts on their stacks, so the collection is repeated and the thread
+    // given back in between. What a timer of the instance holds stays held, since its clocks stand still (StoppedClocks).
     private static async Task ExpectNoneHeldAsync(List<(string Name, WeakReference Reference)> parts)
     {
         string[] held = [];
