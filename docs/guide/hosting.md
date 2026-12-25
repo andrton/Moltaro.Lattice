@@ -201,15 +201,29 @@ that doubles from 100 ms up to `CheckpointAge`, and `CheckpointFailures` in the
 long a call to PostgreSQL may go without progress once the database is open. A commit or a save
 of the base of up to 2 MiB has to finish within it. A larger one may take longer in all, as long
 as PostgreSQL keeps taking its data or finishing parts of it; that holds for a single large value
-too. Increase the timeout when your network or disk cannot take 2 MiB in that time; the cost is
-that a failure is noticed later. The lookup of an outcome has one deadline of that length, its
-wait included, and returns `Unknown` when it cannot finish in time. On a network that has gone
-silent, ending a call takes longer ([connection settings](#connection-settings)).
+too. Increase the timeout when your network or disk cannot take 2 MiB in that time, about
+3.4 Mbit/s with the default; the cost is that a failure is noticed later. The lookup of an outcome
+has one deadline of that length, its wait included, and returns `Unknown` when it cannot finish in
+time. On a network that has gone silent, ending a call takes longer
+([connection settings](#connection-settings)).
 
-**Known limit:** on a network that cannot take 2 MiB in that time, the write after a refused or timed out
-one can wait: PostgreSQL holds the store for the old connection until the data already sent has arrived. If
-that takes longer than `PersistenceRecoveryTimeout`, 30 seconds by default, the master becomes Faulted.
-Increase `PersistenceAttemptTimeout` on such a network.
+**Known limit: a very slow network.** This concerns you if the network to PostgreSQL carries less
+than 2 MiB in `PersistenceAttemptTimeout`, about 3.4 Mbit/s with the default of five seconds. Two
+things can then make the master Faulted, although PostgreSQL works:
+
+- A write of up to 2 MiB that takes longer to send than the timeout never succeeds. The master sends
+  it again and again until `PersistenceRecoveryTimeout`, 30 seconds by default, has passed. Writes
+  made at the same moment go to PostgreSQL together and count as one.
+- After a large write was refused or timed out, the master may have to connect again. PostgreSQL keeps
+  the store locked for the old connection until it has received the data already on its way, up to
+  4 MiB on Linux, and your writes wait meanwhile. With the default timeouts we saw a wait of about
+  30 seconds at 0.5 Mbit/s, and a Faulted master at 0.4 Mbit/s and below.
+
+The waiting writes then end as they do when the server cannot be reached
+([when storage fails](#keeping-data-in-postgresql)): no confirmed write is lost, and you close the
+master and open the store again. To avoid it, set `PersistenceAttemptTimeout` to the time your
+network needs for 4 MiB, by calculation about 34 seconds at 1 Mbit/s. The cost is that a failure is
+noticed that much later.
 
 ## Connection settings
 
@@ -227,12 +241,6 @@ The lookup depends on the resolver of your system, so use one that is reliable.
   to accept a connection can then not be opened.
 - If you do not use GSS (Kerberos) encryption, `GssEncryptionMode=Disable` halves the extra time.
   A server that requires it then refuses the connection.
-
-**How fast the base is saved.** The provider saves the base on a connection of its own, with a send
-buffer of 512 KiB. Without that limit, the end of a save on a slow network would look as if
-PostgreSQL had stopped answering. If PostgreSQL is far away and saves of the base are too slow,
-give a larger `Socket Send Buffer Size`, in bytes, in the connection string. The cost is that a save
-can fail on a slow network. The value then holds for every connection of the provider.
 
 An open that is cancelled or times out while it connects may keep its socket until `Timeout`
 expires. That connection never runs store commands or takes leadership, but rapid retries can
