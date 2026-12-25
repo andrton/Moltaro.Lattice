@@ -61,6 +61,7 @@ public sealed class RandomStandbyProbes(PostgreSqlDatabase database) : IClassFix
                 Schema = DurableSchema.Compile(),
                 LeadershipCheckInterval = TimeSpan.FromDays(1),
                 CheckpointAge = TimeSpan.FromDays(1),
+                PersistenceAttemptTimeout = TestWait.Bound,
             }, new EngineTestInputs
             {
                 CheckpointBatchRoots = _random.Next(1, 4),

@@ -292,6 +292,7 @@ public sealed class LostCheckpointTests(PostgreSqlDatabase database) : IClassFix
             Schema = DurableSchema.Compile(),
             LeadershipCheckInterval = interval,
             CheckpointAge = TimeSpan.FromDays(1),
+            PersistenceAttemptTimeout = TestWait.Bound,
         }, new EngineTestInputs { BeforeCheckpointRemovals = _ => beforeRemovals?.Invoke() ?? Task.CompletedTask });
         await master.OpenAsync();
         return master;

@@ -34,6 +34,8 @@ public sealed class CompetingOpenProbes(PostgreSqlDatabase database, ITestOutput
 
     private int _takenBack;
 
+    private bool Competed => _opens.Count > Masters && Volatile.Read(ref _refusals) > 0 && !_confirmed.IsEmpty;
+
     [PostgreSqlFact]
     public async Task Competing_opens_take_ascending_numbers_and_the_line_names_the_leadership_that_sent_every_commit()
     {
@@ -45,15 +47,17 @@ public sealed class CompetingOpenProbes(PostgreSqlDatabase database, ITestOutput
         await Task.WhenAll(Enumerable.Range(0, Masters).Select(master => Task.Run(async () =>
         {
             var random = new Random(seed + master);
-            while (racing.Elapsed < Racing)
+
+            // Where an open takes seconds, the masters race on until they have competed.
+            while (racing.Elapsed < Racing || (!Competed && racing.Elapsed < TestWait.Bound))
             {
                 await LeadAsync(random);
                 await Task.Delay(random.Next(300));
             }
-        }))).WaitAsync(Racing + TestWait.Bound, TestContext.Current.CancellationToken);
+        }))).WaitAsync(TestWait.Bound + TestWait.Bound, TestContext.Current.CancellationToken);
 
         output.WriteLine($"{_opens.Count} opens led the store and {_refusals} did not, {_sentBy.Count} commits were sent and {_confirmed.Count} confirmed, {_takenBack} times a session took the store back.");
-        Assert.True(_opens.Count > Masters && _refusals > 0 && _confirmed.Count > 0, "The masters did not compete.");
+        Assert.True(Competed, "The masters did not compete.");
         ExpectAscending();
         await ExpectWritersAsync();
     }

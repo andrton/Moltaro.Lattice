@@ -58,6 +58,7 @@ public sealed class LostBaseProbes(PostgreSqlDatabase database) : IClassFixture<
         DatabaseName = TestOptions.DatabaseName,
         PersistenceProvider = database.Provider(store),
         Schema = DurableSchema.Compile(),
+        PersistenceAttemptTimeout = TestWait.Bound,
         LeadershipCheckInterval = TimeSpan.FromDays(1),
         CheckpointAge = checkpointAge,
     });

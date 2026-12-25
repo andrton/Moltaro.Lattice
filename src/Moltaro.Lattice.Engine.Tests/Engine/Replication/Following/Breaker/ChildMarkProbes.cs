@@ -22,6 +22,10 @@ public sealed class ChildMarkProbes
     // The entities each of which the master changes after every step.
     private const int ChangedPresent = 50;
 
+    // The entities of one batch of the inserts that grow the child's index. How many a growth takes is chance, up to tens
+    // of thousands, and each batch is waited for on the child.
+    private const int GrowthBatch = 1_000;
+
     [Theory]
     [MemberData(nameof(TaggedWriters.Kinds), MemberType = typeof(TaggedWriters))]
     public async Task A_pass_on_a_child_returns_each_stable_entity_once_and_no_insert_its_master_began_after_it_began(string writers)
@@ -31,7 +35,6 @@ public sealed class ChildMarkProbes
         await using (master)
         await using (child)
         {
-            var inserts = master.Set<IndexSchema.Uncounted>();
             var local = child.Set<IndexSchema.Uncounted>();
             var growths = GrowthCount.From(child, local.EntityType);
             var stop = false;
@@ -58,7 +61,15 @@ public sealed class ChildMarkProbes
                         do
                         {
                             Assert.True(consumer < FirstConsumerKey + MostConsumerInserts, "The child's primary index did not grow.");
-                            var written = OwnThread.Wait(inserts.InsertAsync(new IndexSchema.Uncounted { Id = consumer++, Number = ConsumerNumber }));
+
+                            using var batch = master.CreateWriteBatch();
+
+                            for (var member = 0; member < GrowthBatch; member++)
+                            {
+                                batch.Insert(new IndexSchema.Uncounted { Id = consumer++, Number = ConsumerNumber });
+                            }
+
+                            var written = OwnThread.Wait(batch.CommitAsync());
                             OwnThread.Wait(child.WaitForPositionAsync(written.Position));
                         }
                         while (growths() == before);

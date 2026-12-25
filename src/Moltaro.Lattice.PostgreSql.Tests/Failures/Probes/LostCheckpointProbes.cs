@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -79,7 +80,7 @@ public sealed class LostCheckpointProbes(PostgreSqlDatabase database) : IClassFi
         Func<EngineDatabase, Dictionary<int, int>, Task> failOver)
     {
         var expected = new Dictionary<int, int>();
-        var master = EngineDatabase.Create(Options(connectionString, store), new EngineTestInputs
+        var master = EngineDatabase.Create(Options(connectionString, store, attempt: TestWait.Bound), new EngineTestInputs
         {
             DisableBackgroundMaintenance = true,
             CheckpointBatchRoots = 2,
