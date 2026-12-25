@@ -129,7 +129,7 @@ From the independent review of `0730040f`, part "architecture, code health and t
 
 - **B8, open, for the architect's review at the end of stage 7.** The folders reach each
   other through the root namespace: `DatabaseParts` names Writes, Entities and
-  Protection, `InstanceParts` names Sets and Child, and Writes, Maintenance and Persistence take the whole bag;
+  Protection, `OpenInstance` names Sets and Child, and Writes, Maintenance and Persistence take the whole bag;
   `Sets/SetOperations` holds `EngineDatabase`. `FolderDirectionTests` drops every edge
   between a namespace and its ancestors, so it does not see these cycles, while
   `AGENTS.md` allows only the entry point to call into its sub-folders. The parts each
