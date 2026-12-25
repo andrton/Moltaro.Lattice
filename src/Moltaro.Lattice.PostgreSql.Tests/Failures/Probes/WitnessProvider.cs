@@ -211,8 +211,9 @@ internal sealed class WitnessProvider(
                 });
         }
 
-        public override async ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(LatticeOperationId operationId, CancellationToken cancellationToken) =>
-            await provider.WatchAsync("lookup", null, cancellationToken, (_, token) => base.FindReceiptAsync(operationId, token));
+        public override async ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> FindReceiptsAsync(
+            ReadOnlyMemory<LatticeOperationId> operationIds, CancellationToken cancellationToken) =>
+            await provider.WatchAsync("lookup", null, cancellationToken, (_, token) => base.FindReceiptsAsync(operationIds, token));
 
         public override async ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken) =>
             await provider.WatchAsync("confirmation", null, cancellationToken, (_, token) => base.ConfirmLeadershipAsync(token));

@@ -3,7 +3,7 @@ using Moltaro.Lattice.TestSupport.Persistence;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 // The test provider keeps what the shared provider suite states of the journal, of the check of the stored catalog, of
-// the line of leaderships and of a store that lost what a session saw confirmed, so that tests of the engine that rely on
+// the lookup of receipts, of the line of leaderships and of a store that lost what a session saw confirmed, so that tests of the engine that rely on
 // them rely on the same rules as a store.
 public sealed class ControlledProviderTests
 {
@@ -14,6 +14,10 @@ public sealed class ControlledProviderTests
     [Fact]
     public Task The_check_of_the_stored_catalog_is_called_once_for_an_existing_store_and_its_refusal_leaves_the_store_as_it_was() =>
         ProviderConformance.CatalogCheckAsync(new ControlledProvider());
+
+    [Fact]
+    public Task One_lookup_returns_a_receipt_or_null_for_each_operation_in_the_order_asked_also_for_none_for_one_asked_twice_and_for_more_than_a_group_has() =>
+        ProviderReceipts.LookupAsync(new ControlledProvider());
 
     [Fact]
     public Task Each_open_gives_the_line_of_the_leaderships_that_wrote_with_its_own_as_the_last_entry() =>

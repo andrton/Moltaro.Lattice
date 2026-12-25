@@ -219,8 +219,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
                     try
                     {
                         var first = decisions.Span[0].Admission.OperationId;
-                        var receipt = await AttemptAsync(token => session.FindReceiptAsync(first, token),
-                            recovery.Deadline).ConfigureAwait(false);
+                        var receipt = await LookUpAsync(first, recovery.Deadline).ConfigureAwait(false);
                         if (receipt is not null)
                         {
                             _state = state;
@@ -391,7 +390,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     public async ValueTask<LatticePersistenceReceipt?> FindAsync(LatticeOperationId id)
     {
         ThrowIfEnded();
-        var receipt = await AttemptAsync(token => session.FindReceiptAsync(id, token), CancellationToken.None).ConfigureAwait(false);
+        var receipt = await LookUpAsync(id, CancellationToken.None).ConfigureAwait(false);
         return Valid(id, receipt);
     }
 
@@ -405,8 +404,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             ThrowIfEnded();
             try
             {
-                var receipt = await AttemptAsync(token => session.FindReceiptAsync(id, token), recovery.Deadline)
-                    .ConfigureAwait(false);
+                var receipt = await LookUpAsync(id, recovery.Deadline).ConfigureAwait(false);
                 return Valid(id, receipt);
             }
             catch (Exception error) when (!Definite(error))
@@ -416,6 +414,15 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
 
             await RecoverAsync(recovery, uncertain: false).ConfigureAwait(false);
         }
+    }
+
+    // Under the turn: one attempt to read the receipt of one operation.
+    private async ValueTask<LatticePersistenceReceipt?> LookUpAsync(LatticeOperationId id, CancellationToken deadline)
+    {
+        var receipts = await AttemptAsync(token => session.FindReceiptsAsync(new[] { id }, token), deadline).ConfigureAwait(false);
+        return receipts.Count == 1
+            ? receipts[0]
+            : throw new LatticeException(LatticeErrorEnum.Unavailable, "The provider returned an invalid operation receipt.");
     }
 
     private LatticePersistenceReceipt? Valid(LatticeOperationId id, LatticePersistenceReceipt? value)

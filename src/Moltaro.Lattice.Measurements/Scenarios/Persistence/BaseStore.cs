@@ -119,8 +119,9 @@ internal sealed class BaseStore : ILatticePersistenceProvider, ILatticePersisten
     }
 
     // No scenario repeats a write.
-    public ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(LatticeOperationId operationId, CancellationToken cancellationToken) =>
-        ValueTask.FromResult<LatticePersistenceReceipt?>(null);
+    public ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> FindReceiptsAsync(
+        ReadOnlyMemory<LatticeOperationId> operationIds, CancellationToken cancellationToken) =>
+        ValueTask.FromResult<IReadOnlyList<LatticePersistenceReceipt?>>(new LatticePersistenceReceipt?[operationIds.Length]);
 
     public IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(ulong afterSequence, ulong throughSequence, CancellationToken cancellationToken) =>
         afterSequence == throughSequence

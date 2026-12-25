@@ -133,17 +133,28 @@ public interface ILatticePersistenceSession
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Returns an owned snapshot of the stored receipt or null for a confirmed absence.
-    /// The engine checks expiry and compares the fingerprint on a repeat.
+    /// Returns the stored receipts of the operations given: one element for each ID, in the order
+    /// of the IDs, and null for a confirmed absence. The engine checks expiry and compares the
+    /// fingerprint on a repeat.
     /// </summary>
+    /// <remarks>
+    /// Read them all in one round trip to the store: the writes of one turn wait for the answer
+    /// together. An ID given twice has the same receipt at both places, and no ID gives an empty
+    /// list. The number of IDs has no limit of its own. The call fails as a whole: when one receipt
+    /// cannot be read, report the failure and never a null for it, because the engine takes a null
+    /// for an operation that did not commit. The receipts are owned snapshots.
+    /// </remarks>
+    /// <param name="operationIds">The operations to look up, in any order.</param>
+    /// <param name="cancellationToken">Ends the lookup.</param>
+    /// <returns>As many elements as IDs were given.</returns>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> if the store refused the lookup.
     /// <see cref="LatticeErrorEnum.LeadershipLost"/> if the connection that holds the leadership
     /// has ended, before or during the lookup.
     /// </exception>
     /// <exception cref="OperationCanceledException">Lookup was cancelled.</exception>
-    ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(
-        LatticeOperationId operationId, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> FindReceiptsAsync(
+        ReadOnlyMemory<LatticeOperationId> operationIds, CancellationToken cancellationToken);
 
     /// <summary>
     /// Streams every journal entry after <paramref name="afterSequence"/> through

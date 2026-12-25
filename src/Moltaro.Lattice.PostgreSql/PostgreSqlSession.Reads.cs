@@ -10,8 +10,8 @@ internal sealed partial class PostgreSqlSession
     // A lookup on a connection that has ended reports the loss of the leadership, as a commit does, so that the
     // engine takes the leadership back and reads again; an error the server reports for the statement leaves the
     // connection, and the leadership, as they were.
-    public async ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(
-        LatticeOperationId operationId, CancellationToken cancellationToken)
+    public async ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> FindReceiptsAsync(
+        ReadOnlyMemory<LatticeOperationId> operationIds, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (connection.FullState != ConnectionState.Open)
@@ -19,31 +19,36 @@ internal sealed partial class PostgreSqlSession
             throw LeadershipLost();
         }
 
+        if (operationIds.IsEmpty)
+        {
+            return [];
+        }
+
+        var ids = operationIds.ToArray();
         await using var find = new NpgsqlCommand($"""
-            SELECT fingerprint, admitted_at, expires_at, sequence, outcome
-            FROM ONLY {schema}.receipts WHERE operation_id = $1
+            SELECT operation_id, fingerprint, admitted_at, expires_at, sequence, outcome
+            FROM ONLY {schema}.receipts WHERE operation_id = ANY($1)
             """, connection);
-        find.Parameters.AddWithValue(operationId.ToString());
+        find.Parameters.AddWithValue(ids.Select(id => id.ToString()).ToArray());
         try
         {
+            var found = new Dictionary<LatticeOperationId, LatticePersistenceReceipt>();
             await using var reader = await find.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                return null;
+                var admission = new LatticePersistenceAdmission(LatticeOperationId.Parse(reader.GetString(0)), reader.GetFieldValue<byte[]>(1),
+                    new DateTimeOffset(reader.GetInt64(2), TimeSpan.Zero), new DateTimeOffset(reader.GetInt64(3), TimeSpan.Zero));
+                ulong? sequence = reader.IsDBNull(4) ? null : checked((ulong)reader.GetDecimal(4));
+                var outcome = reader.GetFieldValue<byte[]>(5);
+                var state = sequence.HasValue ? LatticeOperationStateEnum.Committed : LatticeOperationStateEnum.Rejected;
+                if (admission.Fingerprint.Length != 32 || sequence == 0 ||
+                    !found.TryAdd(admission.OperationId, new LatticePersistenceReceipt(admission, state, sequence, outcome)))
+                {
+                    throw Unavailable("The stored receipt is invalid or duplicated.");
+                }
             }
 
-            var admission = new LatticePersistenceAdmission(operationId, reader.GetFieldValue<byte[]>(0),
-                new DateTimeOffset(reader.GetInt64(1), TimeSpan.Zero), new DateTimeOffset(reader.GetInt64(2), TimeSpan.Zero));
-            ulong? sequence = reader.IsDBNull(3) ? null : checked((ulong)reader.GetDecimal(3));
-            var outcome = reader.GetFieldValue<byte[]>(4);
-            if (admission.Fingerprint.Length != 32 || sequence == 0 ||
-                await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                throw Unavailable("The stored receipt is invalid or duplicated.");
-            }
-
-            var state = sequence.HasValue ? LatticeOperationStateEnum.Committed : LatticeOperationStateEnum.Rejected;
-            return new LatticePersistenceReceipt(admission, state, sequence, outcome);
+            return [.. ids.Select(id => found.TryGetValue(id, out var receipt) ? receipt : (LatticePersistenceReceipt?)null)];
         }
         catch (Exception error) when (error is not LatticeException)
         {
@@ -53,7 +58,7 @@ internal sealed partial class PostgreSqlSession
                 throw LeadershipLost(error);
             }
 
-            throw Unavailable("Could not read the PostgreSQL receipt.", error);
+            throw Unavailable("Could not read the PostgreSQL receipts.", error);
         }
     }
 
