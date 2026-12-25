@@ -2,12 +2,10 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Replication;
 
-// The body of Hello and of HelloReply: what a node is and what it holds. An empty child sends an empty database identity,
-// history zero and an empty schema fingerprint: it has no schema before it loads one. Both name their database, which
-// is configured, so a child has its name before it holds anything. WireFormat,
-// LayoutFormat and CaseTableVersion are those of the sender (Protocol, Schema.CaseTable); HelloCheck says
-// what a master and a child require of each other. Each asks the other for a Heartbeat whenever it has sent nothing for
-// the interval, a third of its own PeerSilenceTimeout. A master gives its leaderships with its reply, and a child none.
+// The body of Hello and of HelloReply: what a node is and what it holds. HelloCheck says what a master and a child
+// require of each other, and docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading",
+// what each field is. A child names itself by a random number drawn at its open, and one that comes back says the
+// leadership and the sequence of the last transaction it has applied; a master sends neither, and its leaderships instead.
 internal readonly record struct HelloBody(
     Guid DatabaseId,
     ulong History,
@@ -18,4 +16,12 @@ internal readonly record struct HelloBody(
     LatticeRoleEnum Role,
     int HeartbeatIntervalMilliseconds,
     string DatabaseName,
-    LeadershipLine Leaderships);
+    LeadershipLine Leaderships,
+    Guid Instance = default,
+    long Leadership = 0,
+    ulong Sequence = 0)
+{
+    // Whether the sender holds a database. A child that opens holds none: it sends an empty identity, history zero and an
+    // empty fingerprint, since it has no schema before it loads one.
+    public bool HoldsDatabase => DatabaseId != Guid.Empty;
+}

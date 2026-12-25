@@ -21,7 +21,7 @@ internal static class Protocol
     public const uint Magic = 0x5454414C;
 
     // The version of the frame: its header, its check and the meaning of its kinds.
-    public const ushort Version = 7;
+    public const ushort Version = 8;
 
     // The bytes of the header of a frame (FrameHeader).
     public const int HeaderSize = 32;
@@ -44,9 +44,9 @@ internal static class Protocol
     public const uint EndsABody = 1;
 
     // The payload of Hello (FrameCodec.WriteHelloBody): a Guid (16), the history (8), the fingerprint of the schema (32),
-    // five Int32 (20) and the field of the database name (NameField). That of HelloReply goes on with the leaderships of
-    // the master.
-    public const int HelloPayloadSize = 76 + NameField.Size;
+    // five Int32 (20), the number of the instance (16), the leadership (8) and the sequence (8) of what it applied last,
+    // and the field of the database name (NameField). That of HelloReply goes on with the leaderships of the master.
+    public const int HelloPayloadSize = 108 + NameField.Size;
 
     // One leadership in a HelloReply: its number and its start, 8 bytes each.
     public const int LeadershipSize = 16;
@@ -69,7 +69,8 @@ internal static class Protocol
     // The format of what the bodies of a load and of the stream hold: the envelope of a root, the
     // framing of roots and of the schema, the body of LoadEnd (Replication.Load), the transactions and
     // their effects (Replication.Transactions), and the writes a child forwards with their replies
-    // (Replication.Forwarding). 10 drops the minimum position of a forwarded write, so a status lookup has
+    // (Replication.Forwarding). 11 lets a child come back: it says what it has applied, and its stream can go on from
+    // there without a load. 10 drops the minimum position of a forwarded write, so a status lookup has
     // a kind of its own, and a write may expect an Int64 version instead of a revision. 9 adds operation IDs,
     // status, replay, generations and supplied numeric types.
     // 8 carries ordered composite keys
@@ -79,7 +80,7 @@ internal static class Protocol
     // write batch in the envelope of a root and the write batch a child forwards; 4 adds to 3 the identity of the unique index a refusal of a
     // forwarded write names; 3 adds to 2 the writes a child forwards on the connection, with their replies;
     // 2 is the format whose LoadEnd carries S and R and whose stream follows the load.
-    public const int WireFormat = 10;
+    public const int WireFormat = 11;
 
     // The bit of LayoutFormat that a node whose numbers are big-endian sets.
     public const int BigEndianLayout = 0x0001_0000;

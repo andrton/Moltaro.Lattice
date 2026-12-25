@@ -15,11 +15,10 @@ namespace Moltaro.Lattice.Replication;
 //   the checks below, so that a child of another database learns that the name differs, whatever it holds. The
 //   child compares the names after them and ends its open with both in the message (Engine.Child.MasterLink).
 // - Role: a master accepts only a child, and a child only a master.
-// - Database, History, Schema: a child that holds nothing sends an empty identity, history zero and an
-//   empty fingerprint, and holds no data of another database; a child that holds a database has to hold
-//   the master's, in the master's history, with the master's schema. Every child opens empty, since the
-//   engine does not reconnect or reload yet, so a refusal for these comes only from a Hello a test makes.
-//   A child requires of its master that it names a database, a history and a schema.
+// - Database, History, Schema: a child that comes back has to hold the master's database, in the master's history, with
+//   the master's schema; one that opens holds none. Whether the master can go on from its position is decided after
+//   these, under the lock of the writes (Engine.Children.Capture.Resume). A child requires of its master that it names a
+//   database, a history and a schema.
 internal static class HelloCheck
 {
     // The Hello of a node of this process: its identity and what it holds, with the formats of this
@@ -52,19 +51,22 @@ internal static class HelloCheck
             return RefuseReasonEnum.Role;
         }
 
-        if (child.DatabaseId != Guid.Empty && child.DatabaseId != master.DatabaseId)
+        if (child.HoldsDatabase)
         {
-            return RefuseReasonEnum.Database;
-        }
+            if (child.DatabaseId != master.DatabaseId)
+            {
+                return RefuseReasonEnum.Database;
+            }
 
-        if (child.History != 0 && child.History != master.History)
-        {
-            return RefuseReasonEnum.History;
-        }
+            if (child.History != master.History)
+            {
+                return RefuseReasonEnum.History;
+            }
 
-        if (child.SchemaFingerprint != default && child.SchemaFingerprint != master.SchemaFingerprint)
-        {
-            return RefuseReasonEnum.Schema;
+            if (child.SchemaFingerprint != master.SchemaFingerprint)
+            {
+                return RefuseReasonEnum.Schema;
+            }
         }
 
         // Checked last so that a malformed request cannot hide a prior refusal.

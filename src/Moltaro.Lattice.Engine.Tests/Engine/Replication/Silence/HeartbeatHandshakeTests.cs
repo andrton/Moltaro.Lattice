@@ -108,8 +108,8 @@ public sealed class HeartbeatHandshakeTests
 
         Assert.Equal(milliseconds, ReadInterval(relay.FromMaster[0]));
         Assert.Equal(4_000, ReadInterval(relay.FromChild[0]));
-        Assert.Equal(7, relay.FromMaster[0].ProtocolVersion);
-        Assert.Equal(7, relay.FromChild[0].ProtocolVersion);
+        Assert.Equal(8, relay.FromMaster[0].ProtocolVersion);
+        Assert.Equal(8, relay.FromChild[0].ProtocolVersion);
     }
 
     [Theory]
@@ -216,7 +216,7 @@ public sealed class HeartbeatHandshakeTests
 
     private static int ReadInterval(WireFrame frame)
     {
-        Assert.Equal(140, frame.Payload.Length);
+        Assert.Equal(172, frame.Payload.Length);
         return BinaryPrimitives.ReadInt32LittleEndian(frame.Payload.AsSpan(72));
     }
 
