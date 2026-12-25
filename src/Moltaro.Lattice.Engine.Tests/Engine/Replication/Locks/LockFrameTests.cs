@@ -88,7 +88,7 @@ public sealed class LockFrameTests
         Assert.Equal(Protocol.MaxFrame, requests[2].Bytes.Length);
         foreach (var frame in requests.Concat(replies))
         {
-            Assert.Equal(7, frame.ProtocolVersion);
+            Assert.Equal(8, frame.ProtocolVersion);
             Assert.Equal(0U, frame.Flags);
             Assert.Equal(0UL, frame.CorrelationId);
         }
