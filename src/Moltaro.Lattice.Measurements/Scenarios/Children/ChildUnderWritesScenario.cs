@@ -46,14 +46,9 @@ internal static class ChildUnderWritesScenario
 
     private const int Readers = 16;
 
-    private const int TimedEvery = 64;
-
     private const int OrdinaryRate = 200;
 
     private const int BurstRate = 10_000;
-
-    // Of every 50 changes, 48 single replaces and one batch of two.
-    private const int SinglesPerBatch = 48;
 
     private static readonly int[] Loads = [1, 5, 10];
 
@@ -75,14 +70,14 @@ internal static class ChildUnderWritesScenario
         {
             users.Fixture,
             $"{users.Loaded}; listening at {users.ListenUri}",
-            $"Readers: {Readers} through the class, of keys drawn from 1 to {ReadSeries.Number(users.Count)} with seed {ReadByKeyScenario.KeySeed}, every {TimedEvery}th read timed; QueuedWrites and PendingDeliveryBytes sampled every {Sampling.TotalMilliseconds} ms",
+            $"Readers: {Readers} through the class, of keys drawn from 1 to {ReadSeries.Number(users.Count)} with seed {ReadByKeyScenario.KeySeed}, every {ReaderGroup.TimedEvery}th read timed; QueuedWrites and PendingDeliveryBytes sampled every {Sampling.TotalMilliseconds} ms",
             "",
         };
 
         foreach (var paced in new[] { true, false })
         {
             var rate = paced ? $"the ordinary profile of {OrdinaryRate} changes a second" : "the full rate of one caller";
-            using var writer = new Writer(users, paced ? OrdinaryRate : 0);
+            using var writer = new UserWriter(users, paced ? OrdinaryRate : 0);
 
             // The writer and the readers warm up together.
             _ = Readings(users, keys, WarmUp);
@@ -105,7 +100,7 @@ internal static class ChildUnderWritesScenario
 
     // The children load at once beside the readers; then they follow the writer for a while, and through a
     // burst when the writer is paced.
-    private static List<string> Load(UserDatabase users, long[] keys, Writer writer, int children, bool paced)
+    private static List<string> Load(UserDatabase users, long[] keys, UserWriter writer, int children, bool paced)
     {
         var lines = new List<string>();
         var instances = Enumerable.Range(0, children).Select(_ => (EngineDatabase)LatticeDatabase.Create(ChildOptions(users.ListenUri!))).ToList();
@@ -116,7 +111,7 @@ internal static class ChildUnderWritesScenario
             string held;
             var opened = 0;
 
-            using (var readers = new ReaderGroup(users.ByClass, keys))
+            using (var readers = new ReaderGroup(users.ByClass, keys, Readers))
             using (var sampler = new Sampler(users.Database))
             {
                 var started = Stopwatch.GetTimestamp();
@@ -210,7 +205,7 @@ internal static class ChildUnderWritesScenario
         long[] childrenBefore;
         long[] childrenAfter;
 
-        using (var readers = new ReaderGroup(children[0].Set<FixtureUser>(), keys))
+        using (var readers = new ReaderGroup(children[0].Set<FixtureUser>(), keys, Readers))
         using (var sampler = new Sampler(users.Database))
         {
             masterBefore = users.Counters.PublishedSequence;
@@ -262,7 +257,7 @@ internal static class ChildUnderWritesScenario
 
     private static string Readings(UserDatabase users, long[] keys, TimeSpan window)
     {
-        using var readers = new ReaderGroup(users.ByClass, keys);
+        using var readers = new ReaderGroup(users.ByClass, keys, Readers);
 
         Thread.Sleep(window);
 
@@ -280,220 +275,6 @@ internal static class ChildUnderWritesScenario
     private static string PerSecond(long count, double seconds) => ReadSeries.Number((long)Math.Round(count / seconds));
 
     private static string Milliseconds(TimeSpan elapsed) => elapsed.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture);
-
-    // One writer on a thread of its own, from its making to its Dispose: it replaces the users in turn, 48
-    // singles and then a batch of two. Paced to the changes a second it was last given, it submits each write
-    // when it is due without waiting for the earlier ones, so that as many are in flight as the pace needs; at
-    // zero it awaits each write before the next. A new pace counts from the moment it is given.
-    private sealed class Writer : IDisposable
-    {
-        private readonly Thread _thread;
-
-        private readonly Queue<Task> _inFlight = [];
-
-        private volatile int _rate;
-
-        private volatile bool _stopping;
-
-        public Writer(UserDatabase users, int rate)
-        {
-            _rate = rate;
-            _thread = new Thread(() =>
-            {
-                var paced = -1;
-                var started = 0L;
-                var changes = 0L;
-
-                for (var unit = 0L; !_stopping; unit++)
-                {
-                    var perSecond = _rate;
-
-                    if (perSecond != paced)
-                    {
-                        paced = perSecond;
-                        started = Stopwatch.GetTimestamp();
-                        changes = 0;
-                    }
-
-                    if (perSecond > 0)
-                    {
-                        var due = TimeSpan.FromSeconds((double)changes / perSecond);
-                        var wait = due - Stopwatch.GetElapsedTime(started);
-
-                        if (wait > TimeSpan.Zero)
-                        {
-                            Thread.Sleep(wait);
-                        }
-                    }
-
-                    var batch = unit % (SinglesPerBatch + 1) == SinglesPerBatch;
-                    var write = batch ? users.ReplaceNextTwoAsync() : users.ReplaceNextAsync();
-
-                    changes += batch ? 2 : 1;
-
-                    if (perSecond > 0)
-                    {
-                        _inFlight.Enqueue(write);
-                        Collect();
-                    }
-                    else
-                    {
-                        write.GetAwaiter().GetResult();
-                    }
-                }
-            })
-            {
-                IsBackground = true,
-                Name = "Writer",
-            };
-
-            _thread.Start();
-        }
-
-        public void Pace(int rate) => _rate = rate;
-
-        public void Dispose()
-        {
-            _stopping = true;
-            _thread.Join();
-
-            if (!Task.WhenAll(_inFlight).Wait(DeliveryChecks.Bound))
-            {
-                throw new TimeoutException("The writes in flight did not end.");
-            }
-        }
-
-        // Drops the oldest writes that ended, failing the writer with one that failed.
-        private void Collect()
-        {
-            while (_inFlight.TryPeek(out var oldest) && oldest.IsCompleted)
-            {
-                _inFlight.Dequeue().GetAwaiter().GetResult();
-            }
-        }
-    }
-
-    // Sixteen readers on threads of their own, from its making to Stop, every 64th read timed.
-    private sealed class ReaderGroup : IDisposable
-    {
-        // In units of 100 ns (TimeSpan ticks) on every platform, up to 100 ms; a slower read counts at the
-        // bound, which the line then shows as at least that.
-        private const int MostTicks = 1_000_000;
-
-        private readonly List<Thread> _threads = [];
-
-        private readonly long[] _reads = new long[Readers];
-
-        private readonly int[][] _times = new int[Readers][];
-
-        private readonly long _started = Stopwatch.GetTimestamp();
-
-        private volatile bool _stopping;
-
-        private string? _result;
-
-        public ReaderGroup(ILatticeSet<FixtureUser> users, long[] keys)
-        {
-            for (var reader = 0; reader < Readers; reader++)
-            {
-                var index = reader;
-
-                _times[index] = new int[MostTicks + 1];
-                _threads.Add(new Thread(() => Read(users, keys, index))
-                {
-                    IsBackground = true,
-                    Name = $"Reader {index}",
-                });
-            }
-
-            foreach (var thread in _threads)
-            {
-                thread.Start();
-            }
-        }
-
-        // Stops the readers and returns their line: reads a second, p50 and p99 of a read.
-        public string Stop()
-        {
-            if (_result is not null)
-            {
-                return _result;
-            }
-
-            _stopping = true;
-
-            foreach (var thread in _threads)
-            {
-                thread.Join();
-            }
-
-            var elapsed = Stopwatch.GetElapsedTime(_started).TotalSeconds;
-            var merged = new long[MostTicks + 1];
-
-            foreach (var histogram in _times)
-            {
-                for (var ticks = 0; ticks < merged.Length; ticks++)
-                {
-                    merged[ticks] += histogram[ticks];
-                }
-            }
-
-            _result = $"{PerSecond(_reads.Sum(), elapsed)} reads/s, read p50 {Microseconds(Percentile(merged, 0.50))}, p99 {Microseconds(Percentile(merged, 0.99))}";
-
-            return _result;
-        }
-
-        public void Dispose() => Stop();
-
-        private static long Percentile(long[] histogram, double fraction)
-        {
-            var rank = Math.Max(1, (long)Math.Ceiling(fraction * histogram.Sum()));
-            var seen = 0L;
-
-            for (var ticks = 0; ticks < histogram.Length; ticks++)
-            {
-                seen += histogram[ticks];
-
-                if (seen >= rank)
-                {
-                    return ticks;
-                }
-            }
-
-            return 0;
-        }
-
-        private static string Microseconds(long ticks) => (ticks == MostTicks ? "at least " : "") +
-            $"{(ticks / 10.0).ToString("F2", CultureInfo.InvariantCulture)} µs";
-
-        private void Read(ILatticeSet<FixtureUser> users, long[] keys, int reader)
-        {
-            var index = reader * (keys.Length / Readers);
-            var times = _times[reader];
-            var reads = 0L;
-
-            while (!_stopping)
-            {
-                var timed = reads % TimedEvery == 0;
-                var before = timed ? Stopwatch.GetTimestamp() : 0;
-
-                if (users.Get(keys[index]) is null)
-                {
-                    throw new InvalidOperationException($"The user {keys[index]} was not found.");
-                }
-
-                if (timed)
-                {
-                    times[Math.Min(Stopwatch.GetElapsedTime(before).Ticks, MostTicks)]++;
-                }
-
-                reads++;
-                index = index + 1 == keys.Length ? 0 : index + 1;
-            }
-
-            _reads[reader] = reads;
-        }
-    }
 
     // Samples QueuedWrites and PendingDeliveryBytes of the master on a thread of its own, from its making
     // to Stop, and the growth of the bytes of its operation receipts from its making to Stop.
