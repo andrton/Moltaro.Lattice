@@ -20,8 +20,8 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // the full rate of one caller that awaits each write (UserWriter).
 //
 // For each load, beside one reader by key on the child, every 64th read timed:
-// - no loss, for a window as long as the losses take, the line the reads are read against;
-// - 200 losses, each 50 ms after the child had caught up from the one before. For each: the time from the cut
+// - no loss, for five seconds, the line the reads are read against;
+// - 200 losses, each 20 ms after the child had caught up from the one before. For each: the time from the cut
 //   to Connected, the time from the cut until the child has also applied the position the master had
 //   published at the cut, and the transactions the child lacked when it began to follow again, which the
 //   resume had to send. How many losses ended in a resume, and how many in ReloadRequired, after which the
@@ -38,9 +38,11 @@ internal static class ChildReturnScenario
 
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
 
-    private static readonly TimeSpan BetweenLosses = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan BetweenLosses = TimeSpan.FromMilliseconds(20);
 
     private static readonly TimeSpan WarmUp = TimeSpan.FromSeconds(0.5);
+
+    private static readonly TimeSpan NoLoss = TimeSpan.FromSeconds(5);
 
     // The changes a second of the writer: none without one, and zero at its full rate.
     private static readonly (string Name, int? Rate)[] Loads =
@@ -94,7 +96,7 @@ internal static class ChildReturnScenario
         try
         {
             _ = Reads(child, keys, WarmUp);
-            lines.Add($"reads of the child with no loss: {Reads(child, keys, Losses * BetweenLosses)}");
+            lines.Add($"reads of the child with no loss: {Reads(child, keys, NoLoss)}");
             readers = Readers(child, keys);
 
             for (var number = 1; number <= Losses; number++)
