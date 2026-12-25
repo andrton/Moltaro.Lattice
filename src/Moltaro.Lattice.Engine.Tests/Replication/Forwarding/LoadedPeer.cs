@@ -74,9 +74,10 @@ internal sealed class LoadedPeer : IDisposable
     public static byte[] DeleteOfCode() => ForwardPayload.Request(ForwardPayload.Delete, MarkedRoot.TypeId, ForwardPayload.KeyOf("code"), []);
 
     // Sends the frames of a request with the body and the id, from the next stream sequence of the peer.
-    public async Task SendRequestAsync(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload)
+    public async Task SendRequestAsync(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload,
+        int? firstPayload = null)
     {
-        foreach (var frame in RequestFrames(correlationId, body, announcedLength, framePayload))
+        foreach (var frame in RequestFrames(correlationId, body, announcedLength, framePayload, firstPayload: firstPayload))
         {
             await Peer.SendAsync(frame);
         }
@@ -85,7 +86,7 @@ internal sealed class LoadedPeer : IDisposable
     // The frames of such a request, numbered from the stream sequence given or the next of the peer, for a test that
     // sends only some of them. The call of a request has the time given left, or an hour, more than any test waits.
     public List<WireFrame> RequestFrames(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload,
-        ulong? firstSequence = null, TimeSpan? timeLeft = null)
+        ulong? firstSequence = null, TimeSpan? timeLeft = null, int? firstPayload = null)
     {
         var request = new byte[ForwardPayload.HeadLength + body.Length];
         BinaryPrimitives.WriteUInt64LittleEndian(request, _history);
@@ -93,7 +94,8 @@ internal sealed class LoadedPeer : IDisposable
         Guid.NewGuid().TryWriteBytes(request.AsSpan(16));
         BinaryPrimitives.WriteInt64LittleEndian(request.AsSpan(ForwardPayload.OperationIdLength), (timeLeft ?? TimeSpan.FromHours(1)).Ticks);
         body.CopyTo(request, ForwardPayload.HeadLength);
-        return ForwardPayload.Frames(ForwardPayload.WriteRequest, correlationId, firstSequence ?? Peer.NextStreamSequence, request, announcedLength, framePayload);
+        return ForwardPayload.Frames(ForwardPayload.WriteRequest, correlationId, firstSequence ?? Peer.NextStreamSequence, request, announcedLength,
+            framePayload, firstPayload);
     }
 
     // The reply to the request of the id, put together from its frames; the transactions of the stream

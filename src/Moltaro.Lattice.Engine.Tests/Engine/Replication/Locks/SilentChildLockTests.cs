@@ -75,7 +75,7 @@ public sealed class SilentChildLockTests
         await AcquireAsync(silent.Peer);
         await ChildSilence.MasterWaitsAsync(silence, children: 2);
         var connected = master.Budget.Charged;
-        var frames = silent.RequestFrames(1, silent.UpsertOfCode(), framePayload: 8);
+        var frames = silent.RequestFrames(1, silent.UpsertOfCode(), framePayload: 8, firstPayload: ForwardPayload.FirstRequestPayload);
         var whole = insideAFrame ? frames.Count - 1 : frames.Count - 2;
         foreach (var frame in frames.Take(whole))
         {

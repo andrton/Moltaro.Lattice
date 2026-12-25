@@ -106,7 +106,7 @@ public sealed class CompositeWireTests
         Assert.True(records.TryGet(key, out _, out var before));
         using var peer = await LoadedPeer.ConnectAsync(master);
         var request = Request(Upsert, 1, Bytes(left, -1, guid, right), peer.Root);
-        await peer.SendRequestAsync(1, request, framePayload: 11);
+        await peer.SendRequestAsync(1, request, framePayload: 11, firstPayload: ForwardPayload.FirstRequestPayload);
         var reply = await peer.ReceiveReplyOrTheEndAsync(1);
         Assert.True(records.TryGet(key, out _, out var after));
         if (accepted)

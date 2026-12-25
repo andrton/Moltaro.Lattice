@@ -273,8 +273,10 @@ internal sealed class ChildConnection
     // SlowPeerTimeout is for the whole frame.
     private async ValueTask<ReceivedFrame> ReceiveHelloAsync(CancellationToken finishing)
     {
-        await using var reading = new ReadProgress(_capture.Tail.Time, _capture.Tail.PeerTimeout / 3, finishing,
-            _inputs?.BeforeHelloRead, beforeDecision: _inputs?.BeforeHelloDecision, wholeFrame: true);
+        var time = _capture.Tail.PeerTimeout / 3;
+        await using var reading = new ReadProgress(_capture.Tail.Time, time, finishing,
+            _inputs?.BeforeHelloRead, beforeDecision: _inputs?.BeforeHelloDecision);
+        reading.EndAfter(time);
 
         return await _connection.ReceiveAsync(reading, finishing).ConfigureAwait(false);
     }
@@ -759,9 +761,9 @@ internal sealed class ChildConnection
     }
 
     // Receives what the child sends until the connection ends; a frame that is not valid or not a child's ends it, and so
-    // does a child that sends no byte for the timeout (docs/design/milestone-1-engine-contract.md, "A connection on the
-    // master", "Acknowledgements", "Waiting"). A piece of a request the budget cannot hold stops the reading
-    // (RequestReceiver.AcceptAsync).
+    // does a child that sends no byte for the timeout, or whose request is not whole when the time of its call is up
+    // (docs/design/milestone-1-engine-contract.md, "A connection on the master", "Acknowledgements", "Waiting"). A piece
+    // of a request the budget cannot hold stops the reading (RequestReceiver.AcceptAsync).
     private async Task ReceiveAsync(DeliveryCursor cursor, ulong readiness, CancellationToken cancellationToken)
     {
         var requests = _requests!;
@@ -797,7 +799,7 @@ internal sealed class ChildConnection
 
                     if (!_closed)
                     {
-                        await requests.AcceptAsync(frame, cancellationToken, _finishing.Token).ConfigureAwait(false);
+                        await requests.AcceptAsync(frame, reading, cancellationToken, _finishing.Token).ConfigureAwait(false);
                     }
 
                     break;

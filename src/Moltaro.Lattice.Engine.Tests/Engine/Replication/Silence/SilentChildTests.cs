@@ -232,7 +232,7 @@ public sealed class SilentChildTests
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
         if (damage == "inside a request")
         {
-            await loaded.Peer.SendAsync(loaded.RequestFrames(1, loaded.UpsertOfCode(), framePayload: 8)[0]);
+            await loaded.Peer.SendAsync(loaded.RequestFrames(1, loaded.UpsertOfCode(), framePayload: 8, firstPayload: ForwardPayload.FirstRequestPayload)[0]);
         }
 
         var heartbeat = MasterSilence.Heartbeat(loaded.Peer.NextStreamSequence);

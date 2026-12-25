@@ -1039,7 +1039,9 @@ it again, and only the time in which the master waits for bytes counts, not a
 pause of the reading and not the work on what was read. The first wait it
 bounds is the one after the child's first frame. A child sends nothing while it
 builds its indexes and catches up; until that frame it holds no lock and no
-request, and the first change it does not confirm ends it. At the timeout the
+request, and the first change it does not confirm ends it. While a request of the child is not
+whole, the end of [the time its call has left](#the-requests-of-a-child-on-the-master) bounds
+the same wait, whichever comes first. At the timeout the
 connection is reset, and everything follows as on any loss. The child has its
 own [deadline for a forwarded write](#a-write-through-a-child).
 
@@ -1132,7 +1134,8 @@ frames, checks it and submits it to the write path.
 **What is checked, before anything of a request is used.** The correlation id of each request
 is the one after the id of the request before, from 1: 0 stays the load and the stream,
 and an id given again would be one still in flight. The frames of a request
-(MessageAssembler). Its body (ForwardEncoding): a time left that is positive and at most a
+(MessageAssembler); the first one holds the announced length and the whole head, the operation
+ID and the time left, as a child sends them in one piece. Its body (ForwardEncoding): a time left that is positive and at most a
 day, as a child's `SlowPeerTimeout` is, a kind of write, no expectation (a revision or an
 `Int64` version) for an insert,
 an entity type the engine stores, a key of that type, and for an insert, a
@@ -1240,12 +1243,19 @@ delete, on a durable master for a place of admission or for the reserve for one 
 a piece of its request, or behind a request whose reply is uncharged, waits until half of the
 time its call had left when the child took it, counted from the arrival of the first frame of
 its request on the operation clock (Writes.ForwardedDeadline). The time left is read from the head of the
-request, which a child sends in its first frame; a piece whose request has not brought its
-head yet does not wait. The deadline is armed only when such a wait begins. When it passes,
+request, in its first frame. The deadline is armed only when such a wait begins. When it passes,
 the write is withdrawn, not executed, and its reply is Unavailable; the child keeps its
 master. The clock is read before each try to prepare the write and before each attempt of a
 piece, so memory freed at the instant of the deadline is not taken. A write already
 dispatched is not withdrawn.
+
+A request of several frames has to be whole within the time its call had left, the whole of
+it, counted from when the master took the first frame. No byte that comes moves this end, and
+neither does a pause of the reading, for nobody waits for the call any more once its time is up.
+Then the master ends the connection, as after a silence, and drops the request with its charge;
+a request that was given up, whose rest the master only reads past, ends in the same way. A
+healthy child ends the connection itself first: a send that has not ended when its call is up is a
+[lost master](#a-write-through-a-child) to it.
 
 **A pause of the reading.** While a piece waits, or a request waits because an uncharged reply
 is owed, the connection reads no frame after it, so the Applied frames and the later requests of

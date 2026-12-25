@@ -16,7 +16,7 @@ public sealed class IncompleteRequestTests
 
         using (var child = await LoadedPeer.ConnectAsync(master))
         {
-            frames = child.RequestFrames(1, LoadedPeer.DeleteOfCode(), framePayload: 8);
+            frames = child.RequestFrames(1, LoadedPeer.DeleteOfCode(), framePayload: 8, firstPayload: ForwardPayload.FirstRequestPayload);
 
             foreach (var frame in frames.SkipLast(1))
             {
