@@ -59,6 +59,9 @@ public sealed class CompetingOpenProbes(PostgreSqlDatabase database, ITestOutput
         output.WriteLine($"{_opens.Count} opens led the store and {_refusals} did not, {_sentBy.Count} commits were sent and {_confirmed.Count} confirmed, {_takenBack} times a session took the store back.");
         Assert.True(Competed, "The masters did not compete.");
         ExpectAscending();
+
+        // A cancelled open drops its connection, and the store is free a moment later.
+        await Eventually.HoldsAsync(async _ => !await database.StoreLockHeldAsync(Store), "A master that has ended still holds the store.");
         await ExpectWritersAsync();
     }
 
