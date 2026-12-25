@@ -41,23 +41,28 @@ public enum LatticeStatusReasonEnum
     MasterTimeout = 8,
 
     /// <summary>
-    /// A master answered this child and refused it: it serves a database of another
-    /// <see cref="LatticeDatabaseOptions.DatabaseName"/>, it is not a master, or it speaks another
-    /// version of the protocol. Somebody has to correct the address, the options or the version of
-    /// one of the two. The child stays ready for local reads, which can be stale, and asks again
-    /// every <see cref="LatticeDatabaseOptions.LongestReconnectPause"/>, so it comes back by itself
-    /// once the master accepts it. The reason stays until a master answers again, also when an attempt
-    /// reaches nobody. A child that is still opening does not report this reason: its open fails at
-    /// once.
+    /// The instance this child reached answered and refused it: it serves a database of another
+    /// <see cref="LatticeDatabaseOptions.DatabaseName"/>, it is not a master, or the two run versions
+    /// of Lattice whose formats differ. Somebody has to correct the address, the options or the
+    /// version of one of the two. The child stays ready for local reads, which can be stale, and asks
+    /// again every <see cref="LatticeDatabaseOptions.LongestReconnectPause"/>, so it comes back by
+    /// itself once the master accepts it. The reason stays until a master answers again, also when an
+    /// attempt reaches nobody. A child that is still opening does not report this reason: its open
+    /// fails at once.
     /// </summary>
+    /// <remarks>
+    /// A master whose version is too different to read the request of the child ends the connection
+    /// without an answer, which shows as <see cref="ConnectionLost"/>.
+    /// </remarks>
     MasterRefused = 9,
 
     /// <summary>
     /// The child cannot go on from its position. Its master no longer holds the changes the child
     /// lacks, or does not have the state the child holds: the child was away for too long, an
-    /// in-memory master was opened again, or a failover of the store lost writes. The child stays
-    /// ready for local reads, which are stale and stay so. Close it and open a new one, which loads
-    /// the current data. Until then it asks its master again every
+    /// in-memory master was opened again, a durable master was opened again while the child lacked a
+    /// change, or a failover of the store lost writes. The child stays ready for local reads, which
+    /// are stale and stay so. Close it and open a new one, which loads the current data. Until then it
+    /// asks its master again every
     /// <see cref="LatticeDatabaseOptions.LongestReconnectPause"/>.
     /// </summary>
     ReloadRequired = 10,
