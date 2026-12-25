@@ -20,7 +20,8 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
     private readonly HashSet<Task> _uncertain = [];
     private volatile ChildLockConnection? _child;
 
-    public void Attach(ChildLockConnection connection) => _child = connection;
+    // Of a child: the connection its requests go to from now on; null once it has closed.
+    public void Attach(ChildLockConnection? connection) => _child = connection;
 
     private static LockSegment[] CreateSegments()
     {

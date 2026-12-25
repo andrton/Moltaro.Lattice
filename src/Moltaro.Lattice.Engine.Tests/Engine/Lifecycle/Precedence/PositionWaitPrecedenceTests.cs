@@ -9,13 +9,12 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 // The precedence of the outcomes of a wait for a position (WaitForPositionAsync), when two of its conditions
 // hold at its decision.
 // - At the call: cancelled (OperationCanceledException) over Closed (ObjectDisposedException) over Faulted or
-//   not Ready (Unavailable) over a position of another history (HistoryMismatch) over a position reached
-//   over the loss of the master (SynchronizationTimeout).
+//   not Ready (Unavailable) over a position of another history (HistoryMismatch) over a position reached.
 // - Registered: Closed, then Faulted (Unavailable) over cancelled over reached within the budget over the
-//   loss of the master over the timeout (SynchronizationTimeout).
+//   timeout (SynchronizationTimeout). The loss of the master ends no wait.
 // The conditions are made before the call, or, for a registered wait, held where they meet: the token's
 // own callback waits behind one of the test (HeldCancellation), so that the token is cancelled while the
-// wait has not been told, and the loss of the master then wakes the wait.
+// wait has not been told, and the child then loses its master.
 public sealed class PositionWaitPrecedenceTests
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(1);
@@ -102,10 +101,12 @@ public sealed class PositionWaitPrecedenceTests
             Assert.False(waiting.IsCompleted);
 
             await master.CloseAsync().AsTask().WaitAsync(Bound);
+            Assert.False(waiting.IsCompleted);
+            Assert.False(cancelling.IsCompleted);
+            notification.Release();
 
             var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(Bound));
             Assert.Equal(cancellation.Token, cancelled.CancellationToken);
-            Assert.False(cancelling.IsCompleted);
             Assert.Equal(LatticeDatabaseStateEnum.Ready, child.State);
         }
         finally

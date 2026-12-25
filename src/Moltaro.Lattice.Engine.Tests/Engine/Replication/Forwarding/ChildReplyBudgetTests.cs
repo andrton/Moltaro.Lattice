@@ -141,11 +141,10 @@ public sealed class ChildReplyBudgetTests
                 }
             }
 
-            await child.FollowingTask!.WaitAsync(Bound);
+            await ReplicationNodes.PausesAsync(child, time);
             Assert.False(transaction.Task.IsCompleted);
             Assert.Equal(initial.Position, child.Position);
             Assert.Null(local.Get(2L));
-            Assert.Equal(0, time.LiveTimers);
             held.Dispose();
             await closing.WaitAsync(Bound);
             Assert.DoesNotContain(ExpectAtRest(child, allocator).Arrays, array => array.Owner == "MessageAssembler");
@@ -155,7 +154,7 @@ public sealed class ChildReplyBudgetTests
         held.Dispose();
         suspension?.Dispose();
         await closing.WaitAsync(Bound);
-        await child.FollowingTask!.WaitAsync(Bound);
+        await ReplicationNodes.PausesAsync(child, time);
         Assert.Contains(relay.ToChild, frame => frame.Kind == FrameKindEnum.Closed);
         Assert.Equal(position, child.Position);
         if (end == "duplicate")

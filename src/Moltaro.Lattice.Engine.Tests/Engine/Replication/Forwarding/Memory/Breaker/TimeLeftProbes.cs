@@ -29,7 +29,7 @@ public sealed class TimeLeftProbes
     public async Task A_request_whose_time_left_is_not_positive_or_beyond_a_day_ends_the_connection_and_is_not_executed(long ticks)
     {
         using var sends = new ChildSends();
-        await using var nodes = await BreakerNodes.OpenAsync(send: sends.SendAsync);
+        await using var nodes = await BreakerNodes.OpenAsync(send: sends.SendAsync, relay: true);
 
         sends.ChangeNext(payload => ChildSends.WithTimeLeft(payload, ticks));
 
@@ -44,7 +44,7 @@ public sealed class TimeLeftProbes
     public async Task A_request_whose_head_ends_inside_its_time_left_ends_the_connection_and_is_not_executed(bool room)
     {
         using var sends = new ChildSends();
-        await using var nodes = await BreakerNodes.OpenAsync(send: sends.SendAsync);
+        await using var nodes = await BreakerNodes.OpenAsync(send: sends.SendAsync, relay: true);
         var full = room ? null : LoadRoom.Leave(nodes.Master, 0);
 
         sends.ChangeNext(payload => ChildSends.Cut(payload, ForwardPayload.HeadLength - 1));

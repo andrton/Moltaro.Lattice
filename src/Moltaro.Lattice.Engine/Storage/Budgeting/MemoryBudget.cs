@@ -409,6 +409,22 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
         _deleteReserve = deleteReserve;
     }
 
+    // For a child whose master has other leaderships than the headroom was reserved for: reserves what they take more, or
+    // releases what they take less. BudgetRefusedException, with nothing changed, when the budget cannot hold them.
+    public void ChangeHeadroom(long difference)
+    {
+        if (difference > 0)
+        {
+            Reserve(difference);
+        }
+        else if (difference < 0)
+        {
+            Release(-difference);
+        }
+
+        Headroom += difference;
+    }
+
     // Opens the reserve for one delete on this thread until CloseReserve (docs/design/write-path.md, "The refusal";
     // on a child, Child.Forwarding.DeleteReserve): a reservation the limit refuses is made when it fits the limit and
     // the reserve. The bytes lent are charged, so the charge and Peak may exceed the limit by the reserve at most.

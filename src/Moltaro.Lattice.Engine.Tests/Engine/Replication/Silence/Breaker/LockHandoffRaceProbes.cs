@@ -177,7 +177,9 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
         await using var other = await OpenStandingStillAsync(master.ListenUri!);
         for (var round = 1; round <= Rounds; round++)
         {
-            await using var old = await OpenStandingStillAsync(master.ListenUri!);
+            // Behind a link the old holder stays without its master.
+            await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+            await using var old = await OpenStandingStillAsync(link.Address);
             await using var held = await old.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
             var waiting = await QueueAsync(other, operations);
             Volatile.Write(ref storing, true);

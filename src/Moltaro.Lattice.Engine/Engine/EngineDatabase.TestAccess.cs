@@ -46,8 +46,12 @@ internal sealed partial class EngineDatabase
         parts.Publisher.ReportHeld(held);
         parts.Coordinator.ReportHeld(held);
         _listener?.ReportHeld(held);
-        _master?.ReportHeld(held);
-        _follower?.ReportHeld(held);
+        if (Follower is { } follower)
+        {
+            follower.Link.ReportHeld(held);
+            follower.ReportHeld(held);
+        }
+
         _instance?.Forwarder?.ReportHeld(held);
         if (_heldBackings is { } backings)
         {
@@ -67,8 +71,8 @@ internal sealed partial class EngineDatabase
     internal void ResetBudgetPeak() => _budget.ResetPeak();
 
     // For the tests of the engine: the data of the instance, null before the open and after the close, the
-    // forwarder of a child, the budget, the read epochs, the close barrier, and on a child the follower and
-    // the task that follows.
+    // forwarder of a child, the budget, the read epochs, the close barrier, and on a child the follower of the
+    // connection it has or had last, and the task of that connection.
     internal DatabaseParts? Parts => _instance?.Parts;
 
     internal Forwarder? Forwarder => _instance?.Forwarder;
@@ -79,9 +83,9 @@ internal sealed partial class EngineDatabase
 
     internal CloseBarrier Barrier => _barrier;
 
-    internal Follower? Follower => _follower;
+    internal Follower? Follower => _followingLoop?.Current;
 
-    internal Task? FollowingTask => _following;
+    internal Task? FollowingTask => _followingLoop?.Following;
 
     // On a listening master: the turns of its children to load; null on any other instance.
     internal LoadTurns? LoadTurns => _listener?.Turns;
@@ -492,7 +496,7 @@ internal sealed partial class EngineDatabase
         ThrowIfNotReady();
 
         return _options.Role == LatticeRoleEnum.Child
-            ? Part(_follower).Suspend()
+            ? Part(_followingLoop).Suspensions.Suspend()
             : throw new InvalidOperationException("A master applies nothing it receives; only a child holds back its application.");
     }
 

@@ -138,6 +138,16 @@ internal static class ReplicationNodes
         SynchronizationTimeout = Bound,
     };
 
+    // For a child behind a link that gives it no other connection, once it has lost its master, and before a check of its memory
+    // or of its clock of delivery, which stands still: waits until the attempt it makes at once has failed. The pause before the
+    // next is then the one timer of that clock, and the child holds nothing of a connection.
+    public static async Task PausesAsync(EngineDatabase child, ControlledTime childDelivery)
+    {
+        await child.FollowingTask!.WaitAsync(Bound);
+        await Eventually.HoldsAsync(() => childDelivery.LiveTimers == 1 && childDelivery.HasTimerDueIn(new LatticeDatabaseOptions().ShortestReconnectPause),
+            $"The child does not pause between two attempts to come back: its clock has {childDelivery.LiveTimers} timers.");
+    }
+
     // For one child, before a check of its memory or of its clock of delivery after a write: waits until the master
     // has the Applied of everything, which the sender sends only after it has released the requests before it, and,
     // given that clock, until the send of the Applied has ended and disarmed its deadline. A live cursor is required

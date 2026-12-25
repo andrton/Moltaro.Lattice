@@ -68,10 +68,8 @@ public sealed class UnknownLeadershipProbes(ITestOutputHelper output)
 
     // On the real clock, from many threads: the deadline, the token, the publication and the end of the node race for every
     // wait. The outcome each may have follows from its position alone.
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Waits_for_known_and_unknown_leaderships_all_end_in_time_as_publications_deadlines_tokens_and_the_end_of_the_node_race(bool loses)
+    [Fact]
+    public async Task Waits_for_known_and_unknown_leaderships_all_end_in_time_as_publications_deadlines_tokens_and_the_end_of_the_node_race()
     {
         var seed = Environment.TickCount;
         output.WriteLine($"Seed {seed}");
@@ -109,27 +107,19 @@ public sealed class UnknownLeadershipProbes(ITestOutputHelper output)
             });
             ending.SignalAndWait(Bound);
             await Task.WhenAll(publishing, cancelling).WaitAsync(Bound);
-            if (loses)
-            {
-                lifecycle.Lose();
-            }
-            else
-            {
-                lifecycle.TryClose();
-            }
-
+            lifecycle.TryClose();
             clock.WakeAll();
             var ended = await Task.WhenAll(outcomes).WaitAsync(Bound);
             for (var number = 0; number < waits.Length; number++)
             {
-                Expect(waits[number].known && waits[number].position.Sequence <= last, waits[number].token.CanBeCanceled, loses, ended[number]);
+                Expect(waits[number].known && waits[number].position.Sequence <= last, waits[number].token.CanBeCanceled, ended[number]);
             }
         }
 
         output.WriteLine($"{Rounds} rounds of {Waiters} waits in {racing.Elapsed}");
     }
 
-    private static void Expect(bool published, bool cancels, bool loses, Exception? outcome)
+    private static void Expect(bool published, bool cancels, Exception? outcome)
     {
         switch (outcome)
         {
@@ -140,10 +130,7 @@ public sealed class UnknownLeadershipProbes(ITestOutputHelper output)
                 Assert.True(cancels, "A wait was cancelled without a token.");
                 break;
             case ObjectDisposedException:
-                Assert.False(loses, "A wait found the node closed, which lost its master.");
-                break;
             case LatticeException { Error: LatticeErrorEnum.Unavailable }:
-                Assert.False(loses, "A wait found the node closed, which lost its master.");
                 break;
             default:
                 Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, Assert.IsType<LatticeException>(outcome).Error);

@@ -46,6 +46,8 @@ public sealed class ChildReceiveBudgetTests
 
         var allocator = new CountingNativeAllocator();
         var paused = new TaskCompletionSource<ChildPressureSample>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivery = new ControlledTime();
+        var waits = new ControlledTime();
         IDisposable? held = null;
         (byte[] Receive, byte[][] Pieces, byte[] Prefix)? atFrame = null;
         var attempts = 0;
@@ -62,6 +64,8 @@ public sealed class ChildReceiveBudgetTests
         await using var child = EngineDatabase.Create(options, new EngineTestInputs
         {
             Allocator = allocator,
+            DeliveryTime = delivery,
+            PositionWaitTime = waits,
             DisableBackgroundMaintenance = true,
             BeforeChildTransactionFrame = (sequence, received) =>
             {
@@ -217,6 +221,10 @@ public sealed class ChildReceiveBudgetTests
                 var signal = local.InsertAsync(PieceSchema.Of(20, 8)).AsTask();
                 await followingTask.WaitAsync(Bound);
                 _ = await Assert.ThrowsAsync<LatticeException>(() => signal.WaitAsync(Bound));
+                await ReplicationNodes.PausesAsync(child, delivery);
+                Assert.False(first.IsCompleted);
+                waits.Advance(ReplicationNodes.BeyondTheBound);
+                waits.DeliverDueTimers();
                 var known = await Assert.ThrowsAsync<LatticeException>(() => first.WaitAsync(Bound));
                 Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, known.Error);
                 Assert.Equal(blocked, PositionSequence.Of(known.CommittedPosition!.Value));

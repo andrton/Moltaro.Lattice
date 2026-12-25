@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Ownership;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
@@ -68,7 +69,9 @@ public sealed class ReceivedRootRollbackTests
         var loadGrowths = 0;
         (int Count, uint Member)? refusedGrowth = null;
 
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+        // Behind a link the child stays without its master, so it prepares the refused transaction once.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
         {
             DisableBackgroundMaintenance = true,
             BeforeReceivedRootListGrowth = (count, member, _, _) =>
@@ -143,9 +146,9 @@ public sealed class ReceivedRootRollbackTests
 
         OwnershipAudit.Expect(witness);
 
-        // The child can no longer reach the commit. The position wait distinguishes loss of the
-        // sender from a wait that could still succeed, using a timer beyond the test's own bound.
-        var waiting = child.WaitForPositionAsync(committed.Position, ReplicationNodes.BeyondTheBound).AsTask();
+        // The child can no longer reach the commit, so a wait for it lasts its own time.
+        await LockWire.DisconnectedAsync(child);
+        var waiting = child.WaitForPositionAsync(committed.Position, TimeSpan.FromMilliseconds(100)).AsTask();
         var unavailable = await Assert.ThrowsAsync<LatticeException>(() => waiting.WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, unavailable.Error);
         Assert.Equal((4, 5u), refusedGrowth);

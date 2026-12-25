@@ -119,7 +119,7 @@ internal sealed class FailoverWorld(Random random) : IAsyncDisposable
     {
         foreach (var child in _children)
         {
-            await child.Node.DisposeAsync();
+            await child.DisposeAsync();
         }
 
         foreach (var store in _stores.Where(store => store.Master is not null))
@@ -143,12 +143,11 @@ internal sealed class FailoverWorld(Random random) : IAsyncDisposable
         if (waiting.IsCompleted)
         {
             var error = Assert.IsType<LatticeException>(waiting.Exception!.InnerException).Error;
-            Assert.True(error == LatticeErrorEnum.HistoryMismatch || (child.Kept is not null && error == LatticeErrorEnum.SynchronizationTimeout), $"The wait ended with {error}.");
+            Assert.True(error == LatticeErrorEnum.HistoryMismatch, $"The wait ended with {error}.");
             Refused++;
             return;
         }
 
-        Assert.True(child.Kept is null, "A child that lost its master waits for a position it cannot reach.");
         await stop.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(Bound));
         Waiting++;
@@ -208,10 +207,12 @@ internal sealed class FailoverWorld(Random random) : IAsyncDisposable
         {
             var left = Any(_children);
             _children.Remove(left);
-            await left.Node.DisposeAsync();
+            await left.DisposeAsync();
         }
 
-        _children.Add(new Child(await OpenChildAsync(store.Master!), store));
+        // The link gives the child no other connection, so that one that lost its master stays without it.
+        var link = new LoopbackLink(store.Master!.ListenUri!, LoopbackLink.CopyAsync);
+        _children.Add(new Child(await ReplicationNodes.OpenChildAsync(link.Address), store, link));
     }
 
     private async Task WriteAsync(Store store)
@@ -272,12 +273,18 @@ internal sealed class FailoverWorld(Random random) : IAsyncDisposable
     }
 
     // A child of the master of a store; the writes it kept once it has lost that master.
-    private sealed class Child(EngineDatabase node, Store source)
+    private sealed class Child(EngineDatabase node, Store source, LoopbackLink link) : IAsyncDisposable
     {
         public EngineDatabase Node { get; } = node;
 
         public Store Source { get; } = source;
 
         public List<int>? Kept { get; set; }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Node.DisposeAsync();
+            await link.DisposeAsync();
+        }
     }
 }

@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
-using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
+using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Positions;
@@ -11,11 +11,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Positions;
 // The waiters of the clock (docs/design/write-path.md, "Waiting for a published position"): a wait for a
 // later position registers its target, and the waiters of one target share it. A publication completes the
 // targets it reached, all their waiters at once, and no target above it; a waiter that ends by its timeout
-// or its token leaves its target, and the other waiters of that target stay. The loss of the master ends
-// every wait at once with SynchronizationTimeout, and a later wait for a position not reached ends at once;
-// a position reached is reached also after the loss: reached wins over lost. Every wait of these tests has
-// a timeout of an hour, far beyond the bound of the test, so a wait that ends within the bound did not end
-// by its time.
+// or its token leaves its target, and the other waiters of that target stay. A child that comes back under
+// another line of leaderships decides every wait again. Every wait of these tests has a timeout of an hour,
+// far beyond the bound of the test, so a wait that ends within the bound did not end by its time.
 public sealed class PositionClockWaitersTests
 {
     private const ulong History = 0x0FED_CBA9_8765_4321;
@@ -75,67 +73,26 @@ public sealed class PositionClockWaitersTests
         await higher.WaitAsync(Bound);
     }
 
+    // A wait for a position that a failover lost races the return of its child: the line of the new master comes, and then
+    // the same sequence under the next leadership. Whichever the wait sees first, it never succeeds. A wrong order of the
+    // reads of a wait shows itself rarely, so the test is a guard of that order more than a proof. Each round hands
+    // over between two threads of their own (OwnThread), which costs what the scheduler of the machine gives, so the test
+    // races for as many rounds as fit a budget of time, at most MostRounds. The barrier decides between two rounds, once for
+    // both threads, whether there is another one, and gives its clock. A loop that throws leaves the barrier, so that the
+    // other one ends at its next pass, and its exception is what the test reports.
     [Fact]
-    public async Task Loss_of_the_master_ends_every_wait_at_once_and_a_later_wait_for_a_position_not_reached_at_once()
-    {
-        var lifecycle = ReadyLifecycle.Of(this);
-        var clock = new PositionClock(History, lifecycle);
-        clock.Publish(1);
-        var waits = new[] { clock.At(2), clock.At(2), clock.At(5) }.Select(position => clock.WaitAsync(position, Hour, CancellationToken.None).AsTask()).ToList();
-
-        lifecycle.Lose();
-        clock.WakeAll();
-
-        foreach (var wait in waits)
-        {
-            var lost = await Assert.ThrowsAsync<LatticeException>(() => wait.WaitAsync(Bound));
-            Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, lost.Error);
-        }
-
-        var later = await Assert.ThrowsAsync<LatticeException>(async () => await clock.WaitAsync(clock.At(2), Hour, CancellationToken.None).AsTask().WaitAsync(Bound));
-        Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, later.Error);
-    }
-
-    [Fact]
-    public async Task Position_reached_before_the_loss_of_the_master_is_reached_after_it()
-    {
-        var lifecycle = ReadyLifecycle.Of(this);
-        var clock = new PositionClock(History, lifecycle);
-        var registered = clock.WaitAsync(clock.At(2), Hour, CancellationToken.None).AsTask();
-
-        // The publication reaches the waiter, and the master is lost before the waiter is woken.
-        clock.Publish(2);
-        lifecycle.Lose();
-        clock.WakeAll();
-
-        await registered.WaitAsync(Bound);
-        Assert.True(clock.WaitAsync(clock.At(2), Hour, CancellationToken.None).IsCompletedSuccessfully);
-    }
-
-    // The same rule while a wait races a publication and the loss that follows it, on two threads, round
-    // after round on a clock of its own: the wait either finds the position published or waits and is
-    // woken after it, and is never told that the master was lost. A wrong order of the reads of a wait
-    // shows itself rarely, about once in 200,000 waits, so the test is a guard of that order more than a
-    // proof; the two orders that can be made deterministic are stated by the tests above. Each round hands
-    // over between the two threads, which costs what the scheduler of the machine gives, so the test races
-    // for as many rounds as fit a budget of time, at most MostRounds, instead of a number of rounds that a
-    // loaded machine may not finish within the bound. The barrier decides, once for both threads and
-    // between two rounds, whether there is another round and gives its clock (the action after each of its
-    // phases); both read that after they pass it. A loop that throws leaves the barrier, so that the other
-    // one ends at its next pass instead of waiting for ever, and its exception is what the test reports.
-    // The two threads are threads of their own (OwnThread), and the test awaits them rather than holding a
-    // thread of the pool for the rounds.
-    [Fact]
-    public async Task Wait_that_races_a_publication_and_the_loss_after_it_is_never_told_the_master_was_lost()
+    public async Task Wait_for_a_position_that_a_failover_lost_never_succeeds_by_the_same_sequence_of_the_next_leadership()
     {
         const int MostRounds = 50_000;
         var budget = TimeSpan.FromSeconds(2);
         var racing = Stopwatch.StartNew();
         var waiting = new ConcurrentQueue<Task>();
         var rounds = 0;
-        var lost = 0;
+        var before = LeadershipLine.TryCreate([new LatticePersistenceLeadership(1, 0)])!;
+        var after = LeadershipLine.TryCreate([new LatticePersistenceLeadership(1, 0), new LatticePersistenceLeadership(2, 1)])!;
+        var lost = new LatticePosition(History, 1, 2);
+        var succeeded = 0;
         var ended = false;
-        InstanceLifecycle? lifecycle = null;
         PositionClock? clock = null;
         Exception? failure = null;
 
@@ -145,36 +102,31 @@ public sealed class PositionClockWaitersTests
 
             if (!ended)
             {
-                lifecycle = ReadyLifecycle.Of(this);
-                clock = new PositionClock(History, lifecycle);
+                clock = new PositionClock(History, ReadyLifecycle.Of(this)) { Leaderships = before, Follows = true };
+                clock.Publish(1);
                 rounds++;
             }
         });
 
-        var losing = OwnThread.Run(() => Race(() =>
+        var returning = OwnThread.Run(() => Race(() =>
         {
-            clock!.Publish(1);
-            lifecycle!.Lose();
-            clock.WakeAll();
+            clock!.Continue(after);
+            clock.Publish(2);
+            clock.Wake();
         }));
         var waiter = OwnThread.Run(() => Race(() =>
         {
             try
             {
-                var wait = clock!.WaitAsync(clock.At(1), Hour, CancellationToken.None);
-
-                if (!wait.IsCompletedSuccessfully)
-                {
-                    waiting.Enqueue(wait.AsTask());
-                }
+                waiting.Enqueue(clock!.WaitAsync(lost, Hour, CancellationToken.None).AsTask());
             }
-            catch (LatticeException)
+            catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.HistoryMismatch)
             {
-                Interlocked.Increment(ref lost);
+                // The new line was there at the call.
             }
         }));
 
-        await Task.WhenAll(losing, waiter).WaitAsync(Bound);
+        await Task.WhenAll(returning, waiter).WaitAsync(Bound);
 
         if (failure is not null)
         {
@@ -183,14 +135,14 @@ public sealed class PositionClockWaitersTests
 
         foreach (var wait in waiting)
         {
-            if (await Record.ExceptionAsync(() => wait.WaitAsync(Bound)) is LatticeException)
+            if (await Record.ExceptionAsync(() => wait.WaitAsync(Bound)) is not LatticeException { Error: LatticeErrorEnum.HistoryMismatch })
             {
-                lost++;
+                succeeded++;
             }
         }
 
         Assert.True(rounds > 0, "The threads raced no round.");
-        Assert.True(lost == 0, $"{lost} of {rounds} waits were told the master was lost.");
+        Assert.True(succeeded == 0, $"{succeeded} of {rounds} waits did not end in HistoryMismatch.");
 
         // One side of the race: every round after the barrier lets it pass, until the barrier ends the race.
         void Race(Action round)

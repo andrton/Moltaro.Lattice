@@ -42,6 +42,7 @@ public sealed class ChildApplyBudgetTests
         Assert.InRange(requestRoom, 64, Segment - 1);
         await using var relay = FrameRelay.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
+        var delivery = new ControlledTime();
         var pause = new TaskCompletionSource<ChildPressureSample>(TaskCreationOptions.RunContinuationsAsynchronously);
         var refusals = 0;
         var applyAttempts = 0;
@@ -56,6 +57,7 @@ public sealed class ChildApplyBudgetTests
             new EngineTestInputs
             {
                 Allocator = allocator,
+                DeliveryTime = delivery,
                 DisableBackgroundMaintenance = true,
                 BeforeReceivedRootListGrowth = (count, index, _, _) =>
                 {
@@ -177,6 +179,7 @@ public sealed class ChildApplyBudgetTests
                 var signal = local.InsertAsync(new IndexSchema.Counted { Id = 45_000, Number = 7 }).AsTask();
                 await followingTask.WaitAsync(Bound);
                 var ended = await Assert.ThrowsAsync<LatticeException>(() => signal.WaitAsync(Bound));
+                await ReplicationNodes.PausesAsync(child, delivery);
                 Assert.Contains(ended.Error, new[] { LatticeErrorEnum.Unavailable, LatticeErrorEnum.IndeterminateOutcome });
                 Assert.Null(rows.Get(45_000L));
                 Assert.Equal(readiness.Position, child.Position);
