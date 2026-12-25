@@ -180,7 +180,7 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
     }
 
     // The control row is refused for lack of room, not by its check, and the driver ends the connection with such an error.
-    [PostgreSqlFact(Skip = "Every failure of the control row is taken for a failed check of the leadership.")]
+    [PostgreSqlFact]
     public async Task A_group_whose_control_row_the_store_has_no_room_for_is_refused_once_and_leaves_the_master_Ready()
     {
         const string Store = "no_room";

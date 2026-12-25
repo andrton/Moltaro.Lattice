@@ -308,7 +308,7 @@ internal sealed partial class PostgreSqlSession(
                     "The PostgreSQL commit was not confirmed.", failure);
             }
 
-            if (ReferenceEquals(error.BatchCommand, control) && !await StillLeadsAsync(token).ConfigureAwait(false))
+            if (FailedCheck(error, control) && !await StillLeadsAsync(token).ConfigureAwait(false))
             {
                 throw LeadershipLost(error);
             }
@@ -316,6 +316,11 @@ internal sealed partial class PostgreSqlSession(
             throw Unavailable("PostgreSQL rolled back the group.", error);
         }
     }
+
+    // Whether the error is the failed cast by which a statement says that its check failed (Checked, Leader). Any other error
+    // of the statement, as of a full disk, says nothing of what it checks.
+    private static bool FailedCheck(PostgresException error, NpgsqlBatchCommand check) =>
+        ReferenceEquals(error.BatchCommand, check) && error.SqlState == PostgresErrorCodes.InvalidTextRepresentation;
 
     // Ends the transaction of a batch that failed and returns the error by which PostgreSQL rolled it back, or null when it
     // may have committed: the three kinds of error in docs/design/milestone-1-engine-contract.md, How a failure of the store
@@ -370,8 +375,7 @@ internal sealed partial class PostgreSqlSession(
     // error barrier, so that the server answers it once it completed; the reader stops at each statement that returns
     // rows, as every statement that carries data does, and reports progress. After a statement that failed the others
     // fail as an aborted transaction, which the caller ends (RolledBackAsync). Npgsql reads those failures without a word to
-    // the caller and cannot stop sending; the streams of the payload go on reporting meanwhile (Sent). It also reads them
-    // without heeding the token, so the token cancels the batch itself; what the store refused before stays known.
+    // the caller and cannot stop sending; the streams of the payload go on reporting meanwhile (Sent).
     private async ValueTask SendAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
     {
         if (reportProgress is null)
@@ -391,6 +395,7 @@ internal sealed partial class PostgreSqlSession(
             batch.BatchCommands.Insert(statement, Guard());
         }
 
+        // The registration of Npgsql on the token ends once it has read an error, although it reads on after it.
         await using var ending = token.Register(batch.Cancel);
         await using var reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false);
         do

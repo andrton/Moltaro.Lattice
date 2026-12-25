@@ -608,9 +608,7 @@ internal sealed partial class PostgreSqlSession
                 throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, failure, error);
             }
 
-            // The failed cast is how the check says that this session leads no more; any other error says nothing of it.
-            var lost = ReferenceEquals(rejected.BatchCommand, leader) && rejected.SqlState == PostgresErrorCodes.InvalidTextRepresentation;
-            throw lost ? LeadershipLost(error) : Unavailable(failure, error);
+            throw FailedCheck(rejected, leader) ? LeadershipLost(error) : Unavailable(failure, error);
         }
     }
 

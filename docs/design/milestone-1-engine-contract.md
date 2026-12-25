@@ -2258,20 +2258,22 @@ their code, for a commit, a save and a move of the base alike:
   server that logs the duration of the statement raises it after the answer
   (`exec_execute_message` in `postgres.c`).
 
-Read in the source of PostgreSQL 14 and 18 and seen on both, with Npgsql 10.0.3. A commit
-checks the leadership number inside the update of its control row, and a failure of that
-statement is read again after the ROLLBACK: when the number is no longer its own, the
-counters are not those it last committed, or the connection has ended, the session no
-longer leads, and only otherwise did the check refuse the request itself. A transaction for
-the base checks the leadership in a statement of its own, which the driver names in the error;
-that statement says that another master leads by a failed cast, and any other error of it is a
-definite rejection. A connection known to have ended sends nothing and is a loss of the
-leadership, for a lookup as for a change. Every other failure — a lost connection, a FATAL
-error such as an administrator ending the session, a cancellation after sending — is an unknown
-outcome, and the connection is discarded. The provider takes the leadership back on a new
-connection only when it acquires the advisory lock, which proves that the backend of
-every earlier connection has ended, and then reads the leadership number in a statement
-of its own, whose snapshot follows the lock.
+Read in the source of PostgreSQL 14 and 18 and seen on both, with Npgsql 10.0.3.
+
+A commit checks the leadership number inside the update of its control row, a transaction for
+the base in a statement of its own. Each says by a failed cast that its check failed; any other
+error of that statement, as of a full disk, is a rejection like that of any statement. After
+the failed check of a transaction for the base another master leads. After that of a commit the
+provider reads the row again behind the ROLLBACK: when the number is no longer its own, the
+counters are not those it last committed, or the connection has ended, the session no longer
+leads, and only otherwise did the check refuse the request itself.
+
+A connection known to have ended sends nothing and is a loss of the leadership, for a lookup as
+for a change. Every other failure — a lost connection, a FATAL error such as an administrator
+ending the session, a cancellation after sending — is an unknown outcome, and the connection is
+discarded. The provider takes the leadership back on a new connection only when it acquires the
+advisory lock, which proves that the backend of every earlier connection has ended, and then
+reads the leadership number in a statement of its own, whose snapshot follows the lock.
 
 The provider sends every command without a command timeout of the driver, which counts from
 the send of a group that gets no reply before its end; the token of the engine bounds each
@@ -2291,7 +2293,10 @@ streams that report progress as the driver sends them. So a group that the store
 its attempt while the driver goes on sending the rest of it, and is still reported as refused on
 a slow link. The driver reads the answers after a refusal without heeding the token, so the
 provider cancels the batch itself when the token fires: a refused call that makes no more progress
-ends as any other does. An ordinary group is sent as before, with one synchronization at its end.
+ends as any other does. An ordinary group or save has one synchronization at its end. It reports no
+progress, and the driver gives the provider its refusal only at that end. So on a path that does
+not carry one of up to 2 MiB within `PersistenceAttemptTimeout` its outcome is unknown, refused
+or not; the group is sent again, and the master is Faulted when the recovery ends.
 
 The end of a call is silent while the store takes what the system still holds of it, up to 4 MiB
 in the send buffer on Linux. In a commit the answers of the statements break that silence, so it
