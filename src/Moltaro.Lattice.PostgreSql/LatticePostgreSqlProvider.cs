@@ -1,3 +1,4 @@
+using System.Data;
 using System.Data.Common;
 using System.Text;
 using Npgsql;
@@ -122,9 +123,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         Exception? refusal = null;
         try
         {
-            // On failure dropping this unpooled connection rolls back the transaction
-            // and releases the session lock without another round trip after the deadline. The transaction names
-            // its modes, since it starts before the settings that pin the defaults of a role (SessionSettings).
+            // The transaction names its modes, since it starts before the settings that pin the defaults of a role
+            // (SessionSettings).
             connection = await PostgreSqlSession.ConnectAsync(_connectionString,
                 "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE;", cancellationToken).ConfigureAwait(false);
             var session = await AcquireAsync(connection, initialCatalog, Check, leadershipNonce, cancellationToken).ConfigureAwait(false);
@@ -136,25 +136,11 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         }
         catch (Exception error)
         {
+            // The caller gets why the open failed, also when it is cancelled during the release.
+            var cancelled = cancellationToken.IsCancellationRequested;
             if (connection is not null)
             {
-                try
-                {
-                    // The store of a refused open is free when the open returns, as after a close.
-                    if (ReferenceEquals(error, refusal))
-                    {
-                        await PostgreSqlSession.UnlockAsync(connection, cancellationToken).ConfigureAwait(false);
-                    }
-                }
-                catch (Exception unlocking) when (unlocking is NpgsqlException or OperationCanceledException)
-                {
-                    // Dropping the connection frees the store a moment later. The refusal is what the caller gets,
-                    // even when the open was cancelled meanwhile: the engine decided before the release.
-                }
-                finally
-                {
-                    await connection.DisposeAsync().ConfigureAwait(false);
-                }
+                await ReleaseAsync(connection, cancellationToken).ConfigureAwait(false);
             }
 
             if (error is LatticeException or OperationCanceledException || ReferenceEquals(error, refusal))
@@ -162,7 +148,11 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                 throw;
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancelled)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+
             throw new LatticeException(LatticeErrorEnum.Unavailable,
                 $"Could not open the PostgreSQL store '{_schemaName}'.", error);
         }
@@ -178,6 +168,31 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             {
                 refusal = error;
                 throw;
+            }
+        }
+    }
+
+    // The store of an open that failed is free when the open returns, as after a close, while the connection still answers.
+    // Its transaction ends first: it may hold the row of the leadership. Once the open is cancelled or out of time,
+    // dropping the connection frees the store a moment later.
+    private static async Task ReleaseAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using (connection.ConfigureAwait(false))
+        {
+            if (connection.FullState != ConnectionState.Open)
+            {
+                return;
+            }
+
+            try
+            {
+                await using var rollback = new NpgsqlCommand("ROLLBACK", connection);
+                await rollback.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                await PostgreSqlSession.UnlockAsync(connection, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is NpgsqlException or OperationCanceledException)
+            {
+                // The caller gets the failure of the open.
             }
         }
     }

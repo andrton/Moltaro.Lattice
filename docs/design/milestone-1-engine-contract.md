@@ -2170,6 +2170,12 @@ asks the server to end a session whose client went silent within about 11 second
 TCP keepalives and `tcp_user_timeout`, and pins the server settings its reasoning
 assumes ([hosting](../guide/hosting.md)).
 
+An open that fails leaves the store free when it returns, whatever it failed on, so that an open
+right after it is told what is wrong with the store and not that another master holds it. The
+provider ends its transaction and unlocks the store on the connection it has. Only when the open
+was cancelled or ran out of its time, or that connection has ended, is the store free a moment
+later, with the end of the session.
+
 An open refused for the stored catalog changes nothing (decided by the owner on
 19 December 2026). Once the provider holds the store exclusively it reads the catalog
 and calls the engine's check (`ILatticePersistenceProvider.OpenAsync`), and only then
