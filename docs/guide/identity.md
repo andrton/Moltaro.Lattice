@@ -429,9 +429,10 @@ A request is served, or it is refused in one of three ways:
   so a server whose child has lost its master then shows older data.
 - **`503`, and the cookie is deleted.** The database this server has does not hold that save. A
   MemoryOnly master restarted, or PostgreSQL failed over to a standby that had not received the
-  save. The next request is served from the database this server has: the current one when the cookie
-  was the older, the replaced one when this server's child still follows the old master, until that
-  server is restarted (see "When a child loses its master" below).
+  save. The next request is served from the database this server has. That is the current one when
+  the cookie was the older. It is the old one when a MemoryOnly master restarted and this server's
+  child still holds the data from before, until that server is restarted (see "When a child loses its
+  master" below).
 
 The servers must share the keys of Data Protection, as they already must for the cookies of Identity.
 

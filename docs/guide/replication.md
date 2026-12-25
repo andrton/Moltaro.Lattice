@@ -184,8 +184,9 @@ check:
 var needsNewChild = child.GetLocalStatus().Reason == LatticeStatusReasonEnum.ReloadRequired;
 ```
 
-Until you replace the child, no wait for a newer position on it succeeds, and most take their full
-time, 10 seconds by default, before they fail. Replace it like this:
+Until you replace the child, no wait for a newer position on it succeeds. Most take their full time,
+10 seconds by default, before they fail; one for a position of a new database fails at once with
+`HistoryMismatch`. Replace it like this:
 
 1. If a write was in flight, keep its operation ID and its inputs, outside the process if you
    will restart it.
@@ -198,7 +199,7 @@ time, 10 seconds by default, before they fail. Replace it like this:
 [ReconnectSample.cs](../../src/Moltaro.Lattice.Samples/Replication/ReconnectSample.cs) shows a child
 that loses its master and is then replaced.
 
-This happens when:
+A child has to load again when:
 
 - the child was away longer than the limits allow, and changes were made meanwhile;
 - a `MemoryOnly` master was opened again, since it starts a new database;
@@ -216,22 +217,22 @@ address, the name or the version. The child asks again every 5 seconds, so it co
 once the master accepts it. If the mistake is in the options of the child, open it again with the
 right ones.
 
-If a child stays `Disconnected` with `MasterClosed`, `ConnectionLost` or `MasterTimeout`, no master
-has answered it since. The reason says how the connection ended, not why the child is not back.
-Check the address, the port and whether the master runs. If it does, compare the versions of
-Lattice on both nodes: a master of a very different version cannot read what the child asks, and
-hangs up without an answer.
+If a child stays `Disconnected` with any reason other than `MasterRefused` or `ReloadRequired`, it
+has not got a usable answer from a master since. The reason says how the connection ended, not why
+the child is not back. Check the address, the port and whether the master runs. If it does, compare
+the versions of Lattice on both nodes: a master of a very different version cannot read what the
+child asks, and hangs up without an answer.
 
 ### How often a child tries
 
 Keep the defaults unless you have many children or need them back sooner. A child that loses its
 master tries at once. `ShortestReconnectPause`, 100 milliseconds, is the pause after the first failed
 attempt. Each further pause is twice as long, up to `LongestReconnectPause`, 5 seconds. A connection
-that is lost again within `LongestReconnectPause` counts as a failed attempt, so a child on a network
-that fails again and again is back a little later each time. A child that opens pauses in the same
-way until its `OpenTimeout` has passed. Shorter pauses find the master sooner and cost it more
-attempts from every child while it starts. Lengthen them if many children together burden a master
-that is starting.
+that is lost again within `LongestReconnectPause` counts as a failed attempt. So on a network that
+fails again and again the pauses grow too, up to `LongestReconnectPause`. A child that opens pauses
+in the same way until its `OpenTimeout` has passed. Shorter pauses find the master sooner and cost it
+more attempts from every child while it starts. Lengthen them if many children together burden a
+master that is starting.
 Keep `LongestReconnectPause` well below the master's `SlowPeerTimeout`: a child that comes back
 later than that needs a new load if anything was written. Values from one millisecond to one day are
 accepted, the shortest not above the longest; others give `InvalidConfiguration`.
@@ -239,7 +240,8 @@ accepted, the shortest not above the longest; others give `InvalidConfiguration`
 ### Delivery settings on the master
 
 Start with the defaults. Change them only when a normal burst or a long initial load
-disconnects a child you want to keep, or when children that start together fail to open.
+disconnects a child you want to keep, when your network fails for longer than 30 seconds, or
+when children that start together fail to open.
 
 - `PendingDeliveryByteLimit` is how much change history each child may have outstanding,
   plus its single largest change. It defaults to the smaller of 32 MiB and one fifth of the
