@@ -20,12 +20,15 @@ public sealed class TricklingRequestTests
 
     private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
+    // The end comes with the resolution of the engine's timers: none is armed for less (PeerDeadline.TimerDelay).
+    private static readonly TimeSpan TimerResolution = TimeSpan.FromMilliseconds(1);
+
     // The least payload of a frame that holds the announced length and the head of a request.
     private const int FirstFrame = sizeof(ulong) + ForwardPayload.HeadLength;
 
     // The last byte that came does not move the end. The charge of the parts goes with the connection.
     [Fact]
-    public async Task A_request_that_is_not_whole_when_the_time_of_its_call_is_up_ends_the_connection_then_and_not_a_tick_before()
+    public async Task A_request_that_is_not_whole_when_the_time_of_its_call_is_up_ends_the_connection_within_a_millisecond_and_not_a_tick_before()
     {
         await using var nodes = await TricklingNodes.OpenAsync();
         var frames = nodes.Child.RequestFrames(1, nodes.Child.UpsertOfCode(), framePayload: FirstFrame, timeLeft: TimeLeft);
@@ -34,7 +37,7 @@ public sealed class TricklingRequestTests
 
         nodes.Pass(TimeLeft - Tick);
         await nodes.SendTakenAsync(frames[1]);
-        nodes.Pass(Tick);
+        nodes.Pass(Tick + TimerResolution);
 
         await nodes.EndedAsync();
         Assert.Equal(nodes.RevisionBefore, LoadedPeer.RevisionOfCode(nodes.Master));
@@ -96,7 +99,7 @@ public sealed class TricklingRequestTests
         await nodes.TakenAsync(1);
         nodes.Pass((TimeLeft / 2) - Tick);
         await nodes.SendTakenAsync(frames[1]);
-        nodes.Pass(Tick);
+        nodes.Pass(Tick + TimerResolution);
 
         await nodes.EndedAsync();
         Assert.Equal(nodes.RevisionBefore, LoadedPeer.RevisionOfCode(nodes.Master));
