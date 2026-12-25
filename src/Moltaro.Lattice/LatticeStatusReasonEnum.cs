@@ -52,17 +52,19 @@ public enum LatticeStatusReasonEnum
     /// </summary>
     /// <remarks>
     /// A master whose version is too different to read the request of the child ends the connection
-    /// without an answer, which shows as <see cref="ConnectionLost"/>.
+    /// without an answer. The child then keeps the reason of its loss, such as
+    /// <see cref="MasterClosed"/>, <see cref="ConnectionLost"/> or <see cref="MasterTimeout"/>: it says
+    /// how the connection ended, not why the child is not back.
     /// </remarks>
     MasterRefused = 9,
 
     /// <summary>
     /// The child cannot go on from its position. Its master no longer holds the changes the child
     /// lacks, or does not have the state the child holds: the child was away for too long, an
-    /// in-memory master was opened again, a durable master was opened again while the child lacked a
-    /// change, or a failover of the store lost writes. The child stays ready for local reads, which
-    /// are stale and stay so. Close it and open a new one, which loads the current data. Until then it
-    /// asks its master again every
+    /// in-memory master was opened again, a durable master was opened again and the child lacked a
+    /// change or somebody wrote before it was back, or a failover of the store lost writes. The child
+    /// stays ready for local reads, which are stale and stay so. Close it and open a new one, which
+    /// loads the current data. Until then it asks its master again every
     /// <see cref="LatticeDatabaseOptions.LongestReconnectPause"/>.
     /// </summary>
     ReloadRequired = 10,

@@ -436,8 +436,9 @@ public sealed class LatticeDatabaseOptions
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A ready child that loses its master connects again by itself and goes on from the position it
-    /// has applied. The first attempt comes at once; the pauses lie between the attempts after it.
+    /// A ready child that loses its master connects again by itself, and goes on from the position it
+    /// has applied while the master still holds what it lacks. The first attempt comes at once; the
+    /// pauses lie between the attempts after it.
     /// They begin with this value again only when the child has caught up with its master, not as
     /// soon as a connection stands, so a master that accepts connections and fails again is not
     /// asked at the shortest pause each time. The child tries until it is closed, however long that
@@ -450,6 +451,7 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// The default suits a master that restarts or a network that fails for a moment. A shorter
     /// pause finds the master sooner, and costs it more attempts from every child while it starts.
+    /// Lengthen it if many children together burden a master that is starting.
     /// </para>
     /// <para>
     /// <see cref="Validate"/> and opening refuse a value below one millisecond, above one day or
@@ -466,9 +468,12 @@ public sealed class LatticeDatabaseOptions
     /// </summary>
     /// <remarks>
     /// <para>
-    /// After a long outage a child finds its master at most about this long after the master can be
-    /// reached again. A shorter value brings the children back sooner, and costs an attempt of every
-    /// child each time while the master is away.
+    /// After a long outage a child usually finds its master within about this time. If an attempt was
+    /// waiting for an answer when the network came back, it can take up to <see cref="OpenTimeout"/>
+    /// longer. A shorter value brings the children back sooner, and costs an attempt of every child
+    /// each time while the master is away. Lengthen it if many children together burden a master that
+    /// is starting, but keep it well below the master's <see cref="SlowPeerTimeout"/>: a child that
+    /// comes back later than that needs a new load if anything was written.
     /// </para>
     /// <para>
     /// A ready child pauses for this long from the first time when an earlier attempt would not
