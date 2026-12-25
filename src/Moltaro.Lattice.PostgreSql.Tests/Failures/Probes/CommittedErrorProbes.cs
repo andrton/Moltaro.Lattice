@@ -65,18 +65,29 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
         {
             var store = $"{call}_{halfStatements}_{round}";
             Exception? failure = null;
+            var stored = 0L;
+            var counted = 0L;
             await ProviderWrites.InSessionAsync(database.Provider(store), async (session, token) =>
             {
                 await StoreChange.PrepareAsync(session, call, token);
+                var transactions = await StoreChange.BaseTransactionsAsync(gate, store);
                 failure = await CancelledAsync(gate, store, call, null, () => StoreChange.SendAsync(session, call, halfStatements, token));
+                stored = await StoreChange.StoredAsync(gate, store, call);
+                counted = await StoreChange.BaseTransactionsAsync(gate, store) - transactions;
+
+                // The store may count one transaction of the base more than the session saw confirmed: the session goes on.
+                Assert.True(await ProviderFailures.ConfirmAsync(session, token));
+                await StoreChange.SendAsync(session, call, halfStatements, token);
             }, create: true);
 
-            var stored = await StoreChange.StoredAsync(gate, store, call);
             Assert.False(stored > 0 && failure is LatticeException { Error: LatticeErrorEnum.Unavailable },
                 $"Round {round}: the store holds a {call} that was told as {failure}");
             if (stored > 0 && failure is not null)
             {
                 Assert.True(StoreChange.StatementOf(failure) is null, "The driver names a statement for an error after the COMMIT.");
+
+                // The connection of the base, which is a transaction of its own, and the call.
+                Assert.Equal(2, counted);
                 return;
             }
         }
@@ -111,6 +122,42 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
                 Assert.Null(next);
                 return;
             }
+        }
+
+        Assert.Fail($"No cancel met a commit on its way to the disk in {Rounds} rounds.");
+    }
+
+    // The engine settles the unknown outcome by the receipt, so the caller hears of a success.
+    [PostgreSqlFact]
+    public async Task A_write_above_2_MiB_cancelled_once_its_commit_stands_is_told_as_successful_and_is_stored_once()
+    {
+        await using var gate = await GateAsync();
+        for (var round = 1; round <= Rounds; round++)
+        {
+            var store = $"master_large_{round}";
+            var watched = new WatchedProvider(database.Provider(store), Transfer.LargeGroupBytes);
+            await using (var master = await LatticeDatabase.OpenAsync(Blobs.Options(watched)))
+            {
+                var blobs = master.Set("Blob");
+                await blobs.InsertAsync(Blobs.Blob(blobs, 1, 1));
+                var told = await CancelledAsync(gate, store, "commit", null,
+                    () => blobs.InsertAsync(Blobs.Blob(blobs, 2, Transfer.LargeGroupBytes + Transfer.Margin)).AsTask());
+                var failed = (await watched.First.WaitAsync(TestWait.Bound)).Failure is not null;
+                if (!failed || await StoreChange.StoredAsync(gate, store, "commit") < 2)
+                {
+                    continue;
+                }
+
+                Assert.Null(told);
+                Assert.Equal(1, watched.Calls);
+                Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+                await blobs.InsertAsync(Blobs.Blob(blobs, 3, 1));
+            }
+
+            Assert.Equal(3, await StoreChange.StoredAsync(gate, store, "commit"));
+            await using var reopened = await LatticeDatabase.OpenAsync(Blobs.Options(database.Provider(store)));
+            Assert.Equal([1L, 2L, 3L], reopened.Set("Blob").Enumerate().Select(blob => blob.Get<long>("Id")).Order());
+            return;
         }
 
         Assert.Fail($"No cancel met a commit on its way to the disk in {Rounds} rounds.");

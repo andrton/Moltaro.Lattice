@@ -85,11 +85,9 @@ public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFi
         {
             var refusal = await StoreRefusal.OfAsync(database.ConnectionString, store, call);
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
-            using (refusal.WhenRead(attempt.Cancel))
-            {
-                Assert.Equal(LatticeErrorEnum.Unavailable, await ErrorOfAsync(StoreChange.SendAsync(session, call, Values, attempt.Token)));
-                Assert.True(attempt.IsCancellationRequested, "The driver read no refusal.");
-            }
+            var refused = await ErrorOfAsync(refusal.WhenReadAsync(attempt.Cancel, () => StoreChange.SendAsync(session, call, Values, attempt.Token)));
+
+            Assert.Equal(LatticeErrorEnum.Unavailable, refused);
 
             await refusal.LiftAsync();
             await SucceedsOnceLeadingAsync(session, call, token);
@@ -125,12 +123,11 @@ public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFi
     private static async Task EndsInSilenceAsync(NetworkProxy proxy, StoreRefusal refusal, WatchedProvider watched, Func<Task> run)
     {
         var silent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var reading = refusal.WhenRead(() =>
+        var running = refusal.WhenReadAsync(() =>
         {
             proxy.StopReceiving();
             silent.SetResult();
-        });
-        var running = run();
+        }, run);
         WatchedCall call;
         try
         {

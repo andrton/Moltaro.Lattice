@@ -46,15 +46,8 @@ internal sealed class WatchedProvider(ILatticePersistenceProvider store, long la
             }
 
             var call = provider.Watch(bytes);
-            try
-            {
-                return await base.CommitAsync(expectedSequence, lastRootId, admissionState, decisions,
-                    Watched(call, reportProgress), cancellationToken);
-            }
-            finally
-            {
-                call?.End();
-            }
+            return await EndingAsync(call, () => base.CommitAsync(expectedSequence, lastRootId, admissionState, decisions,
+                Watched(call, reportProgress), cancellationToken));
         }
 
         public override async ValueTask SaveBaseAsync(
@@ -68,13 +61,25 @@ internal sealed class WatchedProvider(ILatticePersistenceProvider store, long la
             }
 
             var call = provider.Watch(bytes);
-            try
+            await EndingAsync(call, async () =>
             {
                 await base.SaveBaseAsync(removedRootIds, roots, Watched(call, reportProgress), cancellationToken);
-            }
-            finally
+                return true;
+            });
+        }
+
+        private static async ValueTask<T> EndingAsync<T>(WatchedCall? call, Func<ValueTask<T>> run)
+        {
+            try
             {
-                call?.End();
+                var result = await run();
+                call?.End(null);
+                return result;
+            }
+            catch (Exception failure)
+            {
+                call?.End(failure);
+                throw;
             }
         }
 

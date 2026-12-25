@@ -35,6 +35,13 @@ internal static class StoreChange
         return (long)(await read.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
     }
 
+    // The count of the transactions of the base that the store holds; a new connection of the base is one of them.
+    public static async Task<long> BaseTransactionsAsync(NpgsqlConnection connection, string store)
+    {
+        await using var read = new NpgsqlCommand($"SELECT generation FROM {store}.base_position", connection);
+        return (long)(await read.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+    }
+
     // What a new store needs before the change: a move needs a sequence to move to.
     public static async Task PrepareAsync(ILatticePersistenceSession session, string change, CancellationToken token)
     {

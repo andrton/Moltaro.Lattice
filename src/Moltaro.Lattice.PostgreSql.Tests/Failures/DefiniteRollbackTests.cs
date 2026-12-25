@@ -1,3 +1,5 @@
+using Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
@@ -9,6 +11,11 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 // request again succeed. A trigger on the receipts makes the store refuse.
 public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
+    private const string NotProved = "An error that names the COMMIT is taken for a rollback without the answer to the ROLLBACK after it.";
+
+    // Set in the flow of a call, whose errors do not name its store otherwise: other tests run at the same time.
+    private static readonly AsyncLocal<string?> Calling = new();
+
     [PostgreSqlFact]
     public async Task A_group_postgresql_rolled_back_leaves_the_master_ready_and_stores_nothing()
     {
@@ -82,10 +89,9 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
         await ProviderLosses.RefusedChangeAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), change, async send =>
         {
             var refusal = await StoreRefusal.OfAsync(database.ConnectionString, store, change);
-            using var reading = refusal.WhenRead(proxy.Cut);
             try
             {
-                await send();
+                await refusal.WhenReadAsync(proxy.Cut, send);
             }
             finally
             {
@@ -93,5 +99,107 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
                 await refusal.LiftAsync();
             }
         });
+    }
+
+    // PostgreSQL can report an error for a COMMIT that stands; its process then ends and answers nothing more. So the
+    // refusal of a COMMIT proves a rollback only by the answer to the ROLLBACK after it, which the end of the connection or
+    // of the attempt prevents here (docs/design/milestone-1-engine-contract.md, How a failure of the store ends).
+    [PostgreSqlTheory(Skip = NotProved)]
+    [InlineData("commit", 1, true)]
+    [InlineData("commit", 5, true)]
+    [InlineData("save", 1, true)]
+    [InlineData("save", 5, true)]
+    [InlineData("move", 0, true)]
+    [InlineData("commit", 1, false)]
+    [InlineData("commit", 5, false)]
+    [InlineData("save", 1, false)]
+    [InlineData("save", 5, false)]
+    [InlineData("move", 0, false)]
+    public async Task A_change_refused_at_its_COMMIT_whose_ROLLBACK_gets_no_answer_reports_IndeterminateOutcome(string change, int values, bool cut)
+    {
+        var store = $"unproved_{change}_{values}_{(cut ? "cut" : "token")}";
+        await using var reading = new NpgsqlConnection(database.ConnectionString);
+        await reading.OpenAsync(TestContext.Current.CancellationToken);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), async (session, token) =>
+        {
+            await StoreChange.PrepareAsync(session, change, token);
+            var refusal = await StoreRefusal.OfAsync(database.ConnectionString, store, change, RefusedAtEnum.Commit);
+            var transactions = await StoreChange.BaseTransactionsAsync(reading, store);
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+
+            var unknown = await Assert.ThrowsAsync<LatticeException>(() => refusal.WhenReadAsync(cut ? proxy.Cut : attempt.Cancel,
+                () => StoreChange.SendAsync(session, change, values, attempt.Token)));
+            proxy.Restore();
+            await refusal.LiftAsync();
+            var stored = await StoreChange.StoredAsync(reading, store, change);
+            var counted = await StoreChange.BaseTransactionsAsync(reading, store) - transactions;
+            Assert.True(await ProviderFailures.ConfirmAsync(session, token));
+
+            Assert.Equal("COMMIT", StoreChange.StatementOf(unknown));
+            Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, unknown.Error);
+            Assert.Equal(0, stored);
+
+            // Of the base the store counts the connection, which is a transaction of its own, and not the refused call.
+            Assert.Equal(change == "commit" ? 0 : 1, counted);
+            await StoreChange.SendAsync(session, change, values, token);
+        }, create: true);
+    }
+
+    // Another master has advanced the leadership number, so the check that begins the call fails, and the connection ends
+    // with that refusal: the session cannot read any more why, and it no longer leads.
+    [PostgreSqlTheory]
+    [InlineData("commit")]
+    [InlineData("save")]
+    [InlineData("move")]
+    public async Task A_change_refused_by_the_check_of_the_leadership_as_its_connection_ended_reports_LeadershipLost(string change)
+    {
+        var store = $"superseded_{change}";
+        await using var reading = new NpgsqlConnection(database.ConnectionString);
+        await reading.OpenAsync(TestContext.Current.CancellationToken);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), async (session, token) =>
+        {
+            // A change before it has opened the connection of the base, which checks the leadership too.
+            await StoreChange.PrepareAsync(session, "move", token);
+            await session.SaveBaseAsync(new long[] { 1 }, default, ProgressReports.Ignored, token);
+            await using (var advance = new NpgsqlCommand($"UPDATE {store}.leadership SET number = number + 1", reading))
+            {
+                await advance.ExecuteNonQueryAsync(token);
+            }
+
+            Calling.Value = store;
+            var lost = await Assert.ThrowsAsync<LatticeException>(() => ReadError.DuringAsync(
+                error => Calling.Value == store && error.SqlState == PostgresErrorCodes.InvalidTextRepresentation, proxy.Cut,
+                () => change == "commit"
+                    ? session.CommitAsync(1, 1, new byte[] { 1 }, default, ProgressReports.Ignored, token).AsTask()
+                    : StoreChange.SendAsync(session, change, 1, token)));
+            proxy.Restore();
+            var leads = await ProviderFailures.ConfirmAsync(session, token);
+
+            Assert.Equal((LatticeErrorEnum.LeadershipLost, false), (lost.Error, leads));
+        }, create: true);
+    }
+
+    // The control row is refused for lack of room, not by its check, and the driver ends the connection with such an error.
+    [PostgreSqlFact(Skip = "Every failure of the control row is taken for a failed check of the leadership.")]
+    public async Task A_group_whose_control_row_the_store_has_no_room_for_is_refused_once_and_leaves_the_master_Ready()
+    {
+        const string Store = "no_room";
+        var watched = new WatchedProvider(new LatticePostgreSqlProvider(database.ConnectionString, Store), 0);
+        await using var master = await LatticeDatabase.OpenAsync(
+            Options(database.ConnectionString, Store, recovery: TimeSpan.FromSeconds(5), provider: watched));
+        var items = master.Set("Item");
+        await items.InsertAsync(Item(items, 1, 1));
+        var refusal = await StoreRefusal.OfAsync(database.ConnectionString, Store, "commit", RefusedAtEnum.ControlRow, code: PostgresErrorCodes.DiskFull);
+        var sent = watched.Calls;
+
+        var refused = await Assert.ThrowsAsync<LatticeException>(() => items.InsertAsync(Item(items, 2, 2)).AsTask().WaitAsync(TestWait.Bound));
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        Assert.Equal(1, watched.Calls - sent);
+        await refusal.LiftAsync();
+        Assert.True((await items.InsertAsync(Item(items, 2, 2)).AsTask().WaitAsync(TestWait.Bound)).Changed);
     }
 }
