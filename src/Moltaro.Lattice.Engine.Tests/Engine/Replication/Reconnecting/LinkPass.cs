@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Tests.Replication;
+using static Moltaro.Lattice.TestSupport.Replication.ConnectionEnds;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 
@@ -76,25 +77,6 @@ internal sealed class LinkPass(ReturningLink link, int number, Socket child, Soc
         var toChild = CopyAsync(master, child, _fromMaster, () => link.FromMaster, _masterEnded);
         await Task.WhenAll(toMaster, toChild);
         Cut();
-    }
-
-    // A failure of a socket that is the end of its connection and not a defect of the test.
-    public static bool EndsAConnection(Exception exception) =>
-        exception is OperationCanceledException or SocketException or ObjectDisposedException;
-
-    public static void Reset(Socket socket)
-    {
-        try
-        {
-            // A linger of zero makes the close a reset.
-            socket.LingerState = new LingerOption(true, 0);
-        }
-        catch (Exception exception) when (EndsAConnection(exception))
-        {
-            // The socket has already ended.
-        }
-
-        socket.Dispose();
     }
 
     private async Task CopyAsync(Socket from, Socket to, List<WireFrame> frames,

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+using static Moltaro.Lattice.TestSupport.Replication.ConnectionEnds;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 
@@ -133,7 +134,7 @@ internal sealed class ReturningLink : IAsyncDisposable
             {
                 child = await _listener.AcceptSocketAsync(_ended.Token);
             }
-            catch (Exception exception) when (_ended.IsCancellationRequested || LinkPass.EndsAConnection(exception))
+            catch (Exception exception) when (_ended.IsCancellationRequested || EndsAConnection(exception))
             {
                 // The link ended, or an attempt ended before it was accepted.
                 continue;
@@ -143,7 +144,7 @@ internal sealed class ReturningLink : IAsyncDisposable
             Accepted?.Invoke(number);
             if (Refusing)
             {
-                LinkPass.Reset(child);
+                Reset(child);
                 continue;
             }
 
@@ -164,10 +165,10 @@ internal sealed class ReturningLink : IAsyncDisposable
         {
             await master.ConnectAsync(endPoint, _ended.Token);
         }
-        catch (Exception exception) when (LinkPass.EndsAConnection(exception))
+        catch (Exception exception) when (EndsAConnection(exception))
         {
-            LinkPass.Reset(master);
-            LinkPass.Reset(child);
+            Reset(master);
+            Reset(child);
             return;
         }
 

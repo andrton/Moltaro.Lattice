@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+using static Moltaro.Lattice.TestSupport.Replication.ConnectionEnds;
 
 namespace Moltaro.Lattice.TestSupport.Replication;
 
@@ -261,25 +262,6 @@ internal sealed class FailingLink : IAsyncDisposable
         }
 
         return false;
-    }
-
-    // A failure of a socket that is the end of its connection and not a defect of the test.
-    private static bool EndsAConnection(Exception exception) =>
-        exception is OperationCanceledException or SocketException or ObjectDisposedException;
-
-    private static void Reset(Socket socket)
-    {
-        try
-        {
-            // A linger of zero makes the close a reset.
-            socket.LingerState = new LingerOption(true, 0);
-        }
-        catch (Exception exception) when (EndsAConnection(exception))
-        {
-            // The socket has already ended.
-        }
-
-        socket.Dispose();
     }
 
     private sealed record Failure(FailureEnum Kind, bool CountsToMaster, long Bytes, TimeSpan Time, TimeSpan Silence);

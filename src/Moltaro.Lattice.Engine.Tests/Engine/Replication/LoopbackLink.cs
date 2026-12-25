@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.TestSupport.Replication;
+using static Moltaro.Lattice.TestSupport.Replication.ConnectionEnds;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 
@@ -163,24 +164,6 @@ internal sealed class LoopbackLink : IAsyncDisposable
         await BoundedWait.ForAsync(_refusing, "The end of the link");
     }
 
-    private static void Reset(Socket socket)
-    {
-        try
-        {
-            // A linger of zero makes the close a reset.
-            socket.LingerState = new LingerOption(true, 0);
-        }
-        catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
-        {
-            // The socket has already ended.
-        }
-
-        socket.Dispose();
-    }
-
-    private static bool EndsTheLink(Exception exception) =>
-        exception is OperationCanceledException or SocketException or ObjectDisposedException;
-
     private async Task RunAsync()
     {
         try
@@ -226,7 +209,7 @@ internal sealed class LoopbackLink : IAsyncDisposable
             Cut();
             await Task.WhenAll(toMaster, toChild);
         }
-        catch (Exception exception) when (EndsTheLink(exception))
+        catch (Exception exception) when (EndsAConnection(exception))
         {
             // The test ended the link, or a peer ended its connection.
         }
@@ -255,7 +238,7 @@ internal sealed class LoopbackLink : IAsyncDisposable
             {
                 Reset(await _listener.AcceptSocketAsync(_ended.Token));
             }
-            catch (Exception exception) when (_ended.IsCancellationRequested || EndsTheLink(exception))
+            catch (Exception exception) when (_ended.IsCancellationRequested || EndsAConnection(exception))
             {
                 // The link ended (a listener stopped between the check and the accept throws
                 // InvalidOperationException), or an attempt ended before it was accepted. A pause keeps a
@@ -276,7 +259,7 @@ internal sealed class LoopbackLink : IAsyncDisposable
             await copy(from, to, _ended.Token);
             return true;
         }
-        catch (Exception exception) when (EndsTheLink(exception))
+        catch (Exception exception) when (EndsAConnection(exception))
         {
             // The link was cut or ended, or a peer reset its connection.
             return false;
