@@ -308,9 +308,16 @@ public interface ILatticePersistenceSession
     /// even at entry, discard the leadership connection immediately. Never return a live
     /// leadership connection to a pool.
     /// </summary>
+    /// <remarks>
+    /// Report a failed release only once everything of the session is let go, the leadership
+    /// connection included: the store then frees itself when it notices the end of that connection.
+    /// The engine calls this last, after it has released the memory of the database, and gives the
+    /// failure to every caller of its close.
+    /// </remarks>
     /// <exception cref="OperationCanceledException">Graceful release was cancelled.</exception>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/> if graceful release failed.
+    /// <see cref="LatticeErrorEnum.Unavailable"/> if graceful release failed, as after the store
+    /// ended the session.
     /// </exception>
     ValueTask CloseAsync(CancellationToken cancellationToken);
 }

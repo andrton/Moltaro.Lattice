@@ -240,6 +240,23 @@ public sealed class DurableLifetimeTests
     }
 
     [Fact]
+    public async Task A_close_whose_release_fails_reports_the_failure_to_every_caller_after_it_has_released_the_native_memory()
+    {
+        var failure = new LatticeException(LatticeErrorEnum.Unavailable, "The session has ended.");
+        var allocator = new CountingNativeAllocator();
+        var provider = new ControlledProvider { Releasing = _ => Task.FromException(failure) };
+        var master = EngineDatabase.Create(provider.Options(PieceSchema.Schema), new EngineTestInputs { Allocator = allocator });
+        await master.OpenAsync().AsTask().WaitAsync(Bound);
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 1));
+
+        Assert.Same(failure, await Assert.ThrowsAsync<LatticeException>(() => master.CloseAsync().AsTask().WaitAsync(Bound)));
+        Assert.Same(failure, await Assert.ThrowsAsync<LatticeException>(() => master.DisposeAsync().AsTask().WaitAsync(Bound)));
+        Assert.Equal(1, provider.CloseCalls);
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
+        allocator.ExpectEverythingReturned();
+    }
+
+    [Fact]
     public async Task Cancelling_one_close_waiter_leaves_the_shared_release_running_with_its_own_budget()
     {
         var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);

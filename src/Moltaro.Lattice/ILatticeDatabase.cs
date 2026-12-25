@@ -460,6 +460,16 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// close has completed.
     /// </para>
     /// <para>
+    /// A Durable master cannot release its leadership when its store ended the session, or the
+    /// connection was lost, shortly before. The close, a dispose included, then throws
+    /// <see cref="LatticeException"/> with <see cref="LatticeErrorEnum.Unavailable"/>, or
+    /// <see cref="OperationCanceledException"/> when the store did not answer within that budget.
+    /// The instance is closed all the same: its native memory is released, and every confirmed
+    /// write is in the store. The store is free for the next open as soon as it has noticed that
+    /// the session ended, which after a network failure takes it a while; an open before that
+    /// reports <see cref="LatticeErrorEnum.Unavailable"/> and can be repeated.
+    /// </para>
+    /// <para>
     /// If automatic maintenance failed unexpectedly, close reports the original
     /// failure after cleanup. <see cref="GetLocalStatus"/> retains the classification.
     /// </para>
