@@ -254,6 +254,9 @@ public sealed class HeldWriteHeartbeatProbes
 
         public EngineDatabase Master { get; private set; } = null!;
 
+        // Behind a link the late child stays without its master.
+        public LoopbackLink Link { get; private init; } = null!;
+
         public EngineDatabase Late { get; private set; } = null!;
 
         public EngineDatabase Idle { get; private set; } = null!;
@@ -272,10 +275,15 @@ public sealed class HeldWriteHeartbeatProbes
                 DeliveryTime = delivery,
                 OperationTime = new ControlledTime(),
             });
-            var nodes = new LateAndIdle(master) { Sending = sending, Delivery = delivery };
+            var nodes = new LateAndIdle(master)
+            {
+                Sending = sending,
+                Delivery = delivery,
+                Link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync),
+            };
             try
             {
-                nodes.Late = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { SilenceTime = new ControlledTime() });
+                nodes.Late = await ReplicationNodes.OpenChildAsync(nodes.Link.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
                 nodes._suspension = nodes.Late.SuspendApplying();
                 await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The late child's connection never went idle.");
                 var arms = sending.ArmCount;
@@ -357,6 +365,8 @@ public sealed class HeldWriteHeartbeatProbes
             {
                 await Late.DisposeAsync();
             }
+
+            await Link.DisposeAsync();
 
             await Master.DisposeAsync();
         }

@@ -249,7 +249,10 @@ public sealed class ReceiveDeadlineTests
         var time = new ControlledTime();
         using var held = new HeldEngineCallback();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+
+        // Behind a link the child stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
         {
             SilenceTime = time,
             BeforeChildReceiveCompletion = async token => await held.HoldAsync().WaitAsync(token),
@@ -432,7 +435,10 @@ public sealed class ReceiveDeadlineTests
         var nextWait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resumed = false;
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+
+        // Behind a link the child stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
         {
             SilenceTime = time,
             BeforeChildTransactionFrame = pause == "application" ? (_, _) => held.Hold() : null,

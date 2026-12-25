@@ -187,7 +187,10 @@ public sealed class HeartbeatStreamTests
             DeliveryTime = delivery,
             BeforeMasterSend = held.WaitAsync,
         });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { SilenceTime = new ControlledTime() });
+
+        // Behind a link the child stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
         using (held)
         {
             await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The master did not start the idle interval.");

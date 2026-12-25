@@ -125,7 +125,10 @@ public sealed class SilentChildLockTests
         var freezing = false;
         await using var master = await ReplicationNodes.OpenMasterAsync(ChildSilence.MasterOptions(PieceSchema.Schema),
             new EngineTestInputs { ChildSilenceTime = silence, OperationTime = operations });
-        await using var frozen = await ReplicationNodes.OpenChildAsync(ChildSilence.ChildOptions(master.ListenUri!), new EngineTestInputs
+
+        // Behind a link the frozen child stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var frozen = await ReplicationNodes.OpenChildAsync(ChildSilence.ChildOptions(link.Address), new EngineTestInputs
         {
             ChildSilenceTime = signs.Time,
             BeforeChildReceiveCompletion = _ =>
