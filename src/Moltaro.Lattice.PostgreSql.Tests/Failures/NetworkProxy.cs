@@ -11,6 +11,9 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 // gate protects the connections and what the proxy does with them; the sockets are read and written outside it.
 internal sealed class NetworkProxy : IAsyncDisposable
 {
+    // ReadyForQuery, the message that ends an answer of the server, without its last byte, the state of the transaction.
+    private static readonly byte[] _ready = [(byte)'Z', 0, 0, 0, 5];
+
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly string _host;
     private readonly int _port;
@@ -23,6 +26,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private bool _receiving = true;
     private bool _droppingReplies;
     private byte[]? _heldFrom;
+    private int _answersToHeldEnd;
     private long? _bytesPerSecond;
     private long _forwarded;
     private long _actionAt;
@@ -164,6 +168,16 @@ internal sealed class NetworkProxy : IAsyncDisposable
         lock (_gate)
         {
             _heldFrom = Encoding.UTF8.GetBytes(text);
+        }
+    }
+
+    // Holds the message that ends the answer of the number given, counted over all connections from now on, and what comes
+    // behind it there, until ReleaseReplies. The rest of the answer passes.
+    public void HoldEndOfAnswer(int answer)
+    {
+        lock (_gate)
+        {
+            _answersToHeldEnd = answer;
         }
     }
 
@@ -513,9 +527,16 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
                 bool dropping;
                 Task? released;
+                var passing = 0;
                 lock (_gate)
                 {
                     pair.Answered = true;
+                    if (_answersToHeldEnd > 0 && EndsAnswer(buffer.AsSpan(0, read)) && --_answersToHeldEnd == 0)
+                    {
+                        passing = read - _ready.Length - 1;
+                        pair.Replies = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    }
+
                     if (_heldFrom is { } text && buffer.AsSpan(0, read).IndexOf(text) >= 0)
                     {
                         _heldFrom = null;
@@ -527,23 +548,19 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     pair.ReplyHeld = released is not null;
                 }
 
+                if (passing > 0)
+                {
+                    await AnswerAsync(pair, buffer.AsMemory(0, passing));
+                }
+
                 if (released is not null)
                 {
                     await released.WaitAsync(_stopping.Token);
                 }
 
-                if (dropping)
+                if (!dropping)
                 {
-                    continue;
-                }
-
-                try
-                {
-                    await pair.ClientStream.WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
-                }
-                catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException)
-                {
-                    // The client left; what the server says is dropped until the server ends the connection.
+                    await AnswerAsync(pair, buffer.AsMemory(passing, read - passing));
                 }
             }
         }
@@ -559,6 +576,22 @@ internal sealed class NetworkProxy : IAsyncDisposable
         catch (Exception error) when (error is SocketException or ObjectDisposedException)
         {
             // Already ended.
+        }
+    }
+
+    // The server sends a short answer at once, so that its end is the end of what is read.
+    private static bool EndsAnswer(ReadOnlySpan<byte> answer) =>
+        answer.Length > _ready.Length && answer[^(_ready.Length + 1)..^1].SequenceEqual(_ready);
+
+    private async Task AnswerAsync(Pair pair, ReadOnlyMemory<byte> answer)
+    {
+        try
+        {
+            await pair.ClientStream.WriteAsync(answer, _stopping.Token);
+        }
+        catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException)
+        {
+            // The client left; what the server says is dropped until the server ends the connection.
         }
     }
 
