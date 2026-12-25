@@ -32,6 +32,9 @@ internal sealed class DeliveryCursor(DeliveryBlock start, int offset, ulong posi
     // Since when the cursor is the claim of a child without a connection; null while it has one.
     public long? LostAt { get; set; }
 
+    // The number of the instance whose claim it is.
+    public Guid Instance { get; set; }
+
     // The age of a change this child has not confirmed counts from here at the earliest: moved on by the time in which
     // the master did not read it. A later change is never older than an earlier one, so it holds for every one after it.
     public long CountsFrom { get; set; } = long.MinValue;

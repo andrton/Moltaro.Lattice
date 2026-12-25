@@ -78,9 +78,6 @@ internal sealed class TailModel
                     break;
             }
 
-            // A child can come back to a change that is of age already, held for one that the master does not read.
-            _time.DeliverDueTimers();
-            Enforce();
             Expect($"step {step}, {_step}");
         }
 
@@ -200,7 +197,7 @@ internal sealed class TailModel
             }
             else
             {
-                _tail.Leave(place.Cursor);
+                _tail.Leave(place.Cursor, child.Instance);
             }
         }
 
@@ -252,11 +249,11 @@ internal sealed class TailModel
         DeliveryCursor? cursor;
         lock (_tail.Writes)
         {
-            cursor = _tail.Resume(child.Applied, Published, () => { });
+            cursor = _tail.Resume(child.Instance, child.Applied, Published, () => { });
         }
 
         Assert.True(holds == cursor is not null, $"{_step}: the tail {(holds ? "refused a child whose next change it held" : "took a child whose next change it did not hold")}.");
-        var place = new Place { Acknowledged = child.Applied, Sent = child.Applied };
+        var place = new Place { Child = child, Acknowledged = child.Applied, Sent = child.Applied };
         if (cursor is null)
         {
             Refused++;
@@ -267,16 +264,16 @@ internal sealed class TailModel
                 _tail.EndCapture(cursor);
             }
 
-            place = new Place { Acknowledged = Published, Sent = Published };
+            place = new Place { Child = child, Acknowledged = Published, Sent = Published };
         }
         else
         {
             Resumed++;
-            var taken = _places.Where(other => other.LostAt is not null && other.Acknowledged <= child.Applied).MaxBy(other => other.Acknowledged);
-            if (taken is not null)
+            var claim = _places.SingleOrDefault(other => other.Child == child);
+            place.CountsFrom = claim?.CountsFrom ?? _now;
+            if (claim is not null)
             {
-                place.CountsFrom = taken.CountsFrom;
-                _places.Remove(taken);
+                _places.Remove(claim);
             }
         }
 
@@ -356,6 +353,8 @@ internal sealed class TailModel
     // What a child has, and its place while it is connected.
     private sealed class Child
     {
+        public Guid Instance { get; } = Guid.NewGuid();
+
         public ulong Applied { get; set; }
 
         // Whether a part of a transaction was read, so that the sender cannot go on in this probe.
@@ -366,6 +365,9 @@ internal sealed class TailModel
 
     private sealed class Place
     {
+        // Whose place it is, connected or not.
+        public required Child Child { get; init; }
+
         public DeliveryCursor Cursor { get; set; } = null!;
 
         public ulong Acknowledged { get; set; }

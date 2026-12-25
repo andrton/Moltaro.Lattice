@@ -228,10 +228,10 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         return cursor;
     }
 
-    // Under Writes: the connection of the child ended and the child may come back. In this one hold its cursor becomes its
-    // claim: the changes it has not confirmed stay, within the limits that hold for a connected child. A child that was
-    // still loading comes back as nothing, and one whose claim was revoked has none.
-    public void Leave(DeliveryCursor cursor)
+    // Under Writes: the connection of the child ended and the instance may come back. In this one hold its cursor becomes
+    // the claim of that instance, its only one: the changes it has not confirmed stay, within the limits that hold for a
+    // connected child. A child that was still loading comes back as nothing, and one whose cursor was revoked has no claim.
+    public void Leave(DeliveryCursor cursor, Guid instance)
     {
         Debug.Assert(Writes.IsHeldByCurrentThread, "A cursor becomes a claim outside the lock of the writes.");
 
@@ -249,16 +249,17 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         var now = Time.GetTimestamp();
         EndPause(cursor, now);
         Detach(cursor);
+        RemoveClaim(ClaimOf(instance));
         cursor.Reset = null;
+        cursor.Instance = instance;
         cursor.LostAt = now;
         PrepareExpiry();
         Reschedule();
     }
 
-    // Under Writes: a child that has applied the sequence, not above the one published, goes on with the change after it;
-    // null when the tail no longer holds that one. It takes the place of the highest claim at or below its sequence, its
-    // own or that of another child, which then finds the lower one.
-    public DeliveryCursor? Resume(ulong applied, ulong published, Action reset)
+    // Under Writes: the instance, which has applied the sequence, not above the one published, goes on with the change after
+    // it and takes its claim back; null when the tail no longer holds that change, for this child or for another one.
+    public DeliveryCursor? Resume(Guid instance, ulong applied, ulong published, Action reset)
     {
         Debug.Assert(Writes.IsHeldByCurrentThread, "A child resumes outside the lock of the writes.");
 
@@ -270,15 +271,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
             return null;
         }
 
-        DeliveryCursor? claim = null;
-        foreach (var cursor in _cursors)
-        {
-            if (cursor.LostAt is not null && cursor.Acknowledged <= applied && !(cursor.Acknowledged <= claim?.Acknowledged))
-            {
-                claim = cursor;
-            }
-        }
-
+        var claim = ClaimOf(instance);
         var resumed = Subscribe(applied, reset);
         EndCapture(resumed);
         if (applied != published)
@@ -288,14 +281,21 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
 
         // Without a claim from now on: the change can be held only for a child the master does not read, and be of age.
         resumed.CountsFrom = claim?.CountsFrom ?? now;
+        RemoveClaim(claim);
+        Reschedule();
+        return resumed;
+    }
+
+    private DeliveryCursor? ClaimOf(Guid instance) =>
+        _cursors.Find(cursor => cursor.LostAt is not null && cursor.Instance == instance);
+
+    private void RemoveClaim(DeliveryCursor? claim)
+    {
         if (claim is not null)
         {
             _cursors.Remove(claim);
             Release();
         }
-
-        Reschedule();
-        return resumed;
     }
 
     // Under Writes: where the pending transaction after the sequence begins.

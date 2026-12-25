@@ -1440,11 +1440,12 @@ SlowPeerTimeout after its loss, so that a master nobody writes to does not keep 
 good. The claim is made and the child taken out of the group in one hold of the lock of the
 writes: no write is published between the two.
 
+A claim belongs to the instance that left it, which says its number in its Hello. An
+instance has at most one: a later one takes the place of an earlier one.
+
 A child that comes back is placed at the change after its own position
 (DeliveryTail.Resume). It may have applied more than it had confirmed, so its position is
-at or above its claim. It takes over the highest claim that is not above its position. That
-one may be the claim of another child, which then finds the lower one: what both lack is
-held either way. It takes over the age of that claim with it. Without a claim a child can
+at or above its claim, which it takes back with its age. Without a claim a child can
 still go on when the tail holds the change after its position for another child, or when it
 has applied everything published. What it lacks then counts from its return: a change held
 only for a child the master does not read can be older than SlowPeerTimeout, and the child

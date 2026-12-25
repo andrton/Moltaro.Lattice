@@ -101,7 +101,7 @@ internal sealed class Capture
             return null;
         }
 
-        return Tail.Resume(child.Sequence, published, reset) is { } cursor ? (cursor, published) : null;
+        return Tail.Resume(child.Instance, child.Sequence, published, reset) is { } cursor ? (cursor, published) : null;
     }
 
     // Copies the root of the slot into the buffer when the slot holds a live root (see the class): its

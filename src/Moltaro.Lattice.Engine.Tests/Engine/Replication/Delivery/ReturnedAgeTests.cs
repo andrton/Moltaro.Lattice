@@ -12,6 +12,7 @@ public sealed class ReturnedAgeTests
     private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
+    private readonly Guid _instance = Guid.NewGuid();
     private readonly ControlledTime _time = new();
     private readonly DeliveryTail _tail;
 
@@ -29,7 +30,7 @@ public sealed class ReturnedAgeTests
         Pass(Second);
         lock (_tail.Writes)
         {
-            _tail.Leave(child);
+            _tail.Leave(child, _instance);
         }
 
         Pass(Second);
@@ -72,7 +73,7 @@ public sealed class ReturnedAgeTests
     {
         lock (_tail.Writes)
         {
-            var cursor = _tail.Resume(applied: 0, published: 1, () => { });
+            var cursor = _tail.Resume(_instance, applied: 0, published: 1, () => { });
             Assert.NotNull(cursor);
             return cursor;
         }

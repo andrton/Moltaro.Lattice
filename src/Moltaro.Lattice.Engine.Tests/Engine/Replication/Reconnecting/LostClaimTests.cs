@@ -94,11 +94,11 @@ public sealed class LostClaimTests
     }
 
     // Both children applied the first change, and the master heard it from the second alone, so the claim of the first
-    // lies one change lower. Whichever returns first can take the higher one, and the other still finds what it needs.
+    // lies one change lower. Whichever returns first, the other still finds what it needs.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Two_children_that_take_the_claims_of_each_other_both_find_what_they_lack_and_leave_nothing_behind(bool unheardFirst)
+    public async Task Two_children_that_return_from_claims_of_different_height_both_find_what_they_lack_in_either_order_and_leave_nothing_behind(bool unheardFirst)
     {
         await using var nodes = await ClaimNodes.OpenAsync();
         await using var otherLink = ReturningLink.Start(nodes.Master.ListenUri!);

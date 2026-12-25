@@ -107,7 +107,8 @@ internal sealed class ChildConnection
     }
 
     // The place of the connection in the order in which the listener accepted them, and the number the child of its Hello
-    // drew for its instance, null before; the lock of the listener protects it (ChildListener.EndOlder).
+    // drew for its instance, null before. It is set once, before the child is registered, under the lock of the listener,
+    // which reads it of other connections (ChildListener.EndOlder).
     public long Number { get; }
 
     public Guid? Instance { get; set; }
@@ -157,7 +158,7 @@ internal sealed class ChildConnection
                 }
                 else
                 {
-                    _capture.Tail.Leave(cursor);
+                    _capture.Tail.Leave(cursor, Instance!.Value);
                 }
             }
         }

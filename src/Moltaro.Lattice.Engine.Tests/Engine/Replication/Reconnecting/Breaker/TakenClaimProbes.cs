@@ -4,8 +4,8 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 
 // Probes against "when a write comes after the loss, the claim ends SlowPeerTimeout after that write" and "what both lack
-// is held either way" (docs/design/milestone-1-engine-contract.md, "The claims of lost children"), where one child takes
-// the claim of another.
+// is held either way" (docs/design/milestone-1-engine-contract.md, "The claims of lost children"), where the claims of two
+// children lie at different heights and either comes back first.
 public sealed class TakenClaimProbes
 {
     private static readonly TimeSpan PeerTimeout = TimeSpan.FromSeconds(30);
@@ -17,6 +17,7 @@ public sealed class TakenClaimProbes
     [InlineData(true)]
     public void A_child_goes_on_within_the_time_of_what_it_lacks_whether_another_child_came_back_before_or_not(bool otherIsBack)
     {
+        var (firstInstance, secondInstance) = (Guid.NewGuid(), Guid.NewGuid());
         var time = new ControlledTime();
         var tail = new DeliveryTail(long.MaxValue, PeerTimeout, new Lock(), time);
         lock (tail.Writes)
@@ -25,8 +26,8 @@ public sealed class TakenClaimProbes
             DeliveryTransactions.Append(tail, 1, 100);
             first.Sent = second.Sent = 1;
             Assert.True(tail.Acknowledge(second, 1));
-            tail.Leave(first);
-            tail.Leave(second);
+            tail.Leave(first, firstInstance);
+            tail.Leave(second, secondInstance);
         }
 
         Pass(time, 10);
@@ -35,7 +36,7 @@ public sealed class TakenClaimProbes
         {
             lock (tail.Writes)
             {
-                back = tail.Resume(applied: 1, published: 1, () => { });
+                back = tail.Resume(firstInstance, applied: 1, published: 1, () => { });
                 Assert.NotNull(back);
             }
         }
@@ -54,7 +55,7 @@ public sealed class TakenClaimProbes
         Pass(time, 11);
         lock (tail.Writes)
         {
-            Assert.NotNull(tail.Resume(applied: 1, published: 2, () => { }));
+            Assert.NotNull(tail.Resume(secondInstance, applied: 1, published: 2, () => { }));
         }
     }
 
