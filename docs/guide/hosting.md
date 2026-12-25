@@ -549,6 +549,9 @@ close finish, raise the timeout, and the supervisor's grace period with it:
 builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromMinutes(2));
 ```
 
+A close that throws ([Closing](#closing)) comes out of `app.Run()` too. Catch and log it there if the exit
+code of the process matters.
+
 Without a container, or to choose the moment yourself, create the database first and open it
 later: `LatticeDatabase.Create(options)`, then `await database.OpenAsync()`.
 
