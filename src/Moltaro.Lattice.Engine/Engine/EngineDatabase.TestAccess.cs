@@ -69,7 +69,7 @@ internal sealed partial class EngineDatabase
     // For the tests of the engine: the data of the instance, null before the open and after the close, the
     // forwarder of a child, the budget, the read epochs, the close barrier, and on a child the follower and
     // the task that follows.
-    internal DatabaseParts? Parts => _instance?.Data;
+    internal DatabaseParts? Parts => _instance?.Parts;
 
     internal Forwarder? Forwarder => _instance?.Forwarder;
 
@@ -354,7 +354,7 @@ internal sealed partial class EngineDatabase
 
         using (_barrier.Enter())
         {
-            var parts = Part(_instance).Data;
+            var parts = Part(_instance).Parts;
 
             lock (parts.Writes)
             {
@@ -427,7 +427,7 @@ internal sealed partial class EngineDatabase
         ArgumentNullException.ThrowIfNull(action);
         ThrowIfNotReady();
 
-        Part(_instance).Data.Retired.ArmWaitSwitch(action);
+        Part(_instance).Parts.Retired.ArmWaitSwitch(action);
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next pass of a write through
@@ -459,7 +459,7 @@ internal sealed partial class EngineDatabase
         ArgumentOutOfRangeException.ThrowIfNegative(timesToLetThrough);
         ThrowIfNotReady();
 
-        Part(_instance).Data.Coordinator.ArmFault(point, timesToLetThrough);
+        Part(_instance).Parts.Coordinator.ArmFault(point, timesToLetThrough);
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next publication that passes
@@ -475,7 +475,7 @@ internal sealed partial class EngineDatabase
         ArgumentNullException.ThrowIfNull(action);
         ThrowIfNotReady();
 
-        Part(_instance).Data.Publisher.ArmPublicationSwitch(point, action);
+        Part(_instance).Parts.Publisher.ArmPublicationSwitch(point, action);
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the internal switch that holds
@@ -522,7 +522,7 @@ internal sealed partial class EngineDatabase
     // For the tests of the engine: runs the retirement of the receipts of expired generations of a Durable master
     // once now, as the master's own work does, and returns how many receipts it removed.
     internal Task<int> RetireReceiptsAsync(CancellationToken cancellationToken = default) =>
-        Part(_instance).Data.Coordinator.RetireReceiptsAsync(cancellationToken);
+        Part(_instance).Parts.Coordinator.RetireReceiptsAsync(cancellationToken);
 
     // For the tests of the engine and the measurement program: what the open of a Durable master loaded;
     // null on any other instance. Set before the state becomes Ready and never changed afterwards.

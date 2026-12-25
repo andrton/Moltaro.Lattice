@@ -21,14 +21,14 @@ internal sealed partial class EngineDatabase
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfNotReady();
         var instance = Part(_instance);
-        if (id.History != instance.Data.Clock.History)
+        if (id.History != instance.Parts.Clock.History)
         {
             throw PositionClock.OtherHistory();
         }
 
         return instance.Forwarder is { } forwarder
             ? await forwarder.StatusAsync(id, cancellationToken).ConfigureAwait(false)
-            : await instance.Data.Coordinator.StatusAsync(id, cancellationToken).ConfigureAwait(false);
+            : await instance.Parts.Coordinator.StatusAsync(id, cancellationToken).ConfigureAwait(false);
     }
 
     // For a child: the ID a repeat gives, or a new one of the generation supplied by the master. The master
@@ -39,7 +39,7 @@ internal sealed partial class EngineDatabase
         var instance = Part(_instance);
         if (repeatOf.IsValid)
         {
-            if (repeatOf.History != instance.Data.Clock.History)
+            if (repeatOf.History != instance.Parts.Clock.History)
             {
                 throw PositionClock.OtherHistory();
             }
@@ -47,7 +47,7 @@ internal sealed partial class EngineDatabase
             return repeatOf;
         }
 
-        var id = new LatticeOperationId(instance.Data.Clock.History, instance.Forwarder!.Generation, Guid.NewGuid());
+        var id = new LatticeOperationId(instance.Parts.Clock.History, instance.Forwarder!.Generation, Guid.NewGuid());
         _options.OperationSubmitting?.Invoke(id);
         return id;
     }

@@ -10,9 +10,9 @@ namespace Moltaro.Lattice.Engine;
 // a member reads the field once and finds every part, or none, and then reports ObjectDisposedException. The
 // two dictionaries are filled by EngineDatabase.Build and only read afterwards. The network is made at moments
 // of its own and kept beside them.
-internal sealed class InstanceParts
+internal sealed class OpenInstance
 {
-    public required DatabaseParts Data { get; init; }
+    public required DatabaseParts Parts { get; init; }
 
     // On a child: where its writes go, to its master; null on a master.
     public required Forwarder? Forwarder { get; init; }

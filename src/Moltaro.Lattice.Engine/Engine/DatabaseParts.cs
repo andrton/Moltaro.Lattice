@@ -10,7 +10,7 @@ using Moltaro.Lattice.Storage.Roots;
 namespace Moltaro.Lattice.Engine;
 
 // The data of one load and what writes it, made together by EngineDatabase.Build and reached as one object
-// (InstanceParts.Data): a part added here is let go of with the others, so an instance kept alive after its
+// (OpenInstance.Parts): a part added here is let go of with the others, so an instance kept alive after its
 // close holds none of them, nor the managed memory of its root entries, its indexes and its text table. Every
 // reference is fixed once made.
 internal sealed class DatabaseParts
