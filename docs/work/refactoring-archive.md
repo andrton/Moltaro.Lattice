@@ -128,6 +128,11 @@ The rest of this review, with its live entries, is in the [backlog](refactoring.
   `ForwardedDeadline`) and its reason three times. One static member with the reason
   once; the floor of 1 ms in `LockWaiter` and the clamp at zero in `ForwardedDeadline`
   stay with their callers.
+- **B5, done in [S34](epic-1/sprints/s34.md), part 4A.** The rest of it:
+  `ChildLockConnection.AcquireAsync` with `tryOnly: false` is used only by tests. The
+  assertions of `ChildLockDeadlineTests` and `MasterLockConnectionTests` rest on the
+  `LockAcquisitionTimeout` it gives, which the product makes in `AdvisoryLocks`. Part 4
+  changes this type; the tests move to the call the product makes, and the parameter goes.
 - **B6, done in S33R, `16f239a2`.** `src/Prototypes/PostgresRestart` references the engine and the
   provider, and the epic plan sends readers to it, but no check builds it. CI builds it,
   so that a change of the contract cannot break it unnoticed.
@@ -1704,12 +1709,15 @@ queue.
 
 ## Architect's review after S20 and S20I, 25 November 2026
 
-The rest of this review, with its live entries, is in the [backlog](refactoring.md#architects-review-after-s20-and-s20i-25-november-2026).
+The independent review read `main` at `6f10cbd8`. It covered the packed collections,
+their write and lookup callers, and the position-clock correction. The planner and
+coordinator assigned its findings as follows.
 
 | Place | Finding and disposition |
 | --- | --- |
 | `PackedMap`, `StructureLayout`, `MapForm`, `NestedValues.PlaceCollection` | R2 takes the fixed scalar pair through the typed scalar routines and the existing Map factory. The nullable value keeps its bitmap and slot. A fully fixed owned value keeps record placement and copying. The existing collection owner still checks uniqueness and rolls back refused placement. |
 | `RootReader.FindEntry`, `CollectionKeys`, `CollectionLookup` | The S21 study checks the existing path from the owning record's payload and arena seed to the entry ordinal, and how stamp validation covers a hit or a miss under the viewer's epoch. The work belongs to the protected view. A separate sparse writer or owned copy rewrite would duplicate paths that serve the existing behavior. |
+| `PositionClock` (`_targets`, `_byTarget`, `Publish`, `Wake`) | Assess one pending-target index in S34, with Deadline and ChildDeadline checks, the clock-waiter allocation and contention scenarios, and the hot Publish listing and ARM64 measurements. Keep first reach recorded in publication and wait completions outside both locks. **Refused in [S34](epic-1/sprints/s34.md), part 4A:** the return of a child changes neither structure. The two are changed together in two places only, where a wait enters and where its target is taken. One index would need a probe object for each lookup, or a sorted list that moves its entries at each removal; either saves a few lines on the path of every publication and would have to be measured there. No cost and no defect of the two was found. |
 
 ## Architect's review after S21I, 25 November 2026
 

@@ -142,11 +142,6 @@ The rest of this review is in the [archive](refactoring-archive.md#after-s33-and
   entity once is written only in the 71-line head of `Entities/ReturnedKeys.cs`. S25Q
   extends that guarantee; it moves the text into the
   [ordered index](../design/ordered-index.md) and cuts the heads it touches.
-- **B5, joined to [S34](epic-1/sprints/s34.md), part 4: what is left of it.**
-  `ChildLockConnection.AcquireAsync` with `tryOnly: false` is used only by tests. The
-  assertions of `ChildLockDeadlineTests` and `MasterLockConnectionTests` rest on the
-  `LockAcquisitionTimeout` it gives, which the product makes in `AdvisoryLocks`. Part 4
-  changes this type; the tests move to the call the product makes, and the parameter goes.
 
 ## After S29
 
@@ -282,18 +277,6 @@ outside the gauge band and at least three paired rounds on that side. Attribute 
 fall to the call only if the variant recovers to the gauge and the hot listings match
 the timed code. Otherwise the five rounds check the effect and the hypothesis stays
 open. There is no separate rental for this control.
-
-## Architect's review after S20 and S20I, 25 November 2026
-
-The independent review read `main` at `6f10cbd8`. It covered the packed collections,
-their write and lookup callers, and the position-clock correction. The planner and
-coordinator assigned its findings as follows.
-
-The rest of this review is in the [archive](refactoring-archive.md#architects-review-after-s20-and-s20i-25-november-2026).
-
-| Place | Finding and disposition |
-| --- | --- |
-| `PositionClock` (`_targets`, `_byTarget`, `Publish`, `Wake`) | Assess one pending-target index in S34, with Deadline and ChildDeadline checks, the clock-waiter allocation and contention scenarios, and the hot Publish listing and ARM64 measurements. Keep first reach recorded in publication and wait completions outside both locks. |
 
 ## Architect's review of stages 2 and 3, 18 November 2026
 
