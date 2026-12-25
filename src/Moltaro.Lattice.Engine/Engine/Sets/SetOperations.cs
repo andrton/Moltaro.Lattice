@@ -73,20 +73,25 @@ internal sealed class SetOperations : IUpdateExecutor
     public TResult? TryRead<TKey, TCopy, TResult>(in TKey key, TCopy copy, out LatticeRevision revision)
         where TKey : notnull
         where TCopy : struct, IRootCopy<TResult>
-        where TResult : class =>
-        Table.Keys.KeyKind == KeyKindEnum.Composite
-            ? Read<PrimaryKey, TCopy, TResult>(KeyArgument.Composite(Table, key), copy, out revision)
-            : Read<EntityKey, TCopy, TResult>(KeyArgument.Of(Table, key), copy, out revision);
+        where TResult : class
+    {
+        // Taken once: the key, its hash and the lookup belong to one table.
+        var table = Table;
+
+        return table.Keys.KeyKind == KeyKindEnum.Composite
+            ? Read<PrimaryKey, TCopy, TResult>(table, KeyArgument.Composite(table, key), copy, out revision)
+            : Read<EntityKey, TCopy, TResult>(table, KeyArgument.Of(table, key), copy, out revision);
+    }
 
     // Copy inside protection and build outside it only when the entity exists.
-    private TResult? Read<TLookup, TCopy, TResult>(in TLookup key, TCopy copy, out LatticeRevision revision)
+    private static TResult? Read<TLookup, TCopy, TResult>(EntityTable table, in TLookup key, TCopy copy, out LatticeRevision revision)
         where TLookup : struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
         try
         {
-            return Table.TryRead<TLookup, TCopy, TResult>(key, ref copy, out revision) ? copy.Build() : null;
+            return table.TryRead<TLookup, TCopy, TResult>(key, ref copy, out revision) ? copy.Build() : null;
         }
         finally
         {
@@ -96,8 +101,12 @@ internal sealed class SetOperations : IUpdateExecutor
 
     public LatticeField[] BindView<TView, TEntity>()
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
-        where TEntity : class =>
-        ViewBinding<TView, TEntity>.For(Table.EntityType, Table, static table => table.CheckViewAvailability());
+        where TEntity : class
+    {
+        var table = Table;
+
+        return ViewBinding<TView, TEntity>.For(table.EntityType, table, static table => table.CheckViewAvailability());
+    }
 
     public bool TryView<TKey, TState, TResult>(in TKey key, TState state, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer,
         [MaybeNullWhen(false)] out TResult result)
@@ -106,10 +115,14 @@ internal sealed class SetOperations : IUpdateExecutor
 
     public bool TryView<TKey, TInput, TState, TResult>(in TKey key, TInput input, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer,
         Func<SetOperations, TInput, TState> prepare, [MaybeNullWhen(false)] out TResult result)
-        where TKey : notnull =>
-        Table.Keys.KeyKind == KeyKindEnum.Composite
-            ? Table.TryView(KeyArgument.Composite(Table, key), _views, prepare(this, input), viewer, out result)
-            : Table.TryView(KeyArgument.Of(Table, key), _views, prepare(this, input), viewer, out result);
+        where TKey : notnull
+    {
+        var table = Table;
+
+        return table.Keys.KeyKind == KeyKindEnum.Composite
+            ? table.TryView(KeyArgument.Composite(table, key), _views, prepare(this, input), viewer, out result)
+            : table.TryView(KeyArgument.Of(table, key), _views, prepare(this, input), viewer, out result);
+    }
 
     // The lazy enumeration of EntityTable.TryReadNext (Enumeration), a new copy for every item, each
     // built outside the protection of reads before it is returned.
