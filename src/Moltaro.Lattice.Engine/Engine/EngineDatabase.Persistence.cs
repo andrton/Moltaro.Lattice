@@ -65,7 +65,7 @@ internal sealed partial class EngineDatabase
             var catalog = stored ?? DurableCatalog.Read(session.Catalog.Span, candidate, name);
             CheckDeadline();
             var leaderships = LeadershipsOf(session.HeadAtOpen, nonce);
-            var parts = Build(catalog.Layout.Schema, catalog.History, leaderships, child: false, catalog.Layout);
+            var parts = Build(catalog.Layout.Schema, catalog.History, leaderships, child: false, catalog.Layout).Parts;
             CheckDeadline();
             var unsaved = new UnsavedChanges(_budget, _testInputs?.CheckpointTime ?? TimeProvider.System, _options.CheckpointJournalBytes);
             Recovery = await DurableRecovery.RecoverAsync(session, parts, unsaved, call.Token).ConfigureAwait(false);

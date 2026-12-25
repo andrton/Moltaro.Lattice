@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 
 // The headroom holds what an open instance keeps whatever the number of processors of its host: the slots
 // of the protection of reads, which grow with them, are computed for the host, and nothing else an
-// instance makes grows with them (Engine.DatabaseParts.ClassSets). The main case of HeadroomTests runs in a
+// instance makes grows with them (Engine.OpenInstance.ClassSets). The main case of HeadroomTests runs in a
 // process of its own whose runtime reports 128 processors (DOTNET_PROCESSOR_COUNT): the test application
 // itself, started as this process was, with the options of its own runner that select that one method and
 // show what it writes as it runs. That method has to be the one test of the run, neither skipped nor left

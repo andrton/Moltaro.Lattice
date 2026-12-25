@@ -54,10 +54,10 @@ namespace Moltaro.Lattice.Engine;
 // by epochs, what is retired and the barrier of the close in Protection, the history and the sequence in
 // Positions (PositionClock), the sets of the public interfaces in Sets, what a master gives its children
 // in Children, the tail of the transactions it holds for them in Delivery, how a child loads in Loading,
-// how it follows its master in Following, and how it forwards its writes in Forwarding. The parts of an
-// open database are made together and held as one (DatabaseParts); the network of a master and of a
-// child is kept beside them. What only the tests of the engine and the measurement program reach is in
-// EngineDatabase.TestAccess.cs.
+// how it follows its master in Following, and how it forwards its writes in Forwarding. What an open
+// database is made of is held as one (OpenInstance), with the data of its load as its Parts
+// (DatabaseParts); the network of a master and of a child is kept beside it. What only the tests of the
+// engine and the measurement program reach is in EngineDatabase.TestAccess.cs.
 //
 // The order of the locks and of the lifetimes. The database has two locks: the lock of the state,
 // for an open and a close that race; and the lock of the writes (WriteCoordinator, which says
@@ -111,10 +111,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // of the state by the call that sets Closed, and never changed afterwards.
     private TaskCompletionSource? _closed;
 
-    // The parts of the open database (DatabaseParts). Published by the open before the state becomes
+    // What the open database is made of (OpenInstance). Published by the open before the state becomes
     // Ready, which a member reads first, and let go of by the close once it has freed the arena
     // (FreeAfterOperationsAsync); a member reads it once (Part).
-    private DatabaseParts? _parts;
+    private OpenInstance? _instance;
 
     // The network of the instance, set under the lock of the state and let go of only by the close: the
     // listener of a master with a ListenUri, set by the open while it is inside the barrier of the close,
@@ -188,7 +188,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         {
             ThrowIfNotReady();
 
-            return Part(_parts).Schema;
+            return Part(_instance).Parts.Schema;
         }
     }
 
@@ -198,7 +198,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         {
             ThrowIfNotReady();
 
-            return Part(_parts).Clock.Position;
+            return Part(_instance).Parts.Clock.Position;
         }
     }
 
@@ -249,9 +249,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // and let go of only after it is Closed, so a state that refuses nothing finds them.
     private PositionClock ClockOfWait(CancellationToken cancellationToken)
     {
-        if (_parts is { } parts)
+        if (_instance is { } instance)
         {
-            return parts.Clock;
+            return instance.Parts.Clock;
         }
 
         var state = _lifecycle.Read();
@@ -259,7 +259,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         cancellationToken.ThrowIfCancellationRequested();
         state.ThrowIfNotReady();
 
-        return Part(_parts).Clock;
+        return Part(_instance).Parts.Clock;
     }
 
     // Opens the database. A master compiles the root layout of every entity type, makes the parts of an
@@ -310,9 +310,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         ThrowIfNotReady();
 
         // A class that does not bind throws from the factory, and nothing is kept for it.
-        var parts = Part(_parts);
+        var instance = Part(_instance);
 
-        return (ILatticeSet<TEntity>)parts.ClassSets.GetOrAdd(typeof(TEntity), static (_, parts) => ClassSetOf<TEntity>(parts), parts);
+        return (ILatticeSet<TEntity>)instance.ClassSets.GetOrAdd(typeof(TEntity), static (_, instance) => ClassSetOf<TEntity>(instance), instance);
     }
 
     public ILatticeSet Set(string entityName)
@@ -320,10 +320,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         ArgumentException.ThrowIfNullOrEmpty(entityName);
         ThrowIfNotReady();
 
-        var parts = Part(_parts);
+        var instance = Part(_instance);
 
-        return parts.Schema.TryGetEntityType(entityName, out var entityType)
-            ? parts.RecordSets[entityType]
+        return instance.Parts.Schema.TryGetEntityType(entityName, out var entityType)
+            ? instance.RecordSets[entityType]
             : throw new LatticeException(LatticeErrorEnum.BindingFailed, $"The schema has no entity type '{entityName}'.");
     }
 
@@ -334,7 +334,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     {
         ThrowIfNotReady();
 
-        return new WriteBatch(Part(_parts).Schema, this);
+        return new WriteBatch(Part(_instance).Parts.Schema, this);
     }
 
     // The root of a member of a write batch, encoded when it is added, on the thread of the caller and
@@ -346,7 +346,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     ReadOnlySequence<byte> IWriteBatchExecutor.EncodeRoot(LatticeEntityType entityType, object?[]? values)
     {
-        var table = Part(_parts).Operations[entityType].Table;
+        var table = Part(_instance).Operations[entityType].Table;
 
         if (values is null)
         {
@@ -374,12 +374,12 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             return true;
         }
 
-        if (_parts is not { } parts)
+        if (_instance is not { } instance)
         {
             return false;
         }
 
-        parts.Coordinator.FreeRetired();
+        instance.Parts.Coordinator.FreeRetired();
 
         return _budget.TryReserveTakingIdle(bytes);
     }
@@ -391,7 +391,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     long IWriteBatchExecutor.CheckUpdate(LatticeEntityType entityType, UpdateInput update)
     {
         ThrowIfNotReady();
-        var layout = Part(_parts).Operations[entityType].Table.Layout;
+        var layout = Part(_instance).Operations[entityType].Table.Layout;
         RootValues.BindUpdate(layout, update);
         return UpdateCommands.Length(layout.Structure, update.Commands);
     }
@@ -406,9 +406,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     ValueTask<LatticeWriteResult> IWriteBatchExecutor.ExecuteAsync(ArraySegment<WriteBatchOperation> operations, BatchInputCharge charge,
         LatticeOperationId repeatOf, CancellationToken cancellationToken)
     {
-        var parts = _parts;
+        var instance = _instance;
 
-        if (parts is null)
+        if (instance is null)
         {
             return cancellationToken.IsCancellationRequested
                 ? ValueTask.FromCanceled<LatticeWriteResult>(cancellationToken)
@@ -421,11 +421,11 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         for (var place = 0; place < members.Length; place++)
         {
             ref readonly var operation = ref operations.AsSpan()[place];
-            var table = parts.Operations[operation.EntityType].Table;
+            var table = instance.Operations[operation.EntityType].Table;
 
             // Reuse the builder's declared values. The child needs only a key
             // that a unique refusal could name once it has sent the batch.
-            if (parts.Forwarder is not null && table.HasUniqueIndex && operation.Kind != WriteKindEnum.Delete)
+            if (instance.Forwarder is not null && table.HasUniqueIndex && operation.Kind != WriteKindEnum.Delete)
             {
                 attempted ??= new object?[members.Length];
                 attempted[place] = operation.Key;
@@ -436,9 +436,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 operation.Update, operation.InputWidths);
         }
 
-        if (parts.Forwarder is not { } forwarder)
+        if (instance.Forwarder is not { } forwarder)
         {
-            return parts.Coordinator.SubmitBatchAsync(members, repeatOf, cancellationToken);
+            return instance.Parts.Coordinator.SubmitBatchAsync(members, repeatOf, cancellationToken);
         }
 
         try
@@ -519,8 +519,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _locks.Stop();
 
             // Steps 3 to 5 (see above).
-            _parts?.Clock.WakeAll();
-            _parts?.Coordinator.WakeAdmissions();
+            _instance?.Parts.Clock.WakeAll();
+            _instance?.Parts.Coordinator.WakeAdmissions();
 
             _closing.Cancel();
 
@@ -571,7 +571,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             _testInputs?.BeforeMaintenanceWrites?.Invoke();
 
-            var parts = Part(_parts);
+            var parts = Part(_instance).Parts;
             if (!parts.Writes.TryEnter())
             {
                 return false;
@@ -736,7 +736,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             // The barrier has drained every counted operation, the network has stopped, and the
             // reads have left. Nothing can contend for the writes lock here. Close takes the lock
             // anyway so that the rule for changing the arena still holds.
-            if (_parts is { } parts)
+            if (_instance is { Parts: var parts })
             {
                 lock (parts.Writes)
                 {
@@ -807,7 +807,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         // alive after its close holds none of them, nor its network.
         lock (_stateLock)
         {
-            _parts = null;
+            _instance = null;
             _listener = null;
             _aborting = null;
             _master = null;
@@ -879,7 +879,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         try
         {
-            var parts = Build(_options.Schema!, DurableCatalog.NewHistory(), LeadershipLine.Empty, child: false);
+            var parts = Build(_options.Schema!, DurableCatalog.NewHistory(), LeadershipLine.Empty, child: false).Parts;
             StartListener(parts, databaseId: null, addresses);
 
             lock (_stateLock)
@@ -1036,7 +1036,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             var memoryLimit = _budget.Limit;
             var (schema, counts) = await ChildLoad.ReceiveSchemaAsync(master, masterUri, memoryLimit, token).ConfigureAwait(false);
-            var parts = Build(schema, master.Master.History, master.Master.Leaderships, child: true);
+            var instance = Build(schema, master.Master.History, master.Master.Leaderships, child: true);
+            var parts = instance.Parts;
             var changes = new ReceivedChanges(parts.Arena, parts.Roots, parts.Retired, parts.Clock, _epochs, parts.Tables, parts.Publisher,
                 parts.Writes, _barrier, Fault, _testInputs?.BeforeReceivedRootListGrowth,
                 beforePreparationMember: _testInputs?.BeforeChildPreparationMember);
@@ -1055,16 +1056,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _lifecycle.Enter(LatticeDatabaseStateEnum.CatchingUp);
             }
 
-            // The writes of the child go to its master through the sender of its connection, made here beside
-            // the forwarder Build made for a child, which the follower attaches it to once the child has
-            // caught up; their replies come back to the table of the calls sent.
-            var pending = new PendingRequests(_lifecycle, _budget, _options.SlowPeerTimeout, _testInputs);
-            var sender = new ChildSender(master, pending, _testInputs);
-            pending.Locks = new ChildLockConnection(_options, parts.Clock, _testInputs?.OperationTime ?? TimeProvider.System,
-                sender.Wake, pending.LoseLocks, _budget);
-            var follower = new Follower(master, sender, pending, parts.Forwarder!, parts.Clock, changes, _budget,
-                _options, _testInputs);
-
+            var follower = new Follower(master, instance.Forwarder!, _lifecycle, parts.Clock, changes, _budget, _options, _testInputs);
             var catchUp = await follower.CatchUpAsync(end, token).ConfigureAwait(false);
 
             lock (_stateLock)
@@ -1075,7 +1067,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 }
 
                 CatchUp = catchUp;
-                _locks.Attach(pending.Locks);
+                _locks.Attach(follower.Locks);
                 _follower = follower;
                 _following = InstanceWorker.Start(() => follower.FollowAsync(_closing.Token));
                 BecomeReady();
@@ -1155,10 +1147,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // ObjectDisposedException.
     //
     // What is live on a child. Its writes go to its master through the forwarder made here
-    // (Sets.SetOperations) and the sender its open makes beside it; the coordinator made here admits no
-    // write but shares the fault path of an automatic turn. Application takes the writes lock itself
-    // (Child.Loading.ReceivedChanges).
-    private DatabaseParts Build(LatticeSchema schema, ulong history, LeadershipLine leaderships, bool child, DatabaseLayout? prepared = null)
+    // (Sets.SetOperations) and the sender of its connection (Child.Following.Follower); the coordinator
+    // made here admits no write but shares the fault path of an automatic turn. Application takes the
+    // writes lock itself (Child.Loading.ReceivedChanges).
+    private OpenInstance Build(LatticeSchema schema, ulong history, LeadershipLine leaderships, bool child, DatabaseLayout? prepared = null)
     {
         // The seed of the hashes of the primary indexes and of the text table, drawn at every open from the
         // random source of the system unless a test fixed it, so that nobody who does not know it can choose
@@ -1193,8 +1185,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 ? new DeliveryTail(_options.PendingDeliveryByteLimit ?? Math.Min(DeliveryTail.DefaultCeiling, _budget.Limit / 5),
                     _options.SlowPeerTimeout, writes, _testInputs?.DeliveryTime ?? TimeProvider.System)
                 : new DeliveryTail();
+            var views = new ResidentViews(arena, schema.StringEncoding);
             var tables = new EntityTables([.. schema.EntityTypes.Select(entityType =>
-                EntityTable.Open(entityType, schema, arena, roots, _epochs, retired, clock, seed, prepared))]);
+                EntityTable.Open(entityType, schema, arena, roots, _epochs, retired, clock, views, seed, prepared))]);
             var changes = new ChangePublisher(arena, roots, retired, clock, tables);
 
             if (!child)
@@ -1223,31 +1216,33 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 ? new Forwarder(clock, _lifecycle, _options.SynchronizationTimeout, _options.SlowPeerTimeout, _budget, _testInputs)
                 : null;
             var reads = new ReadSettings(_options, _testInputs?.ReadTimestamps);
-            var views = new ResidentViews(arena, schema.StringEncoding);
             var operations = new Dictionary<LatticeEntityType, SetOperations>();
             var recordSets = new Dictionary<LatticeEntityType, RecordSet>();
 
             foreach (var table in tables.InSchemaOrder)
             {
-                var forType = new SetOperations(this, table, coordinator, forwarder, reads, views);
+                var forType = new SetOperations(this, table, coordinator, forwarder, reads);
 
                 operations.Add(table.EntityType, forType);
                 recordSets.Add(table.EntityType, new RecordSet(forType));
             }
 
-            var parts = new DatabaseParts
+            var instance = new OpenInstance
             {
-                Schema = schema,
-                Arena = arena,
-                Roots = roots,
-                Retired = retired,
-                Clock = clock,
-                Writes = writes,
-                Coordinator = coordinator,
-                Publisher = changes,
-                Delivery = delivery,
+                Parts = new DatabaseParts
+                {
+                    Schema = schema,
+                    Arena = arena,
+                    Roots = roots,
+                    Retired = retired,
+                    Clock = clock,
+                    Writes = writes,
+                    Coordinator = coordinator,
+                    Publisher = changes,
+                    Delivery = delivery,
+                    Tables = tables,
+                },
                 Forwarder = forwarder,
-                Tables = tables,
                 Operations = operations,
                 RecordSets = recordSets,
             };
@@ -1259,10 +1254,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                     throw new ObjectDisposedException(GetType().FullName);
                 }
 
-                _parts = parts;
+                _instance = instance;
             }
 
-            return parts;
+            return instance;
         }
         catch
         {
@@ -1287,7 +1282,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         _testInputs?.BeforeFaultNotification?.Invoke();
         _locks.Stop();
 
-        var parts = Part(_parts);
+        var parts = Part(_instance).Parts;
 
         if (_options.Role == LatticeRoleEnum.Master)
         {
@@ -1323,12 +1318,12 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         return BinaryPrimitives.ReadUInt64LittleEndian(bytes);
     }
 
-    private static ClassSet<TEntity> ClassSetOf<TEntity>(DatabaseParts parts)
+    private static ClassSet<TEntity> ClassSetOf<TEntity>(OpenInstance instance)
         where TEntity : class
     {
-        var binding = EntityBinding<TEntity>.For(parts.Schema);
+        var binding = EntityBinding<TEntity>.For(instance.Parts.Schema);
 
-        return new ClassSet<TEntity>(parts.Operations[binding.EntityType], binding);
+        return new ClassSet<TEntity>(instance.Operations[binding.EntityType], binding);
     }
 
     // Closed is set before the position clock wakes the waiters.

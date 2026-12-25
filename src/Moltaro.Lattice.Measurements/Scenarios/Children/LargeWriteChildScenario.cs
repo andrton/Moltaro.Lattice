@@ -103,7 +103,8 @@ internal static class LargeWriteChildScenario
         var roots = new RootTable(new MemoryBudget(), pageLimit: null, countsLifetimes: true);
         var lifecycle = ReadyLifecycle.Of(roots);
         var epochs = new ReadEpochs(lifecycle);
-        var table = EntityTable.Open(entityType, schema, arena, roots, epochs, new RetiredMemory(epochs, arena, roots), new PositionClock(1, lifecycle), seed: 0);
+        var table = EntityTable.Open(entityType, schema, arena, roots, epochs, new RetiredMemory(epochs, arena, roots), new PositionClock(1, lifecycle),
+            new ResidentViews(arena, schema.StringEncoding), seed: 0);
         var writer = new RootWriter(arena, layout, roots.Add((uint)entityType.Id));
 
         RootValues.Write(ref writer, entityType, [.. entityType.Fields.Select(field => user[field.Name])]);
@@ -189,7 +190,8 @@ internal static class LargeWriteChildScenario
         var lifecycle = ReadyLifecycle.Of(roots);
         var epochs = new ReadEpochs(lifecycle);
         var retired = new RetiredMemory(epochs, arena, roots);
-        var table = EntityTable.Open(entityType, schema, arena, roots, epochs, retired, new PositionClock(1, lifecycle), seed: 0);
+        var table = EntityTable.Open(entityType, schema, arena, roots, epochs, retired, new PositionClock(1, lifecycle),
+            new ResidentViews(arena, schema.StringEncoding), seed: 0);
         var handle = roots.Add((uint)entityType.Id);
         var writer = new RootWriter(arena, layout, handle);
         var data = new byte[LargeWritesScenario.LargeBytes];

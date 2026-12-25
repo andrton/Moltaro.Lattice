@@ -1,7 +1,11 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using Moltaro.Lattice.Engine.Tests.Engine.Entities;
+using Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Text;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
@@ -49,18 +53,12 @@ public sealed class NothingHeldAfterCloseTests
     [Fact]
     public async Task Closed_instance_that_is_kept_alive_holds_neither_its_sets_nor_its_primary_indexes_nor_its_write_coordinator()
     {
-        var database = await EngineMaster.OpenAsync(TextSchema.Utf8);
+        var database = await EngineMaster.OpenAsync(TextSchema.Utf8, StoppedClocks());
         var parts = WriteAndReference(database);
 
         await database.CloseAsync();
 
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-
-        var held = parts.Where(part => part.Reference.IsAlive).Select(part => part.Name).ToList();
-
-        Assert.True(held.Count == 0, $"The closed instance still holds {string.Join("; ", held)}.");
+        await ExpectNoneHeldAsync(parts);
         GC.KeepAlive(database);
     }
 
@@ -72,7 +70,7 @@ public sealed class NothingHeldAfterCloseTests
     public async Task Closed_Durable_instance_that_is_kept_alive_holds_none_of_its_parts_also_after_a_fault(bool faulted)
     {
         var provider = new ControlledProvider();
-        var database = EngineDatabase.Create(provider.Options(TextSchema.Utf8), new EngineTestInputs());
+        var database = EngineDatabase.Create(provider.Options(TextSchema.Utf8), StoppedClocks());
         await database.OpenAsync().AsTask().WaitAsync(Bound);
         var parts = WriteAndReference(database);
         if (faulted)
@@ -85,14 +83,24 @@ public sealed class NothingHeldAfterCloseTests
 
         await database.CloseAsync().AsTask().WaitAsync(Bound);
 
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-
-        var held = parts.Where(part => part.Reference.IsAlive).Select(part => part.Name).ToList();
-
-        Assert.True(held.Count == 0, $"The closed instance still holds {string.Join("; ", held)}.");
+        await ExpectNoneHeldAsync(parts);
         GC.KeepAlive(database);
+    }
+
+    // A child also has the follower of its master, which reaches the arena, the indexes and the text table by itself.
+    [Fact]
+    public async Task Closed_child_that_is_kept_alive_holds_neither_its_follower_nor_its_arena_nor_its_indexes_nor_its_text_table()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(IndexSchema.Utf8);
+        await master.Set<IndexSchema.Ranked>().InsertAsync(new IndexSchema.Ranked { Id = 1, Number = 1, Login = "one", Region = "North" });
+        var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, StoppedClocks());
+        await child.Set<IndexSchema.Ranked>().InsertAsync(new IndexSchema.Ranked { Id = 2, Number = 2, Login = "two", Region = "South" });
+        var parts = ReferenceChild(child);
+
+        await child.CloseAsync().AsTask().WaitAsync(Bound);
+
+        await ExpectNoneHeldAsync(parts);
+        GC.KeepAlive(child);
     }
 
     // Each depot is written on its own, so that its text is published before the next one copies the leaf of
@@ -201,6 +209,65 @@ public sealed class NothingHeldAfterCloseTests
             ("the primary index of Place, which keeps the hold of its next growth", new WeakReference(growth)),
             ("the write coordinator, which keeps the hold of the next refused write", new WeakReference(refusal)),
         ];
+    }
+
+    // In a frame of its own, as above: a weak reference to each part of a child the test names, with its name.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<(string Name, WeakReference Reference)> ReferenceChild(EngineDatabase child)
+    {
+        var parts = child.Parts!;
+        List<(string Name, WeakReference Reference)> references =
+        [
+            ("the follower", new WeakReference(child.Follower!)),
+            ("the arena", new WeakReference(parts.Arena)),
+            ("the text table", new WeakReference(parts.Arena.Texts)),
+        ];
+
+        foreach (var table in parts.Tables.InSchemaOrder)
+        {
+            references.Add(($"the primary index of {table.EntityType.Name}", new WeakReference(PrimaryIndexField.Of(table))));
+
+            foreach (var index in table.Indexes)
+            {
+                references.Add(($"a secondary index of {table.EntityType.Name}", new WeakReference(index)));
+            }
+        }
+
+        return references;
+    }
+
+    // A full garbage collection finds no reference to a part any more. The thread that completes the close, and the one this
+    // test runs on after the open, may still have the parts on their stacks, so the collection is repeated and the thread
+    // given back in between. What a timer of the instance holds stays held, since its clocks stand still (StoppedClocks).
+    private static async Task ExpectNoneHeldAsync(List<(string Name, WeakReference Reference)> parts)
+    {
+        string[] held = [];
+        await Eventually.HoldsAsync(() =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            held = [.. parts.Where(part => part.Reference.IsAlive).Select(part => part.Name)];
+            return held.Length == 0;
+        }, () => $"The closed instance still holds {string.Join("; ", held)}.");
+    }
+
+    // An instance whose clocks stand still: a timer that keeps a part for some time after the close keeps it for good.
+    private static EngineTestInputs StoppedClocks()
+    {
+        var time = new ControlledTime();
+
+        return new EngineTestInputs
+        {
+            OperationTime = time,
+            LeadershipTime = time,
+            PositionWaitTime = time,
+            DeliveryTime = time,
+            SilenceTime = time,
+            ChildSilenceTime = time,
+            MaintenanceTimeProvider = time,
+            CheckpointTime = time,
+        };
     }
 
     private static TextSchema.Depot Depot(int key) => new() { Id = key, Area = $"area-{key:D6}" };

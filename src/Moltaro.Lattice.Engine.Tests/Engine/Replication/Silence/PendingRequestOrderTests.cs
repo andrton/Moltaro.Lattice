@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Storage.Budgeting;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.ForwardingDeadline;
@@ -25,7 +26,8 @@ public sealed class PendingRequestOrderTests
             var budget = new MemoryBudget();
             var lifecycle = new InstanceLifecycle(this);
             lifecycle.Enter(LatticeDatabaseStateEnum.Ready);
-            var pending = new PendingRequests(lifecycle, budget, Interval, new EngineTestInputs { DeliveryTime = time });
+            var options = new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName, SlowPeerTimeout = Interval };
+            var pending = new PendingRequests(options, lifecycle, new PositionClock(1, lifecycle, time), budget, new EngineTestInputs { DeliveryTime = time });
             using var ending = new CancellationTokenSource();
             pending.Start(ending);
             // Only cancellation needs the sender, to withdraw from this queue.

@@ -128,17 +128,13 @@ From the independent review of `0730040f`, part "architecture, code health and t
 `src/Moltaro.Lattice.Engine/Engine`.
 
 - **B8, open, for the architect's review at the end of stage 7.** The folders reach each
-  other through the root namespace: `DatabaseParts` names Writes, Sets, Entities and
-  Protection, and Writes, Maintenance and Persistence take the whole bag;
+  other through the root namespace: `DatabaseParts` names Writes, Entities and
+  Protection, `OpenInstance` names Sets and Child, and Writes, Maintenance and Persistence take the whole bag;
   `Sets/SetOperations` holds `EngineDatabase`. `FolderDirectionTests` drops every edge
   between a namespace and its ancestors, so it does not see these cycles, while
   `AGENTS.md` allows only the entry point to call into its sub-folders. The parts each
   folder uses are passed to it, and then the test is made exact; a change of a test's
   assertion is not a refactoring, so the test's change is a sprint's.
-- **B9, joined to [S34](epic-1/sprints/s34.md).** With B5: the connection of a child —
-  `MasterLink`, `PendingRequests`, the sender, the lock endpoint, `Follower` — is built in
-  `EngineDatabase` once per instance. S34 builds it per connection in `Child`; its first
-  commit moves the code and changes nothing else.
 
 ## After S33 and S34A
 
@@ -156,12 +152,11 @@ The rest of this review is in the [archive](refactoring-archive.md#after-s33-and
   entity once is written only in the 71-line head of `Entities/ReturnedKeys.cs`. S25Q
   extends that guarantee; it moves the text into the
   [ordered index](../design/ordered-index.md) and cuts the heads it touches.
-- **B5, joined to [S34](epic-1/sprints/s34.md).** The lock endpoint of a child is
-  attached after construction (`EngineDatabase`, the settable `PendingRequests.Locks`
-  read as `Locks!` in `Follower`), and `ChildLockConnection.AcquireAsync` with
-  `tryOnly: false` is used only by tests. S34 rewrites this construction: it builds the
-  endpoint in `Follower` as a required argument, fresh for each connection, and drops the
-  path only tests use.
+- **B5, joined to [S34](epic-1/sprints/s34.md), part 4: what is left of it.**
+  `ChildLockConnection.AcquireAsync` with `tryOnly: false` is used only by tests. The
+  assertions of `ChildLockDeadlineTests` and `MasterLockConnectionTests` rest on the
+  `LockAcquisitionTimeout` it gives, which the product makes in `AdvisoryLocks`. Part 4
+  changes this type; the tests move to the call the product makes, and the parameter goes.
 
 ## After S29
 
@@ -179,44 +174,6 @@ The rest of this review is in the [archive](refactoring-archive.md#after-s29).
   Master recovery uses `Child.Loading` (`ChildLoad.PresizeIndexes`, `ReceivedKey`,
   `TransactionKeys`). When a child's load moves into runs, the shared placer goes to
   `Engine/Loading`; moved alone now it would only move files.
-
-## After S25W
-
-Independent architectural review of `3df33918`, 13 December 2026.
-The handshake, heartbeat placement, shared delivery signal, expiry on
-malformed frames, pending lock, withdrawal, separate sender and answer
-lifetimes, status, timer shutdown and controlled asynchronous disposal
-were sound on inspection. The planner and coordinator joined both P3s
-to upcoming work. No separate refactoring sprint.
-
-The rest of this review is in the [archive](refactoring-archive.md#after-s25w).
-
-- **Joined to [S34](epic-1/sprints/s34.md).** In `Follower.cs`, both
-  calls to `ApplyNextAsync` (136, 179) pair `timeout` and `acknowledges`
-  to express readiness. Pass one `bool ready` and derive
-  `TimeSpan? timeout = ready ? null : _openTimeout` inside the method
-  (249–364). Preserve acknowledgement boundaries, refusals before Ready
-  and pauses after Ready. Run `OpenTimeoutTests`, `ChildOpenBudgetTests`,
-  `HeartbeatHandshakeTests`, `ReceiveDeadlineTests`, `ChildReceiveBudgetTests`
-  and `ChildApplyBudgetTests`. Compare forwarding p99 and reads with
-  the parent and the gauge.
-
-## After S25T
-
-Architect's review at `e6807ee4`, 13 December 2026. No separate
-refactoring sprint. The forwarding queue, reply decisions, cancellation
-registration and separate wait for local application still serve distinct
-purposes.
-
-The rest of this review is in the [archive](refactoring-archive.md#after-s25t).
-
-- **Joined to [S34](epic-1/sprints/s34.md).** When changing child connection
-  setup, construct `ChildSender` in `Follower` alongside its receiver.
-  `EngineDatabase` currently passes both the sender and its `PendingRequests`.
-  Building it with the follower's own queue removes the extra argument and
-  prevents mismatched queues. Keep attachment after catch-up and before
-  Ready, one deadline timer per connection and cleanup after both loops.
-  Check queuing, reply evidence, send completion and memory at open.
 
 ## After S25N
 

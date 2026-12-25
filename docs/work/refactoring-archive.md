@@ -77,6 +77,10 @@ The rest of this review, with its live entries, is in the [backlog](refactoring.
   the 44 files of `Writes`, and `Persistence` reaches into `Writes` for them. S36 and S37
   read the journal and the base without the coordinator. They move to a sub-folder of
   `Writes` with B1; moves only.
+- **B9, done in [S34, part 3](epic-1/sprints/s34.md#part-3--moves-only): `Follower` builds the connection.** With B5: the connection of a child —
+  `MasterLink`, `PendingRequests`, the sender, the lock endpoint, `Follower` — is built in
+  `EngineDatabase` once per instance. S34 builds it per connection in `Child`; its first
+  commit moves the code and changes nothing else.
 
 ## After S33 and S34A
 
@@ -139,6 +143,12 @@ The rest of this review, with its live entries, is in the [backlog](refactoring.
 - **[Q90](open-questions-answered.md#q90-should-the-held-memoryonly-completion-stay-a-test-seam), answered.**
   The held MemoryOnly completion stays as the seam that holds a commit; its redundant
   counter goes with B1.
+- **B5, done in [S34, part 3](epic-1/sprints/s34.md#part-3--moves-only), except `tryOnly`, which stays in the backlog.** The lock endpoint of a child is
+  attached after construction (`EngineDatabase`, the settable `PendingRequests.Locks`
+  read as `Locks!` in `Follower`), and `ChildLockConnection.AcquireAsync` with
+  `tryOnly: false` is used only by tests. S34 rewrites this construction: it builds the
+  endpoint in `Follower` as a required argument, fresh for each connection, and drops the
+  path only tests use.
 
 ## After S29
 
@@ -256,7 +266,12 @@ items below fit planned work. No separate S26R.
 
 ## After S25W
 
-The rest of this review, with its live entries, is in the [backlog](refactoring.md#after-s25w).
+Independent architectural review of `3df33918`, 13 December 2026.
+The handshake, heartbeat placement, shared delivery signal, expiry on
+malformed frames, pending lock, withdrawal, separate sender and answer
+lifetimes, status, timer shutdown and controlled asynchronous disposal
+were sound on inspection. The planner and coordinator joined both P3s
+to upcoming work. No separate refactoring sprint.
 
 - **Verified in [S26](epic-1/sprints/s26.md#record).** In the engine tests
   under `Engine/Replication/Silence`, see `SilenceDuringWritesTests.cs`
@@ -268,6 +283,15 @@ The rest of this review, with its live entries, is in the [backlog](refactoring.
   `OpenMasterAsync` overload with a fresh `ControlledTime` per master.
   Keep the bounds, independent child clocks and every assertion. Run
   both classes under ordering stress and run `HeartbeatStreamTests`.
+- **Done in [S34, part 3](epic-1/sprints/s34.md#part-3--moves-only): the flag is `ready`; the timeout of a receive had gone before.** In `Follower.cs`, both
+  calls to `ApplyNextAsync` (136, 179) pair `timeout` and `acknowledges`
+  to express readiness. Pass one `bool ready` and derive
+  `TimeSpan? timeout = ready ? null : _openTimeout` inside the method
+  (249–364). Preserve acknowledgement boundaries, refusals before Ready
+  and pauses after Ready. Run `OpenTimeoutTests`, `ChildOpenBudgetTests`,
+  `HeartbeatHandshakeTests`, `ReceiveDeadlineTests`, `ChildReceiveBudgetTests`
+  and `ChildApplyBudgetTests`. Compare forwarding p99 and reads with
+  the parent and the gauge.
 
 ## After S25KR
 
@@ -338,12 +362,22 @@ The finalizer, command results and child sender have distinct lifetimes.
 
 ## After S25T
 
-The rest of this review, with its live entries, is in the [backlog](refactoring.md#after-s25t).
+Architect's review at `e6807ee4`, 13 December 2026. No separate
+refactoring sprint. The forwarding queue, reply decisions, cancellation
+registration and separate wait for local application still serve distinct
+purposes.
 
 - **Done in [S25B](epic-1/sprints/s25b.md#arm64-comparison), `f80ad3aa`.** `WriteBatch.Commit`
   used to allocate an empty set for a builder that cannot be used again.
   Submission and disposal now detach both the operations and the keys.
   Both preserve the count. Only submission transfers the reservation.
+- **Done in [S34, part 3](epic-1/sprints/s34.md#part-3--moves-only).** When changing child connection
+  setup, construct `ChildSender` in `Follower` alongside its receiver.
+  `EngineDatabase` currently passes both the sender and its `PendingRequests`.
+  Building it with the follower's own queue removes the extra argument and
+  prevents mismatched queues. Keep attachment after catch-up and before
+  Ready, one deadline timer per connection and cleanup after both loops.
+  Check queuing, reply evidence, send completion and memory at open.
 
 ## After S25N
 

@@ -11,10 +11,6 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // Socket storage stays with the connection until both loops have stopped.
 internal sealed class ChildSender(MasterLink link, PendingRequests pending, EngineTestInputs? inputs)
 {
-    // Completed by the next wake; the sender makes it before it looks for work, so that a wake after the
-    // look completes the signal it waits on.
-    private TaskCompletionSource? _signal;
-
     // The newest sequence the follower has applied, and whether it has published one; the last one sent.
     private long _applied = -1;
 
@@ -36,7 +32,7 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
             return false;
         }
 
-        Wake();
+        pending.Wake();
         return true;
     }
 
@@ -49,7 +45,7 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
     public void Acknowledge(ulong applied)
     {
         Volatile.Write(ref _applied, (long)applied);
-        Wake();
+        pending.Wake();
     }
 
     // Either loop can end the link. End pending requests before waiting
@@ -62,12 +58,12 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
             // One timer for the connection, set before each wait for what is left of the interval. A wait with a
             // timeout instead allocated about 110 bytes more for each forwarded write.
             var interval = TimeSpan.FromMilliseconds(link.Master.HeartbeatIntervalMilliseconds);
-            await using var timer = PeerDeadline.CreateTimer(_time, static state => ((ChildSender)state!).Wake(), this);
+            await using var timer = PeerDeadline.CreateTimer(_time, static state => ((PendingRequests)state!).Wake(), pending);
             _lastSent = _time.GetTimestamp();
             pending.Start(ending);
             while (!token.IsCancellationRequested)
             {
-                var signal = Signal();
+                var signal = pending.Signal();
                 if (pending.TakeNext(out var request) is { } call)
                 {
                     try
@@ -168,20 +164,4 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
 
         return true;
     }
-
-    private TaskCompletionSource Signal()
-    {
-        var signal = Volatile.Read(ref _signal);
-
-        if (signal is null)
-        {
-            var made = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            signal = Interlocked.CompareExchange(ref _signal, made, null) ?? made;
-        }
-
-        return signal;
-    }
-
-    public void Wake() => Interlocked.Exchange(ref _signal, null)?.TrySetResult();
 }

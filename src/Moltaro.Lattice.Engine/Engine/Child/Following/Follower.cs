@@ -3,6 +3,8 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Child.Loading;
+using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Load;
@@ -12,27 +14,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Child.Following;
 
-// How a child follows its master after its load: it receives the transactions the master sends after LoadEnd,
-// puts each together whole (Replication.Transactions.TransactionAssembler), applies it under its own lock of
-// the writes by the one rule of ReceivedChanges, and tells the master what it has applied
-// (docs/decisions/replication-and-hosting.md, "Initial capture and readiness handoff").
-// docs/design/milestone-1-engine-contract.md, "Following the master", walks through the catch-up, the
-// acknowledgments, the replies, what a transaction has to be, the pause for memory, how following stops, the
-// frame Closed and the waits.
-//
-// One task follows. It does not send: the sender of the child (Forwarding.ChildSender) alone sends on the
-// connection, and the follower publishes its applied sequence to it and wakes it. Reads go on meanwhile,
-// protected by epochs, and never wait for an application. Every application passes the barrier of the close
-// (ReceivedChanges.Apply), so a close frees the arena only once no application is in progress. The lock that
-// guards the suspensions of the tests (Suspend) is taken alone, for a few instructions, and no lock of the
-// writes is held while the follower waits.
-//
-// What it guarantees. Nothing is acknowledged before R, and an Applied names only what the child has applied.
-// A transaction is applied whole, in the order of the sequences, and nothing of one it was putting together
-// when it stopped is applied. Once Ready, a frame or a transaction the child cannot hold pauses the follower
-// at it on the live connection, and no later frame or acknowledgement passes it; reads continue at the
-// applied position. A child that stops following marks itself without a master, and the deadline and delivery
-// evidence of each forwarded write determine its outcome (Forwarding.PendingRequests).
+// How a child follows its master over one connection after its load: it receives the transactions, applies each
+// whole and in order (ReceivedChanges), and tells the master what it has applied
+// (docs/design/milestone-1-engine-contract.md, "Following the master"). One task runs it and holds no lock while
+// it waits; the lock of the suspensions of the tests is taken alone. What lives as long as the connection, its
+// queue with its lock connection, its sender and its receiver of replies, is made, run and ended here.
 internal sealed class Follower
 {
     private readonly MasterLink _link;
@@ -58,6 +44,9 @@ internal sealed class Follower
     internal MasterLink Link => _link;
 
     private volatile LatticeStatusReasonEnum _pause;
+
+    // The advisory locks of this connection, for the database to attach once the child has caught up.
+    public ChildLockConnection Locks => _pending.Locks;
 
     public int QueuedWrites => _pending.QueuedCount;
 
@@ -88,17 +77,14 @@ internal sealed class Follower
     // it.
     private ulong _applied;
 
-    // The follower of the connection given, with the sender of that connection and the table of the calls
-    // it sends, which are made beside the forwarder the sender serves (EngineDatabase), and which this
-    // follower attaches, runs and ends.
-    public Follower(MasterLink link, ChildSender sender, PendingRequests pending, Forwarder forwarder, PositionClock clock,
+    public Follower(MasterLink link, Forwarder forwarder, InstanceLifecycle lifecycle, PositionClock clock,
         ReceivedChanges changes, MemoryBudget budget, LatticeDatabaseOptions options, EngineTestInputs? inputs)
     {
         _link = link;
         _forwarder = forwarder;
-        _pending = pending;
-        _replies = new ReplyReceiver(clock, budget, pending);
-        _sender = sender;
+        _pending = new PendingRequests(options, lifecycle, clock, budget, inputs);
+        _sender = new ChildSender(link, _pending, inputs);
+        _replies = new ReplyReceiver(clock, budget, _pending);
         _clock = clock;
         _changes = changes;
         _assembler = new TransactionAssembler(budget.Limit, budget);
@@ -134,7 +120,7 @@ internal sealed class Follower
         {
             while (_applied < end.Readiness)
             {
-                if (!await ApplyNextAsync(reading, acknowledges: false, cancellationToken).ConfigureAwait(false))
+                if (!await ApplyNextAsync(reading, ready: false, cancellationToken).ConfigureAwait(false))
                 {
                     throw new LatticeException(LatticeErrorEnum.Unavailable, "The master closed before this child had applied the transactions up to its readiness position.");
                 }
@@ -179,7 +165,7 @@ internal sealed class Follower
 
             while (following)
             {
-                following = await ApplyNextAsync(reading, acknowledges: true, ending.Token).ConfigureAwait(false);
+                following = await ApplyNextAsync(reading, ready: true, ending.Token).ConfigureAwait(false);
             }
 
             _pending.Closed();
@@ -209,8 +195,7 @@ internal sealed class Follower
         }
     }
 
-    // Holds back the application of what the child receives until the suspension is disposed (see the
-    // class).
+    // Holds back the application of what the child receives until the suspension is disposed.
     public IDisposable Suspend()
     {
         lock (_suspensions)
@@ -242,14 +227,9 @@ internal sealed class Follower
     }
 
     // Receives the next transaction whole and applies it; false, with nothing applied, when the master sent
-    // Closed (docs/design/milestone-1-engine-contract.md, "Following the master"). After Ready it acknowledges
-    // what it has applied whenever no more of the stream waits and the next frame has to be read from the
-    // socket, within a transaction as well as between two, so that a child under a stream that never pauses
-    // sends Applied at least once for each fill of its receive buffer: between two Applied it applies no more
-    // than the transactions whose last frames one fill of the buffer holds (Replication.FrameConnection). An
-    // Applied sent only at the end of a transaction would wait as long as each transaction ended with a whole
-    // frame of the next one already received, which a stream of transactions of several frames can keep up.
-    private async Task<bool> ApplyNextAsync(ReadProgress reading, bool acknowledges, CancellationToken cancellationToken)
+    // Closed. Once Ready it acknowledges before every read of the socket, also within a transaction
+    // (docs/design/milestone-1-engine-contract.md, "Following the master").
+    private async Task<bool> ApplyNextAsync(ReadProgress reading, bool ready, CancellationToken cancellationToken)
     {
         ulong sequence = 0;
         uint effectCount = 0;
@@ -260,7 +240,7 @@ internal sealed class Follower
         {
             // A buffered frame needs no socket operation to observe cancellation.
             cancellationToken.ThrowIfCancellationRequested();
-            if (acknowledges && !_link.Connection.HoldsFrame)
+            if (ready && !_link.Connection.HoldsFrame)
             {
                 Acknowledge();
             }
@@ -270,7 +250,7 @@ internal sealed class Follower
             {
                 frame = await _link.Connection.ReceiveAsync(reading, cancellationToken).ConfigureAwait(false);
             }
-            catch (TimeoutException) when (acknowledges)
+            catch (TimeoutException) when (ready)
             {
                 // No byte was read from the master for PeerSilenceTimeout.
                 _pending.ExpireReceive();
@@ -297,18 +277,18 @@ internal sealed class Follower
 
             if (frame.Kind == FrameKindEnum.LockReply)
             {
-                if (!acknowledges || _replies.ReplyInProgress)
+                if (!ready || _replies.ReplyInProgress)
                 {
                     throw Protocol.Invalid("A lock reply must follow readiness and cannot split a write reply.");
                 }
 
-                _pending.Locks!.Receive(LockCodec.ReadReply(frame.Payload.Span, _clock.Leaderships));
+                _pending.Locks.Receive(LockCodec.ReadReply(frame.Payload.Span, _clock.Leaderships));
                 continue;
             }
 
             if (frame.Kind == FrameKindEnum.Heartbeat)
             {
-                if (!acknowledges || _assembler.InProgress || _replies.ReplyInProgress)
+                if (!ready || _assembler.InProgress || _replies.ReplyInProgress)
                 {
                     throw Protocol.Invalid("A heartbeat is valid only after readiness, between whole transactions and replies.");
                 }
@@ -332,13 +312,13 @@ internal sealed class Follower
             }
 
             // Before Ready the child has sent no requests, so even a first reply fragment is invalid.
-            if (frame.Kind != FrameKindEnum.Transaction && !(acknowledges && frame.Kind == FrameKindEnum.WriteReply))
+            if (frame.Kind != FrameKindEnum.Transaction && !(ready && frame.Kind == FrameKindEnum.WriteReply))
             {
                 throw Protocol.Invalid($"The master sent a {frame.Kind} frame where the stream of its transactions comes.");
             }
 
             var refused = AcceptFrame(frame, received, out var complete, out sequence, out effectCount, out effects);
-            if (refused is { } beforeReady && !acknowledges)
+            if (refused is { } beforeReady && !ready)
             {
                 // Before Ready a frame the child cannot hold ends the open Unavailable (ChildLoad.OpenFailure).
                 throw new BudgetRefusedException(beforeReady);
@@ -401,7 +381,7 @@ internal sealed class Follower
 
         // The effects stay where they were received: no frame is received while the suspension lasts.
         await WhileSuspendedAsync(cancellationToken).ConfigureAwait(false);
-        var pressure = _changes.Apply(sequence, effects, effectCount, ready: acknowledges, retry: false, cancellationToken);
+        var pressure = _changes.Apply(sequence, effects, effectCount, ready, retry: false, cancellationToken);
 
         // Once Ready, a transaction the child cannot hold waits for memory, after the idle pieces of the buffer of
         // transactions are returned (docs/design/milestone-1-engine-contract.md, "Assembly", "Capacity"). The pressure
