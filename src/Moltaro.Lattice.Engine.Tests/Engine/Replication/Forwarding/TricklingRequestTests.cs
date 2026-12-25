@@ -105,6 +105,29 @@ public sealed class TricklingRequestTests
         Assert.Equal(nodes.RevisionBefore, LoadedPeer.RevisionOfCode(nodes.Master));
     }
 
+    // No memory comes for it within half of the time, so it is refused then, and the master reads past its rest.
+    [Fact]
+    public async Task A_request_that_was_given_up_ends_the_connection_too_when_its_rest_has_not_come_in_time()
+    {
+        await using var nodes = await TricklingNodes.OpenAsync();
+        var frames = nodes.Child.RequestFrames(1, nodes.Child.UpsertOfCode(), framePayload: FirstFrame, timeLeft: TimeLeft);
+        using (LoadRoom.Leave(nodes.Master, 0))
+        {
+            await nodes.Child.Peer.SendAsync(frames[0]);
+            await Eventually.HoldsAsync(() => nodes.Master.Budget.HasWaiter, "The request does not wait for memory.");
+            nodes.Pass(TimeLeft / 2);
+            await nodes.TakenAsync(1);
+        }
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, (await nodes.Child.ReceiveReplyAsync(1)).Refusal?.Error);
+        nodes.Pass((TimeLeft / 2) - Tick);
+        await nodes.SendTakenAsync(frames[1]);
+        nodes.Pass(Tick + TimerResolution);
+
+        await nodes.EndedAsync();
+        Assert.Equal(nodes.RevisionBefore, LoadedPeer.RevisionOfCode(nodes.Master));
+    }
+
     // Its head says how long the master may wait for the rest, so it cannot come in parts itself.
     [Theory]
     [InlineData(8, false)]
