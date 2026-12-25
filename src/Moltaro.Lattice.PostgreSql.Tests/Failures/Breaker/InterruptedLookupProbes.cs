@@ -13,14 +13,29 @@ public sealed class InterruptedLookupProbes(PostgreSqlDatabase database, ITestOu
 
     private static readonly int Seed = Number("LATTICE_BREAKER_SEED", 1);
 
+    // A round took 10 ms on a quiet computer and 62 ms on a busy one.
+    private static readonly TimeSpan RunBound = (2 * TestWait.Bound) + (Rounds * TimeSpan.FromMilliseconds(200));
+
     // Every third operation has no receipt.
     private static readonly LatticePersistenceAdmission[] _known = [.. Enumerable.Range(1, 240).Select(value => ProviderWrites.Admission((byte)value))];
 
     [PostgreSqlFact]
     public async Task A_lookup_ended_at_any_moment_fails_and_no_later_one_is_answered_with_its_rest()
     {
+        using var bound = new CancellationTokenSource(RunBound);
+        try
+        {
+            await AskAsync(bound);
+        }
+        catch (OperationCanceledException exception) when (bound.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Seed {Seed}: the {Rounds} rounds did not end within the bound of {RunBound}.", exception);
+        }
+    }
+
+    private async Task AskAsync(CancellationTokenSource bound)
+    {
         var random = new Random(Seed);
-        using var bound = new CancellationTokenSource((2 * TestWait.Bound) + (Rounds * TimeSpan.FromMilliseconds(100)));
         await using var proxy = new NetworkProxy(database.ConnectionString);
         var provider = new LatticePostgreSqlProvider(proxy.ConnectionString, "interrupted_lookup");
         var session = await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 0, bound.Token);
@@ -54,7 +69,7 @@ public sealed class InterruptedLookupProbes(PostgreSqlDatabase database, ITestOu
                 Expect(asked, found, round);
                 answered++;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (!bound.IsCancellationRequested)
             {
                 Assert.True(token.IsCancellationRequested, $"Seed {Seed}, round {round}: a lookup nobody cancelled was cancelled.");
                 cancelled++;

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 

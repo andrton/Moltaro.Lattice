@@ -1,13 +1,17 @@
 using System.Collections.Concurrent;
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Options;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
-using Moltaro.Lattice.TestSupport.Replication;
+using Moltaro.Lattice.TestSupport.Positions;
+using Xunit;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
+namespace Moltaro.Lattice.TestSupport.Replication;
 
 // A master and children that lose it again and again at any byte, while every node writes. Each write appends its own
-// number to an item, so that the lists of the items say which writes ran, in which order and how often.
+// number to an item, so that the lists of the items say which writes ran, in which order and how often. A store makes the
+// master durable; at the end it is opened again and asked for every operation.
 internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? store = null) : IAsyncDisposable
 {
     private const int Children = 3;
@@ -18,13 +22,18 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
 
     private readonly List<FailingLink> _links = [];
 
-    private readonly List<EngineDatabase> _children = [];
+    private readonly List<ILatticeDatabase> _children = [];
 
     private readonly ConcurrentDictionary<int, Executed> _executed = [];
 
     private readonly ConcurrentBag<int> _refused = [];
 
-    private EngineDatabase _master = null!;
+    // The operations of every write that ran, deletes and inserts among them, and of those that did not, as their callers know them.
+    private readonly ConcurrentDictionary<LatticeOperationId, LatticePosition> _ran = [];
+
+    private readonly ConcurrentBag<LatticeOperationId> _didNotRun = [];
+
+    private ILatticeDatabase _master = null!;
 
     private int _numbers;
 
@@ -33,6 +42,8 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
     private int _waits;
 
     private volatile bool _writing = true;
+
+    private bool _agreed;
 
     public string Describe() =>
         $"seed {seed}: {_links.Sum(link => link.Connections)} connections, {_executed.Count} writes ran, {_refused.Count} did not, {_unknown} times an outcome was unknown, {_waits} waits on another node";
@@ -54,8 +65,18 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         {
             var link = FailingLink.Start(_master.ListenUri!, unchecked((seed * 397) + child));
             _links.Add(link);
-            _children.Add(await ReplicationNodes.OpenChildAsync(
-                Returning.ChildOptions(link.Address, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(8)), new EngineTestInputs()));
+            _children.Add(await OpenAsync(new LatticeDatabaseOptions
+            {
+                DatabaseName = TestOptions.DatabaseName,
+                Role = LatticeRoleEnum.Child,
+                PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+                MasterUri = link.Address,
+                OpenTimeout = Bound,
+                SlowPeerTimeout = TimeSpan.FromHours(1),
+                SynchronizationTimeout = Bound,
+                ShortestReconnectPause = TimeSpan.FromMilliseconds(1),
+                LongestReconnectPause = TimeSpan.FromMilliseconds(8),
+            }));
         }
     }
 
@@ -77,12 +98,16 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         await Task.WhenAny(Task.WhenAll(writers), Task.Delay(time));
         _writing = false;
         _links.ForEach(link => link.Mend());
-        await BoundedWait.ForAsync(Task.WhenAll(writers), "The writes over the losses", 2 * Bound, Describe);
+        var ending = Task.WhenAll(writers);
+        await Task.WhenAny(ending, Task.Delay(2 * Bound));
+        Assert.True(ending.IsCompleted, $"The writes over the losses did not end. {Describe()}");
+        await ending;
     }
 
     // Every node holds every write that ran once, in the order of the positions, and none that was refused; so does the store.
     public async Task ExpectAsync()
     {
+        await WriteLastAsync();
         foreach (var child in _children)
         {
             await Eventually.AtAsync(child, _master.Position);
@@ -93,10 +118,15 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         var refused = _refused.ToHashSet();
         for (var item = 0; item < Items; item++)
         {
-            var expected = _executed.Where(write => write.Value.Items.Contains(item)).OrderBy(write => write.Value.Position.Sequence).Select(write => write.Key).ToArray();
+            var expected = _executed.Where(write => write.Value.Items.Contains(item)).OrderBy(write => PositionSequence.Of(write.Value.Position)).Select(write => write.Key).ToArray();
             var actual = _master.Set<UpdateItem>().Get(KeyOf(item))!.Scores!;
             Assert.True(expected.SequenceEqual(actual), $"Item {item}. {Describe()}. Ran twice: [{string.Join(' ', actual.GroupBy(number => number).Where(group => group.Count() > 1).Select(group => group.Key))}], refused and ran: [{string.Join(' ', actual.Where(refused.Contains))}], lost: [{string.Join(' ', expected.Except(actual))}].");
         }
+
+        // Every write that ran has a position of its own, and no other write ran.
+        Assert.True((ulong)(Items + _ran.Count) == PositionSequence.Of(_master.Position), $"{Items + _ran.Count} writes ran as their callers know, and {PositionSequence.Of(_master.Position)} on the master. {Describe()}");
+        Assert.Equal(_ran.Count, _ran.Values.Distinct().Count());
+        Assert.Equal(Items, _master.Set<UpdateItem>().Enumerate().Count());
 
         var held = ContentsOf(_master);
         foreach (var child in _children)
@@ -109,6 +139,43 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
             await _master.DisposeAsync();
             _master = await OpenMasterAsync();
             Assert.Equal(held, ContentsOf(_master));
+            await ExpectOutcomesAsync();
+        }
+
+        _agreed = true;
+    }
+
+    // A master whose session ended after the writes takes its store back for this one.
+    private async Task WriteLastAsync()
+    {
+        using var bound = new CancellationTokenSource(2 * Bound);
+        LatticeWriteResult? done = null;
+        while (done is null)
+        {
+            Assert.False(bound.IsCancellationRequested, $"No write ran on the master after the losses. {Describe()}");
+            var number = Interlocked.Increment(ref _numbers);
+            done = await SubmitAsync(repeat => AppendAsync(_master, number, [0], repeat, CancellationToken.None));
+            if (done is { } ran)
+            {
+                Assert.True(_executed.TryAdd(number, new Executed(ran.Position, [0])));
+            }
+        }
+    }
+
+    // The store knows each operation as its caller does.
+    private async Task ExpectOutcomesAsync()
+    {
+        foreach (var (id, position) in _ran)
+        {
+            var status = await _master.GetOperationStatusAsync(id);
+            Assert.True(status.State == LatticeOperationStateEnum.Committed && status.Result?.Position == position,
+                $"The write {id} ran at {position}, and the store says {status.State} at {status.Result?.Position}. {Describe()}");
+        }
+
+        foreach (var id in _didNotRun)
+        {
+            var status = await _master.GetOperationStatusAsync(id);
+            Assert.True(status.State == LatticeOperationStateEnum.Unknown, $"The write {id} did not run, and the store says {status.State}. {Describe()}");
         }
     }
 
@@ -117,21 +184,25 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         _writing = false;
         foreach (var child in _children)
         {
-            await child.DisposeAsync();
+            await EndAsync(child.DisposeAsync().AsTask());
         }
 
         foreach (var link in _links)
         {
-            await link.DisposeAsync();
+            await EndAsync(link.DisposeAsync().AsTask());
         }
 
         if (_master is not null)
         {
-            await _master.DisposeAsync();
+            await EndAsync(_master.DisposeAsync().AsTask());
         }
     }
 
-    private async Task WriteAsync(EngineDatabase node, Random random)
+    // After a failure of the test a close may fail as well, as that of a master whose session has ended, and would hide it.
+    private Task EndAsync(Task closing) =>
+        _agreed ? closing : closing.ContinueWith(_ => { }, TaskScheduler.Default);
+
+    private async Task WriteAsync(ILatticeDatabase node, Random random)
     {
         while (_writing)
         {
@@ -170,7 +241,7 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
     }
 
     // An item of its own, so that places are freed and taken again.
-    private async Task InsertAndDeleteAsync(EngineDatabase node, int number)
+    private async Task InsertAndDeleteAsync(ILatticeDatabase node, int number)
     {
         var item = UpdateSchema.Item($"own {number}");
         item.Data = new byte[number % 5_000];
@@ -198,7 +269,10 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         {
             try
             {
-                return await submit(repeat).AsTask().WaitAsync(2 * Bound);
+                var result = await submit(repeat).AsTask().WaitAsync(2 * Bound);
+                Assert.True(_ran.TryAdd(result.OperationId, result.Position), $"The operation {result.OperationId} was given to two writes. {Describe()}");
+                Assert.True(repeat is null || repeat == result.OperationId, $"A repeat of {repeat} was answered for {result.OperationId}. {Describe()}");
+                return result;
             }
             catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.IndeterminateOutcome)
             {
@@ -209,6 +283,11 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
             {
                 if (repeat is null)
                 {
+                    if (exception is LatticeException { OperationId: { } id })
+                    {
+                        _didNotRun.Add(id);
+                    }
+
                     return null;
                 }
             }
@@ -217,7 +296,7 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         }
     }
 
-    private static ValueTask<LatticeWriteResult> AppendAsync(EngineDatabase node, int number, int[] items, LatticeOperationId? repeat, CancellationToken token)
+    private static ValueTask<LatticeWriteResult> AppendAsync(ILatticeDatabase node, int number, int[] items, LatticeOperationId? repeat, CancellationToken token)
     {
         // A repeat waits as long as it takes.
         token = repeat is null ? token : CancellationToken.None;
@@ -241,7 +320,7 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         }
     }
 
-    private static LatticeUpdate UpdateOf(EngineDatabase node, int number, int item)
+    private static LatticeUpdate UpdateOf(ILatticeDatabase node, int number, int item)
     {
         var update = node.Set<UpdateItem>().CreateUpdate(KeyOf(item));
         update.ListAppend("Scores", number);
@@ -250,7 +329,7 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         return update;
     }
 
-    private void ExpectHeld(EngineDatabase node, int number, int[] items, string which)
+    private void ExpectHeld(ILatticeDatabase node, int number, int[] items, string which)
     {
         foreach (var item in items)
         {
@@ -258,17 +337,24 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         }
     }
 
-    private Task<EngineDatabase> OpenMasterAsync() =>
-        ReplicationNodes.OpenMasterAsync(store is null ? ReplicationNodes.MasterOptions(UpdateSchema.Schema, MasterAndChild.Loopback) : new LatticeDatabaseOptions
-        {
-            DatabaseName = TestOptions.DatabaseName,
-            PersistenceProvider = store,
-            Schema = UpdateSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
-        }, new EngineTestInputs());
+    private Task<ILatticeDatabase> OpenMasterAsync() => OpenAsync(new LatticeDatabaseOptions
+    {
+        DatabaseName = TestOptions.DatabaseName,
+        PersistenceMode = store is null ? LatticePersistenceModeEnum.MemoryOnly : LatticePersistenceModeEnum.Durable,
+        PersistenceProvider = store,
+        Schema = UpdateSchema.Schema,
+        ListenUri = MasterAndChild.Loopback,
+    });
+
+    private static async Task<ILatticeDatabase> OpenAsync(LatticeDatabaseOptions options)
+    {
+        var node = LatticeDatabase.Create(options);
+        await ListenFailure.ExplainAsync(node.OpenAsync().AsTask().WaitAsync(Bound));
+        return node;
+    }
 
     // Each entity with its revision, and what each index finds.
-    private static string[] ContentsOf(EngineDatabase node)
+    private static string[] ContentsOf(ILatticeDatabase node)
     {
         var set = node.Set<UpdateItem>();
         var lines = new List<string>();

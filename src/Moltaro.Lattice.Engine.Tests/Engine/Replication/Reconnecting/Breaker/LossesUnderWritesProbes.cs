@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 

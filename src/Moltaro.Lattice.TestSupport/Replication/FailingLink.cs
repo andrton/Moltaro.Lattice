@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
+namespace Moltaro.Lattice.TestSupport.Replication;
 
 // A link between one child and its master whose connections fail at any byte, as the random numbers say, while it fails:
 // a frame can be cut in the middle, in either direction, and what was sent and not read is lost. The master's side of
@@ -86,7 +86,7 @@ internal sealed class FailingLink : IAsyncDisposable
     {
         await _ended.CancelAsync();
         _listener.Stop();
-        await BoundedWait.ForAsync(_accepting, "The end of the accepting task of the link");
+        await _accepting.WaitAsync(Bound);
         Socket[] sockets;
         Task[] runs;
         lock (_lock)
@@ -97,10 +97,10 @@ internal sealed class FailingLink : IAsyncDisposable
 
         foreach (var socket in sockets)
         {
-            LinkPass.Reset(socket);
+            Reset(socket);
         }
 
-        await BoundedWait.ForAsync(Task.WhenAll(runs), "The end of the connections of the link");
+        await Task.WhenAll(runs).WaitAsync(Bound);
     }
 
     private async Task AcceptAsync()
@@ -112,7 +112,7 @@ internal sealed class FailingLink : IAsyncDisposable
             {
                 child = await _listener.AcceptSocketAsync(_ended.Token);
             }
-            catch (Exception exception) when (_ended.IsCancellationRequested || LinkPass.EndsAConnection(exception))
+            catch (Exception exception) when (_ended.IsCancellationRequested || EndsAConnection(exception))
             {
                 continue;
             }
@@ -196,7 +196,7 @@ internal sealed class FailingLink : IAsyncDisposable
                     break;
                 case FailureEnum.ChildAlone:
                     await over.CancelAsync();
-                    LinkPass.Reset(child);
+                    Reset(child);
                     await DiscardAsync(master);
                     break;
             }
@@ -204,14 +204,14 @@ internal sealed class FailingLink : IAsyncDisposable
             await over.CancelAsync();
             await Task.WhenAll(first, second);
         }
-        catch (Exception exception) when (LinkPass.EndsAConnection(exception))
+        catch (Exception exception) when (EndsAConnection(exception))
         {
             // The master is not there, or the link ended.
         }
         finally
         {
-            LinkPass.Reset(child);
-            LinkPass.Reset(master);
+            Reset(child);
+            Reset(master);
             lock (_lock)
             {
                 _sockets.Remove(child);
@@ -247,16 +247,39 @@ internal sealed class FailingLink : IAsyncDisposable
                     return true;
                 }
 
-                await LoopbackLink.SendAsync(to, buffer.AsMemory(0, read), over);
+                for (var sent = 0; sent < read;)
+                {
+                    sent += await to.SendAsync(buffer.AsMemory(sent, read - sent), SocketFlags.None, over);
+                }
+
                 most -= read;
             }
         }
-        catch (Exception exception) when (LinkPass.EndsAConnection(exception))
+        catch (Exception exception) when (EndsAConnection(exception))
         {
             // The connection is over.
         }
 
         return false;
+    }
+
+    // A failure of a socket that is the end of its connection and not a defect of the test.
+    private static bool EndsAConnection(Exception exception) =>
+        exception is OperationCanceledException or SocketException or ObjectDisposedException;
+
+    private static void Reset(Socket socket)
+    {
+        try
+        {
+            // A linger of zero makes the close a reset.
+            socket.LingerState = new LingerOption(true, 0);
+        }
+        catch (Exception exception) when (EndsAConnection(exception))
+        {
+            // The socket has already ended.
+        }
+
+        socket.Dispose();
     }
 
     private sealed record Failure(FailureEnum Kind, bool CountsToMaster, long Bytes, TimeSpan Time, TimeSpan Silence);
