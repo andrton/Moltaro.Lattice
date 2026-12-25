@@ -288,10 +288,10 @@ only while it waits in the queue.
   executed.
 
 After a confirmed commit the child waits separately for local application, up to
-`SynchronizationTimeout`. If that wait fails, or the child closes, faults or loses its
-connection first, the write ends in `SynchronizationTimeout` with its `CommittedPosition`. Do
-not submit the write again; wait for that position on a node of the same history before a
-dependent read.
+`SynchronizationTimeout`, 10 seconds by default. Losing the master does not end this wait: the
+write succeeds if the child is back in time. If the time runs out, or the child closes or faults
+first, the write ends in `SynchronizationTimeout` with its `CommittedPosition`. Do not submit the
+write again; wait for that position on a node of the same history before a dependent read.
 
 Increase the child's `SlowPeerTimeout` (at most one day) if large batches routinely need more
 time; a stalled write is then detected later. Raise the master's `OperationRetention` with it,
