@@ -86,6 +86,9 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             CancellationTimeout = -1,
             ClientEncoding = "UTF8",
             Encoding = "UTF8",
+
+            // The statement an error names tells a rollback from a commit in doubt (PostgreSqlSession.RolledBackAsync).
+            // Without it every refusal would be an unknown outcome.
             IncludeFailedBatchedCommand = true,
         };
         ArgumentException.ThrowIfNullOrWhiteSpace(settings.Host, nameof(connectionString));

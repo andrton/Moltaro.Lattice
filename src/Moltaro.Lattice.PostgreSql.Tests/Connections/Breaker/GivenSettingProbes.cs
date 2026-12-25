@@ -1,4 +1,5 @@
 using Moltaro.Lattice.TestSupport;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -67,7 +68,7 @@ public sealed class GivenSettingProbes(PostgreSqlDatabase database) : IClassFixt
 
         try
         {
-            await using (var master = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, "database_store")))
+            await using (var master = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, "database_store", attempt: TestWait.Bound)))
             {
                 var items = master.Set("Item");
                 await items.InsertAsync(Item(items, 1, 1));

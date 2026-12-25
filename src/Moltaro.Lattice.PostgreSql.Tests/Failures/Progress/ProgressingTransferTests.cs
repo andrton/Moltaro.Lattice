@@ -1,9 +1,7 @@
 using System.Diagnostics;
-using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
+using static Moltaro.Lattice.PostgreSql.Tests.Failures.Progress.Blobs;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 
@@ -31,6 +29,17 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     private const int SlowBytesPerSecond = 512 * 1024;
     private const int SlowBytes = 24 * 1024 * 1024;
     private static readonly TimeSpan SlowTransfer = TimeSpan.FromSeconds(SlowBytes / SlowBytesPerSecond);
+
+    // What the send buffer of the system holds of a call at most when nothing limits it: the default of Linux.
+    private const int SendBufferBytes = 4 * 1024 * 1024;
+
+    // An image with such an end, which the proxy takes in 8 s at the rate of Transfer. The default attempt timeout
+    // passes meanwhile, although the path carries 2.5 MiB in it.
+    private const int TailBytes = SendBufferBytes + Transfer.LargeGroupBytes;
+
+    // A rate at which 320 KiB outlast the default attempt timeout, less than Linux grants to a client that asks for
+    // SendBufferBytes.
+    private const int SlowestBytesPerSecond = 64 * 1024;
 
     [PostgreSqlFact]
     public async Task A_write_batch_whose_transfer_takes_three_attempt_timeouts_commits()
@@ -78,10 +87,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
             batch.Insert(Blob(blobs, id, Transfer.ThreeTimeouts / Parts));
         }
 
-        await ExecuteAsync("""
-            CREATE FUNCTION slow_refused.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
-            CREATE TRIGGER refuse BEFORE INSERT ON slow_refused.receipts FOR EACH ROW EXECUTE FUNCTION slow_refused.refuse()
-            """);
+        var refusal = await StoreRefusal.OfAsync(database.ConnectionString, "slow_refused", "commit");
         proxy.BytesPerSecond = Transfer.BytesPerSecond;
         var refused = await Assert.ThrowsAsync<LatticeException>(() => batch.CommitAsync().AsTask().WaitAsync(Transfer.Bound));
 
@@ -90,7 +96,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         Assert.Null(blobs.Get(1L));
 
         proxy.BytesPerSecond = null;
-        await ExecuteAsync("DROP TRIGGER refuse ON slow_refused.receipts");
+        await refusal.LiftAsync();
         Assert.True((await blobs.InsertAsync(Blob(blobs, 1, 1)).AsTask().WaitAsync(TestWait.Bound)).Changed);
     }
 
@@ -106,15 +112,76 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         proxy.BytesPerSecond = Transfer.BytesPerSecond;
         await master.CloseAsync().AsTask().WaitAsync(Transfer.Bound);
 
-        await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await using var command = new NpgsqlCommand(
-            "SELECT (SELECT sequence FROM slow_base.base_position)::bigint, (SELECT coalesce(sum(length(data)), 0) FROM slow_base.base)::bigint",
-            connection);
-        await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
-        Assert.True(await reader.ReadAsync(TestContext.Current.CancellationToken));
-        Assert.Equal(1L, reader.GetInt64(0));
-        Assert.True(reader.GetInt64(1) >= Transfer.ThreeTimeouts, $"The base holds {reader.GetInt64(1)} bytes.");
+        await ExpectBaseAsync("slow_base", Transfer.ThreeTimeouts);
+    }
+
+    // At the end of a transfer the store takes what the system still holds of it, while nothing more is sent. The provider
+    // limits what that is; without its limit this fails on Linux, while Windows held about 0.5 MiB here.
+    [PostgreSqlFact]
+    public async Task A_base_image_is_saved_at_the_default_attempt_timeout_over_a_path_that_carries_a_statement_in_it()
+    {
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(proxy.ConnectionString, "base_tail"), DefaultAttempt));
+        var blobs = master.Set("Blob");
+        await blobs.InsertAsync(Blob(blobs, 1, TailBytes));
+
+        proxy.BytesPerSecond = Transfer.BytesPerSecond;
+        await master.CloseAsync().AsTask().WaitAsync(Transfer.Bound);
+
+        await ExpectBaseAsync("base_tail", TailBytes);
+    }
+
+    // A save sends the key of a root beside its image, which holds the key as well. The first key alone takes 12 s at this
+    // rate, so its bytes have to be reported while they are sent: what the system and the proxy hold of a key hides a
+    // silence of a few seconds. The four are sent in 8 s and make a large save only when their keys count.
+    [PostgreSqlTheory]
+    [InlineData("base_long_key", 1, 3 * 1024 * 1024)]
+    [InlineData("base_long_keys", 4, 330 * 1024)]
+    public async Task A_base_of_long_keys_is_saved_at_the_default_attempt_timeout_over_a_path_that_carries_a_statement_in_it(
+        string store, int entities, int characters)
+    {
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(proxy.ConnectionString, store), DefaultAttempt));
+        var names = master.Set("Named");
+        var batch = master.CreateWriteBatch();
+        for (var id = 1; id <= entities; id++)
+        {
+            batch.Insert(Named(names, id, characters));
+        }
+
+        await batch.CommitAsync();
+
+        proxy.BytesPerSecond = Transfer.BytesPerSecond;
+        await master.CloseAsync().AsTask().WaitAsync(Transfer.Bound);
+
+        await ExpectBaseAsync(store, entities * characters);
+    }
+
+    // A store that has refused a batch and answers is not lost, however long it takes the rest of the batch. The
+    // connection asks for a large send buffer, so that every system holds that rest for longer than the timeout.
+    [PostgreSqlFact]
+    public async Task A_large_write_batch_the_store_refuses_leaves_the_master_Ready_at_the_default_attempt_timeout_however_slow_the_path()
+    {
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        var connection = new NpgsqlConnectionStringBuilder(proxy.ConnectionString) { SocketSendBufferSize = SendBufferBytes }.ConnectionString;
+        await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(connection, "refused_tail"), DefaultAttempt));
+        var blobs = master.Set("Blob");
+        var batch = master.CreateWriteBatch();
+        for (var id = 1L; id <= Parts; id++)
+        {
+            batch.Insert(Blob(blobs, id, (Transfer.LargeGroupBytes + Transfer.Margin) / Parts));
+        }
+
+        var refusal = await StoreRefusal.OfAsync(database.ConnectionString, "refused_tail", "commit");
+        proxy.BytesPerSecond = SlowestBytesPerSecond;
+        var refused = await Assert.ThrowsAsync<LatticeException>(() => batch.CommitAsync().AsTask().WaitAsync(Transfer.Bound));
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+
+        proxy.BytesPerSecond = null;
+        await refusal.LiftAsync();
+        Assert.True((await blobs.InsertAsync(Blob(blobs, 1, 1)).AsTask().WaitAsync(TestWait.Bound)).Changed);
     }
 
     [PostgreSqlFact]
@@ -182,47 +249,17 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         Assert.True(written.Changed);
     }
 
-    private async Task ExecuteAsync(string sql)
+    // The close has saved the one write of the store, whose values take the bytes given.
+    private async Task ExpectBaseAsync(string store, int bytes)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
         await connection.OpenAsync(TestContext.Current.CancellationToken);
-        await using var command = new NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        await using var command = new NpgsqlCommand(
+            $"SELECT (SELECT sequence FROM {store}.base_position)::bigint, (SELECT coalesce(sum(length(data)), 0) FROM {store}.base)::bigint",
+            connection);
+        await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+        Assert.True(await reader.ReadAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(1L, reader.GetInt64(0));
+        Assert.True(reader.GetInt64(1) >= bytes, $"The base holds {reader.GetInt64(1)} bytes.");
     }
-
-    private static LatticeDatabaseOptions Options(ILatticePersistenceProvider provider, TimeSpan? attempt = null) => new()
-    {
-        DatabaseName = TestOptions.DatabaseName,
-        PersistenceProvider = provider,
-        Schema = BlobSchema(),
-        PersistenceAttemptTimeout = attempt ?? Transfer.AttemptTimeout,
-        LeadershipCheckInterval = TimeSpan.FromDays(1),
-
-        // No checkpoint starts before the close.
-        CheckpointAge = TimeSpan.FromDays(1),
-    };
-
-    // An entity whose value takes the bytes given, which no layer can compress.
-    private static LatticeRecord Blob(ILatticeSet blobs, long id, int bytes)
-    {
-        var data = new byte[bytes];
-        new Random((int)id).NextBytes(data);
-        return new(blobs.EntityType) { ["Id"] = id, ["Data"] = data };
-    }
-
-    private static LatticeSchema BlobSchema() => LatticeSchema.Compile("""
-        {
-          "SchemaVersion": 1,
-          "EntityTypes": [
-            {
-              "Id": 1, "Name": "Blob",
-              "Fields": [
-                { "Id": 1, "Name": "Id", "Type": "Int64" },
-                { "Id": 2, "Name": "Data", "Type": "Binary" }
-              ],
-              "PrimaryKey": [1]
-            }
-          ]
-        }
-        """);
 }

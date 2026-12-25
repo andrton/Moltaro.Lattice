@@ -2018,7 +2018,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable (`LeadershipCheckInterval`). A store remembers the last 1,000 leaderships that wrote something, the current one among them |
 | Retained operation outcomes of a MemoryOnly master | No limit of its own, by the owner's decision of 15 November 2026: counted in the instance budget; an unexpired outcome is never dropped, and a write is refused only when the budget cannot hold it |
 | Empty native reserve / compaction headroom | One 4-MiB segment / at most 64 KiB for retained relocation copies and the next destination, plus metadata |
-| Checkpoint saves | Up to 1,024 roots or 4 MiB of rows, and 16,384 removals, in one save, each one transaction; between two saves, naps of 100 ms while the share of its work done, times 0.9 (PostgreSQL's `checkpoint_completion_target`), is at least the shares of `CheckpointAge` elapsed and of `CheckpointJournalBytes` written since it began; no pause behind that schedule, at a close or in a checkpoint a test starts; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge`; the failures in a row show in the local status |
+| Checkpoint saves | Up to 1,024 roots or 4 MiB of keys and rows, and 16,384 removals, in one save, each one transaction; between two saves, naps of 100 ms while the share of its work done, times 0.9 (PostgreSQL's `checkpoint_completion_target`), is at least the shares of `CheckpointAge` elapsed and of `CheckpointJournalBytes` written since it began; no pause behind that schedule, at a close or in a checkpoint a test starts; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge`; the failures in a row show in the local status |
 | Checkpoint trigger / journal hard limit | A checkpoint starts after `CheckpointJournalBytes`, 64 MiB, of journal since the base position or `CheckpointAge`, 5 s, after the oldest change the base is missing. No hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused; that setting is not built yet. Without one the time of a recovery grows with the journal not yet saved |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
@@ -2179,10 +2179,12 @@ as one of three kinds (`ILatticePersistenceSession`): a definite rejection, an u
 outcome, or the loss of the leadership. The engine alone decides what each means for a
 write.
 
-- A definite rejection: the store rolled the transaction back and the session still
-  leads. The writes of the group end with `Unavailable`. Nothing of the group is
+- A definite rejection: the store said that it rolled the transaction back. The writes of
+  the group end with `Unavailable`, and the group is not sent again. Nothing of it is
   published, every reservation and claim it held is given back, no receipt is stored,
-  and the master stays Ready, so the next write runs as usual.
+  and the master stays Ready, so the next write runs as usual. When the connection ended
+  after the rejection, the next call reports the loss of the leadership, and the master
+  takes it back as below.
 - An unknown outcome, or the loss of the leadership: the master takes the leadership
   back as above and then settles the group by its identity. When the store holds the
   receipt of its first operation, the group committed and is published; when it does
@@ -2238,22 +2240,41 @@ write.
   ([checkpoint-and-load.md](checkpoint-and-load.md), Checkpoint, 4). A save or a move of the
   base that comes before the check is refused by the same two counts.
 
-The PostgreSQL provider sorts the errors of its driver so. An error PostgreSQL reports
-for a statement, of severity ERROR, is a definite rejection: the provider ends the
-aborted transaction and keeps its connection; when even the ROLLBACK fails, the connection
-is discarded and the leadership is lost. A commit checks the leadership number inside the
-update of its control row, and a failure of that statement is read again after the
-ROLLBACK: when the number is no longer its own, or the counters are not those it last
-committed, the session no longer leads, and only otherwise did the check refuse the
-request itself. A transaction for the base checks the leadership in a statement of its
-own, which the driver names in the error; that statement says that another master leads by a
-failed cast, and any other error of it is a definite rejection. A connection known to have ended sends nothing
-and is a loss of the leadership, for a lookup as for a change. Every other failure — a lost connection, a FATAL error such as an
-administrator ending the session, a cancellation after sending — is an unknown outcome,
-and the connection is discarded. The provider takes the leadership back on a new
-connection only when it acquires the advisory lock, which proves that the backend of
-every earlier connection has ended, and then reads the leadership number in a statement
-of its own, whose snapshot follows the lock.
+The PostgreSQL provider sorts the errors of severity ERROR into three kinds, whatever their
+code, for a commit, a save and a move of the base alike. After one that names a statement of
+the transaction it sends a ROLLBACK on the same connection. The connection that holds the
+leadership is kept when the ROLLBACK is answered and discarded otherwise; the next call that
+needs it then reports the loss of the leadership. The connection of the base is discarded after
+every failure, and the next save or move opens another.
+
+- The error names a statement before the COMMIT. The transaction rolled back, and the call is a
+  definite rejection, also when the ROLLBACK gets no answer.
+- It names the COMMIT. That is a definite rejection only when the ROLLBACK after it is
+  answered. PostgreSQL also reports an error of what it cleans up once the commit is durable;
+  its process then finds that it cannot abort a committed transaction and ends in a PANIC
+  (`CommitTransaction` and `RecordTransactionAbort` in `xact.c`), so it answers nothing more.
+  Without the answer the outcome is unknown.
+- It names no statement. The outcome is unknown. PostgreSQL has answered the COMMIT by then: a
+  cancel by an administrator that arrives while the commit is written stays pending, and a
+  server that logs the duration of the statement raises it after the answer
+  (`exec_execute_message` in `postgres.c`).
+
+Read in the source of PostgreSQL 14 and 18 and seen on both, with Npgsql 10.0.3.
+
+A commit checks the leadership number inside the update of its control row, a transaction for
+the base in a statement of its own. Each says by a failed cast that its check failed; any other
+error of that statement, as of a full disk, is a rejection like that of any statement. After
+the failed check of a transaction for the base another master leads. After that of a commit the
+provider reads the row again behind the ROLLBACK: when the number is no longer its own, the
+counters are not those it last committed, or the connection has ended, the session no longer
+leads, and only otherwise did the check refuse the request itself.
+
+A connection known to have ended sends nothing and is a loss of the leadership, for a lookup as
+for a change. Every other failure — a lost connection, a FATAL error such as an administrator
+ending the session, a cancellation after sending — is an unknown outcome, and the connection is
+discarded. The provider takes the leadership back on a new connection only when it acquires the
+advisory lock, which proves that the backend of every earlier connection has ended, and then
+reads the leadership number in a statement of its own, whose snapshot follows the lock.
 
 The provider sends every command without a command timeout of the driver, which counts from
 the send of a group that gets no reply before its end; the token of the engine bounds each
@@ -2266,11 +2287,24 @@ shares its barrier with the check of the leadership, and behind each barrier a `
 comes first, which PostgreSQL refuses outside a transaction block and which makes it skip the
 statement up to the next barrier. The lock is the one the check already holds on the
 leadership table. Tried on PostgreSQL 14 and 18: as the first statement behind the barrier it
-is refused on both; as the second it passes on 18. The payload of such a group or save goes as
+is refused on both; as the second it passes on 18. The COMMIT has no barrier
+of its own either, only the synchronization that ends the batch: with one the driver would name
+the COMMIT for an error that follows its answer. The payload of such a group or save goes as
 streams that report progress as the driver sends them. So a group that the store refused keeps
-its attempt while the driver sends the rest of it, which nothing can stop, and is still
-reported as refused on a slow link. An ordinary group is
-sent as before, with one synchronization at its end.
+its attempt while the driver goes on sending the rest of it, and is still reported as refused on
+a slow link. The driver reads the answers after a refusal without heeding the token, so the
+provider cancels the batch itself when the token fires: a refused call that makes no more progress
+ends as any other does. An ordinary group or save has one synchronization at its end. It reports no
+progress, and the driver gives the provider its refusal only at that end. So on a path that does
+not carry one of up to 2 MiB within `PersistenceAttemptTimeout` its outcome is unknown, refused
+or not; the group is sent again, and the master is Faulted when the recovery ends.
+
+The end of a call is silent while the store takes what the system still holds of it, up to 4 MiB
+in the send buffer on Linux. In a commit the answers of the statements break that silence, so it
+lasts for one statement at most; a save can end with one large value. The connection of the base
+therefore has a send buffer of 512 KiB, unless the connection string gives a size. It bounds the
+speed of a save to about its size in each round trip. Linux cuts it to `net.core.wmem_max`, by default
+212,992 bytes before 6.18: the silence is then shorter, and a save to a distant store slower.
 
 Npgsql ends a cancelled call by sending a cancel request to the server on a new connection, inside
 the token's callback and so on the thread that cancels the token, before it breaks the connection.

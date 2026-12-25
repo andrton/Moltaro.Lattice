@@ -40,8 +40,15 @@ namespace Moltaro.Lattice;
 /// <list type="bullet">
 /// <item><description>A definite rejection, <see cref="LatticeException"/> with
 /// <see cref="LatticeErrorEnum.Unavailable"/>, or <see cref="OperationCanceledException"/>:
-/// nothing of the call took effect and the session still leads the store. Report it only when
-/// the store itself said that the transaction rolled back, or when nothing was sent.</description></item>
+/// nothing of the call took effect, and the engine does not send a refused group again.
+/// Report it when the store said that the transaction rolled back, even if the connection ended
+/// or the token fired after that. An error of the store says so only when it is known to have
+/// come before the commit took effect. Report a rejection also when nothing was sent, unless the
+/// connection that holds the leadership had ended, which is a loss of leadership. A token that
+/// fires after something was sent proves nothing: without the store's word, report an unknown
+/// outcome. If the connection that holds the leadership ended after the rejection, the next call
+/// that needs it reports <see cref="LatticeErrorEnum.LeadershipLost"/>, until
+/// <see cref="ConfirmLeadershipAsync"/> has taken the leadership back.</description></item>
 /// <item><description>An unknown outcome, <see cref="LatticeErrorEnum.IndeterminateOutcome"/>:
 /// the transaction may have committed, for example when the connection ended or the deadline
 /// passed after it was sent. The engine settles it by its operation ID once
@@ -49,8 +56,10 @@ namespace Moltaro.Lattice;
 /// <item><description>The loss of leadership, <see cref="LatticeErrorEnum.LeadershipLost"/>:
 /// nothing of the call took effect, and the session no longer leads the store, because its
 /// connection ended, another master advanced the leadership number, or the store no longer
-/// holds everything this session saw confirmed. The engine then calls
-/// <see cref="ConfirmLeadershipAsync"/>.</description></item>
+/// holds everything this session saw confirmed. Report it also when a check of the leadership
+/// failed and its cause cannot be read. The engine then calls
+/// <see cref="ConfirmLeadershipAsync"/> and may send the same group again, so never report a
+/// group that the store refused for its content this way.</description></item>
 /// </list>
 /// <para>
 /// The engine treats any other exception from such a call as an unknown outcome. A receipt
@@ -103,13 +112,17 @@ public interface ILatticePersistenceSession
     /// The group contains the same ID twice or a fingerprint does not contain exactly 32 bytes.
     /// </exception>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/> when nothing committed and the session still
-    /// leads, including an existing receipt, a failed check, a counter rewind or an overflow.
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the store refused the group itself and
+    /// nothing committed: an existing receipt, a counter rewind, an overflow or another check
+    /// that the group failed, even if the connection ended once that was known.
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the commit is uncertain, even
-    /// when cancelled. <see cref="LatticeErrorEnum.LeadershipLost"/> when nothing committed and
-    /// the session no longer leads, including when the counters failed their check because the
-    /// store no longer holds what this session committed, as after a failover to a standby that
-    /// had not received a commit.
+    /// when cancelled. <see cref="LatticeErrorEnum.LeadershipLost"/> when nothing committed because
+    /// the session no longer leads: its connection had ended before anything was sent, another
+    /// master advanced the leadership number, or the store no longer holds what this session
+    /// committed, as after a failover to a standby that had not received a commit. Report
+    /// <see cref="LatticeErrorEnum.LeadershipLost"/> also when a check that covers the
+    /// leadership failed and the connection ended before the cause could be read, even if that
+    /// cause was a counter rewind.
     /// </exception>
     /// <exception cref="OperationCanceledException">Cancelled with certainty that nothing committed.</exception>
     ValueTask<ulong> CommitAsync(

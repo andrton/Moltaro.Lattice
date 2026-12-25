@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -21,8 +22,11 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private bool _refusing;
     private bool _receiving = true;
     private bool _droppingReplies;
+    private byte[]? _heldFrom;
     private long? _bytesPerSecond;
     private long _forwarded;
+    private long _actionAt;
+    private Action? _action;
 
     public NetworkProxy(string connectionString)
     {
@@ -104,6 +108,17 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
+    // Runs the action once, when the server has been given that many bytes of what the clients send from now on and
+    // before it is given more; null disarms it. The action runs outside the gate, on the thread that forwards.
+    public void AtByte(long bytes, Action? action)
+    {
+        lock (_gate)
+        {
+            _actionAt = _forwarded + bytes;
+            _action = action;
+        }
+    }
+
     // Takes nothing more from the clients and holds new connections without an answer, as a silent network does.
     public void StopReceiving()
     {
@@ -140,6 +155,15 @@ internal sealed class NetworkProxy : IAsyncDisposable
             {
                 pair.Replies = new(TaskCreationOptions.RunContinuationsAsynchronously);
             }
+        }
+    }
+
+    // Holds what the server sends on the connection on which the text comes first, from there on, until ReleaseReplies.
+    public void HoldRepliesFrom(string text)
+    {
+        lock (_gate)
+        {
+            _heldFrom = Encoding.UTF8.GetBytes(text);
         }
     }
 
@@ -262,7 +286,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
             {
                 if (pending.Length > 0)
                 {
-                    await pair.Server.GetStream().WriteAsync(pending);
+                    await pair.ServerStream.WriteAsync(pending);
                 }
 
                 if (gone)
@@ -379,7 +403,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
             while (true)
             {
                 var allowed = await AllowanceAsync(pair, buffer.Length);
-                var read = await pair.Client.GetStream().ReadAsync(buffer.AsMemory(0, allowed), _stopping.Token);
+                var read = await pair.ClientStream.ReadAsync(buffer.AsMemory(0, allowed), _stopping.Token);
                 if (read == 0)
                 {
                     break;
@@ -399,8 +423,10 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
                 if (!held)
                 {
-                    await pair.Server.GetStream().WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
+                    await pair.ServerStream.WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
                 }
+
+                DueAction()?.Invoke();
             }
         }
         catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
@@ -428,6 +454,21 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
+    private Action? DueAction()
+    {
+        lock (_gate)
+        {
+            if (_action is null || _forwarded < _actionAt)
+            {
+                return null;
+            }
+
+            var due = _action;
+            _action = null;
+            return due;
+        }
+    }
+
     // Waits until the proxy may take more from the client of the connection, and returns how much: nothing while it
     // has stopped receiving, what the rate allows since it was set, and a whole buffer without a rate.
     private async Task<int> AllowanceAsync(Pair pair, int most)
@@ -442,6 +483,10 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     : _bytesPerSecond is { } rate
                         ? (long)(rate * Stopwatch.GetElapsedTime(pair.Since).TotalSeconds) - pair.Taken
                         : most;
+                if (_action is not null)
+                {
+                    allowed = Math.Min(allowed, _actionAt - _forwarded);
+                }
             }
 
             if (allowed > 0)
@@ -460,7 +505,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
         {
             while (true)
             {
-                var read = await pair.Server.GetStream().ReadAsync(buffer, _stopping.Token);
+                var read = await pair.ServerStream.ReadAsync(buffer, _stopping.Token);
                 if (read == 0)
                 {
                     break;
@@ -471,6 +516,12 @@ internal sealed class NetworkProxy : IAsyncDisposable
                 lock (_gate)
                 {
                     pair.Answered = true;
+                    if (_heldFrom is { } text && buffer.AsSpan(0, read).IndexOf(text) >= 0)
+                    {
+                        _heldFrom = null;
+                        pair.Replies = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    }
+
                     dropping = _droppingReplies || pair.Unheard;
                     released = pair.Replies?.Task;
                     pair.ReplyHeld = released is not null;
@@ -488,9 +539,9 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
                 try
                 {
-                    await pair.Client.GetStream().WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
+                    await pair.ClientStream.WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
                 }
-                catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or InvalidOperationException)
+                catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException)
                 {
                     // The client left; what the server says is dropped until the server ends the connection.
                 }
@@ -515,6 +566,12 @@ internal sealed class NetworkProxy : IAsyncDisposable
     {
         public TcpClient Client { get; } = client;
         public TcpClient Server { get; } = server;
+
+        // Taken once: TcpClient gives no stream any more once a write to a side that has left failed, and what that side
+        // had sent before still passes on, with its end.
+        public NetworkStream ClientStream { get; } = client.GetStream();
+        public NetworkStream ServerStream { get; } = server.GetStream();
+
         public MemoryStream Pending { get; } = new();
         public bool Held { get; set; }
         public bool Answered { get; set; }

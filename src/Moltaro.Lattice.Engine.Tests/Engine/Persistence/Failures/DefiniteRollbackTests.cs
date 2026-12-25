@@ -95,6 +95,48 @@ public sealed class DefiniteRollbackTests
         Assert.Equal(kind == "rollback" ? 0 : 1, provider.Confirmations);
     }
 
+    // The provider reports what the store decided of the group, and its next call that the leadership is lost.
+    [Fact]
+    public async Task A_group_of_several_writes_refused_as_its_connection_ended_is_sent_once_and_the_next_write_takes_the_leadership_back()
+    {
+        var provider = new ControlledProvider();
+        var ids = new List<LatticeOperationId>();
+        await using var master = await OpenAsync(provider, capture: ids.Add, interval: TimeSpan.FromDays(1));
+        var pieces = master.Set<PieceSchema.Piece>();
+        using var held = new HeldEngineCallback();
+        provider.Committing = _ => held.HoldAsync();
+        var first = pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask();
+        await held.ReachedAsync(first);
+        var refused = false;
+        provider.Committing = _ => Task.FromException(refused
+            ? new LatticeException(LatticeErrorEnum.LeadershipLost, "The connection ended.")
+            : new LatticeException(LatticeErrorEnum.Unavailable, "Rolled back."));
+        provider.Confirming = _ =>
+        {
+            provider.Committing = null;
+            return Task.FromResult(true);
+        };
+        var group = new[] { 2, 3, 4 }.Select(id => pieces.InsertAsync(PieceSchema.Of(id, 4)).AsTask()).ToArray();
+        await Eventually.HoldsAsync(() => master.Counters.QueuedWrites == 4, "The writes do not wait behind the held commit.");
+        held.Release();
+        await first;
+
+        for (var index = 0; index < group.Length; index++)
+        {
+            await FailureAsync(group[index], LatticeErrorEnum.Unavailable, ids[index + 1]);
+        }
+
+        refused = true;
+        LatticeOperationId[][] sent = [[ids[0]], [ids[1], ids[2], ids[3]]];
+        Assert.Equal(sent, provider.Commits);
+        Assert.Equal(0, provider.Confirmations);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+
+        Assert.Equal(2UL, (await pieces.InsertAsync(PieceSchema.Of(2, 4))).Position.Sequence);
+        Assert.Equal(1, provider.Confirmations);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+    }
+
     [Fact]
     public async Task A_group_refused_for_lost_leadership_is_sent_again_once_the_leadership_is_back()
     {

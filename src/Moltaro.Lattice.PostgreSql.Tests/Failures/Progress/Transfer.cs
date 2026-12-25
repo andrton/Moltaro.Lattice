@@ -7,8 +7,8 @@ internal static class Transfer
     public const int LargeGroupBytes = 2 * 1024 * 1024;
 
     // Longer than a pause of a slow path: the port of a container of Docker on Windows carried as little as 0.3 MiB/s,
-    // less than 4 most of the time, and paused for up to 6.2 s. It also covers a silence of the provider at the end of a transfer, while up to
-    // 4 MiB still lie in the send buffer of the system (Linux): 8 s at this rate, which the default of 5 s does not cover.
+    // less than 4 most of the time, and paused for up to 6.2 s. A call is also silent by itself while the store takes the end
+    // of a statement: 4 s at this rate for the 2 MiB of one, and 2 s for a save of the base.
     public const int AttemptSeconds = 12;
 
     public const int BytesPerSecond = LargeGroupBytes / 4;

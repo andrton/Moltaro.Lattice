@@ -175,6 +175,32 @@ public sealed class CheckpointTests
             reopened.Set<PieceSchema.Piece>().Enumerate().Select(piece => piece.Id).Order());
     }
 
+    // A save sends the key of a root beside its row, however long it is (docs/design/checkpoint-and-load.md, Checkpoint, 3).
+    [Fact]
+    public async Task The_keys_of_the_roots_count_in_the_size_of_a_save()
+    {
+        const int Entities = 40;
+        const int KeyCharacters = 200 * 1024;
+        const int SaveBytes = 4 * 1024 * 1024;
+        var provider = new ControlledProvider();
+        await using var master = await CheckpointMaster.OpenAsync(provider, UpdateSchema.Schema);
+        var items = master.Set<UpdateItem>();
+        for (var id = 0; id < Entities; id++)
+        {
+            await items.InsertAsync(UpdateSchema.Item($"{id:D2}".PadRight(KeyCharacters, 'n')));
+        }
+
+        await master.CheckpointAsync();
+
+        Assert.Equal(Entities, provider.Saves.Sum(save => save.Roots.Length));
+        Assert.All(provider.Saves, save =>
+        {
+            // The root that fills a save goes with it.
+            var before = save.Roots.SkipLast(1).Sum(root => root.Key.Length + root.Image.Length);
+            Assert.InRange(before, 0, SaveBytes);
+        });
+    }
+
     [Fact]
     public async Task Null_index_values_and_dictionary_texts_survive_the_base_and_the_build_of_the_indexes()
     {

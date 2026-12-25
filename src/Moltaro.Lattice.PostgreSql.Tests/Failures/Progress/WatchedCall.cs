@@ -22,14 +22,18 @@ internal sealed class WatchedCall
 
     public Task Ended => _ended.Task;
 
+    // What the call reported; null while it runs and when it succeeded.
+    public Exception? Failure { get; private set; }
+
     public void Report()
     {
         Volatile.Write(ref _lastProgress, Stopwatch.GetTimestamp());
         Interlocked.Increment(ref _reports);
     }
 
-    public void End()
+    public void End(Exception? failure)
     {
+        Failure = failure;
         Volatile.Write(ref _endedAt, Stopwatch.GetTimestamp());
         _ended.TrySetResult();
     }

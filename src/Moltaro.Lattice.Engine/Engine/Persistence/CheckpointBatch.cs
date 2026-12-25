@@ -12,9 +12,9 @@ namespace Moltaro.Lattice.Engine.Persistence;
 // checkpoint. Only the task of the checkpoint uses it.
 internal sealed class CheckpointBatch : IDisposable
 {
-    // The most roots of one save, and about the most bytes of their rows: one save is one transaction of the
-    // provider, which a commit of the journal may wait beside. A reopen reads the base in runs of the same
-    // bounds (BaseRun).
+    // The most roots of one save, and about the most bytes of their keys and rows: one save is one transaction
+    // of the provider, which a commit of the journal may wait beside. A reopen reads the base in runs of the
+    // same bounds (BaseRun).
     public const int MostRoots = 1024;
 
     public const int MostBytes = 4 << 20;
@@ -28,8 +28,10 @@ internal sealed class CheckpointBatch : IDisposable
 
     private readonly long[] _ends;
 
-    // The saved keys longer than a piece of the buffer, each in an array of its own.
+    // The saved keys longer than a piece of the buffer, each in an array of its own, and their bytes.
     private readonly List<byte[]> _longKeys = [];
+
+    private long _longKeyBytes;
 
     private readonly IncrementalHash _digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
@@ -61,7 +63,7 @@ internal sealed class CheckpointBatch : IDisposable
     // The roots copied and not saved yet.
     public int Count { get; private set; }
 
-    public bool IsFull => Count == _roots.Length || _buffer.Length >= MostBytes;
+    public bool IsFull => Count == _roots.Length || _buffer.Length + _longKeyBytes >= MostBytes;
 
     // The saves made so far, and the roots they saved.
     public int Saves { get; private set; }
@@ -84,6 +86,7 @@ internal sealed class CheckpointBatch : IDisposable
         {
             var bytes = Budget.Allocate<byte>(length);
             _longKeys.Add(bytes);
+            _longKeyBytes += length;
             table.Keys.WriteSavedKey(reader, bytes);
             key = bytes;
         }
@@ -200,5 +203,6 @@ internal sealed class CheckpointBatch : IDisposable
         }
 
         _longKeys.Clear();
+        _longKeyBytes = 0;
     }
 }

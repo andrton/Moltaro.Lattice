@@ -1,4 +1,5 @@
 using Moltaro.Lattice.TestSupport;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -16,8 +17,9 @@ public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFi
         await SeenSettings.WatchAsync(database.ConnectionString, "shown");
 
         // The open commits on the connection of the store, the write after the end of that connection on a new
-        // one, and the close saves the base on the connection of its maintenance.
-        await using (var master = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, "shown")))
+        // one, and the close saves the base on the connection of its maintenance. A close whose save fails goes on
+        // without the base, so the save has the bound of a wait for its connection.
+        await using (var master = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, "shown", attempt: TestWait.Bound)))
         {
             var items = master.Set("Item");
             await items.InsertAsync(Item(items, 1, 1));
@@ -44,7 +46,7 @@ public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFi
         await (await LatticeDatabase.OpenAsync(Options(connection, "own_tcp"))).DisposeAsync();
         await SeenSettings.WatchAsync(database.ConnectionString, "own_tcp");
 
-        await using (var master = await LatticeDatabase.OpenAsync(Options(connection, "own_tcp")))
+        await using (var master = await LatticeDatabase.OpenAsync(Options(connection, "own_tcp", attempt: TestWait.Bound)))
         {
             var items = master.Set("Item");
             await items.InsertAsync(Item(items, 1, 1));

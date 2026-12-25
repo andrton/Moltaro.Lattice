@@ -15,7 +15,7 @@ internal abstract class PassingSession(ILatticePersistenceSession inner) : ILatt
         ReadOnlyMemory<LatticePersistenceDecision> decisions, Action reportProgress, CancellationToken cancellationToken) =>
         inner.CommitAsync(expectedSequence, lastRootId, admissionState, decisions, reportProgress, cancellationToken);
 
-    public ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(LatticeOperationId operationId, CancellationToken cancellationToken) =>
+    public virtual ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(LatticeOperationId operationId, CancellationToken cancellationToken) =>
         inner.FindReceiptAsync(operationId, cancellationToken);
 
     public IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
@@ -36,7 +36,7 @@ internal abstract class PassingSession(ILatticePersistenceSession inner) : ILatt
     public ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken) =>
         inner.RemoveReceiptsAsync(throughGeneration, limit, cancellationToken);
 
-    public ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken) => inner.ConfirmLeadershipAsync(cancellationToken);
+    public virtual ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken) => inner.ConfirmLeadershipAsync(cancellationToken);
 
     public ValueTask CloseAsync(CancellationToken cancellationToken) => inner.CloseAsync(cancellationToken);
 }

@@ -50,6 +50,7 @@ public sealed class InterruptedCloseProbes(PostgreSqlDatabase database) : IClass
             PersistenceProvider = new LatticePostgreSqlProvider(
                 new NpgsqlConnectionStringBuilder(standby.ConnectionString) { KeepAlive = 1 }.ConnectionString, store),
             Schema = DurableSchema.Compile(),
+            PersistenceAttemptTimeout = TestWait.Bound,
             LeadershipCheckInterval = TimeSpan.FromDays(1),
             CheckpointAge = TimeSpan.FromDays(1),
         }, new EngineTestInputs { CheckpointBatchRoots = 2, BeforeCheckpointRemovals = FailOverAsync });

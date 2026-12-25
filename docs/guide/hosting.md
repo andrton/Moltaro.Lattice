@@ -201,17 +201,34 @@ that doubles from 100 ms up to `CheckpointAge`, and `CheckpointFailures` in the
 long a call to PostgreSQL may go without progress once the database is open. A commit or a save
 of the base of up to 2 MiB has to finish within it. A larger one may take longer in all, as long
 as PostgreSQL keeps taking its data or finishing parts of it; that holds for a single large value
-too. Increase the timeout when your network or disk cannot take 2 MiB in that time; the cost is
-that a failure is noticed later. The lookup of an outcome has one deadline of that length, its
-wait included, and returns `Unknown` when it cannot finish in time. On a network that has gone
-silent, ending a call takes longer ([connection settings](#connection-settings)).
+too. Increase the timeout when your network or disk cannot take 2 MiB in that time, about
+3.4 Mbit/s with the default; the cost is that a failure is noticed later. The lookup of an outcome
+has one deadline of that length, its wait included, and returns `Unknown` when it cannot finish in
+time. On a network that has gone silent, ending a call takes longer
+([connection settings](#connection-settings)).
 
-**Known limit:** on a very slow network to PostgreSQL, a large value can fail although its data still moves.
-On Linux the last 4 MiB of a call can wait in the send buffer of the system, and nothing counts as progress
-until PostgreSQL has them. With the default timeout that needs about 0.8 MiB/s, by calculation. On a slower
-network the base cannot take a single value of several MiB: `CheckpointFailures` goes on counting and the journal
-grows, though no confirmed write is lost. If PostgreSQL refuses a large write there, the master can become
-Faulted. Increase the timeout on such a network.
+**Known limit: a very slow network.** This concerns you if the network to PostgreSQL carries less
+than 2 MiB in `PersistenceAttemptTimeout`, about 3.4 Mbit/s with the default of five seconds. Two
+things can then make the master Faulted, although PostgreSQL works:
+
+- A write of up to 2 MiB that takes longer to send than the timeout never succeeds. The master sends
+  it again and again until `PersistenceRecoveryTimeout`, 30 seconds by default, has passed. Writes
+  made at the same moment go to PostgreSQL together and count as one.
+- After a large write was refused or timed out, the master may have to connect again. PostgreSQL keeps
+  the store locked for the old connection until it has received the data already on its way, up to
+  4 MiB on Linux, and your writes wait meanwhile. With the default timeouts we saw a wait of about
+  30 seconds at 0.5 Mbit/s, and a Faulted master at 0.4 Mbit/s and below.
+
+A background save of the base can fail for the same reason, even if all your writes are small. The
+master stays Ready and no confirmed write is lost, but `CheckpointFailures` goes on counting and the
+journal grows. The longer timeout below helps here too.
+
+The waiting writes then end as they do when the server cannot be reached
+([when storage fails](#keeping-data-in-postgresql)): no confirmed write is lost. Close the master and
+open the store again with a longer `PersistenceAttemptTimeout`; with the old value the same write
+fails again. Set it to the time your network needs for 4 MiB, by calculation about 34 seconds at
+1 Mbit/s. On such a network, set it before you see a failure. The cost is that a failure is noticed
+that much later.
 
 ## Connection settings
 
@@ -250,6 +267,29 @@ whose path dropped becomes Faulted instead of taking its store back. A longer ti
 store locked longer after a master is lost. On a PostgreSQL server that runs on Linux,
 `tcp_user_timeout` takes precedence over the count of probes, so raising the count alone changes
 nothing.
+
+**When PostgreSQL is far away.** Skip this unless `ping` from the master's machine to PostgreSQL shows
+several milliseconds or more, and your application writes tens of MiB per second for minutes at a time.
+No commit and no read waits for a background save of the [base](#keeping-data-in-postgresql), but over
+a distance the saves can fall behind such writing: at 10 ms we measured 40 to 50 MiB/s. The journal then
+grows, and a close, or an open after a crash, takes longer. No confirmed write is lost.
+
+What limits a save is its send buffer: how much data may be on its way before the other side confirms
+it. The provider asks for 512 KiB for the saves and leaves the commits to the system. To make the saves
+faster, reopen the master after each step and compare how long a close takes right after heavy writing:
+
+1. On Linux, run `sysctl net.core.wmem_max` on the master's machine, for a container on its host. Linux
+   cuts a buffer that a program asks for to this value and reports nothing. If it is below 524288, often
+   212992, even the default is cut: to about 20 MiB/s at 10 ms, by calculation. Raise it to 4194304,
+   which also prepares step 2.
+2. If that is not enough, add `Socket Send Buffer Size=4194304`, in bytes, to the connection string. In
+   our measurement at 10 ms a save then took a little over half the time. Do this only if both hold:
+   - On Linux, `net.core.wmem_max` is at least 4194304. The size applies to the commits too, and one
+     that is cut slows large commits, whose buffer Linux otherwise grows up to 4 MiB by itself.
+   - The network has plenty of bandwidth. On a slow one, by calculation below about 14 Mbit/s with the
+     default timeouts, a save can fail each time it is tried: no confirmed write is lost, but the journal
+     grows. If `CheckpointFailures` in the [local status](replication.md#checking-local-status) goes on
+     counting, remove the setting.
 
 **What the provider fixes.** The provider also fixes the settings that could break its work, and
 overrides what a role or a database sets, on its own sessions only: `search_path` to `pg_catalog`,

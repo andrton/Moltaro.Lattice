@@ -40,6 +40,14 @@ internal sealed partial class PostgreSqlSession
     // partition, never a commit: no call of an application waits for that connection.
     private const string MaintenanceLockTimeout = "1s";
 
+    // The send buffer of the maintenance connection when the connection string gives none. A save is silent at its end
+    // until the store has taken what the system still holds of it, up to 4 MiB on Linux when nothing limits it. With this
+    // value the silence was 2.5 s at 0.4 MiB/s, the slowest path that carries a statement in the default
+    // PersistenceAttemptTimeout of 5 s.
+    private const int MaintenanceSendBuffer = 512 * 1024;
+
+    private readonly string _maintenanceConnectionString = WithSendBuffer(connectionString);
+
     private readonly SemaphoreSlim _maintaining = new(1, 1);
 
     // How long the creation of partitions in the background may take: the time the connection string gives a connection,
@@ -140,15 +148,15 @@ internal sealed partial class PostgreSqlSession
                 batch.BatchCommands.Add(remove);
             }
 
-            // Statements of at most LargeBytes of images in the order of the roots, or one root alone.
+            // Statements of at most LargeBytes of keys and images in the order of the roots, or one root alone.
             var largeProgress = Carried(roots.Span) > LargeBytes ? reportProgress : null;
             while (!roots.IsEmpty)
             {
                 var count = 1;
-                var bytes = roots.Span[0].Image.Length;
-                while (count < roots.Length && bytes + roots.Span[count].Image.Length <= LargeBytes)
+                var bytes = Carried(roots.Span[0]);
+                while (count < roots.Length && bytes + Carried(roots.Span[count]) <= LargeBytes)
                 {
-                    bytes += roots.Span[count].Image.Length;
+                    bytes += Carried(roots.Span[count]);
                     count++;
                 }
 
@@ -192,7 +200,7 @@ internal sealed partial class PostgreSqlSession
         if (roots.Length == 1)
         {
             save.Parameters.AddWithValue(roots[0].TypeId);
-            save.Parameters.AddWithValue(roots[0].Key);
+            save.Parameters.AddWithValue(Sent(roots[0].Key, reportProgress));
             save.Parameters.AddWithValue(roots[0].RootId);
             save.Parameters.AddWithValue(Sent(Image(roots[0]), reportProgress));
             return save;
@@ -211,23 +219,25 @@ internal sealed partial class PostgreSqlSession
         }
 
         save.Parameters.AddWithValue(types);
-        save.Parameters.AddWithValue(keys);
+        save.Parameters.AddWithValue(Sent(keys, reportProgress));
         save.Parameters.AddWithValue(ids);
         save.Parameters.AddWithValue(Sent(images, reportProgress));
         return save;
     }
 
-    // The bytes a save carries: its images.
+    // The bytes a save carries: the keys of its roots and their images, each of which holds the key as well.
     private static long Carried(ReadOnlySpan<LatticeSavedRoot> roots)
     {
         var bytes = 0L;
         foreach (var root in roots)
         {
-            bytes += root.Image.Length;
+            bytes += Carried(root);
         }
 
         return bytes;
     }
+
+    private static long Carried(LatticeSavedRoot root) => root.Key.Length + root.Image.Length;
 
     private static ReadOnlyMemory<byte> Image(LatticeSavedRoot root) =>
         root.Image.IsSingleSegment ? root.Image.First : root.Image.ToArray();
@@ -528,7 +538,7 @@ internal sealed partial class PostgreSqlSession
         NpgsqlConnection opened;
         try
         {
-            opened = await ConnectAsync(connectionString, $"SET lock_timeout = '{MaintenanceLockTimeout}';", cancellationToken)
+            opened = await ConnectAsync(_maintenanceConnectionString, $"SET lock_timeout = '{MaintenanceLockTimeout}';", cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception error)
@@ -569,9 +579,18 @@ internal sealed partial class PostgreSqlSession
         }
     }
 
-    // A failed save or move rolls back with its connection, which the next one replaces. Only an
-    // error the server reported proves that nothing committed; after a lost connection or a
-    // cancellation the transaction may have reached its COMMIT. The maintenance connection holds
+    private static string WithSendBuffer(string connectionString)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(connectionString);
+        if (settings.SocketSendBufferSize == 0)
+        {
+            settings.SocketSendBufferSize = MaintenanceSendBuffer;
+        }
+
+        return settings.ConnectionString;
+    }
+
+    // Sends a save or a move. After a failure the next one opens a connection of its own. The maintenance connection holds
     // no lock of the leadership: only the check of the number tells that another master leads.
     private async ValueTask ExecuteMaintenanceAsync(NpgsqlBatch batch, NpgsqlBatchCommand leader, string failure,
         Action? reportProgress, CancellationToken cancellationToken)
@@ -582,15 +601,14 @@ internal sealed partial class PostgreSqlSession
         }
         catch (Exception error)
         {
+            var rejected = await RolledBackAsync(batch, error, cancellationToken).ConfigureAwait(false);
             await DropMaintenanceAsync().ConfigureAwait(false);
-            if (Rejection(error) is { } rejected)
+            if (rejected is null)
             {
-                // The failed cast is how the check says that this session leads no more; any other error says nothing of it.
-                var lost = ReferenceEquals(rejected.BatchCommand, leader) && rejected.SqlState == PostgresErrorCodes.InvalidTextRepresentation;
-                throw lost ? LeadershipLost(error) : Unavailable(failure, error);
+                throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, failure, error);
             }
 
-            throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, failure, error);
+            throw FailedCheck(rejected, leader) ? LeadershipLost(error) : Unavailable(failure, error);
         }
     }
 

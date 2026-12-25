@@ -56,6 +56,53 @@ public sealed class StoreOutageTests
         Assert.Equal(2UL, (await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4))).Position.Sequence);
     }
 
+    // The store answers again, but not the question whether the group is in it.
+    [Theory]
+    [InlineData(LatticeErrorEnum.Unavailable, false)]
+    [InlineData(LatticeErrorEnum.Unavailable, true)]
+    [InlineData(LatticeErrorEnum.LeadershipLost, false)]
+    [InlineData(LatticeErrorEnum.LeadershipLost, true)]
+    public async Task A_group_in_doubt_is_neither_sent_again_nor_told_as_refused_while_the_lookup_of_its_receipt_fails(
+        LatticeErrorEnum error, bool lasts)
+    {
+        var provider = new ControlledProvider();
+        var leadership = new ControlledTime();
+        var ids = new List<LatticeOperationId>();
+        await using (var master = await OpenAsync(provider, capture: ids.Add, leadership: leadership, interval: TimeSpan.FromDays(1)))
+        {
+            provider.Committed = () =>
+            {
+                provider.Committed = null;
+                throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "Lost reply.");
+            };
+            var failures = lasts ? int.MaxValue : 2;
+            provider.LookingUp = _ => failures-- > 0
+                ? Task.FromException(new LatticeException(error, "The lookup failed."))
+                : Task.CompletedTask;
+
+            var arms = leadership.ArmCount;
+            var write = master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask();
+            await DriveAsync(leadership, arms, write, Step);
+            if (lasts)
+            {
+                await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, ids[0]);
+            }
+            else
+            {
+                Assert.Equal(1UL, (await write).Position.Sequence);
+            }
+
+            Assert.True(provider.Lookups.Count > 2);
+            Assert.Single(provider.Commits);
+            Assert.Equal(lasts ? LatticeDatabaseStateEnum.Faulted : LatticeDatabaseStateEnum.Ready, master.State);
+        }
+
+        provider.LookingUp = null;
+        await using var reopened = await OpenAsync(provider);
+        Assert.Equal(LatticeOperationStateEnum.Committed, (await reopened.GetOperationStatusAsync(ids[0])).State);
+        Assert.Single(provider.Journal);
+    }
+
     [Fact]
     public async Task A_retry_whose_receipt_lookup_lost_the_store_waits_for_it_and_returns_the_result_of_the_original_write()
     {
