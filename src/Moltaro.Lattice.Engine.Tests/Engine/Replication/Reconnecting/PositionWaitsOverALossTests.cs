@@ -170,62 +170,28 @@ public sealed class PositionWaitsOverALossTests
     }
 
     // A write through a child that has its reply, on a connection that withholds its change.
-    private sealed class CommittedWrite : IAsyncDisposable
+    private sealed class CommittedWrite : ReturningNodes
     {
-        public EngineDatabase Master { get; private set; } = null!;
-
-        public EngineDatabase Child { get; private set; } = null!;
-
-        public ReturningLink Link { get; private set; } = null!;
-
         public ControlledTime Waits { get; } = new();
 
         public Task<LatticeWriteResult> Writing { get; private set; } = null!;
 
-        public static async Task<CommittedWrite> OpenAsync(TimeSpan synchronization)
+        public static Task<CommittedWrite> OpenAsync(TimeSpan synchronization) => OpenAsync(new CommittedWrite(), async nodes =>
         {
-            var nodes = new CommittedWrite();
             using var waiting = new HeldEngineCallback();
-            try
+            nodes.Master = await OpenMasterAsync();
+            nodes.Link = ReturningLink.Start(nodes.Master.ListenUri!);
+            nodes.Link.FromMaster = (pass, frame) =>
+                ValueTask.FromResult<WireFrame?>(pass.Number == 1 && frame.Kind == FrameKindEnum.Transaction ? Heartbeat(frame) : frame);
+            nodes.Child = await OpenChildAsync(nodes.Link, new EngineTestInputs
             {
-                nodes.Master = await OpenMasterAsync();
-                nodes.Link = ReturningLink.Start(nodes.Master.ListenUri!);
-                nodes.Link.FromMaster = (pass, frame) =>
-                    ValueTask.FromResult<WireFrame?>(pass.Number == 1 && frame.Kind == FrameKindEnum.Transaction ? Heartbeat(frame) : frame);
-                nodes.Child = await OpenChildAsync(nodes.Link, new EngineTestInputs
-                {
-                    PositionWaitTime = nodes.Waits,
-                    BeforeChildApplicationWait = waiting.Hold,
-                }, synchronization);
-                nodes.Writing = InsertAsync(nodes.Child, 1);
-                await waiting.ReachedAsync(nodes.Writing);
-                waiting.Release();
-                await Eventually.HoldsAsync(() => nodes.Waits.HasTimerDueIn(synchronization), "The write does not wait for its change.");
-                return nodes;
-            }
-            catch
-            {
-                await nodes.DisposeAsync();
-                throw;
-            }
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            if (Child is not null)
-            {
-                await Child.DisposeAsync();
-            }
-
-            if (Link is not null)
-            {
-                await Link.DisposeAsync();
-            }
-
-            if (Master is not null)
-            {
-                await Master.DisposeAsync();
-            }
-        }
+                PositionWaitTime = nodes.Waits,
+                BeforeChildApplicationWait = waiting.Hold,
+            }, synchronization);
+            nodes.Writing = InsertAsync(nodes.Child, 1);
+            await waiting.ReachedAsync(nodes.Writing);
+            waiting.Release();
+            await Eventually.HoldsAsync(() => nodes.Waits.HasTimerDueIn(synchronization), "The write does not wait for its change.");
+        });
     }
 }

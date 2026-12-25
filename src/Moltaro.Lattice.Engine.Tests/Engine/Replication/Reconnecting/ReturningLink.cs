@@ -57,7 +57,8 @@ internal sealed class ReturningLink : IAsyncDisposable
     public Action<int>? Accepted { get; set; }
 
     // The frame to pass in the place of each one of the child, or of the master: the frame itself, another, or null to
-    // drop it. The stream stands while the task has not ended, until the pass ends.
+    // drop it. The stream stands while the task has not ended, until the pass ends: the link then reads nothing more from
+    // that side, and a test does not learn that the side has ended. A test that waits for that end drops the frame.
     public Func<LinkPass, WireFrame, ValueTask<WireFrame?>>? FromChild { get; set; }
 
     public Func<LinkPass, WireFrame, ValueTask<WireFrame?>>? FromMaster { get; set; }

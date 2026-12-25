@@ -192,38 +192,22 @@ public sealed class LostClaimTests
 
     // A master that holds piece 1, whose clock of delivery the test moves, and a child of it behind a link. The master sends
     // no sign of life by itself: one the child has not read when it closes would turn its end in order into a reset.
-    private sealed class ClaimNodes : IAsyncDisposable
+    private sealed class ClaimNodes : ReturningNodes
     {
         private readonly ControlledTime _delivery = new();
-
-        public EngineDatabase Master { get; private set; } = null!;
-
-        public EngineDatabase Child { get; private set; } = null!;
-
-        public ReturningLink Link { get; private set; } = null!;
 
         // The bytes the master keeps for children that have not confirmed them.
         public long Kept => Master.Counters.PendingDeliveryBytes;
 
-        public static async Task<ClaimNodes> OpenAsync(long? limit = null, ControlledTime? silence = null)
+        public static Task<ClaimNodes> OpenAsync(long? limit = null, ControlledTime? silence = null) => OpenAsync(new ClaimNodes(), async nodes =>
         {
-            var nodes = new ClaimNodes();
-            try
-            {
-                nodes.Master = await DeliveryMaster.OpenAsync(limit, timeout: Timeout,
-                    inputs: new EngineTestInputs { DeliveryTime = nodes._delivery, SilenceTime = new ControlledTime() });
-                await InsertAsync(nodes.Master, 1);
-                nodes.Link = ReturningLink.Start(nodes.Master.ListenUri!);
-                nodes.Child = await OpenChildAsync(nodes.Link, new EngineTestInputs { SilenceTime = silence ?? new ControlledTime() });
-                await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
-                return nodes;
-            }
-            catch
-            {
-                await nodes.DisposeAsync();
-                throw;
-            }
-        }
+            nodes.Master = await DeliveryMaster.OpenAsync(limit, timeout: Timeout,
+                inputs: new EngineTestInputs { DeliveryTime = nodes._delivery, SilenceTime = new ControlledTime() });
+            await InsertAsync(nodes.Master, 1);
+            nodes.Link = ReturningLink.Start(nodes.Master.ListenUri!);
+            nodes.Child = await OpenChildAsync(nodes.Link, new EngineTestInputs { SilenceTime = silence ?? new ControlledTime() });
+            await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
+        });
 
         // The child is lost at the present time of the master, and stays away.
         public async Task LoseAsync()
@@ -253,24 +237,6 @@ public sealed class LostClaimTests
             await Eventually.AtAsync(Child, Master.Position);
             Assert.Equal(changes, TransactionsOf(pass).Length);
             Assert.Equal(KeysOf(Master), KeysOf(Child));
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            if (Child is not null)
-            {
-                await Child.DisposeAsync();
-            }
-
-            if (Link is not null)
-            {
-                await Link.DisposeAsync();
-            }
-
-            if (Master is not null)
-            {
-                await Master.DisposeAsync();
-            }
         }
     }
 }

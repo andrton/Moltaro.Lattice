@@ -3,37 +3,21 @@ using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Return
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 
 // A master that holds piece 1, and a child of it behind a link, whose pauses run on a clock of the test.
-internal sealed class PausedNodes : IAsyncDisposable
+internal sealed class PausedNodes : ReturningNodes
 {
     private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
-    public EngineDatabase Master { get; private set; } = null!;
-
-    public EngineDatabase Child { get; private set; } = null!;
-
-    public ReturningLink Link { get; private set; } = null!;
-
     public ControlledTime Delivery { get; } = new();
 
-    public static async Task<PausedNodes> OpenAsync(int shortest, int longest)
+    public static Task<PausedNodes> OpenAsync(int shortest, int longest) => OpenAsync(new PausedNodes(), async nodes =>
     {
-        var nodes = new PausedNodes();
-        try
-        {
-            nodes.Master = await OpenMasterAsync();
-            await InsertAsync(nodes.Master, 1);
-            nodes.Link = ReturningLink.Start(nodes.Master.ListenUri!);
-            nodes.Child = await ReplicationNodes.OpenChildAsync(
-                ChildOptions(nodes.Link.Address, TimeSpan.FromMilliseconds(shortest), TimeSpan.FromMilliseconds(longest)),
-                new EngineTestInputs { DeliveryTime = nodes.Delivery });
-            return nodes;
-        }
-        catch
-        {
-            await nodes.DisposeAsync();
-            throw;
-        }
-    }
+        nodes.Master = await OpenMasterAsync();
+        await InsertAsync(nodes.Master, 1);
+        nodes.Link = ReturningLink.Start(nodes.Master.ListenUri!);
+        nodes.Child = await ReplicationNodes.OpenChildAsync(
+            ChildOptions(nodes.Link.Address, TimeSpan.FromMilliseconds(shortest), TimeSpan.FromMilliseconds(longest)),
+            new EngineTestInputs { DeliveryTime = nodes.Delivery });
+    });
 
     public Task PauseArmedAsync(int milliseconds) => PauseArmedAsync(Delivery, milliseconds);
 
@@ -52,24 +36,6 @@ internal sealed class PausedNodes : IAsyncDisposable
         delivery.DeliverDueTimers();
         await link.AttemptAsync(attempts + 1);
         Assert.Equal(attempts + 1, link.Attempts);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        if (Child is not null)
-        {
-            await Child.DisposeAsync();
-        }
-
-        if (Link is not null)
-        {
-            await Link.DisposeAsync();
-        }
-
-        if (Master is not null)
-        {
-            await Master.DisposeAsync();
-        }
     }
 
     private static Task PauseArmedAsync(ControlledTime delivery, int milliseconds) =>

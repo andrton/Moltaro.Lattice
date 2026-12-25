@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 
 // A child that loses its master and returns, held at one moment in between until the test releases it. The master holds
 // piece 1, and writes piece 2 during the loss, which is the change the child lacks.
-internal sealed class HeldReturn : IAsyncDisposable
+internal sealed class HeldReturn : ReturningNodes
 {
     private readonly ReturnPhaseEnum _phase;
 
@@ -23,16 +23,8 @@ internal sealed class HeldReturn : IAsyncDisposable
         _phase = phase;
     }
 
-    public EngineDatabase Master { get; private set; } = null!;
-
-    public EngineDatabase Child { get; private set; } = null!;
-
-    public ReturningLink Link { get; private set; } = null!;
-
-    public static async Task<HeldReturn> OpenAsync(ReturnPhaseEnum phase, Action<ChildSender, ForwardedCall>? beforeAdmission = null)
-    {
-        var held = new HeldReturn(phase);
-        try
+    public static Task<HeldReturn> OpenAsync(ReturnPhaseEnum phase, Action<ChildSender, ForwardedCall>? beforeAdmission = null) =>
+        OpenAsync(new HeldReturn(phase), async held =>
         {
             held.Master = await OpenMasterAsync();
             await InsertAsync(held.Master, 1);
@@ -43,14 +35,7 @@ internal sealed class HeldReturn : IAsyncDisposable
                 : held.PassAsync(pass, frame, ReturnPhaseEnum.CatchingUp, FrameKindEnum.Transaction);
             held.Child = await OpenChildAsync(held.Link,
                 new EngineTestInputs { AfterMasterLost = held._lost.Hold, BeforeChildWriteAdmission = beforeAdmission });
-            return held;
-        }
-        catch
-        {
-            await held.DisposeAsync();
-            throw;
-        }
-    }
+        });
 
     // Ends the connection, writes the change the child lacks, and lets the child go on to the phase. Returns what the
     // write of the change returned.
@@ -91,24 +76,11 @@ internal sealed class HeldReturn : IAsyncDisposable
         return await ReturnedAsync(missed);
     }
 
-    public async ValueTask DisposeAsync()
+    public override ValueTask DisposeAsync()
     {
         _lost.Release();
         _released.TrySetResult();
-        if (Child is not null)
-        {
-            await Child.DisposeAsync();
-        }
-
-        if (Link is not null)
-        {
-            await Link.DisposeAsync();
-        }
-
-        if (Master is not null)
-        {
-            await Master.DisposeAsync();
-        }
+        return base.DisposeAsync();
     }
 
     private async Task<LinkPass> ReturnedAsync(LatticeWriteResult missed)
