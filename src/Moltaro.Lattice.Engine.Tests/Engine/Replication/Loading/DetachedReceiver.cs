@@ -30,7 +30,7 @@ internal static class DetachedReceiver
         var retired = new RetiredMemory(epochs, arena, roots);
         var clock = new PositionClock(1, lifecycle);
 
-        var table = EntityTable.Open(type, schema, arena, roots, epochs, retired, clock, seed: 0);
+        var table = EntityTable.Open(type, schema, arena, roots, epochs, retired, clock, new ResidentViews(arena, schema.StringEncoding), seed: 0);
         var tables = new EntityTables([table]);
         var publisher = new ChangePublisher(arena, roots, retired, clock, tables);
         var received = new ReceivedChanges(arena, roots, retired, clock, epochs, tables, publisher, writes,

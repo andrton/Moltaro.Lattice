@@ -7,7 +7,7 @@ using Moltaro.Lattice.Storage.Values;
 namespace Moltaro.Lattice.Storage.Roots;
 
 // Resolves schema places and collection records against the blocks borrowed from
-// the arena. One immutable reader serves the sets of an instance. The operation
+// the arena. One immutable reader serves the tables of an instance. The operation
 // that lends a view holds a read epoch for every address this reader can reach.
 // Scalar fields that cross a packed chunk use local scratch for their own bytes.
 // See docs/design/arena-protocol.md, "Protected views."

@@ -92,6 +92,7 @@ internal sealed class EntityTable
         ReadEpochs epochs,
         RetiredMemory retired,
         PositionClock clock,
+        ResidentViews views,
         DatabaseLayout? prepared)
     {
         EntityType = entityType;
@@ -104,6 +105,7 @@ internal sealed class EntityTable
         _index = new PrimaryIndex(retired);
         _indexes = [.. entityType.Indexes.Select(index => SecondaryIndex.Open(index, layout, arena, retired, prepared?[index]))];
         HasUniqueIndex = _indexes.Any(index => index.IsUnique);
+        _views = views;
     }
 
     public LatticeEntityType EntityType { get; }
@@ -117,6 +119,10 @@ internal sealed class EntityTable
     // (JIT listing at full optimization). Keys, held by value, lies after every reference wherever it is
     // declared.
     private readonly SecondaryIndex[] _indexes;
+
+    // What a protected view reads a root through, one for all the tables. A read by key never loads it, so it
+    // lies after _indexes.
+    private readonly ResidentViews _views;
 
     // What the primary index holds, in bytes, and what it is building while it grows. For the publishing
     // thread and the counters.
@@ -182,13 +188,14 @@ internal sealed class EntityTable
         ReadEpochs epochs,
         RetiredMemory retired,
         PositionClock clock,
+        ResidentViews views,
         ulong seed,
         DatabaseLayout? prepared = null)
     {
         var layout = prepared?[entityType] ?? RootLayout.Compile(entityType, schema);
         var keys = new PrimaryKeys(entityType, schema.StringEncoding, seed);
 
-        return new EntityTable(entityType, layout, keys, arena, roots, epochs, retired, clock, prepared);
+        return new EntityTable(entityType, layout, keys, arena, roots, epochs, retired, clock, views, prepared);
     }
 
     // For a write being prepared, under the lock of the writes, whose holder is the only thread that
@@ -318,7 +325,7 @@ internal sealed class EntityTable
     public void CheckViewAvailability() => _epochs.Lifecycle.Read().ThrowForRead();
 
     // Takes one stamped root under its own epoch and holds that epoch while the viewer runs.
-    public bool TryView<TLookup, TState, TResult>(in TLookup key, ResidentViews views, TState state,
+    public bool TryView<TLookup, TState, TResult>(in TLookup key, TState state,
         LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
         where TLookup : struct
     {
@@ -346,7 +353,7 @@ internal sealed class EntityTable
                 return false;
             }
 
-            var view = views.Root(Layout, root, new RevisionParts(_clock.History, stamp, memberMark));
+            var view = _views.Root(Layout, root, new RevisionParts(_clock.History, stamp, memberMark));
             try
             {
                 result = viewer(view, state);

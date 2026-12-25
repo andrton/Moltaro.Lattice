@@ -54,7 +54,8 @@ internal sealed class StandaloneKeys : IDisposable
         _keyType = keyType;
         _textLength = textLength;
         _arena = new Arena(new ArenaOptions { MemoryLimit = 64L * new ArenaOptions().SegmentSize }, new MemoryBudget());
-        _table = EntityTable.Open(entityType, schema, _arena, roots, epochs, new RetiredMemory(epochs, _arena, roots), new PositionClock(1, lifecycle), IndexSeeds.Fixed);
+        _table = EntityTable.Open(entityType, schema, _arena, roots, epochs, new RetiredMemory(epochs, _arena, roots), new PositionClock(1, lifecycle),
+            new ResidentViews(_arena, schema.StringEncoding), IndexSeeds.Fixed);
         _layout = _table.Layout!;
         _fixedPart = new byte[RootReader.FixedPartLength(_layout)];
         _offset = _layout.StoredFieldOf(entityType.PrimaryKey[0]).Offset - BlockHeader.Size;

@@ -34,7 +34,8 @@ public sealed class TableFieldOrderTests
         var lifecycle = ReadyLifecycle.Of(owner);
         var epochs = new ReadEpochs(lifecycle);
         using var arena = new Arena(new ArenaOptions { MemoryLimit = new ArenaOptions().SegmentSize }, new MemoryBudget());
-        var table = EntityTable.Open(entityType, schema, arena, roots, epochs, new RetiredMemory(epochs, arena, roots), new PositionClock(1, lifecycle), seed: 0);
+        var table = EntityTable.Open(entityType, schema, arena, roots, epochs, new RetiredMemory(epochs, arena, roots), new PositionClock(1, lifecycle),
+            new ResidentViews(arena, schema.StringEncoding), seed: 0);
 
         ref var indexes = ref Unsafe.As<SecondaryIndex[], byte>(ref IndexesOf(table));
 

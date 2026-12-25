@@ -1184,8 +1184,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 ? new DeliveryTail(_options.PendingDeliveryByteLimit ?? Math.Min(DeliveryTail.DefaultCeiling, _budget.Limit / 5),
                     _options.SlowPeerTimeout, writes, _testInputs?.DeliveryTime ?? TimeProvider.System)
                 : new DeliveryTail();
+            var views = new ResidentViews(arena, schema.StringEncoding);
             var tables = new EntityTables([.. schema.EntityTypes.Select(entityType =>
-                EntityTable.Open(entityType, schema, arena, roots, _epochs, retired, clock, seed, prepared))]);
+                EntityTable.Open(entityType, schema, arena, roots, _epochs, retired, clock, views, seed, prepared))]);
             var changes = new ChangePublisher(arena, roots, retired, clock, tables);
 
             if (!child)
@@ -1214,13 +1215,12 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 ? new Forwarder(clock, _lifecycle, _options.SynchronizationTimeout, _options.SlowPeerTimeout, _budget, _testInputs)
                 : null;
             var reads = new ReadSettings(_options, _testInputs?.ReadTimestamps);
-            var views = new ResidentViews(arena, schema.StringEncoding);
             var operations = new Dictionary<LatticeEntityType, SetOperations>();
             var recordSets = new Dictionary<LatticeEntityType, RecordSet>();
 
             foreach (var table in tables.InSchemaOrder)
             {
-                var forType = new SetOperations(this, table, coordinator, forwarder, reads, views);
+                var forType = new SetOperations(this, table, coordinator, forwarder, reads);
 
                 operations.Add(table.EntityType, forType);
                 recordSets.Add(table.EntityType, new RecordSet(forType));

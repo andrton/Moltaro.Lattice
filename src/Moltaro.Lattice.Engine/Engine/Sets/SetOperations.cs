@@ -9,7 +9,6 @@ using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Schema;
-using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Sets;
 
@@ -30,20 +29,18 @@ internal sealed class SetOperations : IUpdateExecutor
 
     // The read settings shared by the enumerations and searches of this entity type.
     private readonly ReadSettings _reads;
-    private readonly ResidentViews _views;
 
     // Whether the entity type is stored with a List at any depth, whose bound a write is checked against
     // before it is submitted (RootValues.CheckCollectionBounds).
     private readonly bool _checksCollections;
 
-    public SetOperations(EngineDatabase database, EntityTable table, WriteCoordinator writes, Forwarder? forwarder, ReadSettings reads, ResidentViews views)
+    public SetOperations(EngineDatabase database, EntityTable table, WriteCoordinator writes, Forwarder? forwarder, ReadSettings reads)
     {
         _database = database;
         Table = table;
         _writes = writes;
         _forwarder = forwarder;
         _reads = reads;
-        _views = views;
         _checksCollections = table.Layout.Structure.HoldsCollections;
     }
 
@@ -120,8 +117,8 @@ internal sealed class SetOperations : IUpdateExecutor
         var table = Table;
 
         return table.Keys.KeyKind == KeyKindEnum.Composite
-            ? table.TryView(KeyArgument.Composite(table, key), _views, prepare(this, input), viewer, out result)
-            : table.TryView(KeyArgument.Of(table, key), _views, prepare(this, input), viewer, out result);
+            ? table.TryView(KeyArgument.Composite(table, key), prepare(this, input), viewer, out result)
+            : table.TryView(KeyArgument.Of(table, key), prepare(this, input), viewer, out result);
     }
 
     // The lazy enumeration of EntityTable.TryReadNext (Enumeration), a new copy for every item, each
