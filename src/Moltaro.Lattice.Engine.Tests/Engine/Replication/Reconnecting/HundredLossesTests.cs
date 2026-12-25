@@ -16,6 +16,9 @@ public sealed class HundredLossesTests
 {
     private const int Losses = 100;
 
+    // Between two attempts. A loss soon after a return is followed by a pause.
+    private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(1);
+
     [Fact]
     public async Task A_child_that_lost_its_master_a_hundred_times_and_its_master_hold_what_they_held_after_the_first_time()
     {
@@ -33,7 +36,7 @@ public sealed class HundredLossesTests
         link.FromChild = (_, frame) =>
             ValueTask.FromResult<WireFrame?>(Volatile.Read(ref withheld) && frame.Kind == FrameKindEnum.WriteRequest ? Heartbeat(frame) : frame);
         var delivery = clocks[4];
-        await using var child = await OpenChildAsync(link, new EngineTestInputs
+        await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(link.Address, Pause, Pause), new EngineTestInputs
         {
             DeliveryTime = delivery,
             OperationTime = clocks[5],
@@ -79,12 +82,12 @@ public sealed class HundredLossesTests
             await pass.MasterEndedAsync();
         }
 
-        // The child tries at once; should it pause all the same, its clock goes on.
+        // Its clock goes on through the pauses.
         async Task PassAsync(int number)
         {
             await Eventually.HoldsAsync(() =>
             {
-                delivery.Advance(TimeSpan.FromMilliseconds(1));
+                delivery.Advance(Pause);
                 delivery.DeliverDueTimers();
                 return link.Passes.Count >= number;
             }, () => $"The child connected {link.Passes.Count} times, not {number}: it did not come back to its master by itself.");

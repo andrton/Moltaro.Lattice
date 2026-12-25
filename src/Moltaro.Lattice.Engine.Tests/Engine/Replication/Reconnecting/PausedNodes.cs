@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 // A master that holds piece 1, and a child of it behind a link, whose pauses run on a clock of the test.
 internal sealed class PausedNodes : ReturningNodes
 {
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
+    public static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     public ControlledTime Delivery { get; } = new();
 
@@ -18,6 +18,21 @@ internal sealed class PausedNodes : ReturningNodes
             ChildOptions(nodes.Link.Address, TimeSpan.FromMilliseconds(shortest), TimeSpan.FromMilliseconds(longest)),
             new EngineTestInputs { DeliveryTime = nodes.Delivery });
     });
+
+    public void Pass(TimeSpan time)
+    {
+        Delivery.Advance(time);
+        Delivery.DeliverDueTimers();
+    }
+
+    // The child loses its master, which stays away, and makes no attempt before the pause given.
+    public async Task LoseAsync(int nextPause)
+    {
+        var attempts = Link.Attempts;
+        Link.Cut(refusing: true);
+        await PauseArmedAsync(nextPause);
+        Assert.Equal(attempts, Link.Attempts);
+    }
 
     public Task PauseArmedAsync(int milliseconds) => PauseArmedAsync(Delivery, milliseconds);
 

@@ -438,11 +438,12 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// A ready child that loses its master connects again by itself, and goes on from the position it
     /// has applied while the master still holds what it lacks. The first attempt comes at once; the
-    /// pauses lie between the attempts after it.
-    /// They begin with this value again only when the child has caught up with its master, not as
-    /// soon as a connection stands, so a master that accepts connections and fails again is not
-    /// asked at the shortest pause each time. The child tries until it is closed, however long that
-    /// takes.
+    /// pauses lie between the attempts after it. A connection that is lost again soon counts as a
+    /// failed attempt: the next one comes after the next pause. The attempts begin again at once,
+    /// and the pauses with this value, only after a connection that lasted for at least
+    /// <see cref="LongestReconnectPause"/> and over which the child had caught up with its master.
+    /// So a master that accepts connections and fails each time is not asked without a pause. The
+    /// child tries until it is closed, however long that takes.
     /// </para>
     /// <para>
     /// An opening child pauses in the same way, and its open fails when <see cref="OpenTimeout"/>
@@ -474,6 +475,10 @@ public sealed class LatticeDatabaseOptions
     /// each time while the master is away. Lengthen it if many children together burden a master that
     /// is starting, but keep it well below the master's <see cref="SlowPeerTimeout"/>: a child that
     /// comes back later than that needs a new load if anything was written.
+    /// </para>
+    /// <para>
+    /// It is also how long a connection has to last before the attempts after its loss begin again
+    /// at once (<see cref="ShortestReconnectPause"/>).
     /// </para>
     /// <para>
     /// A ready child pauses for this long from the first time when an earlier attempt would not

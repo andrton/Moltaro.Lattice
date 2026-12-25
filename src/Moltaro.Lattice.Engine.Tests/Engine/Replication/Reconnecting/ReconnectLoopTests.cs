@@ -99,12 +99,13 @@ public sealed class ReconnectLoopTests
         await ResumedAsync(nodes.Child, nodes.Link);
     }
 
-    // A connection that stands and is lost before the child has caught up is one more attempt that failed: the pause goes
-    // on doubling, and the child does not try at once. Once it has caught up, the next loss begins anew.
+    // Lost before the child had caught up, however long it stood, or before it stood for the longest pause, a connection is
+    // one more attempt that failed: the pause goes on doubling, and the child does not try at once.
     [Fact]
-    public async Task The_pause_returns_to_the_shortest_when_the_child_has_caught_up_and_not_when_a_connection_stands()
+    public async Task The_attempts_begin_again_at_once_after_a_connection_that_stood_for_the_longest_pause_with_the_child_caught_up_and_not_before()
     {
-        await using var nodes = await PausedNodes.OpenAsync(100, 10_000);
+        const int Longest = 10_000;
+        await using var nodes = await PausedNodes.OpenAsync(100, Longest);
         nodes.Link.Cut(refusing: true);
         await nodes.Link.AttemptAsync(2);
         await nodes.PassPauseAsync(100);
@@ -124,10 +125,9 @@ public sealed class ReconnectLoopTests
         await nodes.PassPauseAsync(200);
         var standing = await nodes.Link.PassAsync(2);
         await Eventually.HoldsAsync(() => TransactionsOf(standing).Length > 0, "The master did not resume the child.");
-        var made = nodes.Link.Attempts;
-        nodes.Link.Cut(refusing: true);
-        await nodes.PauseArmedAsync(400);
-        Assert.Equal(made, nodes.Link.Attempts);
+        await BackAsync(nodes.Child, nodes.Link, pass: 2);
+        nodes.Pass(TimeSpan.FromMilliseconds(Longest));
+        await nodes.LoseAsync(nextPause: 400);
         await nodes.PassPauseAsync(400);
 
         Volatile.Write(ref holding, false);
@@ -135,11 +135,36 @@ public sealed class ReconnectLoopTests
         await nodes.PassPauseAsync(800);
         await ResumedAsync(nodes.Child, nodes.Link, pass: 3);
         await Eventually.AtAsync(nodes.Child, missed.Position);
+        nodes.Pass(TimeSpan.FromMilliseconds(Longest) - PausedNodes.Tick);
+        await nodes.LoseAsync(nextPause: 1_600);
+        await nodes.PassPauseAsync(1_600);
 
+        nodes.Link.Refusing = false;
+        await nodes.PassPauseAsync(3_200);
+        await ResumedAsync(nodes.Child, nodes.Link, pass: 4);
+        nodes.Pass(TimeSpan.FromMilliseconds(Longest));
         var attempts = nodes.Link.Attempts;
         nodes.Link.Cut(refusing: true);
         await nodes.Link.AttemptAsync(attempts + 1);
         await nodes.PassPauseAsync(100);
+    }
+
+    // The master takes the child back each time, and nobody writes, so that the child has caught up at once.
+    [Fact]
+    public async Task A_child_that_loses_its_master_again_a_moment_after_each_return_tries_after_the_next_pause()
+    {
+        await using var nodes = await PausedNodes.OpenAsync(100, 400);
+        nodes.Link.Cut();
+        await ResumedAsync(nodes.Child, nodes.Link);
+
+        var pass = 3;
+        foreach (var pause in new[] { 100, 200, 400, 400 })
+        {
+            await nodes.LoseAsync(pause);
+            nodes.Link.Refusing = false;
+            await nodes.PassPauseAsync(pause);
+            await ResumedAsync(nodes.Child, nodes.Link, pass++);
+        }
     }
 
     // The follower holds in the middle of its end. That no attempt comes meanwhile is watched for a moment only: an

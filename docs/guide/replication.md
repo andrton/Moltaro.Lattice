@@ -224,11 +224,14 @@ hangs up without an answer.
 
 ### How often a child tries
 
-Keep the defaults unless you have many children or need them back sooner. `ShortestReconnectPause`,
-100 milliseconds, is the pause after the first failed attempt. Each further pause is twice as long,
-up to `LongestReconnectPause`, 5 seconds. A child that opens pauses in the same way until its
-`OpenTimeout` has passed. Shorter pauses find the master sooner and cost it more attempts from every
-child while it starts. Lengthen them if many children together burden a master that is starting.
+Keep the defaults unless you have many children or need them back sooner. A child that loses its
+master tries at once. `ShortestReconnectPause`, 100 milliseconds, is the pause after the first failed
+attempt. Each further pause is twice as long, up to `LongestReconnectPause`, 5 seconds. A connection
+that is lost again within `LongestReconnectPause` counts as a failed attempt, so a child on a network
+that fails again and again is back a little later each time. A child that opens pauses in the same
+way until its `OpenTimeout` has passed. Shorter pauses find the master sooner and cost it more
+attempts from every child while it starts. Lengthen them if many children together burden a master
+that is starting.
 Keep `LongestReconnectPause` well below the master's `SlowPeerTimeout`: a child that comes back
 later than that needs a new load if anything was written. Values from one millisecond to one day are
 accepted, the shortest not above the longest; others give `InvalidConfiguration`.

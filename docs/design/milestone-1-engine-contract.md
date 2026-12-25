@@ -1810,10 +1810,14 @@ child that comes back without a turn, and a few children of one master need no s
 one Follower for each connection, one after the other, and between two of them the attempts
 to come back.
 
-**When.** After a connection over which the child had caught up, the first attempt comes at
-once and the pauses start from the shortest. A connection that was lost before the child had
-caught up does not start them again, so that a master that accepts the child and fails each
-time is not asked at the shortest pause for good. After a refusal every pause is the longest:
+**When.** The attempts of a child go up one ladder: at once, after `ShortestReconnectPause`,
+then after pauses that double up to `LongestReconnectPause`. Each loss and each failed attempt
+takes the next step. So the first loss after a load is followed by an attempt at once, and a
+second one a moment after the return by an attempt after the shortest pause. The ladder begins
+again only after a connection that stood for at least `LongestReconnectPause` and over which
+the child had caught up: a master that accepts the child and loses it each time would otherwise
+be asked without a pause for good. The time is that of the pauses, looked at when the connection
+has ended. After a refusal every pause is the longest:
 what the master said does not mend itself, but the address may lead to another master later.
 The attempts end when the child closes, at once, or is faulted, at the end of the pause.
 

@@ -70,10 +70,11 @@ internal sealed class FollowingLoop
     public void Start(CancellationToken closing) => Follow(_current, closing);
 
     // Runs until the child closes or is faulted, and ends after the last connection has. A child that has been Ready never
-    // gives up. An attempt comes at once only after a connection over which the child had caught up; otherwise the pauses go
-    // on, so that a master that accepts the child and fails again is not asked at the shortest pause each time.
+    // gives up: it tries at once, and then after pauses that grow. Each loss and each failed attempt takes the next of these
+    // steps, so that a master that accepts the child and loses it each time is not asked without a pause.
     public async Task RunAsync(CancellationToken closing)
     {
+        var atOnce = true;
         var pause = _connector.Pauses();
 
         while (true)
@@ -81,9 +82,10 @@ internal sealed class FollowingLoop
             // Everything of the connection has ended after this: its sender, its receiver, its calls and its applying.
             await _following.ConfigureAwait(false);
 
-            var atOnce = _current.CaughtUp;
-            if (atOnce)
+            // Only a connection that served the child for a while begins the steps again.
+            if (_current.CaughtUp && _current.Link.Age >= _options.LongestReconnectPause)
             {
+                atOnce = true;
                 pause = _connector.Pauses();
             }
 
@@ -100,8 +102,8 @@ internal sealed class FollowingLoop
                     return;
                 }
 
-                isBack = await TryReturnAsync(closing).ConfigureAwait(false);
                 atOnce = false;
+                isBack = await TryReturnAsync(closing).ConfigureAwait(false);
                 if (_current.IsRefused)
                 {
                     pause.Rest();

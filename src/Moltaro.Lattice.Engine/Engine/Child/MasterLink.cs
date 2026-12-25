@@ -24,6 +24,7 @@ internal sealed class MasterLink : IDisposable
     private readonly TimeProvider _time;
     private readonly MemoryBudget _budget;
     private readonly Action? _beforeRead;
+    private readonly long _accepted;
 
     public MasterLink(FrameConnection connection, HelloBody master, TimeSpan openTimeout, TimeProvider time, MemoryBudget budget,
         Action? beforeRead)
@@ -34,10 +35,14 @@ internal sealed class MasterLink : IDisposable
         _time = time;
         _budget = budget;
         _beforeRead = beforeRead;
+        _accepted = time.GetTimestamp();
     }
 
     // The Hello of the master: its database, its history and the fingerprint of its schema.
     public HelloBody Master { get; }
+
+    // How long ago the master accepted the child over it, on the clock of the pauses between two attempts.
+    public TimeSpan Age => _time.GetElapsedTime(_accepted);
 
     // The reading of the open, for one step of it: the next byte from the master within OpenTimeout, on the clock of
     // delivery, counted only while the child waits for bytes, so that a load that keeps arriving is not ended by it.

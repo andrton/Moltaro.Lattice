@@ -14,9 +14,10 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // still holds what the child lacks, and what the losses cost the reads of the child.
 //
 // The master is the database of the read scenarios (UserDatabase), MemoryOnly, accepting children on the
-// loopback interface; one child in the same process follows it. Both have the default options. A loss resets
-// the connection from the side of the master, which goes on: the child finds it broken and comes back by
-// itself. It is made under three loads of the master: idle, the ordinary profile of 200 changes a second, and
+// loopback interface; one child in the same process follows it. Both have the default options, but for the
+// pauses of the child: both are 1 ms, so that every loss, 20 ms after a return, is followed by an attempt at
+// once, as the first loss of a child is with the defaults. A loss resets the connection from the side of the
+// master, which goes on: the child finds it broken and comes back by itself. It is made under three loads of the master: idle, the ordinary profile of 200 changes a second, and
 // the full rate of one caller that awaits each write (UserWriter).
 //
 // For each load, beside one reader by key on the child, every 64th read timed:
@@ -222,6 +223,8 @@ internal static class ChildReturnScenario
                 Role = LatticeRoleEnum.Child,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
                 MasterUri = users.ListenUri,
+                ShortestReconnectPause = TimeSpan.FromMilliseconds(1),
+                LongestReconnectPause = TimeSpan.FromMilliseconds(1),
             }, new EngineTestInputs
             {
                 BeforeChildFollowing = () =>
