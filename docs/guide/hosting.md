@@ -268,6 +268,29 @@ store locked longer after a master is lost. On a PostgreSQL server that runs on 
 `tcp_user_timeout` takes precedence over the count of probes, so raising the count alone changes
 nothing.
 
+**When PostgreSQL is far away.** Skip this unless `ping` from the master's machine to PostgreSQL shows
+several milliseconds or more, and your application writes tens of MiB per second for minutes at a time.
+No commit and no read waits for a background save of the [base](#keeping-data-in-postgresql), but over
+a distance the saves can fall behind such writing: at 10 ms we measured 40 to 50 MiB/s. The journal then
+grows, and a close, or an open after a crash, takes longer. No confirmed write is lost.
+
+What limits a save is its send buffer: how much data may be on its way before the other side confirms
+it. The provider asks for 512 KiB for the saves and leaves the commits to the system. To make the saves
+faster, reopen the master after each step and compare how long a close takes right after heavy writing:
+
+1. On Linux, run `sysctl net.core.wmem_max` on the master's machine, for a container on its host. Linux
+   cuts a buffer that a program asks for to this value and reports nothing. If it is below 524288, often
+   212992, even the default is cut: to about 20 MiB/s at 10 ms, by calculation. Raise it to 4194304,
+   which also prepares step 2.
+2. If that is not enough, add `Socket Send Buffer Size=4194304`, in bytes, to the connection string. In
+   our measurement at 10 ms a save then took a little over half the time. Do this only if both hold:
+   - On Linux, `net.core.wmem_max` is at least 4194304. The size applies to the commits too, and one
+     that is cut slows large commits, whose buffer Linux otherwise grows up to 4 MiB by itself.
+   - The network has plenty of bandwidth. On a slow one, by calculation below about 14 Mbit/s with the
+     default timeouts, a save can fail each time it is tried: no confirmed write is lost, but the journal
+     grows. If `CheckpointFailures` in the [local status](replication.md#checking-local-status) goes on
+     counting, remove the setting.
+
 **What the provider fixes.** The provider also fixes the settings that could break its work, and
 overrides what a role or a database sets, on its own sessions only: `search_path` to `pg_catalog`,
 `synchronous_commit` to `on`, `default_transaction_isolation` to `read committed`,
