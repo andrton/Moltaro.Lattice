@@ -14,8 +14,9 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     // The connect timeout of the provider's connection, twice of which the driver may take to end a call on a silent
-    // network, and what the end may lag behind that (ProgressingTransferTests).
-    private const int ConnectSeconds = 2;
+    // network, and what the end may lag behind that (ProgressingTransferTests). It is the default of Npgsql, not the minute
+    // that the connection string of the tests gives (PostgreSqlLane).
+    private static readonly int ConnectSeconds = new NpgsqlConnectionStringBuilder().Timeout;
     private static readonly TimeSpan EndOfCall = DefaultAttempt + (2 * TimeSpan.FromSeconds(ConnectSeconds)) + TimeSpan.FromSeconds(10);
 
     // The values a call carries, each half of a statement: the first statement of a save arrives whole before the store
