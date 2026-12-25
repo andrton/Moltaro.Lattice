@@ -32,9 +32,9 @@ internal static class ReconnectSample
             Console.WriteLine("Grace was not saved: the child has no master now.");
         }
 
-        // A durable master would load its data here, and a child that had every change would go on
-        // from there without loading anything. A MemoryOnly master starts a new, empty database, so the
-        // child cannot go on. It finds the master by itself and says so.
+        // A durable master would load its data here. A child that had every change would go on from there
+        // without loading anything, if nobody wrote before it was back. A MemoryOnly master starts a new,
+        // empty database, so the child cannot go on. It finds the master by itself and says so.
         await using var restarted = await OpenMasterAsync(schema, address);
         var status = await WaitForStatusAsync(child, status => status.Reason == LatticeStatusReasonEnum.ReloadRequired);
         Console.WriteLine($"The child found the new master and reports {status.Reason}. Its reads stay stale.");

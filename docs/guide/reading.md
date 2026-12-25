@@ -149,13 +149,13 @@ User? read = child.Set<User>().Get(ada.Id);
   failed over to a standby that had not received the write
   ([hosting](hosting.md#keeping-data-in-postgresql)). Waiting again does not help.
 
-  On a child, first look at `GetLocalStatus()` when a wait fails with `HistoryMismatch`, or keeps
-  timing out. If its `Connection` is `Disconnected`, the child itself is out of date. It
-  [connects again by itself](replication.md#when-a-child-falls-behind-or-disconnects), so wait
-  again; with the `Reason` `ReloadRequired` it cannot go on, and you
-  [open a new child](replication.md#when-a-child-has-to-load-again) and wait there. If it is
-  connected and the position still times out, wait for it on the master, which answers
-  `HistoryMismatch` at once when it does not hold the write.
+  On a child, first look at `GetLocalStatus()`. If its `Connection` is `Disconnected`, the child
+  itself is out of date. After `SynchronizationTimeout`, wait again: it
+  [connects again by itself](replication.md#when-a-child-falls-behind-or-disconnects). After
+  `HistoryMismatch`, waiting on this child does not help: wait on another node. If its `Reason` is
+  `ReloadRequired`, [open a new child](replication.md#when-a-child-has-to-load-again) and wait there.
+  If the child is connected and the position still times out, wait for it on the master, which
+  answers `HistoryMismatch` at once when it does not hold the write.
 
   Once a master or a connected child answers `HistoryMismatch`, drop the position, read what
   the database holds now, and decide whether to make the write again.

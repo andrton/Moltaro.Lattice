@@ -135,11 +135,21 @@ of its own timeout. Values from three milliseconds to one day are accepted; othe
 
 ## When a child falls behind or disconnects
 
-Suppose the master restarts, or the network between the nodes fails for a few seconds. A child
-that loses its master connects again by itself: at once, then after pauses that grow from 100
-milliseconds to 5 seconds, for as long as it is open. In most cases it goes on from the last change
-it has applied, without loading anything, and you do nothing. Meanwhile it is `Ready` and
-`Disconnected`:
+Suppose the network between the nodes fails for a few seconds. The child connects again by itself
+and goes on from the last change it has applied. It loads nothing, and you do nothing. It tries at
+once, then after pauses that grow from 100 milliseconds to 5 seconds, for as long as it is open.
+After a longer outage or a restart of the master you may have to replace the child:
+
+| What happened | What the child does |
+| --- | --- |
+| The network was gone for less than about 30 seconds | It goes on, unless more was written than `PendingDeliveryByteLimit` allows. |
+| The network was gone for a minute, or an hour | It goes on if nothing was written meanwhile. Otherwise it reports `ReloadRequired`. |
+| A durable master was restarted | It goes on if it has every change and nobody writes before it is back. Otherwise it reports `ReloadRequired`. On a busy database, expect that. |
+| A `MemoryOnly` master was restarted | It reports `ReloadRequired`: the master started a new database. |
+| The master moved to another address | It keeps trying the old one. Open a new child with the new `MasterUri`. |
+| Its address now leads to a database of another name | It reports `MasterRefused`. |
+
+Until the child is back it is `Ready` and `Disconnected`:
 
 | What you call on a disconnected child | What happens |
 | --- | --- |
@@ -148,46 +158,55 @@ it has applied, without loading anything, and you do nothing. Meanwhile it is `R
 | A write, or a lock | It fails with `Unavailable`. Nothing was executed. Try again when the child is connected. |
 | `GetOperationStatusAsync` | It answers `Unknown`. Ask again when the child is connected. |
 
-What was in flight when the connection ended belonged to that connection:
+A new connection does not carry on what was under way when the old one ended:
 
 - **A write.** The database never sends it a second time. `Unavailable` says that it did not run.
   `IndeterminateOutcome` says that it may have run: once the child is connected, look it up by its
   operation ID ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)). A write the
   master had already confirmed only waits until the child has applied it, and succeeds if the child
-  is back in time.
+  is back in time. If it is not back in time, the write ends in `SynchronizationTimeout` with a
+  `CommittedPosition`: it is saved, so do not repeat it.
 - **A lock.** It is lost, and connecting again does not bring it back.
   [Take it again](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent) before you go on.
 
 ### When a child has to load again
 
-A child that is away cannot follow, so the master keeps the changes it lacks, within the same
-limits as for a connected child that is slow: 30 seconds (`SlowPeerTimeout`) and
-`PendingDeliveryByteLimit`. A child that is connected but falls further behind than that, for
-example in a long pause while orders keep arriving, is disconnected by the same limits. The other
-children go on.
+While a child is away, the master keeps the changes it misses: for 30 seconds (`SlowPeerTimeout`),
+and up to `PendingDeliveryByteLimit`. The same limits hold for a connected child that is slow. Past
+them the master disconnects it. The other children go on.
 
 When the master no longer has what the child lacks, only a new load helps. The child then reports
 `Disconnected` with the reason `ReloadRequired`. It still answers reads, but they are stale and stay
 so: the child does not load again by itself yet. Watch for this reason, for example in a health
-check, and replace the child:
+check:
+
+```csharp
+var needsNewChild = child.GetLocalStatus().Reason == LatticeStatusReasonEnum.ReloadRequired;
+```
+
+Until you replace the child, no wait for a newer position on it succeeds, and most take their full
+time, 10 seconds by default, before they fail. Replace it like this:
 
 1. If a write was in flight, keep its operation ID and its inputs, outside the process if you
    will restart it.
 2. Dispose the child and open a new one with the same options. It loads the current data.
    If the database comes from dependency injection, restart the process: it opens a new child.
-3. Check the outcome of that write on the new child.
+3. Check the outcome of that write on the new child. If the lookup fails with `HistoryMismatch`, the
+   master started a new database and the write is gone with the old one. Read what the database
+   holds now and decide whether to make it again.
 
-[ReconnectSample.cs](../../src/Moltaro.Lattice.Samples/Replication/ReconnectSample.cs) shows both.
+[ReconnectSample.cs](../../src/Moltaro.Lattice.Samples/Replication/ReconnectSample.cs) shows a child
+that loses its master and is then replaced.
 
 This happens when:
 
 - the child was away longer than the limits allow, and changes were made meanwhile;
 - a `MemoryOnly` master was opened again, since it starts a new database;
-- a durable master was opened again while the child lacked a change. A child that had every
-  change goes on;
+- a durable master was opened again, and the child lacked a change or somebody wrote before it was
+  back;
 - PostgreSQL failed over and lost writes that the child holds;
-- the child connects through a proxy that ends connections in order when it loses them. To the master
-  this looks like a child that was closed, so it keeps nothing for it.
+- the child connects through a proxy that closes the connection normally when the child is cut off.
+  The master then takes the child for closed and keeps nothing for it.
 
 ### When the master refuses the child
 
@@ -197,8 +216,9 @@ address, the name or the version. The child asks again every 5 seconds, so it co
 once the master accepts it. If the mistake is in the options of the child, open it again with the
 right ones.
 
-A child that keeps reporting `ConnectionLost` reaches no master, or one that ends the connection at
-once. Check the address, the port and whether the master runs. If it does, compare the versions of
+If a child stays `Disconnected` with `MasterClosed`, `ConnectionLost` or `MasterTimeout`, no master
+has answered it since. The reason says how the connection ended, not why the child is not back.
+Check the address, the port and whether the master runs. If it does, compare the versions of
 Lattice on both nodes: a master of a very different version cannot read what the child asks, and
 hangs up without an answer.
 
@@ -208,8 +228,10 @@ Keep the defaults unless you have many children or need them back sooner. `Short
 100 milliseconds, is the pause after the first failed attempt. Each further pause is twice as long,
 up to `LongestReconnectPause`, 5 seconds. A child that opens pauses in the same way until its
 `OpenTimeout` has passed. Shorter pauses find the master sooner and cost it more attempts from every
-child while it starts. Values from one millisecond to one day are accepted, the shortest not above
-the longest; others give `InvalidConfiguration`.
+child while it starts. Lengthen them if many children together burden a master that is starting.
+Keep `LongestReconnectPause` well below the master's `SlowPeerTimeout`: a child that comes back
+later than that needs a new load if anything was written. Values from one millisecond to one day are
+accepted, the shortest not above the longest; others give `InvalidConfiguration`.
 
 ### Delivery settings on the master
 
@@ -224,7 +246,10 @@ disconnects a child you want to keep, or when children that start together fail 
   from its publication, even while loading or disconnected. It also limits a stalled send, and gives all
   connections together that long to finish when the master closes. A new connection has a third
   of it to introduce itself. Increase `SlowPeerTimeout` for a long load under writes if the
-  extra retention and longer shutdown are acceptable. Raise `OperationRetention` with it, so
+  extra retention and longer shutdown are acceptable. Raise it, and `PendingDeliveryByteLimit`
+  with it, if your network fails for longer than 30 seconds and the children should go on without a
+  new load. The master then holds more memory for a child that is away. Raise
+  `OperationRetention` with `SlowPeerTimeout`, so
   that a write through a child still reaches the master within the window of its ID; otherwise
   such a write can be refused with `OperationExpired`
   ([writes through a child](writes-and-outcomes.md#writes-through-a-child)).
@@ -271,7 +296,7 @@ new object: check on demand or on a timer, not in a busy loop.
 | Observation | What to check |
 | --- | --- |
 | `Connected` with `Memory` or `RootSlots` | The child waits for space to receive or apply a change. Check its budget and let long reads finish; it resumes when space returns. |
-| `Ready` and `Disconnected` | The child [connects again by itself](#when-a-child-falls-behind-or-disconnects). `MasterClosed` is an orderly end of the stream, `ConnectionLost` a transport loss, `Unknown` no more specific cause. If it lasts, check the address, the network and the version of the master. |
+| `Ready` and `Disconnected` | The child [connects again by itself](#when-a-child-falls-behind-or-disconnects). `MasterClosed`: the master was closed. `ConnectionLost`: the connection broke. `Unknown`: the cause is not known. If it lasts, check the address, the network and the version of the master. |
 | `MasterTimeout` | The child read no byte from its master in time. Check the connection and the load on both nodes. |
 | `WriteTimeout` | A forwarded write or lookup timed out after the sender took it, and the child disconnected. Look up the write once it is connected again. |
 | `MasterRefused` | The master is another database, not a master, or another version. [Correct it](#when-the-master-refuses-the-child); the child then comes back by itself. |

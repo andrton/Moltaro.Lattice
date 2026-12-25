@@ -444,11 +444,13 @@ the same time.
 ([when a child falls behind or disconnects](replication.md#when-a-child-falls-behind-or-disconnects)).
 Until it is back it still answers reads, but registrations and every other save on that server fail,
 and a request whose cookie carries a position the child has not reached waits for the
-`SynchronizationTimeout` and then gets `503`; the cookie stays. After a longer outage or a restart of
-the master the child can report `ReloadRequired` in `GetLocalStatus()`: it cannot go on by itself.
-After a restart of a MemoryOnly master the cookie is then deleted instead, and the requests after it
-are served from the replaced data. Restart the process of that server: it opens a new child, which
-loads the current data.
+`SynchronizationTimeout` and then gets `503`; the cookie stays.
+
+After a longer outage or a restart of the master the child can report `ReloadRequired` in
+`GetLocalStatus()`. It then keeps serving old data until you restart the process of that server,
+which opens a new child with the current data. If the master was MemoryOnly, a request that carries a
+save made since its restart gets `503` and its cookie is deleted. The next request is served from the
+old data.
 
 The [Identity sample](../../src/Moltaro.Lattice.Samples/Hosting/IdentitySample.cs) registers a user,
 checks a password, and adds a role, an external login and a passkey.

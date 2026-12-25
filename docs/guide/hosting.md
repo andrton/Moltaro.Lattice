@@ -184,9 +184,9 @@ until it has caught up.
 
 If a failover lost writes all the same, nothing brings them back. Close the master, open it
 again, and replace the children that report `ReloadRequired`: they still hold the lost writes
-([when a child has to load again](replication.md#when-a-child-has-to-load-again)). A child without
-any goes on by itself. A wait for the position of a
-lost write then fails instead of returning other data
+([when a child has to load again](replication.md#when-a-child-has-to-load-again)). A child that
+holds none of them goes on by itself if nobody wrote before it was back. A wait for the position of
+a lost write then fails instead of returning other data
 ([reading your own writes](reading.md#reading-your-own-writes)); positions from before the loss
 stay valid. Read what the database holds now, and decide whether to make the writes again.
 
@@ -456,9 +456,9 @@ as a new one does.
 The master also stops reading from a child while it has no memory for a reply that child has
 not taken yet. In any of these pauses it disconnects the child when:
 
-- the child takes its replies too slowly, for about `SlowPeerTimeout` in all;
-- the changes the child has not confirmed pass the master's `PendingDeliveryByteLimit`; or
-- the oldest of those changes becomes `SlowPeerTimeout` old.
+- the child takes its replies too slowly, for about `SlowPeerTimeout` in all; or
+- the changes the child has not confirmed pass the master's `PendingDeliveryByteLimit`. Their age
+  does not count during such a pause.
 
 The child connects again by itself, or reports `ReloadRequired` when the master kept too little for
 it ([when a child has to load again](replication.md#when-a-child-has-to-load-again)). If this

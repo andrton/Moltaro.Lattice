@@ -22,8 +22,11 @@ var department = departments.Get(42L)
     ?? throw new InvalidOperationException("Department 42 is missing.");
 
 department.Budget += increase;
-await departments.ReplaceAsync(department, cancellationToken);
+await departments.ReplaceAsync(department, edit.LockLostToken);
 ```
+
+The write takes `LockLostToken`, so it is not sent if the lock has been lost
+([why](#skip-work-if-someone-else-is-busy)).
 
 With both editors using the lock, the second reads the first editor's change.
 The two increases leave 125. Await the write inside the scope.
@@ -82,9 +85,12 @@ the master is lost: the child [connects again by
 itself](replication.md#when-a-child-falls-behind-or-disconnects) and can write again, but the
 lock is gone and another caller may be writing under it. A write that was given
 `LockLostToken` is never sent once the lock is lost. A linked token learns of the loss a
-moment later, and a write given neither token simply runs. Where a lost update would hurt,
-give the write the revision you read as well: it is then refused with `RevisionConflict` if
-the next holder changed the entity.
+moment later, and a write given neither token simply runs.
+
+Where a lost update would hurt, let the database check for it too. Declare a
+[version](writes-and-outcomes.md#versions) on the entity type: the replace then fails with
+`RevisionConflict` if the next holder changed the entity. A partial update takes the revision from
+`TryGet` instead: `await update.CommitAsync(revision, handle.LockLostToken)`.
 
 An immediate try returns `null` on contention. To give a competing edit
 200 milliseconds to finish, pass `TimeSpan.FromMilliseconds(200)` between the
@@ -165,12 +171,16 @@ While it holds the lock:
    does, and stop when it is signalled. The signal can come late, so make an
    e-mail or a call to another system safe to repeat.
 
-After the loss:
+You notice the loss when `LockLostToken` is signalled: the work or the write then
+usually ends in `OperationCanceledException`, although your caller cancelled
+nothing. After the loss:
 
 1. Take the exclusive lock again before you write anything, and read the data
    again under it. The child
    [connects again by itself](replication.md#when-a-child-falls-behind-or-disconnects);
-   until then a lock request fails with `Unavailable`. A write without the lock
+   until then a lock request fails with `Unavailable`. If the child reports
+   `ReloadRequired`, [replace it](replication.md#when-a-child-has-to-load-again)
+   first: it will not connect by itself. A write without the lock
    can overwrite the work of the next holder.
 2. If a write was in flight,
    [look up its outcome](writes-and-outcomes.md#looking-up-a-write).
