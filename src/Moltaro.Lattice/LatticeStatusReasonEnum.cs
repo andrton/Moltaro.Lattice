@@ -46,8 +46,9 @@ public enum LatticeStatusReasonEnum
     /// version of the protocol. Somebody has to correct the address, the options or the version of
     /// one of the two. The child stays ready for local reads, which can be stale, and asks again
     /// every <see cref="LatticeDatabaseOptions.LongestReconnectPause"/>, so it comes back by itself
-    /// once the master accepts it. A child that is still opening does not report this reason: its
-    /// open fails at once.
+    /// once the master accepts it. The reason stays until a master answers again, also when an attempt
+    /// reaches nobody. A child that is still opening does not report this reason: its open fails at
+    /// once.
     /// </summary>
     MasterRefused = 9,
 
