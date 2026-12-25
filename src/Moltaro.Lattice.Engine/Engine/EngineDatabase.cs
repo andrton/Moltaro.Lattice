@@ -989,9 +989,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            await CloseAsync(CancellationToken.None).ConfigureAwait(false);
+            // Decided before the close of the failed open, which would look like one the application asked for.
+            var failure = ChildLoad.OpenFailure(exception, cancellationToken, IsClosed, _options.MasterUri, _options.OpenTimeout);
 
-            var failure = ChildLoad.OpenFailure(exception, cancellationToken, _closing.IsCancellationRequested, _options.MasterUri, _options.OpenTimeout);
+            await CloseAsync(CancellationToken.None).ConfigureAwait(false);
 
             if (ReferenceEquals(failure, exception))
             {
