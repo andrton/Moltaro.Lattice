@@ -88,8 +88,9 @@ when capacity returns.
 
 Suppose a machine loses power, or a network cable is pulled. Nothing tells the other end that
 the connection is gone. So each end listens for the other: a node with nothing to send still
-sends a small heartbeat every 10 seconds, and a node that receives nothing for 30 seconds
-treats the other as lost. That time is `PeerSilenceTimeout`. Every byte that arrives starts it
+sends a small heartbeat every few seconds, and a node that receives nothing for a while
+treats the other as lost. That time is `PeerSilenceTimeout`: 30 seconds on a master and 20 on a
+child, unless you set it. Every byte that arrives starts it
 again, and a byte has arrived once it reaches the machine, even when the instance there is too
 busy to read it.
 
@@ -107,7 +108,7 @@ and you [open a new child](#when-a-child-falls-behind-or-disconnects) to go on.
 | Its process ended, and its machine runs | The system closes the connection, so the master usually notices at once. |
 | Its machine died | The master notices after its `PeerSilenceTimeout`. |
 | It is cut off from the network, but still runs | Each end notices by itself, after its own `PeerSilenceTimeout`. Until then the child believes that it is connected. |
-| Its process was frozen, in a debugger or a suspended virtual machine | A pause of less than two thirds of the timeout, 20 seconds by default, usually changes nothing. After a longer one the child can find itself disconnected. |
+| Its process was frozen, in a debugger or a suspended virtual machine | A pause of less than two thirds of the master's timeout, 20 seconds by default, usually changes nothing. After a longer one the child can find itself disconnected. |
 | It runs, but blocking calls, such as `Task.Wait`, hold every thread of its thread pool | It sends no heartbeats until a thread is free, so the same holds as for a frozen process. |
 | It is busy with a large change, or waits for memory | It still sends heartbeats, so it is not silent. But the master disconnects it if it has not applied a change within the master's `SlowPeerTimeout`. |
 
@@ -116,8 +117,10 @@ The default suits most applications. If you change it, change it on the node tha
 - **Shorten it** when callers wait for locks that a dead child may hold. Do so on the master and
   on its children alike, since a child that is cut off goes on working
   [under a lock it has lost](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent)
-  until it notices by itself. The price is that a healthy node that pauses can be disconnected
-  too, and a child then has to load all its data again.
+  until it notices by itself. Keep the value of a child at two thirds of the master's, or below,
+  as the defaults do: the child then usually notices before its locks go on. The price is that a
+  healthy node that pauses can be disconnected too, and a child then has to load all its data
+  again.
 - **Lengthen it** when your machines or your network pause for longer and recover, as a virtual
   machine can while it is moved: on the master for children that pause, on the children for a
   master that pauses, on all of them for the network. Raise `SlowPeerTimeout` on the same nodes.

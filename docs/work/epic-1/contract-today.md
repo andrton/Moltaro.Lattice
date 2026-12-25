@@ -116,8 +116,8 @@ waits, within `OpenTimeout`, and listens at every address of its machine that th
 to, all at one port, or its open fails; `ListenUri` reports the host as given. A connection has a
 third of the master's `SlowPeerTimeout` to send its Hello.
 Since [S34](sprints/s34.md), part 1, a master notices a silent child as a child notices its
-master: `PeerSilenceTimeout`, 30 seconds by default, is each node's own wait for the next byte
-of the other, and each asks the other in the handshake for a heartbeat after a third of it
+master: `PeerSilenceTimeout`, by default 30 seconds on a master and 20 on a child, is each node's
+own wait for the next byte of the other, and each asks the other in the handshake for a heartbeat after a third of it
 without a send (protocol version 6). A child that is silent for longer is lost: its connection is
 reset, its waiting lock requests go, and its locks go to the next callers once the writes the
 master accepted from it have settled.

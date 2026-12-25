@@ -315,9 +315,10 @@ state for local reads. To resume replication, open a new child. Automatic
 reconnection and reload are planned.
 
 Once a child is open, each node waits up to its own `PeerSilenceTimeout` for
-the next byte from the other. The default is 30 seconds. A node with
-nothing to send gives a heartbeat every 10 seconds by default. A heartbeat
-says nothing about freshness and needs no acknowledgement. A child that
+the next byte from the other. The default is 30 seconds on a master and
+20 seconds on a child. A node with nothing to send gives a heartbeat after a
+third of the time the other waits. A heartbeat says nothing about freshness
+and needs no acknowledgement. A child that
 reads no byte for that time reports `Disconnected` with `MasterTimeout`.
 A master ends the connection of a child it read no byte from, and the
 [advisory locks](../decisions/advisory-locks.md) of that child end as on any

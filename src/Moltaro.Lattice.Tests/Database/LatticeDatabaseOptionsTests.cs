@@ -354,6 +354,85 @@ public sealed class LatticeDatabaseOptionsTests
         ConcurrentChildLoadLimit = limit,
     };
 
+    [Fact]
+    public void A_child_pauses_100_milliseconds_first_and_5_seconds_at_most_between_two_attempts_by_default()
+    {
+        var options = new LatticeDatabaseOptions();
+
+        Assert.Equal(TimeSpan.FromMilliseconds(100), options.ShortestReconnectPause);
+        Assert.Equal(TimeSpan.FromSeconds(5), options.LongestReconnectPause);
+    }
+
+    // Only a child pauses, and either role refuses what no child could use.
+    [Theory]
+    [InlineData(LatticeRoleEnum.Master, true)]
+    [InlineData(LatticeRoleEnum.Master, false)]
+    [InlineData(LatticeRoleEnum.Child, false)]
+    public void Reconnect_pauses_from_one_millisecond_through_one_day_are_valid_on_both_roles_when_the_shortest_is_not_above_the_longest(LatticeRoleEnum role, bool listening)
+    {
+        var tick = TimeSpan.FromTicks(1);
+        var least = TimeSpan.FromMilliseconds(1);
+        var day = TimeSpan.FromDays(1);
+
+        PauseOptions(role, listening, least, least).Validate();
+        PauseOptions(role, listening, least, day).Validate();
+        PauseOptions(role, listening, least + tick, least + tick).Validate();
+        PauseOptions(role, listening, day - tick, day).Validate();
+        PauseOptions(role, listening, day, day).Validate();
+    }
+
+    [Theory]
+    [InlineData(LatticeRoleEnum.Master, true)]
+    [InlineData(LatticeRoleEnum.Master, false)]
+    [InlineData(LatticeRoleEnum.Child, false)]
+    public async Task Reconnect_pauses_out_of_their_range_or_with_the_shortest_above_the_longest_are_refused_at_validation_and_at_open_on_both_roles(LatticeRoleEnum role, bool listening)
+    {
+        var tick = TimeSpan.FromTicks(1);
+        var least = TimeSpan.FromMilliseconds(1);
+        var day = TimeSpan.FromDays(1);
+
+        foreach (var pause in new[] { least - tick, TimeSpan.Zero, -tick, Timeout.InfiniteTimeSpan, TimeSpan.MinValue })
+        {
+            await ExpectInvalidAsync(pause, day, nameof(LatticeDatabaseOptions.ShortestReconnectPause));
+        }
+
+        foreach (var pause in new[] { day + tick, TimeSpan.MaxValue, least - tick, TimeSpan.Zero, Timeout.InfiniteTimeSpan })
+        {
+            await ExpectInvalidAsync(least, pause, nameof(LatticeDatabaseOptions.LongestReconnectPause));
+        }
+
+        await ExpectInvalidAsync(day + tick, day + tick, nameof(LatticeDatabaseOptions.ShortestReconnectPause));
+        await ExpectInvalidAsync(least + tick, least, nameof(LatticeDatabaseOptions.ShortestReconnectPause));
+
+        async Task ExpectInvalidAsync(TimeSpan shortest, TimeSpan longest, string named)
+        {
+            var options = PauseOptions(role, listening, shortest, longest);
+            var refusals = new[]
+            {
+                Assert.Throws<LatticeException>(options.Validate),
+                await Assert.ThrowsAsync<LatticeException>(() => LatticeDatabase.OpenAsync(options).AsTask().WaitAsync(TestWait.Bound)),
+            };
+
+            Assert.All(refusals, refusal =>
+            {
+                Assert.Equal(LatticeErrorEnum.InvalidConfiguration, refusal.Error);
+                Assert.Contains(named, refusal.Message);
+            });
+        }
+    }
+
+    private static LatticeDatabaseOptions PauseOptions(LatticeRoleEnum role, bool listening, TimeSpan shortest, TimeSpan longest) => new()
+    {
+        DatabaseName = TestOptions.DatabaseName,
+        Role = role,
+        PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+        Schema = role == LatticeRoleEnum.Master ? Schema : null,
+        ListenUri = listening ? Master : null,
+        MasterUri = role == LatticeRoleEnum.Child ? Master : null,
+        ShortestReconnectPause = shortest,
+        LongestReconnectPause = longest,
+    };
+
     // The open timeout (LatticeDatabaseOptions.OpenTimeout): 30 seconds by default, finite and positive, and
     // checked by Validate for every role: a child waits for its master by it, and a master bounds by it its
     // own open, the lookup of its host name and the wait of a connected child for its turn to load.

@@ -118,7 +118,7 @@ lose ownership too. Disposal preserves an exception from your code.
 
 Suppose a child holds `department:42` and its machine loses power. Nothing tells
 the master. Once it has heard nothing from the child for its
-`PeerSilenceTimeout`, 30 seconds by default, it ends the connection of the
+`PeerSilenceTimeout`, 30 seconds by default on a master, it ends the connection of the
 child. The lock goes to the next caller when every write that the master had
 accepted from the child has taken effect or failed for good. That can take
 longer while PostgreSQL is unavailable.
@@ -129,11 +129,11 @@ A child that still runs can lose its lock in the same way:
   blocking calls held every thread of its thread pool for as long. It learns of
   the loss soon after it runs again.
 - **It is cut off from the network.** It goes on running, and learns of the loss
-  only after its own `PeerSilenceTimeout`. With the defaults, that can be up to
-  about 10 seconds after the next caller got the lock, because the master may
-  have heard from the child for the last time 10 seconds before the cut. It can
-  take longer, up to the child's whole timeout, if the network fails in one
-  direction first, if the operating system of the master gives up the
+  only after its own `PeerSilenceTimeout`, 20 seconds by default. That is
+  usually before the next caller gets the lock: the master may have heard from
+  the child for the last time 10 seconds before the cut, and then waits
+  20 seconds more. It can take longer, up to the child's whole timeout, if the
+  network fails in one direction first, if the operating system of the master gives up the
   connection early, or if the master writes a lot right after the cut, stops or
   is replaced. It takes longer still if the child is busy with a large change.
 
@@ -177,10 +177,11 @@ already get it, do one of these:
 - Let the callers wait longer: raise `LockAcquisitionTimeout` where they run, or
   pass a longer timeout for one request. They then also wait longer for a
   holder that is alive.
-- Shorten `PeerSilenceTimeout`, for example to 10 seconds, on the master **and**
-  on its children. On the master alone, a child that is cut off would go on for
-  longer under a lock that another caller already holds. A healthy child that
-  pauses for more than about 6 seconds can then lose its locks as well. See
+- Shorten `PeerSilenceTimeout`, for example to 9 seconds on the master **and**
+  6 seconds on its children. On the master alone, a child that is cut off would
+  go on for longer under a lock that another caller already holds. A healthy
+  child that pauses for more than about 6 seconds can then lose its locks as
+  well. See
   [how to choose the value](replication.md#when-the-other-end-goes-quiet).
 
 ## Names

@@ -6,7 +6,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 
 internal static class MasterSilence
 {
-    internal static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+    // Of a child; and how often its master then gives a sign of life: a third of it, in whole milliseconds.
+    internal static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(20);
+
+    internal static readonly TimeSpan DefaultInterval = TimeSpan.FromMilliseconds(6_666);
 
     internal static WireFrame Heartbeat(ulong sequence) =>
         WireFrame.Make((FrameKindEnum)13, 0, 0, sequence, []);

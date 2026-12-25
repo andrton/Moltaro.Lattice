@@ -946,7 +946,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     }
 
     // How often this node asks its peer for a sign of life: a third of the timeout, so that a late one does not end it.
-    private int HeartbeatIntervalMilliseconds => (int)(_options.PeerSilenceTimeout.Ticks / (3 * TimeSpan.TicksPerMillisecond));
+    private int HeartbeatIntervalMilliseconds => (int)(_options.PeerSilenceTimeoutInForce.Ticks / (3 * TimeSpan.TicksPerMillisecond));
 
     // Inside the close barrier, so shutdown finds the listener even if it races startup.
     // A MemoryOnly master needs a new identity only if it accepts children.
@@ -962,7 +962,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var capture = new Capture(parts.Arena, parts.Roots, _epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
             var forwarded = new ForwardedWrites(parts.Coordinator, _lifecycle, parts.Tables, parts.Arena, _locks, parts.Clock);
             var listener = ChildListener.Start(listenUri, addresses!, capture, forwarded, _options.OpenTimeout, _options.ConcurrentChildLoadLimit,
-                _options.PeerSilenceTimeout, _testInputs);
+                _options.PeerSilenceTimeoutInForce, _testInputs);
 
             lock (_stateLock)
             {

@@ -9,12 +9,24 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 
 public sealed class HeartbeatHandshakeTests
 {
+    // A child that is cut off learns of its loss before its master hands its locks on: it waits two thirds of what its
+    // master waits.
     [Fact]
-    public void A_child_by_default_allows_thirty_seconds_for_a_complete_frame()
+    public async Task By_default_a_child_waits_twenty_seconds_for_its_master_and_a_master_thirty_for_each_child()
     {
-        Assert.Equal(DefaultTimeout, new LatticeDatabaseOptions().PeerSilenceTimeout);
-        Assert.Equal(8, (int)LatticeStatusReasonEnum.MasterTimeout);
-        Assert.Equal(13, (int)FrameKindEnum.Heartbeat);
+        Assert.Null(new LatticeDatabaseOptions().PeerSilenceTimeout);
+        var silence = new ControlledTime();
+        var childSilence = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema,
+            new EngineTestInputs { SilenceTime = new ControlledTime(), ChildSilenceTime = childSilence });
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address,
+            new EngineTestInputs { SilenceTime = silence, ChildSilenceTime = new ControlledTime() });
+
+        Assert.Equal(6_666, ReadInterval(relay.FromChild[0]));
+        Assert.Equal(10_000, ReadInterval(relay.FromMaster[0]));
+        await Eventually.HoldsAsync(() => silence.HasTimerDueIn(TimeSpan.FromSeconds(20)), "The child does not wait 20 seconds for its master.");
+        await Eventually.HoldsAsync(() => childSilence.HasTimerDueIn(TimeSpan.FromSeconds(30)), "The master does not wait 30 seconds for its child.");
     }
 
     [Theory]
@@ -137,7 +149,7 @@ public sealed class HeartbeatHandshakeTests
     {
         await using var master = await ReplicationNodes.OpenPatientMasterAsync(PieceSchema.Schema);
         var handshake = await Handshake.RecordAsync(master);
-        Assert.Equal(10_000, handshake.Child.HeartbeatIntervalMilliseconds);
+        Assert.Equal(DefaultInterval.TotalMilliseconds, handshake.Child.HeartbeatIntervalMilliseconds);
         using var peer = await Peer.ConnectAsync(master.ListenUri!);
         await peer.SendAsync(handshake.HelloWith(handshake.Child with
         {

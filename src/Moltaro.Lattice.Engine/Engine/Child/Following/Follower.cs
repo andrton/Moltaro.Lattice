@@ -89,7 +89,7 @@ internal sealed class Follower
         _changes = changes;
         _assembler = new TransactionAssembler(budget.Limit, budget);
         budget.KeepIdle(_assembler.ReturnIdlePieces);
-        _silenceTimeout = options.PeerSilenceTimeout;
+        _silenceTimeout = options.PeerSilenceTimeoutInForce;
         _budget = budget;
         _inputs = inputs;
     }

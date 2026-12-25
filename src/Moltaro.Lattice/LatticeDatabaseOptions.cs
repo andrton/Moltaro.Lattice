@@ -418,9 +418,66 @@ public sealed class LatticeDatabaseOptions
     public int ConcurrentChildLoadLimit { get; init; } = 10;
 
     /// <summary>
+    /// How long a child pauses before its first repeated attempt to reach its master. Each further
+    /// pause is twice as long as the one before, up to <see cref="LongestReconnectPause"/>. The
+    /// default is 100 milliseconds. Only a child uses this setting.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A ready child that loses its master connects again by itself and goes on from the position it
+    /// has applied. The first attempt comes at once; the pauses lie between the attempts after it.
+    /// They begin with this value again only when the child has caught up with its master, not as
+    /// soon as a connection stands, so a master that accepts connections and fails again is not
+    /// asked at the shortest pause each time. The child tries until it is closed, however long that
+    /// takes.
+    /// </para>
+    /// <para>
+    /// An opening child pauses in the same way, and its open fails when <see cref="OpenTimeout"/>
+    /// has passed.
+    /// </para>
+    /// <para>
+    /// The default suits a master that restarts or a network that fails for a moment. A shorter
+    /// pause finds the master sooner, and costs it more attempts from every child while it starts.
+    /// </para>
+    /// <para>
+    /// <see cref="Validate"/> and opening refuse a value below one millisecond, above one day or
+    /// above <see cref="LongestReconnectPause"/> with
+    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> on either role.
+    /// </para>
+    /// </remarks>
+    public TimeSpan ShortestReconnectPause { get; init; } = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// The longest pause of a child between two attempts to reach its master: the pauses double
+    /// from <see cref="ShortestReconnectPause"/> to this value and then stay there. The default is
+    /// 5 seconds. Only a child uses this setting.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// After a long outage a child finds its master at most about this long after the master can be
+    /// reached again. A shorter value brings the children back sooner, and costs an attempt of every
+    /// child each time while the master is away.
+    /// </para>
+    /// <para>
+    /// A ready child pauses for this long from the first time when an earlier attempt would not
+    /// help: when its master refuses it (<see cref="LatticeStatusReasonEnum.MasterRefused"/>) and
+    /// when its master no longer holds what it lacks
+    /// (<see cref="LatticeStatusReasonEnum.ReloadRequired"/>).
+    /// </para>
+    /// <para>
+    /// <see cref="Validate"/> and opening refuse a value below one millisecond, above one day or
+    /// below <see cref="ShortestReconnectPause"/> with
+    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> on either role. Equal values give pauses
+    /// of one length.
+    /// </para>
+    /// </remarks>
+    public TimeSpan LongestReconnectPause { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
     /// How long this instance waits for the next byte from the node at the other end of a
     /// replication connection before it treats that node as lost: a child for its master, a master
-    /// for each child. The default is 30 seconds.
+    /// for each child. <see langword="null"/>, the default: 30 seconds on a master and 20 seconds
+    /// on a child.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -449,6 +506,12 @@ public sealed class LatticeDatabaseOptions
     /// caller can hold the same lock.
     /// </para>
     /// <para>
+    /// A child notices sooner than its master by default, so that a child that is cut off from the
+    /// network usually learns that it has lost its locks before another caller gets them. Keep the
+    /// value of a child at two thirds of its master's, or below, when you set them. A child that is
+    /// frozen, or busy with a large change, can still learn of it later.
+    /// </para>
+    /// <para>
     /// Shorten the value so that the lock of a dead child reaches the next caller sooner, on the
     /// master and on its children alike: a child that is cut off works on under its lock until its
     /// own value has passed. Lengthen it for machines or networks that pause, such as a virtual
@@ -464,7 +527,13 @@ public sealed class LatticeDatabaseOptions
     /// on either role.
     /// </para>
     /// </remarks>
-    public TimeSpan PeerSilenceTimeout { get; init; } = TimeSpan.FromSeconds(30);
+    public TimeSpan? PeerSilenceTimeout { get; init; }
+
+    // The PeerSilenceTimeout in force. The default of a child is two thirds of a master's, so that a child that is cut
+    // off learns of its loss no later than its locks go on (docs/design/milestone-1-engine-contract.md, "A child that is
+    // cut off and runs on").
+    internal TimeSpan PeerSilenceTimeoutInForce =>
+        PeerSilenceTimeout ?? TimeSpan.FromSeconds(Role == LatticeRoleEnum.Child ? 20 : 30);
 
     /// <summary>
     /// How long an operation may wait for this instance to reach a position: the position given
@@ -807,9 +876,24 @@ public sealed class LatticeDatabaseOptions
             throw Invalid($"{nameof(ConcurrentChildLoadLimit)} must be positive.");
         }
 
-        if (PeerSilenceTimeout < TimeSpan.FromMilliseconds(3) || !IsFiniteTimeout(PeerSilenceTimeout))
+        if (!IsReconnectPause(ShortestReconnectPause))
         {
-            throw Invalid($"{nameof(PeerSilenceTimeout)} must be at least three milliseconds and at most one day.");
+            throw Invalid($"{nameof(ShortestReconnectPause)} must be at least one millisecond and at most one day.");
+        }
+
+        if (!IsReconnectPause(LongestReconnectPause))
+        {
+            throw Invalid($"{nameof(LongestReconnectPause)} must be at least one millisecond and at most one day.");
+        }
+
+        if (ShortestReconnectPause > LongestReconnectPause)
+        {
+            throw Invalid($"{nameof(ShortestReconnectPause)} must not be above {nameof(LongestReconnectPause)}.");
+        }
+
+        if (PeerSilenceTimeout is { } silence && (silence < TimeSpan.FromMilliseconds(3) || !IsFiniteTimeout(silence)))
+        {
+            throw Invalid($"{nameof(PeerSilenceTimeout)} must be at least three milliseconds and at most one day when it is set; leave it null for the default of the role.");
         }
 
         if (MemoryLimit is { } memory && memory < ArenaSegmentSize)
@@ -858,6 +942,10 @@ public sealed class LatticeDatabaseOptions
     // A wait must end: zero, negative, infinite and absurdly long values are refused.
     internal static bool IsFiniteTimeout(TimeSpan timeout) =>
         timeout > TimeSpan.Zero && timeout <= TimeSpan.FromDays(1);
+
+    // A timer of the system rests for whole milliseconds, so one is the shortest pause.
+    private static bool IsReconnectPause(TimeSpan pause) =>
+        pause >= TimeSpan.FromMilliseconds(1) && IsFiniteTimeout(pause);
 
     // The rule of a DatabaseName: a rule of the contract, the same in every process, so that a name means
     // the same on every node. Every check of a name is made by it.

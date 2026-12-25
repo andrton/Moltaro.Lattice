@@ -36,11 +36,11 @@ internal sealed class FrameInShortReads : IAsyncDisposable
         var index = ++_received;
         if (index is 1 or 2)
         {
-            _time.Advance(DefaultTimeout / 3);
+            _time.Advance(DefaultInterval);
         }
         else if (index == Volatile.Read(ref _length))
         {
-            _time.Advance(DefaultTimeout / 3 + TimeSpan.FromTicks(_ticks));
+            _time.Advance(DefaultTimeout - 2 * DefaultInterval + TimeSpan.FromTicks(_ticks));
         }
 
         _progress.Release();

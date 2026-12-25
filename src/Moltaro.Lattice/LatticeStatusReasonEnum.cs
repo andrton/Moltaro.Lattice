@@ -39,4 +39,25 @@ public enum LatticeStatusReasonEnum
     /// Reopen it to resume replication.
     /// </summary>
     MasterTimeout = 8,
+
+    /// <summary>
+    /// A master answered this child and refused it: it serves a database of another
+    /// <see cref="LatticeDatabaseOptions.DatabaseName"/>, it is not a master, or it speaks another
+    /// version of the protocol. Somebody has to correct the address, the options or the version of
+    /// one of the two. The child stays ready for local reads, which can be stale, and asks again
+    /// every <see cref="LatticeDatabaseOptions.LongestReconnectPause"/>, so it comes back by itself
+    /// once the master accepts it. A child that is still opening does not report this reason: its
+    /// open fails at once.
+    /// </summary>
+    MasterRefused = 9,
+
+    /// <summary>
+    /// The child cannot go on from its position. Its master no longer holds the changes the child
+    /// lacks, or does not have the state the child holds: the child was away for too long, an
+    /// in-memory master was opened again, or a failover of the store lost writes. The child stays
+    /// ready for local reads, which are stale and stay so. Close it and open a new one, which loads
+    /// the current data. Until then it asks its master again every
+    /// <see cref="LatticeDatabaseOptions.LongestReconnectPause"/>.
+    /// </summary>
+    ReloadRequired = 10,
 }

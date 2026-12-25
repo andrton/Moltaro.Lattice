@@ -93,8 +93,8 @@ internal static class MasterAndChildSample
         }
 
         // Inspecting the child never contacts the master. A connected child can still lag.
-        // After opening, the child allows 30 seconds by default without a byte from its master
-        // (PeerSilenceTimeout). An idle master sends a heartbeat every 10 seconds.
+        // After opening, the child allows 20 seconds by default without a byte from its master
+        // (PeerSilenceTimeout). An idle master sends it a heartbeat after a third of that time.
         var live = child.GetLocalStatus();
         Console.WriteLine($"At {live.ObservedAtUtc:u} the {live.Role} was {live.Connection} at {live.Position}.");
 

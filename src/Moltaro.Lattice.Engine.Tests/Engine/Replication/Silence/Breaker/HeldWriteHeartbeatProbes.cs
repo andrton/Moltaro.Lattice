@@ -15,7 +15,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
 // or applied twice. The master's senders and the children's silence run on clocks of the test.
 public sealed class HeldWriteHeartbeatProbes
 {
-    private static readonly TimeSpan Interval = DefaultTimeout / 3;
+    private static readonly TimeSpan Interval = DefaultInterval;
 
     private static readonly TimeSpan SlowPeerTimeout = TimeSpan.FromSeconds(30);
 
@@ -304,7 +304,7 @@ public sealed class HeldWriteHeartbeatProbes
             var sent = Relay.FromMaster.Count;
             await Eventually.HoldsAsync(() => Sending.ArmedTimers == 2, "The connections did not wait idle while the lock was held.");
             Delivery.Advance(SlowPeerTimeout);
-            Sending.Advance(DefaultTimeout / 3);
+            Sending.Advance(DefaultInterval);
 
             await Task.Run(Sending.DeliverDueTimers).WaitAsync(Bound);
 

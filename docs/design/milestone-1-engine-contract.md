@@ -1075,7 +1075,8 @@ than its own timeout after the cut. So it learns of its loss at most
 
 after a lock may have gone on, beside the delays of timers and of the network: a
 third of the timeout when both are equal, and before the lock goes on when the
-child's value is two thirds of the master's or less. Four things make it longer:
+child's value is two thirds of the master's or less, as the defaults of 20 s and
+30 s are. Four things make it longer:
 
 - The child is held up. Its time counts only while it waits for bytes, so a child
   that applies a change or waits for memory begins its wait after that. A frozen
@@ -2037,7 +2038,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
 | Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps the pieces of the buffer of transactions of several frames, as many as the largest transaction it applied took, charged to the child until it needs memory for its stream or for a write, a lookup or a lock request of its own (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
 | Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, a third of it the Hello of a new connection there, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
-| Silence of a peer | Each node uses its own `PeerSilenceTimeout`, 30 s by default, three milliseconds through one day inclusive: a Ready child for its master, a master for each child from its first frame after the load. The peer sends a `Heartbeat` after a third of it without a send. |
+| Silence of a peer | Each node uses its own `PeerSilenceTimeout`, by default 30 s on a master and 20 s on a child, three milliseconds through one day inclusive: a Ready child for its master, a master for each child from its first frame after the load. The peer sends a `Heartbeat` after a third of it without a send. |
 | Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |
 | Reconnect / applier failure pauses | 100 ms exponential backoff capped at 5 s, bounded by the relevant request/retention limits. A master accepts again 100 ms after its listening socket failed, a constant |
 
