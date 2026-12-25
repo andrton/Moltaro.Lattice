@@ -1,23 +1,16 @@
 using System.Buffers;
+using System.Diagnostics;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Delivery;
 
-// One ordered history for all captures and streams, and for the children that lost
-// their connection and may come back (Leave, Resume). A cursor claims the suffix
-// after its last Applied. As long as the longest suffix, less its largest transaction,
-// exceeds the byte limit, remove every cursor tied there and trim to the next oldest
-// position; remove every cursor whose age has come (AgeCountsFrom).
-//
-// Writes protects the chain, claims and history timer. It takes the cursor's
-// gate only to detach it or advance past a released block. Senders take their
-// own gate, and Writes only when it is free (EnsureCanSend), as waiting for Writes
-// per frame can starve a healthy sender during sustained publication. Wake and
-// ResetRevoked run outside both locks.
-// With no cursors there are no blocks, metadata arrays or live timers.
-// See docs/design/milestone-1-engine-contract.md, "The tail of the children".
+// The committed transactions a child still lacks, in one ordered history for all of them: those that load, those that
+// follow and those that lost their connection (docs/design/milestone-1-engine-contract.md, "The tail of the children").
+// Writes protects the chain, the cursors and the timer; the gate of a cursor, taken inside Writes and never around it, its
+// place in the chain. A sender takes its own gate, and Writes only when it is free (EnsureCanSend). Wake and ResetRevoked
+// run outside both.
 internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes, TimeProvider time) : IBufferWriter<byte>
 {
     public const long DefaultCeiling = 32L * 1024 * 1024;
@@ -240,6 +233,8 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     // still loading comes back as nothing, and one whose claim was revoked has none.
     public void Leave(DeliveryCursor cursor)
     {
+        Debug.Assert(Writes.IsHeldByCurrentThread, "A cursor becomes a claim outside the lock of the writes.");
+
         if (cursor.Capturing)
         {
             Unsubscribe(cursor);
@@ -265,6 +260,8 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     // own or that of another child, which then finds the lower one.
     public DeliveryCursor? Resume(ulong applied, ulong published, Action reset)
     {
+        Debug.Assert(Writes.IsHeldByCurrentThread, "A child resumes outside the lock of the writes.");
+
         var now = Time.GetTimestamp();
         Enforce(now);
         var pending = _history is { PendingBytes: > 0 } history ? history : null;

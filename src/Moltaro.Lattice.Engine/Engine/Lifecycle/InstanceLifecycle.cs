@@ -1,22 +1,9 @@
 namespace Moltaro.Lattice.Engine.Lifecycle;
 
-// The lifecycle of one instance: the one place that says how far the instance has opened and whether it
-// has closed or faulted. Every decision of an outcome reads it, so that two conditions that hold at once are
-// ranked by the stage of the operation and not by which mark another field happened to show first.
-//
-// One int holds the phase (Created, Connecting, Loading, CatchingUp, Ready), the end marks
-// (Faulted and Closed) and the maintenance and retirement failure marks. Every read
-// loads it, so it lies alone on its cache lines (LifecycleLine).
-// - Every change is one interlocked operation on the word, so a reader sees the phase and the marks of
-//   one moment.
-// - The phase moves on under the lock of the state of the database; an end mark may be set from any
-//   thread.
-// - An end mark is set once and never cleared. The loss of a master is no mark, since a child comes back
-//   from it: it is the state of its connection (Child.Following.FollowingLoop).
-//
-// A mark decides nothing by being set: the database wakes the position waiters after it sets one,
-// outside every lock, and each decision reads the word again when it fixes its outcome. The narrative
-// is in docs/design/milestone-1-engine-contract.md.
+// How far one instance has opened, and whether it has closed, faulted or failed in its maintenance: the one word every
+// decision of an outcome reads (docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance"). Every change
+// is one interlocked operation, so a reader sees the phase and the marks of one moment. The phase moves on under the lock
+// of the state of the database; a mark can be set by any thread and is never cleared. Whoever sets one wakes the waits.
 internal sealed class InstanceLifecycle
 {
     // The low bits of the word hold the phase, a value of LatticeDatabaseStateEnum from Created (0) to

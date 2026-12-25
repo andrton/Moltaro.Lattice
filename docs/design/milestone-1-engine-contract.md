@@ -1167,7 +1167,8 @@ or a final Closed. Previously admitted bytes can still arrive. A sender
 reads the shared oldest timestamp and checks registration. Only possible
 expiry requires the writes lock to recheck age and revoke claims, and a
 sender takes it only when it is free, so no send waits for a write or
-for a turn of the maintenance. A write that holds it revokes expired
+for a turn of the maintenance: a wait for it with every frame could
+starve a healthy sender while writes follow one another. A write that holds it revokes expired
 claims at its publication; after any other holder the timer or the
 next send does. Revocation needs that lock either way.
 Acknowledgement at or past the deadline cannot renew a claim.
@@ -1394,7 +1395,7 @@ reference survives a wait. Once all remaining children confirm a prefix,
 its lengths leave the FIFO. Advance any cursor at an exhausted block's
 end when the next block appears. Unlink the block and keep at most one
 empty spare. Removal clears a cursor's block immediately. The last
-removal gives up all blocks and history metadata.
+removal gives up all blocks, the history metadata and the timer.
 
 **Acknowledgements.** The receiver of a connection checks each Applied when
 it arrives, against the one before it (R before the first) and against what
@@ -1962,13 +1963,16 @@ The state of an instance is one word that the database owns
 position clock and the protection of reads, the write coordinator, the forwarder of a child
 and a call it has queued, the application of what a child receives, the reads of a table, and
 the members of `EngineDatabase`, maintenance among them. Nothing else keeps a mark of the
-state of the instance.
+state of the instance. So two conditions that hold at once are ranked by the stage of the
+operation ([the rule of precedence](#the-rule-of-precedence)), and not by which mark another
+field happened to show first.
 
 **The word.** One `int`: the phase in its low bits (`Created`, `Connecting`, `Loading`,
 `CatchingUp`, `Ready`) and two end marks, `Faulted` and `Closed`.
 The same word records a stopped maintenance worker, a failure inside
 automatic maintenance and uncertainty about retirement. Each change uses
-one interlocked operation. A mark, once set, survives through close. Every read
+one interlocked operation, so a reader sees the phase and the marks of one moment. A mark,
+once set by any thread, survives through close. Every read
 loads it (`ReadEpochs.TryEnter`), and it lies alone on its cache lines (`LifecycleLine`):
 reads beside a writer measured slower with the word in a small object of its own, for a
 reason not established.
