@@ -1546,7 +1546,10 @@ acknowledged.
 **After Ready (FollowAsync).** The child acknowledges R, then applies every transaction as it
 comes and, whenever no more of the stream has arrived whole and it is about to read more,
 acknowledges the last one it applied (Applied(sequence), once for each burst it received,
-within a transaction of several frames as well; ApplyNextAsync). It does not send the
+within a transaction of several frames as well; ApplyNextAsync). So under a stream that never
+pauses it still sends an Applied at least once for each fill of its receive buffer. An Applied
+sent only at the end of a transaction would wait as long as each transaction ended with a
+whole frame of the next one already received. It does not send the
 Applied itself: one task sends on the connection, the sender of the child
 (Forwarding.ChildSender), which also sends lock requests and forwarded writes. The follower
 publishes its applied sequence to it and wakes it, and the sender sends the newest one.

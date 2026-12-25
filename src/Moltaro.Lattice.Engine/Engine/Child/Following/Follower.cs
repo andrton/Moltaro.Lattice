@@ -14,27 +14,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Child.Following;
 
-// How a child follows its master after its load: it receives the transactions the master sends after LoadEnd,
-// puts each together whole (Replication.Transactions.TransactionAssembler), applies it under its own lock of
-// the writes by the one rule of ReceivedChanges, and tells the master what it has applied
-// (docs/decisions/replication-and-hosting.md, "Initial capture and readiness handoff").
-// docs/design/milestone-1-engine-contract.md, "Following the master", walks through the catch-up, the
-// acknowledgments, the replies, what a transaction has to be, the pause for memory, how following stops, the
-// frame Closed and the waits.
-//
-// One task follows. It does not send: the sender of the child (Forwarding.ChildSender) alone sends on the
-// connection, and the follower publishes its applied sequence to it and wakes it. Reads go on meanwhile,
-// protected by epochs, and never wait for an application. Every application passes the barrier of the close
-// (ReceivedChanges.Apply), so a close frees the arena only once no application is in progress. The lock that
-// guards the suspensions of the tests (Suspend) is taken alone, for a few instructions, and no lock of the
-// writes is held while the follower waits.
-//
-// What it guarantees. Nothing is acknowledged before R, and an Applied names only what the child has applied.
-// A transaction is applied whole, in the order of the sequences, and nothing of one it was putting together
-// when it stopped is applied. Once Ready, a frame or a transaction the child cannot hold pauses the follower
-// at it on the live connection, and no later frame or acknowledgement passes it; reads continue at the
-// applied position. A child that stops following marks itself without a master, and the deadline and delivery
-// evidence of each forwarded write determine its outcome (Forwarding.PendingRequests).
+// How a child follows its master over one connection after its load: it receives the transactions, applies each
+// whole and in order (ReceivedChanges), and tells the master what it has applied
+// (docs/design/milestone-1-engine-contract.md, "Following the master"). One task runs it and holds no lock while
+// it waits; the lock of the suspensions of the tests is taken alone. What lives as long as the connection, its
+// queue with its lock connection, its sender and its receiver of replies, is made, run and ended here.
 internal sealed class Follower
 {
     private readonly MasterLink _link;
@@ -93,8 +77,6 @@ internal sealed class Follower
     // it.
     private ulong _applied;
 
-    // The follower of the connection given. It makes what lives as long as that connection, the queue with its
-    // lock connection, the sender and the receiver of the replies, and ends them with it (FollowAsync).
     public Follower(MasterLink link, Forwarder forwarder, InstanceLifecycle lifecycle, PositionClock clock,
         ReceivedChanges changes, MemoryBudget budget, LatticeDatabaseOptions options, EngineTestInputs? inputs)
     {
@@ -213,8 +195,7 @@ internal sealed class Follower
         }
     }
 
-    // Holds back the application of what the child receives until the suspension is disposed (see the
-    // class).
+    // Holds back the application of what the child receives until the suspension is disposed.
     public IDisposable Suspend()
     {
         lock (_suspensions)
@@ -246,13 +227,8 @@ internal sealed class Follower
     }
 
     // Receives the next transaction whole and applies it; false, with nothing applied, when the master sent
-    // Closed (docs/design/milestone-1-engine-contract.md, "Following the master"). After Ready it acknowledges
-    // what it has applied whenever no more of the stream waits and the next frame has to be read from the
-    // socket, within a transaction as well as between two, so that a child under a stream that never pauses
-    // sends Applied at least once for each fill of its receive buffer: between two Applied it applies no more
-    // than the transactions whose last frames one fill of the buffer holds (Replication.FrameConnection). An
-    // Applied sent only at the end of a transaction would wait as long as each transaction ended with a whole
-    // frame of the next one already received, which a stream of transactions of several frames can keep up.
+    // Closed. Once Ready it acknowledges before every read of the socket, also within a transaction
+    // (docs/design/milestone-1-engine-contract.md, "Following the master").
     private async Task<bool> ApplyNextAsync(ReadProgress reading, bool ready, CancellationToken cancellationToken)
     {
         ulong sequence = 0;
