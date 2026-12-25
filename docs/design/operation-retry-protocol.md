@@ -137,7 +137,8 @@ replaced the earlier separate admission transaction.
    takes its new ID only once it has its place, and `OperationSubmitting` runs after the
    attempt is registered and before the write can start; a write refused before its place
    has no ID. A retry or a forwarded
-   request first looks up its receipt and replays a Committed or Rejected one without
+   request first looks up its receipt, in one query with all that wait for the same turn of
+   the store, and replays a Committed or Rejected one without
    executing. Otherwise the ID must still be admissible: its generation is open, or the
    retention window from the start of its generation has not ended. Nothing is
    written yet.

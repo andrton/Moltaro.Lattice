@@ -2227,10 +2227,12 @@ write.
   and waits with a bound of its own. A status request answers `Unknown` within its own
   deadline; the check of the leadership tries again at its next interval. The master faults
   only when the store has ended.
-- The receipt lookup of a retry or of a write forwarded by a child waits the same way when
-  the connection that holds the leadership has ended: the master takes the leadership
-  back within the same deadline and reads again. A lookup the store refused ends the
-  write with `Unavailable`, and the master stays Ready.
+- A turn that looks up receipts looks up every retry, write forwarded by a child and status
+  request that waits then, in one query. When the connection that holds the leadership has
+  ended, the master takes the leadership back within the same deadline and makes the query
+  again, as long as a write waits for it; a status request alone makes one attempt. A query
+  the store refused ends every write that waited for it with `Unavailable`, and the master
+  stays Ready: none of them was executed again, and each can be repeated with its ID.
 - One deadline, `PersistenceRecoveryTimeout` from the first failure of the transaction,
   bounds the recovery: each confirmation of the leadership, the lookup of the receipt, and
   the start of a send. A group sent again before it passes goes on past it while it makes

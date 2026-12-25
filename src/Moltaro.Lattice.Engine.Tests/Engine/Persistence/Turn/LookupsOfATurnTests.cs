@@ -48,6 +48,58 @@ public sealed class LookupsOfATurnTests
         Assert.Equal(originals.Select(original => original.OperationId).ToHashSet(), Assert.Single(provider.LookupCalls).ToHashSet());
     }
 
+    // The turn is held by the query of another status request, the retries wait before the status request does.
+    [Fact]
+    public async Task A_status_request_that_begins_to_wait_after_the_retries_is_answered_by_their_query()
+    {
+        var waits = 0;
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider, waitingForTurn: () => Interlocked.Increment(ref waits));
+        var originals = await InsertAsync(master, 4);
+        using var query = new HeldEngineCallback();
+        provider.LookingUp = _ => query.HoldAsync();
+        var first = master.GetOperationStatusAsync(originals[0].OperationId).AsTask();
+        await query.ReachedAsync(first);
+        provider.LookingUp = null;
+
+        var repeats = RepeatAll(master, originals[1..]);
+        await Eventually.HoldsAsync(() => Volatile.Read(ref waits) == 1, "The retries did not wait for the turn.");
+        var second = master.GetOperationStatusAsync(originals[0].OperationId).AsTask();
+        await Eventually.HoldsAsync(() => Volatile.Read(ref waits) == 2, "The status request did not wait for the turn.");
+        query.Release();
+
+        Assert.Equal(originals[0], (await first.WaitAsync(Bound)).Result);
+        Assert.Equal(originals[0], (await second.WaitAsync(Bound)).Result);
+        Assert.Equal(originals[1..], await Task.WhenAll(repeats).WaitAsync(Bound));
+        Assert.Equal(2, provider.LookupCalls.Count);
+        Assert.Equal(originals.Select(original => original.OperationId).ToHashSet(), provider.LookupCalls[1].ToHashSet());
+    }
+
+    [Fact]
+    public async Task A_query_the_store_refuses_ends_every_write_that_waited_for_it_not_executed_and_each_can_be_repeated()
+    {
+        var provider = new ControlledProvider();
+        await using var master = await OpenAsync(provider);
+        var originals = await InsertAsync(master, 4);
+        provider.LookingUp = _ =>
+        {
+            provider.LookingUp = null;
+            throw new LatticeException(LatticeErrorEnum.Unavailable, "The store refused the query.");
+        };
+
+        var refused = await GatherAsync(master, provider, () => RepeatAll(master, originals));
+
+        foreach (var repeat in refused)
+        {
+            Assert.Equal(LatticeErrorEnum.Unavailable, (await Assert.ThrowsAsync<LatticeException>(() => repeat.WaitAsync(Bound))).Error);
+        }
+
+        Assert.Single(provider.LookupCalls);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        Assert.Equal(originals, await Task.WhenAll(RepeatAll(master, originals)).WaitAsync(Bound));
+        Assert.Equal(originals.Length + 1, provider.Journal.Count);
+    }
+
     // The connection to the store fails under the query. The master takes the store back and asks again for all of them.
     [Fact]
     public async Task A_query_that_lost_the_store_is_made_again_for_every_retry_of_the_turn()
