@@ -278,6 +278,12 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     {
         lock (Writes)
         {
+            // A child that ended meanwhile claims no change, so it has no age.
+            if (cursor.Block is null)
+            {
+                return;
+            }
+
             var now = Time.GetTimestamp();
             var since = cursor.UnreadSince!.Value;
             cursor.UnreadSince = null;
@@ -480,16 +486,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
             return;
         }
 
-        long? first = null;
-        foreach (var cursor in _cursors)
-        {
-            if (AgeCountsFrom(cursor) is { } start && !(first <= start))
-            {
-                first = start;
-            }
-        }
-
-        if (first is not { } oldest)
+        if (FirstAge() is not { } oldest)
         {
             _pending = false;
             _scheduled = null;
@@ -502,6 +499,35 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         _pending = true;
         // Releasing a large prefix must not extend the next claim's lifetime.
         _expiry!.Change(PeerDeadline.TimerDelay(PeerTimeout - Time.GetElapsedTime(oldest)), Timeout.InfiniteTimeSpan);
+    }
+
+    // Under Writes: from when the age counts that ends a child first; null while none counts. No change is older than the
+    // head, so the changes of the other children are looked up only when the one that lacks the head was not read.
+    private long? FirstAge()
+    {
+        if (_history is not { PendingBytes: > 0 } pending)
+        {
+            return null;
+        }
+
+        foreach (var cursor in _cursors)
+        {
+            if (cursor.Acknowledged < pending.FirstSequence && AgeCountsFrom(cursor) == pending.Oldest)
+            {
+                return pending.Oldest;
+            }
+        }
+
+        long? first = null;
+        foreach (var cursor in _cursors)
+        {
+            if (!(first <= cursor.CountsFrom) && AgeCountsFrom(cursor) is { } start && !(first <= start))
+            {
+                first = start;
+            }
+        }
+
+        return first;
     }
 
     private void Expire()

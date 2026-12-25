@@ -141,6 +141,47 @@ public sealed class UnreadTimeTests
         Assert.False(_tail.Retains);
     }
 
+    // One of them lacks every change and was not read while they were published, one lacks the later half and one the last ten.
+    [Fact]
+    public void Each_child_ends_when_its_own_oldest_change_is_of_age_however_many_changes_lie_before_it()
+    {
+        const int Changes = 1000;
+        var apart = TimeSpan.FromMilliseconds(1);
+        var tail = new DeliveryTail(long.MaxValue, Timeout, new Lock(), _time);
+        DeliveryCursor[] children = [tail.Subscribe(0), tail.Subscribe(0), tail.Subscribe(0)];
+        ulong[] confirmed = [0, Changes / 2, Changes - 10];
+        tail.StopReading(children[0]);
+        for (var sequence = 1UL; sequence <= Changes; sequence++)
+        {
+            Pass(apart);
+            Append(tail, sequence, 1);
+        }
+
+        tail.ReadOn(children[0]);
+        for (var child = 1; child < children.Length; child++)
+        {
+            children[child].Sent = Changes;
+            Assert.True(tail.Acknowledge(children[child], confirmed[child]));
+        }
+
+        // The timer still wakes for the first change, which the two confirmed after it was armed.
+        Pass(Timeout - (Changes - 1) * apart);
+        Assert.Equal(3, tail.CursorCount);
+        Pass(Changes / 2 * apart - Tick);
+        Assert.Equal(3, tail.CursorCount);
+        Pass(Tick);
+        Assert.Equal([children[0], children[2]], children.Where(child => child.Block is not null));
+        Pass(((Changes / 2) - 10) * apart - Tick);
+        Assert.Equal(2, tail.CursorCount);
+        Pass(Tick);
+        Assert.Equal([children[0]], children.Where(child => child.Block is not null));
+        Pass(9 * apart - Tick);
+        Assert.Equal(1, tail.CursorCount);
+        Pass(Tick);
+        Assert.False(tail.Retains);
+        Assert.Equal(0, _time.LiveTimers);
+    }
+
     // The timer wakes for nobody while the only child that owes a confirmation is not read.
     [Fact]
     public void No_timer_is_armed_for_a_child_that_is_not_read()

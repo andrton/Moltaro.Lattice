@@ -29,9 +29,16 @@ internal sealed class DeliveryHistory
 
     public long BeyondLargest => PendingBytes - _maxima.Largest;
 
-    // When the pending transaction of the sequence was published.
+    // When the pending transaction of the sequence was published. Most children lack little, so one in the last page is
+    // found without a walk, as one in the first is.
     public long PublishedAt(ulong sequence)
     {
+        var fromEnd = LastSequence - sequence;
+        if (fromEnd < (ulong)_end)
+        {
+            return _last!.Entries[_end - 1 - (int)fromEnd].Timestamp;
+        }
+
         var page = _first!;
         var place = (int)(sequence - FirstSequence) + _start;
         for (; place >= DeliveryPage.Size; place -= DeliveryPage.Size)
