@@ -2302,7 +2302,9 @@ or not; the group is sent again, and the master is Faulted when the recovery end
 The end of a call is silent while the store takes what the system still holds of it, up to 4 MiB
 in the send buffer on Linux. In a commit the answers of the statements break that silence, so it
 lasts for one statement at most; a save can end with one large value. The connection of the base
-therefore has a send buffer of 512 KiB, unless the connection string gives a size.
+therefore has a send buffer of 512 KiB, unless the connection string gives a size. It bounds the
+speed of a save to about its size in each round trip. Linux cuts it to `net.core.wmem_max`, by default
+212,992 bytes before 6.18: the silence is then shorter, and a save to a distant store slower.
 
 Npgsql ends a cancelled call by sending a cancel request to the server on a new connection, inside
 the token's callback and so on the thread that cancels the token, before it breaks the connection.
