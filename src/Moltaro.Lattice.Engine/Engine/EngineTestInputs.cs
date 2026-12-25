@@ -70,7 +70,8 @@ internal sealed class EngineTestInputs
     public TimeProvider? PositionWaitTime { get; init; }
 
     // The clock of pending delivery, master sends, durable open, shutdown, the open of a child (its load and catch-up
-    // included) and forwarding on a child.
+    // included), forwarding on a child, and its attempts to reach its master with the pauses between them, in an open and
+    // after a loss.
     public TimeProvider? DeliveryTime { get; init; }
 
     // Independent of write and delivery deadlines. Controls idle sends on a
