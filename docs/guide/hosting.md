@@ -474,6 +474,10 @@ its task, including operations through sets obtained earlier and commits of prep
 or batches. When `CloseAsync` completes successfully the instance has released its native
 memory.
 
+If `CloseAsync` of a durable master throws `LatticeException` with `Unavailable`, PostgreSQL did not
+confirm that it freed the store, for example because the network was down: nothing is lost and the
+instance is closed, so log the exception and go on.
+
 Closing a MemoryOnly master loses its data and its write outcomes.
 
 ## Dependency injection
