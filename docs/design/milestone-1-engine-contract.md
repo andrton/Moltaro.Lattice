@@ -1029,9 +1029,11 @@ or the master closes. What it leaves depends on how it ended:
 - After every other end, a reset, a silence or a failure, the child may come back. In the
   hold that ends the registration its cursor becomes its claim on the changes it has not
   confirmed. A child that was still loading leaves none.
-- An end in order that the system turns into a reset, because bytes of the master lie unread
-  at the child, leaves a claim that ends within its ordinary limits. Behind a proxy that ends
-  a lost connection in order, a child that lacks a change needs a load.
+- A child shuts down only its sending side before it closes the socket, so its end arrives in
+  order also while bytes of the master lie unread at the child. The reset the system sends for
+  those bytes follows. Where it overtakes the end, because the master is not reading then, the
+  child leaves a claim that ends within its ordinary limits.
+- Behind a proxy that ends a lost connection in order, a child that lacks a change needs a load.
 
 A master that closes drops all claims with its last connection.
 

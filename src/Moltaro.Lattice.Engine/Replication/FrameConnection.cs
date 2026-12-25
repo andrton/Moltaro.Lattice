@@ -374,12 +374,13 @@ internal sealed class FrameConnection : IDisposable
         }
     }
 
-    // Ends the connection in order: what was sent arrives, then the end.
+    // Ends the connection in order: what was sent arrives, then the end. Only the sending side is shut down: to
+    // shut down the other one while bytes of the peer lie unread resets the connection, and the peer never reads the end.
     public void Dispose()
     {
         try
         {
-            _socket.Shutdown(SocketShutdown.Both);
+            _socket.Shutdown(SocketShutdown.Send);
         }
         catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
         {

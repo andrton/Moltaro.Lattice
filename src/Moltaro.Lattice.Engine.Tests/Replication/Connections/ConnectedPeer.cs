@@ -41,6 +41,9 @@ internal sealed class ConnectedPeer : IDisposable
         }
     }
 
+    // How many bytes the peer receives, 0 at the end of the connection; SocketException for a reset.
+    public Task<int> ReceiveAsync() => _peer.ReceiveAsync(new byte[1], SocketFlags.None);
+
     public async Task ActAsync(PeerActEnum act)
     {
         switch (act)
