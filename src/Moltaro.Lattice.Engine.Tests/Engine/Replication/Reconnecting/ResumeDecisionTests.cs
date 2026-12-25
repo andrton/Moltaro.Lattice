@@ -62,11 +62,13 @@ public sealed class ResumeDecisionTests
         delivery.DeliverDueTimers();
         await Eventually.HoldsAsync(() => master.Counters.PendingDeliveryBytes <= ofOneChange, "The claim of the first child did not end with the age of the change it lacks.");
 
-        (shortLink.Refusing, exactLink.Refusing) = (false, false);
+        // The one that is short asks first, while the master still holds the change after the one it lacks.
+        shortLink.Refusing = false;
+        await ExpectNeedsALoadAsync(oneShort, held: 1);
+        exactLink.Refusing = false;
         var pass = await ResumedAsync(exact, exactLink);
         await Eventually.AtAsync(exact, kept.Position);
         Assert.Equal([kept.Position.Sequence], TransactionsOf(pass));
-        await ExpectNeedsALoadAsync(oneShort, held: 1);
     }
 
     // The master did not hear that the child applied the last change. The child says what it applied, so it is not sent
