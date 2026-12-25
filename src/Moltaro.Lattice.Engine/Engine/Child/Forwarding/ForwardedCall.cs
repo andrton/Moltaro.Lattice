@@ -307,7 +307,7 @@ internal sealed class ForwardedCall
             return new OperationCanceledException(_token);
         }
 
-        if (state.IsLost || ended)
+        if (ended)
         {
             return NotExecuted();
         }

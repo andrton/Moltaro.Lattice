@@ -1829,6 +1829,10 @@ reason not established.
   fault. Stopping maintenance before mutation preserves service.
 - `Lost` is set only on a child, by its forwarder when the connection to its master ends.
   It is not a public state: a child that lost its master stays Ready and serves its reads.
+  Only the waits for a position read it. A request, and a delete that waits for the reserve,
+  belong to one connection and read the end of that one, which its queue holds
+  (`Child/Forwarding/PendingRequests`): the queue stops before the mark is set, and what
+  is still queued is refused after it.
 
 The public state is `Closed` when closed, otherwise `Faulted` when faulted, otherwise the
 phase. A read is refused when the word is Closed (`ObjectDisposedException`) or Faulted
@@ -1925,7 +1929,7 @@ or CatchingUp.
 | Write of a master, waiting for durable admission capacity | Closed U > Faulted U > cancelled OCE > admission timeout U. Recheck the lifecycle on wake before starting the attempt. Already admitted writes drain during close. |
 | Write of a master, dispatched | Its own fate. A fault decides by the write path: a write published before it has its result; the write that failed, and those handed to storage with it or after it, get IO |
 | Write of a child, at the call | cancelled OCE > Closed ODE > Faulted or not Ready U > another history `HistoryMismatch` > no master, U not executed > memory, `WriteRejected` |
-| Write of a child, queued | Closed U > Faulted U > cancelled OCE > Lost U > expiry U. Whoever removes it reads the lifecycle and token there. The master never executes it. |
+| Write of a child, queued | Closed U > Faulted U > cancelled OCE > end of its connection U > expiry U. Whoever removes it reads the lifecycle and token there. The master never executes it. |
 | Write of a child, taken by the sender | The token no longer decides. At expiry, close or loss, an unanswered call gives U with proof of non-execution (including timely `Closed`), otherwise IO. |
 | Write of a child, answered | A refusal by the master stays as it is. A committed write succeeds when its wait for the application ends in success, that is when this child applied it within its budget and still serves at that decision; any other end of that wait, Closed, Faulted, Lost or timed out, gives ST+C, without the bits of the commands of an update |
 | The public state, during a fault | Faulted from the moment the mark is set, on both roles, also before Ready; Closed over it |

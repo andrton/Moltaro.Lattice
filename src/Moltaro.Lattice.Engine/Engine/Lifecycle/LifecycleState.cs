@@ -4,7 +4,7 @@ namespace Moltaro.Lattice.Engine.Lifecycle;
 // conditions it shows; reading it again may show a later moment. It is a copy and never changes.
 //
 // Lost is no public state: a child that lost its master stays Ready and serves its reads, and its
-// position waits and its writes report the loss on their own.
+// position waits report the loss on their own.
 internal readonly struct LifecycleState
 {
     private readonly int _word;

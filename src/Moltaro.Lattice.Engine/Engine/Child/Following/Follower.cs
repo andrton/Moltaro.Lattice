@@ -178,6 +178,7 @@ internal sealed class Follower
         {
             _pause = LatticeStatusReasonEnum.None;
             _replies.Reset();
+            _budget.KeepIdle(null);
             _assembler.Dispose();
             _changes.ReleaseTransferBacking();
 

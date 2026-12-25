@@ -87,16 +87,14 @@ internal sealed class Forwarder
     public void ReportHeld(List<HeldArray> held) => _sender?.ReportHeld(held);
 
     // The child has lost its master: every write from now on is Unavailable, and a wait for a position it
-    // has not reached or for the reserve for one delete ends at once (Lost in the lifecycle, the wake of the
-    // clock, the stop of the reserve). Called once the follower has published what it applied, and before the
-    // child ends its side of the connection, so that the master's close, which waits for that, finds the child
-    // marked.
+    // has not reached ends at once (Lost in the lifecycle, the wake of the clock). Called once the follower has
+    // published what it applied and the queue of the connection has stopped, and before the child ends its side of
+    // the connection, so that the master's close, which waits for that, finds the child marked.
     public void LoseMaster()
     {
         _sender = null;
         _lifecycle.Lose();
         _clock.WakeAll();
-        _deleteReserve.Stop();
     }
 
     // A write of the child (docs/design/milestone-1-engine-contract.md, "A write through a child"). The values
@@ -259,7 +257,7 @@ internal sealed class Forwarder
 
             try
             {
-                waited = await _deleteReserve.TakeAsync(started, cancellationToken).ConfigureAwait(false);
+                waited = await _deleteReserve.TakeAsync(started, call.Sender.Disconnected, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -395,7 +393,7 @@ internal sealed class Forwarder
             return refusal;
         }
 
-        return disconnected || state.IsLost ? NoMaster() : null;
+        return disconnected ? NoMaster() : null;
     }
 
     // A refused call never entered the queue. Rank its token and the instance

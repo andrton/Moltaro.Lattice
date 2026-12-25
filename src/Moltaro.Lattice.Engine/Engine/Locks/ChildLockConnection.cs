@@ -25,6 +25,8 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
 
     public long Enqueued => Volatile.Read(ref _enqueued);
 
+    public CancellationToken Disconnected => _disconnected.Token;
+
     public ValueTask<ILatticeLockHandle?> AcquireAsync(string name, LatticeLockModeEnum mode,
         TimeSpan timeout, bool tryOnly, CancellationToken cancellationToken = default)
     {

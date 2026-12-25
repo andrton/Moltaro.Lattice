@@ -11,12 +11,10 @@ internal sealed class DeleteReserve(MemoryBudget budget, TimeSpan timeout, TimeP
 {
     private readonly SemaphoreSlim _holder = new(1, 1);
 
-    private readonly CancellationTokenSource _stopping = new();
-
     // Takes the reserve, waiting while another delete holds it until the timeout has passed since the call
     // started, on the clock given: Unavailable, not executed, then; OperationCanceledException for the token,
-    // and once the child has lost its master or closed (Stop). True when it waited.
-    public async Task<bool> TakeAsync(long started, CancellationToken cancellationToken)
+    // and once the connection of the call has ended (disconnected). True when it waited.
+    public async Task<bool> TakeAsync(long started, CancellationToken disconnected, CancellationToken cancellationToken)
     {
         if (_holder.Wait(0, CancellationToken.None))
         {
@@ -31,7 +29,7 @@ internal sealed class DeleteReserve(MemoryBudget budget, TimeSpan timeout, TimeP
 
         // Armed once, the deadline reads no clock when it ends, so on the system clock it may end up to a millisecond early.
         using var deadline = new CancellationTokenSource(PeerDeadline.TimerDelay(left), time);
-        using var ends = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token, _stopping.Token);
+        using var ends = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token, disconnected);
 
         try
         {
@@ -40,7 +38,7 @@ internal sealed class DeleteReserve(MemoryBudget budget, TimeSpan timeout, TimeP
         catch (OperationCanceledException)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            _stopping.Token.ThrowIfCancellationRequested();
+            disconnected.ThrowIfCancellationRequested();
 
             throw NotTaken();
         }
@@ -66,10 +64,6 @@ internal sealed class DeleteReserve(MemoryBudget budget, TimeSpan timeout, TimeP
 
     // The delete that held the reserve has released what it reserved.
     public void Return() => _holder.Release();
-
-    // The child has lost its master, at its close too (Forwarder.LoseMaster): a delete that waits for the reserve
-    // stops waiting, and its call is decided again.
-    public void Stop() => _stopping.Cancel();
 
     private LatticeException NotTaken() =>
         new(LatticeErrorEnum.Unavailable,

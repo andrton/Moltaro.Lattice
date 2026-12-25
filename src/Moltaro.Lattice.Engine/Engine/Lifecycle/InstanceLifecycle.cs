@@ -94,7 +94,8 @@ internal sealed class InstanceLifecycle
         Interlocked.Or(ref _word.Value, marks);
     }
 
-    // For a child: sets Lost, when the connection to its master has ended for good.
+    // For a child: sets Lost, when the connection to its master has ended for good. Only the waits for a position read
+    // it; a request reads the end of its own connection (Child.Forwarding.PendingRequests).
     public void Lose() => TrySet(LostMark);
 
     private bool TrySet(int mark) => (Interlocked.Or(ref _word.Value, mark) & mark) == 0;
