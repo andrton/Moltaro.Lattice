@@ -51,8 +51,7 @@ public sealed class ResumeDecisionTests
         var gone = await InsertAsync(master, 2);
         await Eventually.AtAsync(exact, gone.Position);
         var ofOneChange = master.Counters.PendingDeliveryBytes;
-        await Eventually.HoldsAsync(() => exactLink.Passes[0].FromChild.Any(frame => Acknowledges(frame, gone.Position.Sequence)),
-            "The child that stays did not acknowledge the change.");
+        await AcknowledgedAsync(exact, exactLink.Passes[0], gone.Position);
         delivery.Advance(timeout / 2);
         exactLink.Cut(refusing: true);
         await MasterServesAsync(master, 0);
@@ -193,7 +192,8 @@ public sealed class ResumeDecisionTests
         FailoverNodes.ExpectApplied(child, last.Position);
     }
 
-    // The connection is cut at any frame while the master writes without a pause.
+    // The connection is cut at any frame while the master writes. It writes no further ahead of the child than a small part
+    // of its PendingDeliveryByteLimit, at which it would let the changes go.
     [Fact]
     public async Task Losses_under_constant_writes_lose_no_change_and_apply_none_twice()
     {
@@ -208,6 +208,10 @@ public sealed class ResumeDecisionTests
             while (!stop.IsCancellationRequested)
             {
                 await InsertAsync(master, ++key);
+                while (master.Counters.PendingDeliveryBytes > 1024 * 1024 && !stop.IsCancellationRequested)
+                {
+                    await Task.Yield();
+                }
             }
         });
 
@@ -245,9 +249,6 @@ public sealed class ResumeDecisionTests
         var waiting = child.WaitForPositionAsync(Ahead(child.Position, 100), ReplicationNodes.BeyondTheBound).AsTask();
         await ExpectAwayAsync(child, LatticeStatusReasonEnum.ReloadRequired, held, waiting);
     }
-
-    private static bool Acknowledges(WireFrame frame, ulong sequence) =>
-        frame.Kind == FrameKindEnum.Applied && TransactionPayload.AppliedOf(frame) >= sequence;
 
     // A closed store in which one master wrote piece 1.
     private static async Task<ControlledProvider> LedStoreAsync() => (await FailoverNodes.LedByAsync(1)).Store;

@@ -60,6 +60,7 @@ public sealed class HundredLossesTests
 
         async Task LoseAsync(int loss)
         {
+            await MasterServesAsync(master, 1);
             connections.AddRange(ConnectionProbe.Weak(master));
             await using var handle = await child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
             var locking = child.Locks.AcquireSharedAsync("held by the master").AsTask();
@@ -93,6 +94,11 @@ public sealed class HundredLossesTests
         {
             await MasterServesAsync(master, 1);
             await ReplicationNodes.WaitForAcknowledgementAsync(master);
+            if (expected is null)
+            {
+                await Eventually.HoldsAsync(() => clocks[5].LiveTimers == 0, "The child still counts the time of a lock request that ended.");
+            }
+
             if (expected is { } before)
             {
                 await Eventually.HoldsAsync(() => Now() == before, () => $"The nodes hold {Now()}, and after the first loss {before}.");

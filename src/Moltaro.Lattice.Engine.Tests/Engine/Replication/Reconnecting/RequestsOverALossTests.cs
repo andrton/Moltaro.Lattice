@@ -43,6 +43,12 @@ public sealed class RequestsOverALossTests
 
         var refused = await RefusalAsync(writing);
         await using var granted = await GrantAsync(locking);
+        if (phase == ReturnPhaseEnum.Back)
+        {
+            Assert.Null(refused);
+            Assert.NotNull(granted);
+        }
+
         var next = await InsertAsync(nodes.Child, 4);
         Assert.Equal(refused is null, nodes.Master.Set<PieceSchema.Piece>().Get(3L) is not null);
         Assert.Equal(KeysOf(nodes.Master), KeysOf(nodes.Child));
@@ -108,7 +114,8 @@ public sealed class RequestsOverALossTests
         var status = await child.GetOperationStatusAsync(operations[0]).AsTask().WaitAsync(Bound);
         Assert.Equal(LatticeOperationStateEnum.Committed, status.State);
         Assert.Equal(1UL, Assert.Single(RequestsOf(pass)).CorrelationId);
-        Assert.Equal(master.Position, (await InsertAsync(child, 2)).Position);
+        var next = await InsertAsync(child, 2);
+        Assert.Equal(next.Position, master.Position);
     }
 
     // Both writes have the number 1 on their connection. The first is still executed when the second arrives; its token

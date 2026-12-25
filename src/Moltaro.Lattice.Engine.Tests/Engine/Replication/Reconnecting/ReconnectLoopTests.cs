@@ -45,6 +45,7 @@ public sealed class ReconnectLoopTests
 
         if (reason == LatticeStatusReasonEnum.MasterTimeout)
         {
+            await Eventually.HoldsAsync(() => silence.HasTimerDueIn(MasterSilence.DefaultTimeout), "The child does not wait for its master.");
             link.Refusing = true;
             silence.Advance(MasterSilence.DefaultTimeout);
             silence.DeliverDueTimers();
@@ -111,7 +112,10 @@ public sealed class ReconnectLoopTests
         await nodes.PassPauseAsync(200);
         var standing = await nodes.Link.PassAsync(2);
         await Eventually.HoldsAsync(() => TransactionsOf(standing).Length > 0, "The master did not resume the child.");
+        var made = nodes.Link.Attempts;
         nodes.Link.Cut(refusing: true);
+        await nodes.PauseArmedAsync(400);
+        Assert.Equal(made, nodes.Link.Attempts);
         await nodes.PassPauseAsync(400);
 
         Volatile.Write(ref holding, false);

@@ -113,8 +113,9 @@ internal sealed class HeldReturn : IAsyncDisposable
 
     private async Task<LinkPass> ReturnedAsync(LatticeWriteResult missed)
     {
+        // A request of the test may already have taken the child further.
         var pass = await ResumedAsync(Child, Link);
-        await Eventually.AtAsync(Child, missed.Position);
+        await Eventually.HoldsAsync(() => Child.Position.Sequence >= missed.Position.Sequence, "The child did not apply the change it lacked.");
         return pass;
     }
 

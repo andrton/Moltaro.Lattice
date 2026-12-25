@@ -18,15 +18,7 @@ public sealed class AnswerDeadlineTests
         var delivery = new ControlledTime();
         await using var master = await OpenMasterAsync();
         await using var link = ReturningLink.Start(master.ListenUri!);
-        link.FromChild = async (pass, frame) =>
-        {
-            if (pass.Number == 2)
-            {
-                await Task.Delay(Timeout.Infinite);
-            }
-
-            return frame;
-        };
+        link.FromChild = (pass, frame) => ValueTask.FromResult(pass.Number == 2 ? null : frame);
         await using var child = await ReplicationNodes.OpenChildAsync(
             ChildOptions(link.Address, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100), OpenTimeout),
             new EngineTestInputs { DeliveryTime = delivery });

@@ -76,6 +76,15 @@ internal static class Returning
     public static ulong[] TransactionsOf(LinkPass pass) =>
         [.. pass.FromMaster.Where(frame => frame.Kind == FrameKindEnum.Transaction).Select(TransactionPayload.SequenceOf)];
 
+    // The master knows that the child applied the position. The link sees the child say so before the master does, so the
+    // child then asks for a lock: the master takes in what came before a request before it answers it.
+    public static async Task AcknowledgedAsync(EngineDatabase child, LinkPass pass, LatticePosition position)
+    {
+        await Eventually.HoldsAsync(() => pass.FromChild.Any(frame => frame.Kind == FrameKindEnum.Applied && TransactionPayload.AppliedOf(frame) >= position.Sequence),
+            () => $"The child did not acknowledge the change {position.Sequence}.");
+        await using var answered = await child.Locks.AcquireExclusiveAsync("answered").AsTask().WaitAsync(Bound);
+    }
+
     public static LatticePosition Ahead(LatticePosition position, ulong by) => new(position.History, position.Leadership, position.Sequence + by);
 
     public static long[] KeysOf(EngineDatabase node) => [.. node.Set<PieceSchema.Piece>().Enumerate().Select(piece => piece.Id).Order()];

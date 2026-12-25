@@ -112,9 +112,7 @@ public sealed class LostClaimTests
         var applied = await InsertAsync(nodes.Master, 2);
         await Eventually.AtAsync(nodes.Child, applied.Position);
         await Eventually.AtAsync(other, applied.Position);
-        await Eventually.HoldsAsync(() => otherLink.Passes[0].FromChild.Any(frame =>
-            frame.Kind == FrameKindEnum.Applied && TransactionPayload.AppliedOf(frame) == applied.Position.Sequence),
-            "The second child did not acknowledge the change.");
+        await AcknowledgedAsync(other, otherLink.Passes[0], applied.Position);
         nodes.Link.Cut(refusing: true);
         otherLink.Cut(refusing: true);
         await MasterServesAsync(nodes.Master, 0);
