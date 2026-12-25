@@ -3,6 +3,8 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Child.Loading;
+using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Load;
@@ -59,6 +61,9 @@ internal sealed class Follower
 
     private volatile LatticeStatusReasonEnum _pause;
 
+    // The advisory locks of this connection, for the database to attach once the child has caught up.
+    public ChildLockConnection Locks => _pending.Locks;
+
     public int QueuedWrites => _pending.QueuedCount;
 
     // An independent storage fault can find both loops paused. Decide the
@@ -88,17 +93,16 @@ internal sealed class Follower
     // it.
     private ulong _applied;
 
-    // The follower of the connection given, with the sender of that connection and the table of the calls
-    // it sends, which are made beside the forwarder the sender serves (EngineDatabase), and which this
-    // follower attaches, runs and ends.
-    public Follower(MasterLink link, ChildSender sender, PendingRequests pending, Forwarder forwarder, PositionClock clock,
+    // The follower of the connection given. It makes what lives as long as that connection, the queue with its
+    // lock connection, the sender and the receiver of the replies, and ends them with it (FollowAsync).
+    public Follower(MasterLink link, Forwarder forwarder, InstanceLifecycle lifecycle, PositionClock clock,
         ReceivedChanges changes, MemoryBudget budget, LatticeDatabaseOptions options, EngineTestInputs? inputs)
     {
         _link = link;
         _forwarder = forwarder;
-        _pending = pending;
-        _replies = new ReplyReceiver(clock, budget, pending);
-        _sender = sender;
+        _pending = new PendingRequests(options, lifecycle, clock, budget, inputs);
+        _sender = new ChildSender(link, _pending, inputs);
+        _replies = new ReplyReceiver(clock, budget, _pending);
         _clock = clock;
         _changes = changes;
         _assembler = new TransactionAssembler(budget.Limit, budget);
@@ -302,7 +306,7 @@ internal sealed class Follower
                     throw Protocol.Invalid("A lock reply must follow readiness and cannot split a write reply.");
                 }
 
-                _pending.Locks!.Receive(LockCodec.ReadReply(frame.Payload.Span, _clock.Leaderships));
+                _pending.Locks.Receive(LockCodec.ReadReply(frame.Payload.Span, _clock.Leaderships));
                 continue;
             }
 

@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Locks;
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Replication.Locks;
@@ -22,18 +23,21 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // releases its current request, even if a deadline ends the caller first.
 // A ready child that read no byte for its PeerSilenceTimeout ends the link here
 // (ExpireReceive): stopping admission and freezing delivery evidence are one decision.
-internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget budget, TimeSpan interval, EngineTestInputs? inputs)
+internal sealed class PendingRequests
 {
+    private readonly InstanceLifecycle _lifecycle;
+    private readonly MemoryBudget _budget;
+    private readonly TimeSpan _interval;
     private readonly Lock _lock = new();
     private readonly Dictionary<ulong, ForwardedCall> _unanswered = [];
-    private readonly TimeProvider _time = inputs?.DeliveryTime ?? TimeProvider.System;
-    private readonly Action<ulong>? _beforeEvidenceDecision = inputs?.BeforeChildEvidenceDecision;
+    private readonly TimeProvider _time;
+    private readonly Action<ulong>? _beforeEvidenceDecision;
     private ITimer? _timer;
 
     // The start of the part of a send in the socket, and the timer of its deadline (ArmSend).
     private long? _partStarted;
     private ITimer? _sendTimer;
-    private readonly Action<CancellationToken>? _afterMasterTimeout = inputs?.AfterMasterTimeout;
+    private readonly Action<CancellationToken>? _afterMasterTimeout;
     private ForwardedCall? _first;
     private ForwardedCall? _last;
     private ForwardedCall? _queued;
@@ -54,7 +58,20 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
     // Completed by the next wake; not under the lock.
     private TaskCompletionSource? _signal;
 
-    public ChildLockConnection? Locks { get; set; }
+    // The queue of one connection, with the lock connection whose requests it sends in order with the calls.
+    public PendingRequests(LatticeDatabaseOptions options, InstanceLifecycle lifecycle, PositionClock clock, MemoryBudget budget,
+        EngineTestInputs? inputs)
+    {
+        _lifecycle = lifecycle;
+        _budget = budget;
+        _interval = options.SlowPeerTimeout;
+        _time = inputs?.DeliveryTime ?? TimeProvider.System;
+        _beforeEvidenceDecision = inputs?.BeforeChildEvidenceDecision;
+        _afterMasterTimeout = inputs?.AfterMasterTimeout;
+        Locks = new ChildLockConnection(options, clock, inputs?.OperationTime ?? TimeProvider.System, Wake, LoseLocks, budget);
+    }
+
+    public ChildLockConnection Locks { get; }
 
     public void Start(CancellationTokenSource ending)
     {
@@ -140,7 +157,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
     // after invalidating every grant and closing lock admission outside it.
     private void PublishEnd()
     {
-        Locks?.End();
+        Locks.End();
         _reported = _endReason;
     }
 
@@ -172,7 +189,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             call.WithdrawOn(token);
             lock (_lock)
             {
-                var state = lifecycle.Read();
+                var state = _lifecycle.Read();
                 if (_ended || state.IsLost || state.RefusesReads || token.IsCancellationRequested)
                 {
                     return false;
@@ -193,7 +210,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                     _last.Next = call;
                 }
 
-                call.PrecedingLocks = Locks?.Enqueued ?? 0;
+                call.PrecedingLocks = Locks.Enqueued;
                 _last = call;
                 _queued ??= call;
                 _queuedCount++;
@@ -227,7 +244,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 return;
             }
 
-            refusal = call.QueueRefusal(lifecycle, _ended, expired: false);
+            refusal = call.QueueRefusal(_lifecycle, _ended, expired: false);
             Remove(call);
         }
 
@@ -260,7 +277,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
 
                 // This gate may enter the lock outbox. The outbox only notifies
                 // the sender or tears down the link after dropping its own gate.
-                if (Locks is { } locks && locks.TryDequeue(out var next, _queued?.PrecedingLocks ?? long.MaxValue))
+                if (Locks.TryDequeue(out var next, _queued?.PrecedingLocks ?? long.MaxValue))
                 {
                     request = next;
                     return null;
@@ -272,7 +289,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 }
 
                 call = _queued;
-                refusal = call.QueueRefusal(lifecycle, ended: false, Expired(call, now));
+                refusal = call.QueueRefusal(_lifecycle, ended: false, Expired(call, now));
                 if (refusal is null)
                 {
                     // If the table cannot grow, shutdown must still find
@@ -281,7 +298,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                     _unanswered.Add(id, call);
                     _lastId = id;
                     call.CorrelationId = id;
-                    ForwardEncoding.WriteTimeLeft(call.Request, interval - _time.GetElapsedTime(call.QueuedAt, now));
+                    ForwardEncoding.WriteTimeLeft(call.Request, _interval - _time.GetElapsedTime(call.QueuedAt, now));
                     call.Unregister();
                     _queued = call.Next;
                     _queuedCount--;
@@ -306,7 +323,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         ForwardedCall? failed;
         lock (_lock)
         {
-            if (_ended || lifecycle.Read().IsFaulted)
+            if (_ended || _lifecycle.Read().IsFaulted)
             {
                 return false;
             }
@@ -362,7 +379,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             _sending = null;
             if (_ended)
             {
-                call.ReleaseRequest(budget);
+                call.ReleaseRequest(_budget);
                 return;
             }
 
@@ -499,7 +516,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
             }
 
             var now = _time.GetTimestamp();
-            if (_time.GetElapsedTime(started, now) < interval)
+            if (_time.GetElapsedTime(started, now) < _interval)
             {
                 ArmSend();
                 return;
@@ -541,7 +558,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 }
 
                 call = earliest;
-                refusal = call.QueueRefusal(lifecycle, ended: false, expired: true);
+                refusal = call.QueueRefusal(_lifecycle, ended: false, expired: true);
                 Remove(call);
             }
 
@@ -620,7 +637,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
                 }
 
                 call = _queued;
-                refusal = call.QueueRefusal(lifecycle, ended: true, expired: false);
+                refusal = call.QueueRefusal(_lifecycle, ended: true, expired: false);
                 Remove(call);
             }
 
@@ -631,7 +648,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
     private bool TakenExpired(long now) =>
         (_first != _queued && Expired(_first!, now)) || (_waited is { CorrelationId: not 0 } waited && Expired(waited, now));
 
-    private bool Expired(ForwardedCall call, long now) => _time.GetElapsedTime(call.QueuedAt, now) >= interval;
+    private bool Expired(ForwardedCall call, long now) => _time.GetElapsedTime(call.QueuedAt, now) >= _interval;
 
     // Under the lock: the call whose deadline comes first, the head or the delete that waited for the reserve.
     private ForwardedCall Earliest() => _waited is { } waited && waited.QueuedAt < _first!.QueuedAt ? waited : _first!;
@@ -644,7 +661,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         if (head is not null)
         {
             var start = _waited is { } waited && waited.QueuedAt < head.QueuedAt ? waited.QueuedAt : head.QueuedAt;
-            due = PeerDeadline.TimerDelay(interval - _time.GetElapsedTime(start));
+            due = PeerDeadline.TimerDelay(_interval - _time.GetElapsedTime(start));
         }
 
         _timer!.Change(due, Timeout.InfiniteTimeSpan);
@@ -659,7 +676,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         var due = Timeout.InfiniteTimeSpan;
         if (_partStarted is { } started && (_first is null || _first.QueuedAt > started))
         {
-            due = PeerDeadline.TimerDelay(interval - _time.GetElapsedTime(started));
+            due = PeerDeadline.TimerDelay(_interval - _time.GetElapsedTime(started));
             _sendTimer ??= PeerDeadline.CreateTimer(_time, static state => ((PendingRequests)state!).ExpireSend(), this);
         }
 
@@ -711,7 +728,7 @@ internal sealed class PendingRequests(InstanceLifecycle lifecycle, MemoryBudget 
         call.Next = null;
         if (call != _sending)
         {
-            call.ReleaseRequest(budget);
+            call.ReleaseRequest(_budget);
         }
     }
 }

@@ -1055,16 +1055,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _lifecycle.Enter(LatticeDatabaseStateEnum.CatchingUp);
             }
 
-            // The writes of the child go to its master through the sender of its connection, made here beside
-            // the forwarder Build made for a child, which the follower attaches it to once the child has
-            // caught up; their replies come back to the table of the calls sent.
-            var pending = new PendingRequests(_lifecycle, _budget, _options.SlowPeerTimeout, _testInputs);
-            var sender = new ChildSender(master, pending, _testInputs);
-            pending.Locks = new ChildLockConnection(_options, parts.Clock, _testInputs?.OperationTime ?? TimeProvider.System,
-                pending.Wake, pending.LoseLocks, _budget);
-            var follower = new Follower(master, sender, pending, parts.Forwarder!, parts.Clock, changes, _budget,
-                _options, _testInputs);
-
+            var follower = new Follower(master, parts.Forwarder!, _lifecycle, parts.Clock, changes, _budget, _options, _testInputs);
             var catchUp = await follower.CatchUpAsync(end, token).ConfigureAwait(false);
 
             lock (_stateLock)
@@ -1075,7 +1066,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 }
 
                 CatchUp = catchUp;
-                _locks.Attach(pending.Locks);
+                _locks.Attach(follower.Locks);
                 _follower = follower;
                 _following = InstanceWorker.Start(() => follower.FollowAsync(_closing.Token));
                 BecomeReady();
@@ -1155,7 +1146,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // ObjectDisposedException.
     //
     // What is live on a child. Its writes go to its master through the forwarder made here
-    // (Sets.SetOperations) and the sender its open makes beside it; the coordinator made here admits no
+    // (Sets.SetOperations) and the sender of its connection (Child.Following.Follower); the coordinator made here admits no
     // write but shares the fault path of an automatic turn. Application takes the writes lock itself
     // (Child.Loading.ReceivedChanges).
     private DatabaseParts Build(LatticeSchema schema, ulong history, LeadershipLine leaderships, bool child, DatabaseLayout? prepared = null)
