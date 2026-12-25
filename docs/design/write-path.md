@@ -341,10 +341,10 @@ The loss of the master decides nothing and wakes nobody: the child may come back
 child that comes back after a failover of its master takes the new line of leaderships before
 it publishes anything under it (`PositionClock.Continue`), and every registered wait is
 completed. The line is set in the hold of the gate that takes their targets: a wait that
-registers with the new line comes after that hold and keeps its target. Each compares the line it registered with to the one in force after it has read
-the evidence of its reach, and when they differ it decides again whether its position belongs
-to the new line: it ends with `HistoryMismatch` or registers again within the budget it
-began with. So none is reached by the same sequence of another leadership. A child that comes
+registers with the new line comes after that hold and keeps its target. Each compares the
+line it registered with to the one in force after it has read the evidence of its reach, and
+when they differ it decides again whether its position belongs to the new line: it ends with
+`HistoryMismatch` or registers again within the budget it began with. So none is reached by the same sequence of another leadership. A child that comes
 back to the same leaderships changes no wait.
 
 Close sets `Closed` in the lifecycle word first; from then on new reads, and new

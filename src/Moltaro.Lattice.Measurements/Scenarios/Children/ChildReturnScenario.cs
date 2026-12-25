@@ -17,8 +17,9 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // loopback interface; one child in the same process follows it. Both have the default options, but for the
 // pauses of the child: both are 1 ms, so that every loss, 20 ms after a return, is followed by an attempt at
 // once, as the first loss of a child is with the defaults. A loss resets the connection from the side of the
-// master, which goes on: the child finds it broken and comes back by itself. It is made under three loads of the master: idle, the ordinary profile of 200 changes a second, and
-// the full rate of one caller that awaits each write (UserWriter).
+// master, which goes on: the child finds it broken and comes back by itself. It is made under three loads of
+// the master: idle, the ordinary profile of 200 changes a second, and the full rate of one caller that awaits
+// each write (UserWriter).
 //
 // For each load, beside one reader by key on the child, every 64th read timed:
 // - no loss, for five seconds, the line the reads are read against;

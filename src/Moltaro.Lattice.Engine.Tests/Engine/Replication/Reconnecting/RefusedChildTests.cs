@@ -58,6 +58,9 @@ public sealed class RefusedChildTests
 
         await ResumedAsync(nodes.Child, nodes.Link, pass: 5);
         await Eventually.AtAsync(nodes.Child, nodes.Master.Position);
+
+        // Only a connection that stands for the longest pause begins the steps again, after a refusal too.
+        await nodes.LoseAsync(nextPause: Longest);
     }
 
     // Nobody is there to say that the reason has gone.
