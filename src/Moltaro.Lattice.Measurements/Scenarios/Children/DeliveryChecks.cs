@@ -4,8 +4,8 @@ using Moltaro.Lattice.Engine.Delivery;
 
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
-// A disappearing child releases its history too. Read the number of followers
-// and the pending bytes in one hold so an eviction cannot pass for an Applied.
+// A disappearing child releases its history too, or leaves a claim on it for its return. Read
+// the number of followers and the pending bytes in one hold so an eviction cannot pass for an Applied.
 // Between rounds wait for every old connection to leave before opening the next.
 internal static class DeliveryChecks
 {
@@ -21,13 +21,13 @@ internal static class DeliveryChecks
         }
     }
 
-    // The children that hold a claim on delivery now, loading or following.
-    public static int Claims(EngineDatabase master)
+    // The children connected now, loading or following.
+    public static int Connected(EngineDatabase master)
     {
         var tail = master.Parts!.Delivery;
         lock (tail.Writes)
         {
-            return tail.CursorCount;
+            return Connected(tail);
         }
     }
 
@@ -49,7 +49,7 @@ internal static class DeliveryChecks
             {
                 if (children > 0)
                 {
-                    if (!failOnLoss && tail.CursorCount < children)
+                    if (!failOnLoss && Connected(tail) < children)
                     {
                         return false;
                     }
@@ -80,11 +80,14 @@ internal static class DeliveryChecks
         }
     }
 
+    // Under the lock of the writes: the cursors that are not the claims of lost children.
+    public static int Connected(DeliveryTail tail) => tail.CursorCount - tail.ClaimCount;
+
     private static void RequireFollowing(DeliveryTail tail, int children)
     {
-        if (tail.CursorCount != children || tail.ActiveCaptures != 0)
+        if (tail.CursorCount != children || tail.ClaimCount != 0 || tail.ActiveCaptures != 0)
         {
-            throw new InvalidOperationException($"Expected {children} following children. Found {tail.CursorCount} subscribers, including {tail.ActiveCaptures} still loading.");
+            throw new InvalidOperationException($"Expected {children} following children. Found {tail.CursorCount} subscribers, including {tail.ActiveCaptures} still loading and {tail.ClaimCount} that lost their connection.");
         }
     }
 }

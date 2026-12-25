@@ -246,18 +246,18 @@ internal static class ChildUnderWritesScenario
         return (string.Join("; ", parts), lost is not null);
     }
 
-    // How many of the children hold no claim on delivery, or null when all of them follow.
+    // How many of the children lost their connection, or null when all of them follow.
     private static string? Lost(UserDatabase users, int children)
     {
-        var claims = DeliveryChecks.Claims(users.Database);
+        var connected = DeliveryChecks.Connected(users.Database);
 
-        if (claims >= children)
+        if (connected >= children)
         {
             DeliveryChecks.RequireFollowing(users.Database, children);
             return null;
         }
 
-        return $"{children - claims} of {children} children hold no claim on delivery at a PendingDeliveryByteLimit of {ReadSeries.Number(users.Database.Parts!.Delivery.ByteLimit)} bytes";
+        return $"{children - connected} of {children} children lost their connection at a PendingDeliveryByteLimit of {ReadSeries.Number(users.Database.Parts!.Delivery.ByteLimit)} bytes";
     }
 
     private static string Readings(UserDatabase users, long[] keys, TimeSpan window)
