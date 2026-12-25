@@ -927,6 +927,12 @@ fails its open after its own OpenTimeout, and nothing else reports it, because t
 no diagnostics of the listener yet. A fault that keeps the master from accounting for every
 outcome aborts all connections at once.
 
+The close ends the connections, waits until each accept has ended and only then closes the
+sockets. Closed under an accept that has just taken a connection, a listening socket of
+Windows can leave that connection open with nobody to serve it: 39 of 125 connections in a
+probe that made them at that moment, and none when the accept ended first. The child would
+wait for its answer until its OpenTimeout.
+
 **The reserve of descriptors.** Connections that say nothing leave the last quarter of the
 descriptors of the process free, because the .NET runtime ends a process that has none left.
 A new descriptor gets the lowest free number, so the number of an accepted socket says how

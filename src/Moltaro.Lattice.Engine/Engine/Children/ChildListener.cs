@@ -122,7 +122,7 @@ internal sealed class ChildListener
                 _stopping = true;
             }
 
-            running = [_accepting, .. _connections.Values];
+            running = [.. _connections.Values];
             connections = [.. _connections.Keys];
         }
 
@@ -140,7 +140,6 @@ internal sealed class ChildListener
         }
 
         _closing.Cancel();
-        ListenSockets.Close(_sockets);
 
         foreach (var connection in connections)
         {
@@ -153,6 +152,11 @@ internal sealed class ChildListener
                 connection.Finish();
             }
         }
+
+        // Closed under an accept that has just taken a connection, a socket of Windows can leave that connection open, and
+        // its child waits for an answer until its OpenTimeout. An accept may wait for one of the connections ended above.
+        await _accepting.ConfigureAwait(false);
+        ListenSockets.Close(_sockets);
 
         await Task.WhenAll(running).ConfigureAwait(false);
 
