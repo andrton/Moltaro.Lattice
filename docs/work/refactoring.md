@@ -18,16 +18,6 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
-## Found in S34, the end of a slow transfer, 25 December 2026
-
-Found by the review of that change, outside its brief, and in `main` before it. Paths are in `src/Moltaro.Lattice.PostgreSql`.
-
-- **B24, open; not a refactoring.** A receipt lookup and a check of the leadership outlast their token when the network goes silent
-  exactly before the last `ReadyForQuery` of their answer: the driver reads on without heeding the token. Seen with a proxy that
-  held back that one message, on PostgreSQL 18, with a token of 3 s: both were still waiting after 25 s, when the probe ended them,
-  while a commit and a save ended after 7 s. The moment is a few bytes wide. `SendAsync` in `PostgreSqlSession.cs` cancels
-  its batch itself for the same reason.
-
 ## Found in S34, part 2, 24 December 2026
 
 Named by the implementer of [S34, part 2](epic-1/sprints/s34.md#record) as the places hardest to follow. Paths are in

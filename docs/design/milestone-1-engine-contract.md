@@ -2337,6 +2337,12 @@ progress, and the driver gives the provider its refusal only at that end. So on 
 not carry one of up to 2 MiB within `PersistenceAttemptTimeout` its outcome is unknown, refused
 or not; the group is sent again, and the master is Faulted when the recovery ends.
 
+The end of an answer is a message of its own, a few bytes, and the driver reads it without the token
+when it disposes of a reader, and keeps a failure there to itself. A network that falls silent
+exactly before it would hold the call for ever, and one that ends there would pass for a success. So
+the provider reads every answer to its end under the token of the call. The rows may have arrived by
+then: a call whose token fires fails all the same, and a lookup reports no receipt as absent.
+
 The end of a call is silent while the store takes what the system still holds of it, up to 4 MiB
 in the send buffer on Linux. In a commit the answers of the statements break that silence, so it
 lasts for one statement at most; a save can end with one large value. The connection of the base

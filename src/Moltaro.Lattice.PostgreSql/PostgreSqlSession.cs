@@ -465,14 +465,12 @@ internal sealed partial class PostgreSqlSession(
         remove.Parameters.AddWithValue((long)limit);
         try
         {
-            await using var reader = await remove.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-            if (reader.GetInt64(0) == 0)
+            var (leaders, removed) = await remove.ReadAnswerAsync(async reader =>
             {
-                throw LeadershipLost();
-            }
-
-            return (int)reader.GetInt64(1);
+                await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+                return (reader.GetInt64(0), reader.GetInt64(1));
+            }, cancellationToken).ConfigureAwait(false);
+            return leaders == 0 ? throw LeadershipLost() : (int)removed;
         }
         catch (PostgresException error) when (error.InvariantSeverity == "ERROR")
         {
@@ -526,7 +524,7 @@ internal sealed partial class PostgreSqlSession(
             await using var acquire = new NpgsqlCommand(
                 $"SELECT pg_try_advisory_lock({LockNamespace}, to_regnamespace($1)::oid::integer)", fresh);
             acquire.Parameters.AddWithValue(schema);
-            var acquired = await acquire.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+            var acquired = await acquire.ReadScalarAsync(cancellationToken).ConfigureAwait(false) is true;
 
             // A statement of its own, whose snapshot follows the lock: an advance by another master
             // committed before it and is read here, or waits for the lock this connection now holds.
@@ -595,14 +593,16 @@ internal sealed partial class PostgreSqlSession(
                 (SELECT generation FROM ONLY {schema}.base_position) >= $1
             """, target);
         read.Parameters.AddWithValue(Volatile.Read(ref _confirmedBase));
-        await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-        if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3) || reader.IsDBNull(4))
+        return await read.ReadAnswerAsync(async reader =>
         {
-            return (0, 0, 0, 0, false);
-        }
+            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3) || reader.IsDBNull(4))
+            {
+                return (0L, 0UL, 0L, 0L, false);
+            }
 
-        return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetBoolean(4));
+            return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetBoolean(4));
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     // A connection whose first command holds the statements of setup, each ended, and SessionSettings, in one round trip;
@@ -620,15 +620,10 @@ internal sealed partial class PostgreSqlSession(
             await negotiation.WaitAsync(cancellationToken).ConfigureAwait(false);
             negotiation = null;
             await using var command = new NpgsqlCommand($"{setup} {SessionSettings.Apply}", opened);
-            await using (var conflicts = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
-            {
-                if (await conflicts.ReadAsync(cancellationToken).ConfigureAwait(false))
-                {
-                    throw SessionSettings.Refusal(conflicts.GetString(0), conflicts.GetString(1), conflicts.GetString(2));
-                }
-            }
-
-            return opened;
+            var conflict = await command.ReadAnswerAsync(async conflicts => await conflicts.ReadAsync(cancellationToken).ConfigureAwait(false)
+                ? SessionSettings.Refusal(conflicts.GetString(0), conflicts.GetString(1), conflicts.GetString(2))
+                : null, cancellationToken).ConfigureAwait(false);
+            return conflict is null ? opened : throw conflict;
         }
         catch
         {

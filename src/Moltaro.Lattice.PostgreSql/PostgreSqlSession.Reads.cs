@@ -32,8 +32,23 @@ internal sealed partial class PostgreSqlSession
         find.Parameters.AddWithValue(ids.Select(id => id.ToString()).ToArray());
         try
         {
+            var found = await find.ReadAnswerAsync(ReadReceiptsAsync, cancellationToken).ConfigureAwait(false);
+            return [.. ids.Select(id => found.TryGetValue(id, out var receipt) ? receipt : (LatticePersistenceReceipt?)null)];
+        }
+        catch (Exception error) when (error is not LatticeException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (connection.FullState != ConnectionState.Open)
+            {
+                throw LeadershipLost(error);
+            }
+
+            throw Unavailable("Could not read the PostgreSQL receipts.", error);
+        }
+
+        async Task<Dictionary<LatticeOperationId, LatticePersistenceReceipt>> ReadReceiptsAsync(NpgsqlDataReader reader)
+        {
             var found = new Dictionary<LatticeOperationId, LatticePersistenceReceipt>();
-            await using var reader = await find.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 var admission = new LatticePersistenceAdmission(LatticeOperationId.Parse(reader.GetString(0)), reader.GetFieldValue<byte[]>(1),
@@ -48,17 +63,7 @@ internal sealed partial class PostgreSqlSession
                 }
             }
 
-            return [.. ids.Select(id => found.TryGetValue(id, out var receipt) ? receipt : (LatticePersistenceReceipt?)null)];
-        }
-        catch (Exception error) when (error is not LatticeException)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (connection.FullState != ConnectionState.Open)
-            {
-                throw LeadershipLost(error);
-            }
-
-            throw Unavailable("Could not read the PostgreSQL receipts.", error);
+            return found;
         }
     }
 

@@ -7,6 +7,17 @@ backlog. Where a review still has live entries, its introduction and those entri
 the backlog, and the section here holds the rest. Line numbers are those each section
 names.
 
+## Found in S34, the end of a slow transfer, 25 December 2026
+
+Found by the review of that change, outside its brief, and in `main` before it. Paths are in `src/Moltaro.Lattice.PostgreSql`.
+
+- **B24, done in [S34, part 4A](epic-1/sprints/s34.md); not a refactoring.** The same held of every statement
+  whose rows the provider reads, those of an open among them. As it was named: A receipt lookup and a check of the leadership outlast their token when the network goes silent
+  exactly before the last `ReadyForQuery` of their answer: the driver reads on without heeding the token. Seen with a proxy that
+  held back that one message, on PostgreSQL 18, with a token of 3 s: both were still waiting after 25 s, when the probe ended them,
+  while a commit and a save ended after 7 s. The moment is a few bytes wide. `SendAsync` in `PostgreSqlSession.cs` cancels
+  its batch itself for the same reason.
+
 ## Architect's review of Epic 2, after S03, 22 December 2026
 
 The review of the package `Moltaro.Lattice.AspNet.Identity`, its tests, the Identity sample, the
