@@ -13,7 +13,7 @@ namespace Moltaro.Lattice.Replication;
 //   of this format sends.
 // - Name, on the master: a Hello whose name differs is not refused but answered with the HelloReply alone, before
 //   the checks below, so that a child of another database learns that the name differs, whatever it holds. The
-//   child compares the names after them and ends its open with both in the message (Engine.Child.MasterLink).
+//   child compares the names after them and ends its open with both in the message (Engine.Child.MasterConnector).
 // - Role: a master accepts only a child, and a child only a master.
 // - Database, History, Schema: a child that comes back has to hold the master's database, in the master's history, with
 //   the master's schema; one that opens holds none. Whether the master can go on from its position is decided after

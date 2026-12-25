@@ -24,11 +24,13 @@ internal sealed class ChildConnection
     // generation; maintenance and writes advance a due one too whenever the lock is free.
     private static readonly TimeSpan DueGenerationRetry = TimeSpan.FromSeconds(1);
 
-    // What a connection holds from its turn to the end of its load, beyond the buffers of its handshake: its
-    // full frame buffers, the scratch of its receiver of requests with the starts of the most descriptors of the
-    // schema, the payload of the framer and the first piece of the copy buffer with its list. Its turn reserves
-    // them before the capture (LoadTurn.ReserveAsync).
-    private readonly long _loadBytes;
+    // What a connection holds beyond the buffers of its handshake: its full frame buffers and the scratch of its receiver
+    // of requests with the starts of the most descriptors of the schema.
+    private readonly long _streamBytes;
+
+    // What it holds besides from its turn to the end of its load: the payload of the framer and the first piece of the copy
+    // buffer with its list. Its turn reserves both before the capture (LoadTurn.ReserveAsync).
+    private static readonly long LoadBytes = RootFramer.PayloadBytes + TransferBuffer.FirstPieceBytes;
 
     private readonly FrameConnection _connection;
     private long _generation;
@@ -56,6 +58,9 @@ internal sealed class ChildConnection
 
     private readonly EngineTestInputs? _inputs;
 
+    // Ends the older connections of the child of the Hello; false when this one is out of date.
+    private readonly Func<ChildConnection, Guid, bool> _endOlder;
+
     // Cancelled when the master closes (Finish): the steps before the stream end at once, and the sender of
     // the stream finishes its work.
     private readonly CancellationTokenSource _finishing = new();
@@ -79,13 +84,14 @@ internal sealed class ChildConnection
 
     private readonly Action<ulong>? _beforeAcknowledgement;
 
-    public ChildConnection(Socket socket, Capture capture, ForwardedWrites writes, LoadTurns turns, Func<long, bool> graceExpired,
-        TimeSpan silenceTimeout, EngineTestInputs? testInputs)
+    public ChildConnection(Socket socket, long number, Capture capture, ForwardedWrites writes, LoadTurns turns,
+        Func<ChildConnection, Guid, bool> endOlder, Func<long, bool> graceExpired, TimeSpan silenceTimeout, EngineTestInputs? testInputs)
     {
+        Number = number;
+        _endOlder = endOlder;
         _capture = capture;
         _writes = writes;
-        _loadBytes = FrameConnection.FullBufferBytes + BlockImport.ScratchBytes + BlockImport.StartsBytes(writes.Tables.MostDescriptors) +
-            RootFramer.PayloadBytes + TransferBuffer.FirstPieceBytes;
+        _streamBytes = FrameConnection.FullBufferBytes + BlockImport.ScratchBytes + BlockImport.StartsBytes(writes.Tables.MostDescriptors);
         _turns = turns;
         _silenceTime = testInputs?.SilenceTime ?? TimeProvider.System;
         _silenceTimeout = silenceTimeout;
@@ -99,6 +105,12 @@ internal sealed class ChildConnection
         _lockReplies = new LockReplies(capture.Tail, writes.Budget, testInputs?.BeforeMasterLockReply);
         _replies = new RecordedReplies(capture.Tail, writes.Budget) { Locks = _lockReplies };
     }
+
+    // The place of the connection in the order in which the listener accepted them, and the number the child of its Hello
+    // drew for its instance, null before; the lock of the listener protects it (ChildListener.EndOlder).
+    public long Number { get; }
+
+    public Guid? Instance { get; set; }
 
     // Completes once the peer has said its Hello or, when it never does, once the connection has ended and its
     // descriptor is free.
@@ -134,9 +146,19 @@ internal sealed class ChildConnection
             // here is writes, connection, name segment, never the reverse.
             _locks.End();
             _ended = true;
-            if (_cursor is not null)
+
+            // A child that ended the connection in order has closed. After any other end it may come back, and what it
+            // claims is left for it in this hold, so that no write is published between the two.
+            if (_cursor is { } cursor)
             {
-                _capture.Tail.Unsubscribe(_cursor);
+                if (inOrder)
+                {
+                    _capture.Tail.Unsubscribe(cursor);
+                }
+                else
+                {
+                    _capture.Tail.Leave(cursor);
+                }
             }
         }
 
@@ -197,7 +219,7 @@ internal sealed class ChildConnection
             var refusal = HelloCheck.RefusalOfChild(_capture.Hello, peer, out var otherName);
 
             // A child of another database has its reply at once, before a turn, and refuses this master for its name
-            // (Child.MasterLink). It needs no leaderships, which the buffers of the handshake may not hold. The connection ends
+            // (Child.MasterConnector). It needs no leaderships, which the buffers of the handshake may not hold. The connection ends
             // in order, so that no reset overtakes the reply.
             if (otherName)
             {
@@ -218,6 +240,18 @@ internal sealed class ChildConnection
             }
 
             _heartbeatInterval = TimeSpan.FromMilliseconds(peer.HeartbeatIntervalMilliseconds);
+
+            if (!_endOlder(this, peer.Instance))
+            {
+                return;
+            }
+
+            if (peer.HoldsDatabase)
+            {
+                inOrder = await ResumeAsync(peer, finishing).ConfigureAwait(false);
+
+                return;
+            }
 
             watch = WatchAsync(watching.Token);
             await TakeTurnAsync(finishing).ConfigureAwait(false);
@@ -241,7 +275,7 @@ internal sealed class ChildConnection
 
             var readiness = await LoadAsync(start, finishing).ConfigureAwait(false);
 
-            inOrder = await StreamAsync(start.Cursor, readiness).ConfigureAwait(false);
+            inOrder = await StreamAsync(start.Cursor, readiness, resumes: false).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -269,6 +303,44 @@ internal sealed class ChildConnection
         }
     }
 
+    // A child that comes back: it goes on from what it has applied, without a turn, a schema or a root, or is refused
+    // because only a load can bring it on. It is registered first and takes its memory after that, so that what it lacks is
+    // held from the hold that decided. True when the connection ends in order.
+    private async Task<bool> ResumeAsync(HelloBody peer, CancellationToken finishing)
+    {
+        (DeliveryCursor Cursor, ulong Readiness)? resumed;
+        lock (_capture.Tail.Writes)
+        {
+            if (_ended)
+            {
+                return false;
+            }
+
+            resumed = _capture.Resume(peer, Reset);
+            _cursor = resumed?.Cursor;
+        }
+
+        _capture.Tail.ResetRevoked();
+
+        if (resumed is not { Cursor: var cursor, Readiness: var readiness })
+        {
+            _connection.AddRefuse(RefuseReasonEnum.Position);
+            await _connection.SendAsync(finishing).ConfigureAwait(false);
+
+            return true;
+        }
+
+        _turn = _turns.WithoutTurn();
+        await WhileWatchedAsync(_turn.ReserveResumeAsync(_streamBytes, finishing)).ConfigureAwait(false);
+        TakeBuffers(loads: false);
+
+        _connection.AddHello(FrameKindEnum.HelloReply, _capture.Hello);
+        AddLoadEnd(peer.Sequence, readiness, roots: 0);
+        await _connection.SendAsync(finishing).ConfigureAwait(false);
+
+        return await StreamAsync(cursor, peer.Sequence, resumes: true).ConfigureAwait(false);
+    }
+
     // The first frame of the peer. A child sends its Hello as soon as it has connected, so a third of the
     // SlowPeerTimeout is for the whole frame.
     private async ValueTask<ReceivedFrame> ReceiveHelloAsync(CancellationToken finishing)
@@ -294,8 +366,25 @@ internal sealed class ChildConnection
             await _connection.SendAsync(finishing).ConfigureAwait(false);
         }
 
-        await _turn.ReserveAsync(_loadBytes, finishing).ConfigureAwait(false);
-        TakeLoadBuffers();
+        await _turn.ReserveAsync(_streamBytes + LoadBytes, finishing).ConfigureAwait(false);
+        TakeBuffers(loads: true);
+    }
+
+    // Waits for memory with the child watched, which ends the wait with the connection once the child has left.
+    private async Task WhileWatchedAsync(Task waiting)
+    {
+        using var watching = new CancellationTokenSource();
+        var watch = WatchAsync(watching.Token);
+
+        try
+        {
+            await waiting.ConfigureAwait(false);
+        }
+        finally
+        {
+            await watching.CancelAsync().ConfigureAwait(false);
+            await watch.ConfigureAwait(false);
+        }
     }
 
     // From its Hello until LoadEnd a child sends nothing: while its connection waits for a turn or for memory,
@@ -318,11 +407,12 @@ internal sealed class ChildConnection
         Reset();
     }
 
-    // At the turn: the buffers of the load take the bytes their turn reserved, each its part (_loadBytes).
-    private void TakeLoadBuffers()
+    // Once their bytes are reserved: the buffers of the stream take theirs (_streamBytes), and those of the load of a child
+    // that loads (LoadBytes).
+    private void TakeBuffers(bool loads)
     {
         var budget = _writes.Budget;
-        var left = _loadBytes;
+        var left = loads ? _streamBytes + LoadBytes : _streamBytes;
 
         try
         {
@@ -332,6 +422,11 @@ internal sealed class ChildConnection
             _requests = new RequestReceiver(_writes, new BlockImport(_writes.Arena, reserved: true, descriptors), _replies, _turn!, _connection,
                 _pause, _capture.Tail.PeerTimeout, _locks, Reset, _inputs);
             left -= BlockImport.ScratchBytes + BlockImport.StartsBytes(descriptors);
+            if (!loads)
+            {
+                return;
+            }
+
             _framer = new RootFramer(_connection, budget);
             left -= RootFramer.PayloadBytes;
 
@@ -383,8 +478,7 @@ internal sealed class ChildConnection
         var readiness = _capture.End(start.Cursor);
 
         _turn!.Dispose();
-        _generation = _writes.Coordinator.AdvertisedGeneration;
-        AddLoadEnd(new LoadEndBody(start.Sequence, readiness, roots, _generation));
+        AddLoadEnd(start.Sequence, readiness, roots);
         await _connection.SendAsync(closing).ConfigureAwait(false);
 
         return readiness;
@@ -426,30 +520,17 @@ internal sealed class ChildConnection
 
     // Reserves a piece of the copy buffer, waiting for it in the line of memory. A child sends nothing until
     // LoadEnd, so the connection is watched as at its turn: a child that leaves ends the wait and the connection.
-    private async Task WaitForPieceAsync(long bytes, CancellationToken closing)
-    {
-        using var watching = new CancellationTokenSource();
-        var watch = WatchAsync(watching.Token);
+    private Task WaitForPieceAsync(long bytes, CancellationToken closing) => WhileWatchedAsync(_turn!.ReserveMoreAsync(bytes, closing));
 
-        try
-        {
-            await _turn!.ReserveMoreAsync(bytes, closing).ConfigureAwait(false);
-        }
-        finally
-        {
-            await watching.CancelAsync().ConfigureAwait(false);
-            await watch.ConfigureAwait(false);
-        }
-    }
-
-    // The stream, until the connection ends: true when the child ended it in order.
-    private async Task<bool> StreamAsync(DeliveryCursor cursor, ulong readiness)
+    // The stream, until the connection ends: true when the child ended it in order. No Applied is below the sequence the
+    // child has applied at the start, R after a load.
+    private async Task<bool> StreamAsync(DeliveryCursor cursor, ulong applied, bool resumes)
     {
         // Ending stops both tasks. The wait of the sender for more ends with it and with the close of the
         // master (_finishing), which does not stop the sender: it then finishes what it owes the child.
         using var waitEnds = CancellationTokenSource.CreateLinkedTokenSource(_ending.Token, _finishing.Token);
         var sending = DeliverAsync(cursor, waitEnds.Token, _ending.Token);
-        var receiving = ReceiveAsync(cursor, readiness, _ending.Token);
+        var receiving = ReceiveAsync(cursor, applied, resumes, _ending.Token);
         var first = await Task.WhenAny(sending, receiving).ConfigureAwait(false);
 
         // The sender of a closing master sends Closed, ends its side in order and leaves the receiver to
@@ -764,19 +845,18 @@ internal sealed class ChildConnection
     // does a child that sends no byte for the timeout, or whose request is not whole when the time of its call is up
     // (docs/design/milestone-1-engine-contract.md, "A connection on the master", "Acknowledgements", "Waiting"). A piece
     // of a request the budget cannot hold stops the reading (RequestReceiver.AcceptAsync).
-    private async Task ReceiveAsync(DeliveryCursor cursor, ulong readiness, CancellationToken cancellationToken)
+    private async Task ReceiveAsync(DeliveryCursor cursor, ulong applied, bool resumes, CancellationToken cancellationToken)
     {
         var requests = _requests!;
 
-        // The newest sequence the child acknowledged, R before its first Applied, and whether the tail has it.
-        var applied = readiness;
+        // Whether the child acknowledged a sequence, the one in applied, that the tail does not have yet.
         var unacknowledged = false;
 
         await using var reading = new ReadProgress(_inputs?.ChildSilenceTime ?? TimeProvider.System, _silenceTimeout, cancellationToken,
             beforeDecision: _inputs?.BeforeMasterReceiveDecision);
 
-        // A child sends nothing until it is Ready, so the wait for its first frame has no timeout.
-        var frame = await _connection.ReceiveAsync(reading: null, cancellationToken).ConfigureAwait(false);
+        // A child that loads sends nothing until it is Ready, so the wait for its first frame has no timeout.
+        var frame = await _connection.ReceiveAsync(resumes ? reading : null, cancellationToken).ConfigureAwait(false);
 
         while (true)
         {
@@ -888,11 +968,12 @@ internal sealed class ChildConnection
     private static LatticeException NotApplied(ulong sequence) =>
         new(LatticeErrorEnum.ValidationFailed, $"A child acknowledged the sequence {sequence}, which it cannot have applied.");
 
-    private void AddLoadEnd(LoadEndBody end)
+    private void AddLoadEnd(ulong start, ulong readiness, ulong roots)
     {
         Span<byte> payload = stackalloc byte[Protocol.LoadEndPayloadSize];
 
-        end.WriteTo(payload);
+        _generation = _writes.Coordinator.AdvertisedGeneration;
+        new LoadEndBody(start, readiness, roots, _generation).WriteTo(payload);
         _connection.Add(FrameKindEnum.LoadEnd, 0, payload);
     }
 }

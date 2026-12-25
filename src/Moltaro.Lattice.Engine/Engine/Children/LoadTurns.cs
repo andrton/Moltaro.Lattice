@@ -79,6 +79,9 @@ internal sealed class LoadTurns(int limit, TimeSpan openTimeout, TimeProvider ti
         }
     }
 
+    // For a child that comes back, which loads nothing: it takes no turn and has a place in the line of memory only.
+    public LoadTurn WithoutTurn() => new(this);
+
     // The protection of the state of the turns (see the class).
     internal Lock Gate => _lock;
 

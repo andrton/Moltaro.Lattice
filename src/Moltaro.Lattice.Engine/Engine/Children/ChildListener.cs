@@ -39,8 +39,10 @@ internal sealed class ChildListener
 
     private readonly Lock _lock = new();
 
-    // The connections that run, with their tasks; none is added once the listener stops.
+    // The connections that run, with their tasks; none is added once the listener stops. Each has a number in the order
+    // in which they were accepted.
     private readonly Dictionary<ChildConnection, Task> _connections = [];
+    private long _lastNumber;
 
     // Publish one origin to every sender before the first Finish. Senders can
     // check it under their own deadline gate without taking the listener lock.
@@ -153,6 +155,37 @@ internal sealed class ChildListener
         }
 
         await Task.WhenAll(running).ConfigureAwait(false);
+
+        // No child comes back to a master that has closed.
+        lock (_capture.Tail.Writes)
+        {
+            _capture.Tail.DropClaims();
+        }
+    }
+
+    // Before a child is registered: ends its older connections, whose end the network may not have told yet, so that their
+    // claim and their locks are free before the new one is decided on. False when a newer one has come and this one is out
+    // of date. The end of a connection takes the lock of the writes, and so runs outside the lock of the listener.
+    private bool EndOlder(ChildConnection connection, Guid instance)
+    {
+        ChildConnection[] others;
+        lock (_lock)
+        {
+            connection.Instance = instance;
+            others = [.. _connections.Keys.Where(other => other.Instance == instance && other != connection)];
+        }
+
+        foreach (var other in others)
+        {
+            if (other.Number > connection.Number)
+            {
+                return false;
+            }
+
+            other.Reset();
+        }
+
+        return true;
     }
 
     private bool GraceExpired(long now) =>
@@ -232,7 +265,8 @@ internal sealed class ChildListener
 
         try
         {
-            connection = new ChildConnection(accepted, _capture, _writes, Turns, GraceExpired, _silenceTimeout, _testInputs);
+            connection = new ChildConnection(accepted, Interlocked.Increment(ref _lastNumber), _capture, _writes, Turns, EndOlder, GraceExpired,
+                _silenceTimeout, _testInputs);
         }
         catch (Exception)
         {

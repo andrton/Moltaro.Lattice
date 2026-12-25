@@ -5,10 +5,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Delivery;
 
-// One ordered history for all captures and streams. A cursor claims the suffix
+// One ordered history for all captures and streams, and for the children that lost
+// their connection and may come back (Leave, Resume). A cursor claims the suffix
 // after its last Applied. As long as the longest suffix, less its largest transaction,
 // exceeds the byte limit, remove every cursor tied there and trim to the next oldest
-// position; remove every cursor whose own oldest change has come of age.
+// position; remove every cursor whose age has come (AgeCountsFrom).
 //
 // Writes protects the chain, claims and history timer. It takes the cursor's
 // gate only to detach it or advance past a released block. Senders take their
@@ -62,7 +63,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     // The bytes of the array of one block, which the physical capacity of the tail counts (CapacityBytes).
     private static readonly long BlockArrayBytes = MemoryBudget.ArrayBytes<byte>(BlockSize);
 
-    // The cursors of the children registered, few: one for each child connected or loading.
+    // The cursors of the children registered, few: one for each child connected or loading, and the claims.
     private readonly List<DeliveryCursor> _cursors = [];
 
     // The blocks kept, from the oldest to the current one, which the next transaction is written into;
@@ -102,7 +103,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     // allocates nothing.
     private TaskCompletionSource? _signal;
 
-    // Whether a child or a capture is registered, so that a write that is published is appended.
+    // Whether a child, a capture or a claim is registered, so that a write that is published is appended.
     public bool Retains => _cursors.Count > 0;
 
     // The captures registered and not ended (EngineCounters.ActiveCaptures).
@@ -117,7 +118,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     public long CapacityBytes => Volatile.Read(ref _capacityBytes);
 
     // For the tests of the engine: the first block of the chain, the block taken for the transaction being
-    // written, the spare block, and the number of the registered cursors.
+    // written, the spare block, and the numbers of the registered cursors and of the claims among them.
     internal DeliveryBlock? FirstBlock => _first;
 
     internal DeliveryBlock? TakenBlock => _taken;
@@ -125,6 +126,8 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     internal DeliveryBlock? SpareBlock => _spare;
 
     internal int CursorCount => _cursors.Count;
+
+    internal int ClaimCount => _cursors.Count(static cursor => cursor.LostAt is not null);
 
     // Begins the transaction of the sequence, whose effects take the bytes given: its bytes are written
     // through GetSpan and Advance, its header first, and appended by Commit.
@@ -135,7 +138,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         _sequence = sequence;
         _length = TransactionFormat.HeaderSize + effectsLength;
         _history!.Reserve(_length);
-        _expiry ??= PeerDeadline.CreateTimer(Time, static state => ((DeliveryTail)state!).Expire(), this);
+        PrepareExpiry();
 
         _writing = current;
         _writingAt = current.Used;
@@ -205,10 +208,8 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     // preserving earlier commits and the claims on them.
     public void DiscardUncommitted()
     {
-        if (PendingBytes == 0)
-        {
-            _pending = false;
-        }
+        // The deadline published for the change that is dropped goes with it.
+        Schedule();
 
         _writing = null;
         while (_taken is not null)
@@ -232,6 +233,96 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         _cursors.Add(cursor);
         _captures++;
         return cursor;
+    }
+
+    // Under Writes: the connection of the child ended and the child may come back. In this one hold its cursor becomes its
+    // claim: the changes it has not confirmed stay, within the limits that hold for a connected child. A child that was
+    // still loading comes back as nothing, and one whose claim was revoked has none.
+    public void Leave(DeliveryCursor cursor)
+    {
+        if (cursor.Capturing)
+        {
+            Unsubscribe(cursor);
+            return;
+        }
+
+        if (cursor.Block is null)
+        {
+            return;
+        }
+
+        var now = Time.GetTimestamp();
+        EndPause(cursor, now);
+        Detach(cursor);
+        cursor.Reset = null;
+        cursor.LostAt = now;
+        PrepareExpiry();
+        Reschedule();
+    }
+
+    // Under Writes: a child that has applied the sequence, not above the one published, goes on with the change after it;
+    // null when the tail no longer holds that one. It takes the place of the highest claim at or below its sequence, its
+    // own or that of another child, which then finds the lower one.
+    public DeliveryCursor? Resume(ulong applied, ulong published, Action reset)
+    {
+        Enforce(Time.GetTimestamp());
+        var pending = _history is { PendingBytes: > 0 } history ? history : null;
+        if (applied != published && (pending is null || applied + 1 < pending.FirstSequence))
+        {
+            return null;
+        }
+
+        DeliveryCursor? claim = null;
+        foreach (var cursor in _cursors)
+        {
+            if (cursor.LostAt is not null && cursor.Acknowledged <= applied && !(cursor.Acknowledged <= claim?.Acknowledged))
+            {
+                claim = cursor;
+            }
+        }
+
+        var resumed = Subscribe(applied, reset);
+        EndCapture(resumed);
+        if (applied != published)
+        {
+            (resumed.Block, resumed.Offset) = PlaceAfter(applied);
+        }
+
+        if (claim is not null)
+        {
+            resumed.CountsFrom = claim.CountsFrom;
+            _cursors.Remove(claim);
+            Release();
+        }
+
+        Reschedule();
+        return resumed;
+    }
+
+    // Under Writes: where the pending transaction after the sequence begins.
+    private (DeliveryBlock Block, int Offset) PlaceAfter(ulong sequence)
+    {
+        var block = _first!;
+        var offset = _releasedAt;
+        var left = _history!.LengthThrough(sequence);
+        while (left > block.Used - offset)
+        {
+            left -= block.Used - offset;
+            block = block.Next!;
+            offset = 0;
+        }
+
+        return (block, offset + (int)left);
+    }
+
+    // Under Writes, once the master has closed and no connection is left: no child finds its claim here again.
+    public void DropClaims()
+    {
+        if (_cursors.RemoveAll(static cursor => cursor.LostAt is not null) > 0)
+        {
+            Release();
+            Reschedule();
+        }
     }
 
     public void EndCapture(DeliveryCursor cursor)
@@ -270,7 +361,11 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     {
         lock (Writes)
         {
-            cursor.UnreadSince = Time.GetTimestamp();
+            // The claim of a connection that ended meanwhile keeps its age.
+            if (cursor.Block is not null)
+            {
+                cursor.UnreadSince = Time.GetTimestamp();
+            }
         }
     }
 
@@ -278,34 +373,45 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
     {
         lock (Writes)
         {
-            // A child that ended meanwhile claims no change, so it has no age.
-            if (cursor.Block is null)
+            // A connection that ended meanwhile ended the pause (Leave), or its cursor is gone.
+            if (cursor.Block is not null && EndPause(cursor, Time.GetTimestamp()))
             {
-                return;
-            }
-
-            var now = Time.GetTimestamp();
-            var since = cursor.UnreadSince!.Value;
-            cursor.UnreadSince = null;
-            if (AgeCountsFrom(cursor) is { } start)
-            {
-                cursor.CountsFrom = start < since ? start + (now - since) : now;
-                _scheduled = null;
-                Schedule();
+                Reschedule();
             }
         }
     }
 
-    // Under Writes: from when the age counts of the oldest change the child has not confirmed; null once it has confirmed
+    // Under Writes: the time of a pause is left out of the age of the change the child lacks; true when it lacks one.
+    private bool EndPause(DeliveryCursor cursor, long now)
+    {
+        if (cursor.UnreadSince is not { } since)
+        {
+            return false;
+        }
+
+        cursor.UnreadSince = null;
+        if (AgeCountsFrom(cursor) is not { } start)
+        {
+            return false;
+        }
+
+        cursor.CountsFrom = start < since ? start + (now - since) : now;
+        return true;
+    }
+
+    // Under Writes: from when the age counts that ends the cursor: that of the oldest change its child has not confirmed,
+    // or, once a child without a connection has confirmed all, that of its loss. Null for any other child that has confirmed
     // all, and while the master does not read it.
     private long? AgeCountsFrom(DeliveryCursor cursor)
     {
-        if (cursor.UnreadSince is not null || _history is not { PendingBytes: > 0 } pending || cursor.Acknowledged >= pending.LastSequence)
+        if (cursor.UnreadSince is not null)
         {
             return null;
         }
 
-        return Math.Max(cursor.CountsFrom, pending.PublishedAt(cursor.Acknowledged + 1));
+        return _history is { PendingBytes: > 0 } pending && cursor.Acknowledged < pending.LastSequence
+            ? Math.Max(cursor.CountsFrom, pending.PublishedAt(cursor.Acknowledged + 1))
+            : cursor.LostAt;
     }
 
     private bool IsOfAge(DeliveryCursor cursor, long now) =>
@@ -439,10 +545,11 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
 
     private void Enforce(long now)
     {
-        while (_history is { PendingBytes: > 0 } pending)
+        while (_history is { } pending)
         {
-            var beyondLimit = pending.BeyondLargest > ByteLimit;
-            if (!beyondLimit && Time.GetElapsedTime(pending.Oldest, now) < PeerTimeout)
+            // No age is older than _oldest, which Schedule moves on below.
+            var beyondLimit = pending.PendingBytes > 0 && pending.BeyondLargest > ByteLimit;
+            if (!beyondLimit && !(_pending && Time.GetElapsedTime(_oldest, now) >= PeerTimeout))
             {
                 break;
             }
@@ -477,8 +584,17 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         Schedule();
     }
 
-    // Only the child whose oldest change comes of age first determines when to wake. While the head stays, no later
-    // publication and no Applied can bring that nearer.
+    // The timer ends the claims on a master that no longer writes, too.
+    private void PrepareExpiry() => _expiry ??= PeerDeadline.CreateTimer(Time, static state => ((DeliveryTail)state!).Expire(), this);
+
+    private void Reschedule()
+    {
+        _scheduled = null;
+        Schedule();
+    }
+
+    // Only the child whose age comes first determines when to wake. While the head stays, no later publication and no
+    // Applied can bring that nearer.
     private void Schedule()
     {
         if (_history is { PendingBytes: > 0 } pending && _scheduled == pending.FirstSequence)
@@ -494,27 +610,26 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
             return;
         }
 
-        _scheduled = _history!.FirstSequence;
+        _scheduled = PendingBytes > 0 ? _history!.FirstSequence : null;
         Volatile.Write(ref _oldest, oldest);
         _pending = true;
         // Releasing a large prefix must not extend the next claim's lifetime.
         _expiry!.Change(PeerDeadline.TimerDelay(PeerTimeout - Time.GetElapsedTime(oldest)), Timeout.InfiniteTimeSpan);
     }
 
-    // Under Writes: from when the age counts that ends a child first; null while none counts. No change is older than the
-    // head, so the changes of the other children are looked up only when the one that lacks the head was not read.
+    // Under Writes: from when the age counts that ends a cursor first; null while none counts. No change is older than the
+    // head, and no child was lost before the changes it had confirmed, so the ages of the others are looked up only when
+    // the child that lacks the head was not read.
     private long? FirstAge()
     {
-        if (_history is not { PendingBytes: > 0 } pending)
+        if (_history is { PendingBytes: > 0 } pending)
         {
-            return null;
-        }
-
-        foreach (var cursor in _cursors)
-        {
-            if (cursor.Acknowledged < pending.FirstSequence && AgeCountsFrom(cursor) == pending.Oldest)
+            foreach (var cursor in _cursors)
             {
-                return pending.Oldest;
+                if (cursor.Acknowledged < pending.FirstSequence && AgeCountsFrom(cursor) == pending.Oldest)
+                {
+                    return pending.Oldest;
+                }
             }
         }
 

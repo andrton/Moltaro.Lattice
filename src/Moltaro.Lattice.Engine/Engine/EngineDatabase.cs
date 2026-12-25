@@ -138,6 +138,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     private Task? _following;
 
+    // The number of this instance, by which a master knows a child that comes back while its earlier connection still stands.
+    private readonly Guid _number = Guid.NewGuid();
+
     // Registered at Ready under the state lock. Only admitted turns touch the parts; close
     // joins the cadence outside that lock before returning the arena.
     private readonly AutomaticMaintenance _maintenance;
@@ -1017,7 +1020,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
             // A child holds nothing before it loads: an empty identity, history zero, an empty
             // fingerprint; it names the database it was given (Replication.HelloBody).
-            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, HeartbeatIntervalMilliseconds, _options.DatabaseName!, LeadershipLine.Empty);
+            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, HeartbeatIntervalMilliseconds, _options.DatabaseName!, LeadershipLine.Empty) with { Instance = _number };
             var master = await MasterLink.ConnectAsync(masterUri, _options.OpenTimeout, hello, _budget,
                 _testInputs?.DeliveryTime ?? TimeProvider.System, _testInputs?.BeforeChildSocketRead, token).ConfigureAwait(false);
 

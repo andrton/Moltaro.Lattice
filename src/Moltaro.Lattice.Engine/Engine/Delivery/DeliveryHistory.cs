@@ -49,6 +49,26 @@ internal sealed class DeliveryHistory
         return page.Entries[place].Timestamp;
     }
 
+    // The bytes of the pending transactions through the sequence: a walk over all of them, once for each return of a child.
+    public long LengthThrough(ulong sequence)
+    {
+        var length = 0L;
+        var page = _first;
+        var place = _start;
+        for (var next = FirstSequence; next <= sequence; next++)
+        {
+            if (place == DeliveryPage.Size)
+            {
+                page = page!.Next;
+                place = 0;
+            }
+
+            length += page!.Entries[place++].Length;
+        }
+
+        return length;
+    }
+
     public long CapacityBytes =>
         _pages * MemoryBudget.ArrayBytes<(long, long)>(DeliveryPage.Size) + _maxima.CapacityBytes;
 

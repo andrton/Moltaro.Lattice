@@ -77,6 +77,9 @@ internal sealed class HeldLink : IAsyncDisposable
         _next.Release();
     }
 
+    // Completes once the child has closed and the master has seen it (LoopbackLink.ClosedAsync).
+    public Task ClosedAsync() => _link.ClosedAsync();
+
     // Ends both connections with a reset.
     public void Cut() => _link.Cut();
 
