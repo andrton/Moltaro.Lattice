@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Text;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Protection;
@@ -57,7 +58,7 @@ public sealed class NothingHeldAfterCloseTests
 
         await database.CloseAsync();
 
-        ExpectNoneHeld(parts);
+        await ExpectNoneHeldAsync(parts);
         GC.KeepAlive(database);
     }
 
@@ -82,7 +83,7 @@ public sealed class NothingHeldAfterCloseTests
 
         await database.CloseAsync().AsTask().WaitAsync(Bound);
 
-        ExpectNoneHeld(parts);
+        await ExpectNoneHeldAsync(parts);
         GC.KeepAlive(database);
     }
 
@@ -98,7 +99,7 @@ public sealed class NothingHeldAfterCloseTests
 
         await child.CloseAsync().AsTask().WaitAsync(Bound);
 
-        ExpectNoneHeld(parts);
+        await ExpectNoneHeldAsync(parts);
         GC.KeepAlive(child);
     }
 
@@ -235,16 +236,19 @@ public sealed class NothingHeldAfterCloseTests
         return references;
     }
 
-    // Once a full garbage collection has run, nothing references a part any more.
-    private static void ExpectNoneHeld(List<(string Name, WeakReference Reference)> parts)
+    // A full garbage collection finds no reference to a part any more. The thread that says that the close has ended still
+    // has the parts in its frame, and may stand there for a while on a busy computer, so the collection is repeated.
+    private static async Task ExpectNoneHeldAsync(List<(string Name, WeakReference Reference)> parts)
     {
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-
-        var held = parts.Where(part => part.Reference.IsAlive).Select(part => part.Name).ToList();
-
-        Assert.True(held.Count == 0, $"The closed instance still holds {string.Join("; ", held)}.");
+        string[] held = [];
+        await Eventually.HoldsAsync(() =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            held = [.. parts.Where(part => part.Reference.IsAlive).Select(part => part.Name)];
+            return held.Length == 0;
+        }, () => $"The closed instance still holds {string.Join("; ", held)}.");
     }
 
     private static TextSchema.Depot Depot(int key) => new() { Id = key, Area = $"area-{key:D6}" };
