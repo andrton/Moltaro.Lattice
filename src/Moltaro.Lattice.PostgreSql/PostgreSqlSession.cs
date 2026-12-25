@@ -299,19 +299,13 @@ internal sealed partial class PostgreSqlSession(
         {
             await SendAsync(batch, reportProgress, token).ConfigureAwait(false);
         }
-        catch (Exception failure) when (Rejection(failure) is { } error)
+        catch (Exception failure)
         {
-            // Nothing committed: a failed statement skips the COMMIT, and a failed COMMIT rolls back. Ending it keeps
-            // the connection. If that fails, discarding the connection rolls the transaction back as well: the
-            // group is refused all the same, and the next call reports the leadership that ended with the connection.
-            try
+            if (await RolledBackAsync(batch, failure, token).ConfigureAwait(false) is not { } error)
             {
-                await using var rollback = new NpgsqlCommand("ROLLBACK", connection);
-                await rollback.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                await connection.DisposeAsync().ConfigureAwait(false);
+                _sent = target;
+                throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome,
+                    "The PostgreSQL commit was not confirmed.", failure);
             }
 
             if (ReferenceEquals(error.BatchCommand, control) && !await StillLeadsAsync(token).ConfigureAwait(false))
@@ -321,14 +315,34 @@ internal sealed partial class PostgreSqlSession(
 
             throw Unavailable("PostgreSQL rolled back the group.", error);
         }
-        catch (Exception error)
+    }
+
+    // Ends the transaction of a batch that failed and returns the error by which PostgreSQL rolled it back, or null when it
+    // may have committed: the three kinds of error in docs/design/milestone-1-engine-contract.md, How a failure of the store
+    // ends. The error is thrown alone or, behind error barriers, as the first of those Npgsql gathers from the statements
+    // after it. A connection that did not end the transaction is discarded, and PostgreSQL then rolls back what has not
+    // reached its COMMIT; the next call that needs the connection finds it ended.
+    private static async ValueTask<PostgresException?> RolledBackAsync(NpgsqlBatch batch, Exception failure, CancellationToken token)
+    {
+        var used = batch.Connection!;
+        var first = failure is NpgsqlException { InnerException: AggregateException { InnerExceptions: [var cause, ..] } } ? cause : failure;
+        var error = first as PostgresException;
+        if (error is not { InvariantSeverity: "ERROR", BatchCommand: { } failed })
         {
-            // Discarding the dedicated connection rolls back a transaction that did not reach its COMMIT; one that
-            // did may have committed, even if the driver observed a cancellation or an error after it.
-            await connection.DisposeAsync().ConfigureAwait(false);
-            _sent = target;
-            throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome,
-                "The PostgreSQL commit was not confirmed.", error);
+            await used.DisposeAsync().ConfigureAwait(false);
+            return null;
+        }
+
+        try
+        {
+            await using var rollback = new NpgsqlCommand("ROLLBACK", used);
+            await rollback.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            return error;
+        }
+        catch (Exception)
+        {
+            await used.DisposeAsync().ConfigureAwait(false);
+            return ReferenceEquals(failed, batch.BatchCommands[^1]) ? null : error;
         }
     }
 
@@ -355,7 +369,7 @@ internal sealed partial class PostgreSqlSession(
     // Sends a batch, whose first command is BEGIN, in one round trip. With reportProgress each statement ends with an
     // error barrier, so that the server answers it once it completed; the reader stops at each statement that returns
     // rows, as every statement that carries data does, and reports progress. After a statement that failed the others
-    // fail as an aborted transaction, which the caller ends (Rejection). Npgsql reads those failures without a word to
+    // fail as an aborted transaction, which the caller ends (RolledBackAsync). Npgsql reads those failures without a word to
     // the caller and cannot stop sending; the streams of the payload go on reporting meanwhile (Sent). It also reads them
     // without heeding the token, so the token cancels the batch itself; what the store refused before stays known.
     private async ValueTask SendAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
@@ -368,7 +382,7 @@ internal sealed partial class PostgreSqlSession(
 
         // BEGIN has no barrier of its own: when it fails, the server skips the statement after it. Nor has the COMMIT,
         // behind which the batch ends with one: Npgsql would name the COMMIT for an error that follows its answer
-        // (Rejection). Behind each barrier the guard stands first.
+        // (RolledBackAsync). Behind each barrier the guard stands first.
         batch.EnableErrorBarriers = true;
         batch.BatchCommands[0].AppendErrorBarrier = false;
         batch.BatchCommands[^1].AppendErrorBarrier = false;
@@ -392,16 +406,6 @@ internal sealed partial class PostgreSqlSession(
     // lock is the one that the check of the leadership already holds on the table.
     private NpgsqlBatchCommand Guard() =>
         new($"LOCK TABLE ONLY {schema}.leadership IN ROW SHARE MODE") { AppendErrorBarrier = false };
-
-    // The error by which PostgreSQL rolled the transaction back: thrown alone, or, behind error barriers, first of the
-    // errors that Npgsql gathers from the statements after it. It has to name a statement, the COMMIT included: PostgreSQL
-    // raises no plain ERROR between making the commit durable and answering it, and one that comes later names none
-    // (docs/design/milestone-1-engine-contract.md, How a failure of the store ends).
-    private static PostgresException? Rejection(Exception failure)
-    {
-        var error = failure is NpgsqlException { InnerException: AggregateException { InnerExceptions: [var first, ..] } } ? first : failure;
-        return error is PostgresException { InvariantSeverity: "ERROR", BatchCommand: not null } rejection ? rejection : null;
-    }
 
     // The payload of a large group or save goes as streams that report progress as they are sent, also once the store
     // has refused a statement before them.

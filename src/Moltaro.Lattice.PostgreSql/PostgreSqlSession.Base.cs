@@ -590,9 +590,7 @@ internal sealed partial class PostgreSqlSession
         return settings.ConnectionString;
     }
 
-    // A failed save or move rolls back with its connection, which the next one replaces. Only an
-    // error that names a statement proves that nothing committed (Rejection); after any other failure
-    // the transaction may have reached its COMMIT. The maintenance connection holds
+    // Sends a save or a move. After a failure the next one opens a connection of its own. The maintenance connection holds
     // no lock of the leadership: only the check of the number tells that another master leads.
     private async ValueTask ExecuteMaintenanceAsync(NpgsqlBatch batch, NpgsqlBatchCommand leader, string failure,
         Action? reportProgress, CancellationToken cancellationToken)
@@ -603,15 +601,16 @@ internal sealed partial class PostgreSqlSession
         }
         catch (Exception error)
         {
+            var rejected = await RolledBackAsync(batch, error, cancellationToken).ConfigureAwait(false);
             await DropMaintenanceAsync().ConfigureAwait(false);
-            if (Rejection(error) is { } rejected)
+            if (rejected is null)
             {
-                // The failed cast is how the check says that this session leads no more; any other error says nothing of it.
-                var lost = ReferenceEquals(rejected.BatchCommand, leader) && rejected.SqlState == PostgresErrorCodes.InvalidTextRepresentation;
-                throw lost ? LeadershipLost(error) : Unavailable(failure, error);
+                throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, failure, error);
             }
 
-            throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, failure, error);
+            // The failed cast is how the check says that this session leads no more; any other error says nothing of it.
+            var lost = ReferenceEquals(rejected.BatchCommand, leader) && rejected.SqlState == PostgresErrorCodes.InvalidTextRepresentation;
+            throw lost ? LeadershipLost(error) : Unavailable(failure, error);
         }
     }
 

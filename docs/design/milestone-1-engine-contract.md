@@ -2240,24 +2240,25 @@ write.
   ([checkpoint-and-load.md](checkpoint-and-load.md), Checkpoint, 4). A save or a move of the
   base that comes before the check is refused by the same two counts.
 
-The PostgreSQL provider sorts the errors of its driver so. An error of severity ERROR for
-which the driver names a statement of the transaction, the COMMIT included, is a definite
-rejection, whatever ends the call after the provider has read it: the provider ends the
-aborted transaction and keeps its connection; when even the ROLLBACK fails, it discards the
-connection, which rolls the transaction back as well, and its next call reports the loss of
-the leadership. An error that names no statement is an unknown outcome, whatever its code.
+The PostgreSQL provider sorts the errors of its driver so. After an error of severity ERROR
+that names a statement of the transaction it sends a ROLLBACK on the same connection, and
+keeps the connection when that is answered. There are three kinds of such an error, whatever
+their code, for a commit, a save and a move of the base alike:
 
-That rests on the order in which PostgreSQL ends a COMMIT. An error before the commit is
-durable, as of a deferred trigger, rolls the transaction back and is the answer to the COMMIT.
-Between making the commit durable and answering it there is no plain ERROR: one raised there
-finds the transaction committed and becomes a PANIC, which ends the connection
-(`RecordTransactionAbort` in `xact.c`). After the answer there can be one that says nothing of
-the transaction. A cancel by an administrator that arrived while the commit was written stays
-pending, and a server that logs the duration of the statement raises it then
-(`exec_execute_message` in `postgres.c`). The driver has read the answer of the last statement
-by then and names none. Read in the source of PostgreSQL 18 and seen on it, with Npgsql 10.0.3.
+- It names a statement before the COMMIT. The transaction rolled back, and the call is a
+  definite rejection, also when the ROLLBACK gets no answer. The connection is then discarded,
+  and the next call that needs it reports the loss of the leadership.
+- It names the COMMIT. That is a definite rejection only when the ROLLBACK after it is
+  answered. PostgreSQL also reports an error of what it cleans up once the commit is durable;
+  its process then finds that it cannot abort a committed transaction and ends in a PANIC
+  (`CommitTransaction` and `RecordTransactionAbort` in `xact.c`), so it answers nothing more.
+  Without the answer the outcome is unknown.
+- It names no statement. The outcome is unknown. PostgreSQL has answered the COMMIT by then: a
+  cancel by an administrator that arrives while the commit is written stays pending, and a
+  server that logs the duration of the statement raises it after the answer
+  (`exec_execute_message` in `postgres.c`).
 
-A commit
+Read in the source of PostgreSQL 14 and 18 and seen on both, with Npgsql 10.0.3. A commit
 checks the leadership number inside the update of its control row, and a failure of that
 statement is read again after the ROLLBACK: when the number is no longer its own, the
 counters are not those it last committed, or the connection has ended, the session no

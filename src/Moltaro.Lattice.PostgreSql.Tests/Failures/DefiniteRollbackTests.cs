@@ -11,8 +11,6 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 // request again succeed. A trigger on the receipts makes the store refuse.
 public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
-    private const string NotProved = "An error that names the COMMIT is taken for a rollback without the answer to the ROLLBACK after it.";
-
     // Set in the flow of a call, whose errors do not name its store otherwise: other tests run at the same time.
     private static readonly AsyncLocal<string?> Calling = new();
 
@@ -104,7 +102,7 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
     // PostgreSQL can report an error for a COMMIT that stands; its process then ends and answers nothing more. So the
     // refusal of a COMMIT proves a rollback only by the answer to the ROLLBACK after it, which the end of the connection or
     // of the attempt prevents here (docs/design/milestone-1-engine-contract.md, How a failure of the store ends).
-    [PostgreSqlTheory(Skip = NotProved)]
+    [PostgreSqlTheory]
     [InlineData("commit", 1, true)]
     [InlineData("commit", 5, true)]
     [InlineData("save", 1, true)]
