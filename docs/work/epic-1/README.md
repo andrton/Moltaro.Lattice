@@ -1,6 +1,6 @@
 # Epic 1: Core
 
-**State of `main` · 25 December 2026.** Done through part 2 of [S34](sprints/s34.md#record) and the pull request after it: a durable
+**State of `main` · 25 December 2026.** Done through part 3 of [S34](sprints/s34.md#record): a durable
 master in PostgreSQL that starts fast from a saved base and recovers under failure
 ([S29](sprints/s29.md#record)), bounded delivery to children ([S33](sprints/s33.md#record)),
 advisory locks ([S34A](sprints/s34a.md#record)), the refactoring after them, and the fixes of the review of
@@ -20,12 +20,13 @@ machine that its name stands for and ends a connection that does not say who it 
 ([S34L](sprints/s34l.md#record)), a master that notices a child gone silent and passes its locks on
 ([S34, part 1](sprints/s34.md#record)), positions and revisions that name the leadership they were written under, with a
 master that stops on a store that lost anything it saw confirmed ([S34, part 2](sprints/s34.md#record)),
-and a slow or failing transfer to PostgreSQL that ends with the true outcome
-([S34, between parts 2 and 3](sprints/s34.md#between-parts-2-and-3--the-end-of-a-slow-transfer)).
+a slow or failing transfer to PostgreSQL that ends with the true outcome
+([S34, between parts 2 and 3](sprints/s34.md#between-parts-2-and-3--the-end-of-a-slow-transfer)),
+and the data of one load held as one object, which part 4 needs ([S34, part 3](sprints/s34.md#part-3--moves-only)).
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. Next, in the order the owner approved
 after [the review of 21 December 2026](decisions.md#the-review-of-21-december-2026):
-parts 3 and 4 of [S34](sprints/s34.md#the-parts), then [S34D](sprints/s34d.md),
+part 4 of [S34](sprints/s34.md#the-parts), then [S34D](sprints/s34d.md),
 which the planner added on 24 December 2026, and [S34T](sprints/s34t.md).
 
 ## Goal
@@ -261,7 +262,7 @@ Why this order:
 | [S33E](sprints/s33e.md) | Every read ends under writes that never pause ([Q102](../open-questions-answered.md)) | Full, critical | Done on 22 December 2026. [Record](sprints/s33e.md#record) |
 | [S34B](sprints/s34b.md) | A write's deadline decides its admission ([Q94](../open-questions-answered.md)); re-armed timers; receive deadlines | Full, critical | Done on 23 December 2026. [Record](sprints/s34b.md#record) |
 | [S34L](sprints/s34l.md) | The listener and the deadline of a handshake | Full | Done on 23 December 2026. [Record](sprints/s34l.md#record) |
-| [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | In progress: parts 1 and 2 of 4 done on 24 December 2026, the end of a slow transfer after them. [Record](sprints/s34.md#record). The owner answered its questions and approved its Acceptance on 21 December 2026 |
+| [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | In progress: parts 1 and 2 of 4 done on 24 December 2026, the end of a slow transfer after them, part 3 on 25 December 2026. [Record](sprints/s34.md#record). The owner answered its questions and approved its Acceptance on 21 December 2026 |
 | [S34D](sprints/s34d.md) | A successful write is on the synchronous standby | Full, critical | Not started. Two gaps found in [S34, part 2](sprints/s34.md#record) |
 | [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
