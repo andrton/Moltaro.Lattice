@@ -53,7 +53,7 @@ public sealed class NothingHeldAfterCloseTests
     [Fact]
     public async Task Closed_instance_that_is_kept_alive_holds_neither_its_sets_nor_its_primary_indexes_nor_its_write_coordinator()
     {
-        var database = await EngineMaster.OpenAsync(TextSchema.Utf8);
+        var database = await EngineMaster.OpenAsync(TextSchema.Utf8, StoppedClocks());
         var parts = WriteAndReference(database);
 
         await database.CloseAsync();
@@ -70,7 +70,7 @@ public sealed class NothingHeldAfterCloseTests
     public async Task Closed_Durable_instance_that_is_kept_alive_holds_none_of_its_parts_also_after_a_fault(bool faulted)
     {
         var provider = new ControlledProvider();
-        var database = EngineDatabase.Create(provider.Options(TextSchema.Utf8), new EngineTestInputs());
+        var database = EngineDatabase.Create(provider.Options(TextSchema.Utf8), StoppedClocks());
         await database.OpenAsync().AsTask().WaitAsync(Bound);
         var parts = WriteAndReference(database);
         if (faulted)
@@ -93,7 +93,7 @@ public sealed class NothingHeldAfterCloseTests
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(IndexSchema.Utf8);
         await master.Set<IndexSchema.Ranked>().InsertAsync(new IndexSchema.Ranked { Id = 1, Number = 1, Login = "one", Region = "North" });
-        var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, StoppedClocks());
         await child.Set<IndexSchema.Ranked>().InsertAsync(new IndexSchema.Ranked { Id = 2, Number = 2, Login = "two", Region = "South" });
         var parts = ReferenceChild(child);
 
@@ -236,8 +236,9 @@ public sealed class NothingHeldAfterCloseTests
         return references;
     }
 
-    // A full garbage collection finds no reference to a part any more. The thread that says that the close has ended still
-    // has the parts in its frame, and may stand there for a while on a busy computer, so the collection is repeated.
+    // A full garbage collection finds no reference to a part any more. The thread that completes the close still has the
+    // parts on its stack, and may stand there for a while on a busy computer, so the collection is repeated. What a timer
+    // of the instance holds stays held, since its clocks stand still (StoppedClocks).
     private static async Task ExpectNoneHeldAsync(List<(string Name, WeakReference Reference)> parts)
     {
         string[] held = [];
@@ -249,6 +250,24 @@ public sealed class NothingHeldAfterCloseTests
             held = [.. parts.Where(part => part.Reference.IsAlive).Select(part => part.Name)];
             return held.Length == 0;
         }, () => $"The closed instance still holds {string.Join("; ", held)}.");
+    }
+
+    // An instance whose clocks stand still: a timer that keeps a part for some time after the close keeps it for good.
+    private static EngineTestInputs StoppedClocks()
+    {
+        var time = new ControlledTime();
+
+        return new EngineTestInputs
+        {
+            OperationTime = time,
+            LeadershipTime = time,
+            PositionWaitTime = time,
+            DeliveryTime = time,
+            SilenceTime = time,
+            ChildSilenceTime = time,
+            MaintenanceTimeProvider = time,
+            CheckpointTime = time,
+        };
     }
 
     private static TextSchema.Depot Depot(int key) => new() { Id = key, Area = $"area-{key:D6}" };
