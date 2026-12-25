@@ -799,7 +799,7 @@ internal sealed class ChildConnection
 
                     if (!_closed)
                     {
-                        await requests.AcceptAsync(frame, reading, cancellationToken, _finishing.Token).ConfigureAwait(false);
+                        await BeforeReadingOnAsync(cursor, requests.AcceptAsync(frame, reading, cancellationToken, _finishing.Token)).ConfigureAwait(false);
                     }
 
                     break;
@@ -819,7 +819,8 @@ internal sealed class ChildConnection
                         if (!credited)
                         {
                             var timeout = PeerDeadline.TimerDelay(_capture.Tail.PeerTimeout);
-                            await recording.WaitAsync(timeout, _capture.Tail.Time, cancellationToken).ConfigureAwait(false);
+                            var recorded = recording.WaitAsync(timeout, _capture.Tail.Time, cancellationToken);
+                            await BeforeReadingOnAsync(cursor, new ValueTask(recorded)).ConfigureAwait(false);
                         }
                     }
 
@@ -843,8 +844,29 @@ internal sealed class ChildConnection
                 Acknowledge(cursor, applied, ref unacknowledged);
             }
 
-            requests.EndPauseOnceRead();
+            requests.EndPauseOnceCaughtUp();
             frame = await _connection.ReceiveAsync(reading, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // What the master waits for before it reads the child on. That time does not count against the child, whose Applied may
+    // stand unread behind it (DeliveryTail.StopReading).
+    private async ValueTask BeforeReadingOnAsync(DeliveryCursor cursor, ValueTask waiting)
+    {
+        if (waiting.IsCompleted)
+        {
+            await waiting.ConfigureAwait(false);
+            return;
+        }
+
+        _capture.Tail.StopReading(cursor);
+        try
+        {
+            await waiting.ConfigureAwait(false);
+        }
+        finally
+        {
+            _capture.Tail.ReadOn(cursor);
         }
     }
 

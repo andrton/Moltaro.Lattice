@@ -26,6 +26,13 @@ internal sealed class DeliveryCursor(DeliveryBlock start, int offset, ulong posi
 
     public bool Capturing { get; set; } = true;
 
+    // Since when the master does not read what the child sends, null while it does.
+    public long? UnreadSince { get; set; }
+
+    // The age of a change this child has not confirmed counts from here at the earliest: moved on by the time in which
+    // the master did not read it. A later change is never older than an earlier one, so it holds for every one after it.
+    public long CountsFrom { get; set; } = long.MinValue;
+
     // Set only when the complete transaction is in the connection's frame buffer.
     public ulong Sent
     {

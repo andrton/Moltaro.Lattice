@@ -341,9 +341,10 @@ public sealed class LatticeDatabaseOptions
     /// together this long to finish before resetting those that remain. A master stops
     /// reading a child's requests while one of them waits for memory, or waits behind a
     /// delete whose reply the master has no memory for. It gives up the waiting request
-    /// after half of this time at most. A change the child had not confirmed before
-    /// the pause can still reach this age within it, and the master then disconnects the
-    /// child. The master also stops reading while it has no memory for a reply the child
+    /// after half of this time at most. The time in which the master does not read a child
+    /// is left out of the age of the oldest change that child has not confirmed; only
+    /// <see cref="PendingDeliveryByteLimit"/> bounds what is kept for it meanwhile.
+    /// The master also stops reading while it has no memory for a reply the child
     /// has not taken yet. Once its sends have waited for the child for this long in total
     /// during such pauses, it disconnects the child; time without such a wait is
     /// subtracted from that total.

@@ -71,9 +71,9 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     // The child's clock of delivery, which moves only when a test moves it.
     public ControlledTime ChildTime { get; } = new();
 
-    // How far the stream of the child has arrived at the master, read or not (ConnectionProbe.Arrived). A frame
-    // the child's socket has taken arrives later, at the pace of the system.
-    public long ArrivedBytes => ConnectionProbe.Arrived(Master);
+    // What the master has received of the child and not read (ConnectionProbe.Unread). A frame the child's socket has
+    // taken arrives later, at the pace of the system.
+    public long UnreadBytes => ConnectionProbe.Unread(Master);
 
     // The operation ID the child gave its last write.
     public LatticeOperationId LastOperation => _operations.Last();

@@ -49,10 +49,8 @@ internal sealed class RequestReceiver : IDisposable
     private readonly TimeSpan _peerTimeout;
 
     // The pause of the reading, on the operation clock: from its first wait, for a piece or for uncharged replies, until
-    // the stream of the child has been read as far as it had arrived when its last wait ended (_pauseEnds).
+    // the reading has caught up with the child (EndPauseOnceCaughtUp).
     private readonly ReadingPause _pause;
-
-    private long _pauseEnds;
 
     // The correlation id of the last request of the connection, and when its first frame arrived on the
     // operation clock (Writes.ForwardedDeadline).
@@ -187,10 +185,11 @@ internal sealed class RequestReceiver : IDisposable
         }
     }
 
-    // Before the next frame is read: the pause ends once what arrived during it has been read.
-    public void EndPauseOnceRead()
+    // Before the next frame is read: the pause ends once that frame has to be waited for, so that all that arrived during
+    // the pause has been read. How many bytes the system holds is not asked: Windows was seen to say none while some waited.
+    public void EndPauseOnceCaughtUp()
     {
-        if (_pause.Since is not null && _connection.TakenBytes >= _pauseEnds)
+        if (_pause.Since is not null && !_connection.HoldsFrame && !_connection.HoldsUnreceived)
         {
             _pause.End();
         }
@@ -213,7 +212,6 @@ internal sealed class RequestReceiver : IDisposable
         {
             _pause.Begin(_writes.OperationTime.GetTimestamp());
             await sent.WaitAsync(ending).ConfigureAwait(false);
-            _pauseEnds = _connection.ArrivedBytes;
         }
 
         return inTime;
@@ -336,8 +334,6 @@ internal sealed class RequestReceiver : IDisposable
             await watch.ConfigureAwait(false);
         }
 
-        // A reset of the connection may dispose its socket before it ends the reading.
-        _pauseEnds = _connection.ArrivedBytes;
         return inTime;
     }
 

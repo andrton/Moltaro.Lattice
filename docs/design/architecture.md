@@ -368,6 +368,7 @@ application. For each child, including one loading, `PendingDeliveryByteLimit`
 bounds the encoded bytes beyond its one largest unconfirmed transaction.
 `SlowPeerTimeout` limits the age of the oldest such transaction, a stalled
 send and the time all connections get to finish together during shutdown.
+The time in which the master does not read a child is left out of that age.
 A child that crosses a bound loses its claim. See
 [delivery and release](milestone-1-engine-contract.md#the-tail-of-the-children).
 In the planned reconnect flow a child that needs changes the master no longer

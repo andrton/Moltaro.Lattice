@@ -93,7 +93,7 @@ public sealed class ReplyResetTests
         link.Cut();
 
         await Assert.ThrowsAsync<LatticeException>(() => opening.WaitAsync(Bound));
-        Assert.Throws<ObjectDisposedException>(() => connection.ArrivedBytes);
+        Assert.Throws<ObjectDisposedException>(() => connection.HoldsUnreceived);
         Assert.Empty(connection.ReceiveArray);
     }
 

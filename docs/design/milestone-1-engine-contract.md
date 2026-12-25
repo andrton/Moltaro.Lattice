@@ -1260,10 +1260,12 @@ healthy child ends the connection itself first: a send that has not ended when i
 **A pause of the reading.** While a piece waits, or a request waits because an uncharged reply
 is owed, the connection reads no frame after it, so the Applied frames and the later requests of
 that child wait behind it. The pause lasts from the start of its first wait until the reading
-has caught up with what arrived during it: a request whose first frame arrived in that time
-counts its arrival from the start of the pause. Under steady pressure the next piece may wait before the reading has caught up, so
-the pause goes on unbroken, and a later request may be given up, Unavailable, well before
-half of its own time left. A piece waits no longer than half of the master's own
+has caught up with the child, so that the next frame has to be waited for: a request whose first
+frame arrived in that time counts its arrival from the start of the pause. The system is asked
+only whether a receive would return at once, never how many bytes it holds: Windows was seen to
+count none while some waited. Under steady pressure the next piece may wait before the reading
+has caught up, and a child may send without a gap, so the pause goes on unbroken, and a later
+request may be given up, Unavailable, well before half of its own time left. A piece waits no longer than half of the master's own
 SlowPeerTimeout from the start of the pause either, whichever comes first.
 
 The same bound holds for a request behind one that is still executed without a charge for its
@@ -1291,14 +1293,15 @@ holds. No share of the budget is kept per connection: one child may hold the fre
 it is ended, and meanwhile a write of the master that needs memory is refused. The replication
 port requires a trusted network (Q101, answered by the owner on 22 December 2026).
 
-The tail of the children still applies:
-the Applied frames of the child are not read during the pause, and once the transactions that
-child has not acknowledged pass `PendingDeliveryByteLimit`, or the oldest of them is
-SlowPeerTimeout old, the master ends its connection, as for any child that falls behind ([the
-tail of the children](#the-tail-of-the-children)). A change already unacknowledged for half of
-SlowPeerTimeout when the pause began may so reach that age within the pause. So may a younger one
-when one pause follows another, each up to its own bound, before the Applied of the child is read:
-memory has then been short for about the whole of SlowPeerTimeout, and a healthy child is ended.
+The Applied frames of the child are not read during such a wait either. The time of the wait is
+therefore left out of the age of the oldest change the child has not confirmed, as it is out of its
+silence, so no number of waits in a row ends a healthy child: only the time in which the master
+reads counts towards SlowPeerTimeout ([the tail of the children](#the-tail-of-the-children)). So does
+not the time in which a lock request, refused for memory, waits until its reply is taken.
+`PendingDeliveryByteLimit` holds all the time and alone bounds what is kept meanwhile. The cost: a
+child that really is behind keeps its changes that much longer, just when memory is short. They lie
+beside the budget, and a child ended in their place would have to load everything again, out of the
+same memory.
 
 A piece waits behind those ahead of it in the line of memory, as long as the one at the head
 waits, up to that one's bound. During a wait within the bound the connection is watched: what
@@ -1360,10 +1363,15 @@ when its sequence is released. Each entry enters and leaves at most once.
 
 At each publication, including every member of a publication group,
 revoke the cursors tied at the oldest position while their suffix less
-one maximum exceeds PendingDeliveryByteLimit or their oldest change is
-at least SlowPeerTimeout old. Release to the next oldest cursor and check
-again. A single timer watches the oldest publication even when writes
-stop. A delayed callback rechecks the current entry. Check expiry before
+one maximum exceeds PendingDeliveryByteLimit, and every cursor whose own
+oldest change is at least SlowPeerTimeout old. Release to the next oldest cursor and check
+again. The age of a cursor's oldest change leaves out the time in which the
+master did not read that child: the cursor keeps one timestamp from which its
+changes count at the earliest, moved on at the end of each such wait. A later
+change is never older than an earlier one, so the timestamp holds for the next
+change too, once the oldest is confirmed. A single timer watches the change that
+comes of age first, even when writes stop; it rests while only children the master
+does not read owe a confirmation. A delayed callback rechecks the current entry. Check expiry before
 accepting Applied so that late acknowledgement cannot revive a claim.
 The sender cannot prolong retention by sending more bytes. Interrupt
 evicted connections after releasing the writes lock. No write waits for
