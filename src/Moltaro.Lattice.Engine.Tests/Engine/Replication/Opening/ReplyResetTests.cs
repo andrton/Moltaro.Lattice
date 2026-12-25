@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+using Moltaro.Lattice.Engine.Child;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication;
@@ -73,6 +75,31 @@ public sealed class ReplyResetTests
         Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
         Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
     }
+
+    // The test holds the connection, so no garbage collection closes its socket in place of the open.
+    [Fact]
+    public async Task An_open_that_a_reset_ends_in_the_middle_of_its_load_has_closed_its_socket_and_released_its_receive_buffer_when_it_fails()
+    {
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await Pieces.InsertBeyondALinkAsync(master);
+        await using var link = HeldLink.Start(master.ListenUri!);
+        await using var child = EngineDatabase.Create(ReplicationNodes.ChildOptions(link.Address, ReplicationNodes.BeyondTheBound), new EngineTestInputs());
+        var opening = child.OpenAsync().AsTask();
+        await link.HeldAsync();
+        await Eventually.HoldsAsync(() => child.State == LatticeDatabaseStateEnum.Loading, "The child did not read the reply of its master.");
+        var connection = LinkOf(child)!.Connection;
+        Assert.NotEmpty(connection.ReceiveArray);
+
+        link.Cut();
+
+        await Assert.ThrowsAsync<LatticeException>(() => opening.WaitAsync(Bound));
+        Assert.Throws<ObjectDisposedException>(() => connection.ArrivedBytes);
+        Assert.Empty(connection.ReceiveArray);
+    }
+
+    // The link of a child to its master, through its field.
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_master")]
+    private static extern ref MasterLink? LinkOf(EngineDatabase database);
 
     private static async Task<WireFrame> ReceiveFrameAsync(Socket socket)
     {

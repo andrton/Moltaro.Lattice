@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Tests.Engine.Positions;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication;
@@ -151,6 +152,37 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
             GC.KeepAlive(due);
             GC.KeepAlive(token);
         }
+    }
+
+    // The sender reads its clock after it has found its queue empty and before it waits, and the write comes at that
+    // reading. The clocks stand still, so no heartbeat of either node wakes the sender later and no deadline ends the write.
+    [Fact]
+    public async Task A_write_that_comes_between_the_senders_look_at_its_queue_and_its_wait_is_sent_at_once_and_not_with_the_next_heartbeat()
+    {
+        var signs = new SignsOfLife();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
+        {
+            SilenceTime = new ControlledTime(),
+            ChildSilenceTime = new ControlledTime(),
+        });
+        await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
+        {
+            ChildSilenceTime = signs.Time,
+            SilenceTime = new ControlledTime(),
+            DeliveryTime = new ControlledTime(),
+            BeforeChildSendAdmission = signs.Sending,
+        });
+        await signs.CountFromTheLastSendAsync();
+        var asked = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        signs.Time.OnNextTimestamp(() => asked.SetResult(child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask()));
+
+        // An early notification of the heartbeat's timer makes the sender look, find nothing and wait again.
+        var wake = signs.Time.QueueNotification();
+        wake();
+
+        var writing = await asked.Task.WaitAsync(Bound);
+        await BoundedWait.ForAsync(writing, "The write that came between the look of the sender and its wait");
+        Assert.NotNull(master.Set<PieceSchema.Piece>().Get(1L));
     }
 
     [Fact]
