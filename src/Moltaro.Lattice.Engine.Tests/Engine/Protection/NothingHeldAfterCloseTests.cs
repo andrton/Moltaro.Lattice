@@ -6,6 +6,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Engine.Text;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -123,6 +124,51 @@ public sealed class NothingHeldAfterCloseTests
         await child.CloseAsync().AsTask().WaitAsync(Bound);
 
         Assert.Equal(0, time.LiveTimers);
+        await ExpectNoneHeldAsync(parts);
+        GC.KeepAlive(child);
+    }
+
+    // The master has taken the child back, and the child closes before it follows its master again: the new connection is
+    // attached after the close has ended the locks and the waits. Each attempt arms a timer for its connect, one for the
+    // answer and one for what follows it, and is held where it ends the last one.
+    [Fact]
+    public async Task Child_closed_between_the_answer_of_its_master_and_its_return_holds_none_of_its_parts()
+    {
+        var pause = TimeSpan.FromSeconds(3);
+        var attempts = new ControlledTime();
+        using var answered = new HeldEngineCallback();
+        var followed = 0;
+        var asked = 0;
+        await using var master = await Returning.OpenMasterAsync();
+        await Returning.InsertAsync(master, 1);
+        await using var link = ReturningLink.Start(master.ListenUri!);
+        link.FromMaster = async (pass, frame) =>
+        {
+            if (pass.Number == 2 && frame.Kind == FrameKindEnum.LoadEnd)
+            {
+                await Eventually.HoldsAsync(() => attempts.ArmCount == asked + 3, "The child does not wait for what follows the answer.");
+                attempts.OnNextDisposal(answered.Hold);
+            }
+
+            return frame;
+        };
+        var child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(link.Address, pause, pause),
+            StoppedClocks(delivery: attempts, following: () => followed++));
+        var parts = ReferenceChild(child);
+        parts.Add(ReferenceClock(child));
+        link.Cut(refusing: true);
+        await Eventually.HoldsAsync(() => attempts.HasTimerDueIn(pause), "The child does not pause before its next attempt.");
+        asked = attempts.ArmCount;
+        link.Refusing = false;
+        attempts.Advance(pause);
+        attempts.DeliverDueTimers();
+        await answered.ReachedAsync();
+
+        var closing = child.CloseAsync().AsTask();
+        answered.Release();
+        await closing.WaitAsync(Bound);
+
+        Assert.True(followed == 2, "The child did not attach the connection of its return.");
         await ExpectNoneHeldAsync(parts);
         GC.KeepAlive(child);
     }
@@ -260,6 +306,11 @@ public sealed class NothingHeldAfterCloseTests
         return references;
     }
 
+    // In a frame of its own, as above: the clock of the positions, which each connection of a child has.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (string Name, WeakReference Reference) ReferenceClock(EngineDatabase child) =>
+        ("the clock of the positions", new WeakReference(child.Parts!.Clock));
+
     // A full garbage collection finds no reference to a part any more. The thread that completes the close, and the one this
     // test runs on after the open, may still have the parts on their stacks, so the collection is repeated and the thread
     // given back in between. What a timer of the instance holds stays held, since its clocks stand still (StoppedClocks).
@@ -277,7 +328,7 @@ public sealed class NothingHeldAfterCloseTests
     }
 
     // An instance whose clocks stand still: a timer that keeps a part for some time after the close keeps it for good.
-    private static EngineTestInputs StoppedClocks(ControlledTime? clock = null)
+    private static EngineTestInputs StoppedClocks(ControlledTime? clock = null, ControlledTime? delivery = null, Action? following = null)
     {
         var time = clock ?? new ControlledTime();
 
@@ -286,11 +337,12 @@ public sealed class NothingHeldAfterCloseTests
             OperationTime = time,
             LeadershipTime = time,
             PositionWaitTime = time,
-            DeliveryTime = time,
+            DeliveryTime = delivery ?? time,
             SilenceTime = time,
             ChildSilenceTime = time,
             MaintenanceTimeProvider = time,
             CheckpointTime = time,
+            BeforeChildFollowing = following,
         };
     }
 

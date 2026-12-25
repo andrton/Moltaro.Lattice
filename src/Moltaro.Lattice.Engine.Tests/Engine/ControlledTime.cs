@@ -11,6 +11,7 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
     private readonly HashSet<Expiry> _timers = [];
     private Action? _afterNextTimestamp;
     private Action? _afterFirstTimer = afterFirstTimer;
+    private Action? _beforeNextDisposal;
     private long _timestamp;
     private long _utcAdjustment;
     private int _armCount;
@@ -33,6 +34,9 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
     public void OnNextTimestamp(Action callback) => Interlocked.Exchange(ref _afterNextTimestamp, callback);
 
     public void OnNextTimer(Action callback) => Interlocked.Exchange(ref _afterFirstTimer, callback);
+
+    // Called by whoever disposes the next timer, before the timer has gone.
+    public void OnNextDisposal(Action callback) => Interlocked.Exchange(ref _beforeNextDisposal, callback);
 
     public override long GetTimestamp()
     {
@@ -183,6 +187,7 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
 
         public void Dispose()
         {
+            Interlocked.Exchange(ref owner._beforeNextDisposal, null)?.Invoke();
             lock (owner._gate)
             {
                 owner._timers.Remove(this);
