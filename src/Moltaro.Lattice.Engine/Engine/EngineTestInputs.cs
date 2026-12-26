@@ -237,6 +237,14 @@ internal sealed class EngineTestInputs
     // queued holds the sender separately at BeforeChildSendAdmission.
     public Action? AfterMasterLost { get; init; }
 
+    // On a child that loads the database again, on the task that does it and outside every lock: invoked at each step, so that
+    // a test can hold the child there.
+    public Action<ReloadStepEnum>? AtReloadStep { get; init; }
+
+    // The clock of the reads that wait for a child to load the database again (LatticeDatabaseOptions.ReloadReadTimeout), each
+    // by a timer of its own, so that a test knows which of them wait and moves their time alone. Null uses system time.
+    public TimeProvider? ReloadReadTime { get; init; }
+
     // For a child, on the thread of the call of a write: invoked when the memory of the child refuses a
     // reservation of the write, before the call is decided again with that refusal
     // (Child.Forwarding.Forwarder.RefusalForMemory). A test brings about another condition there, such as

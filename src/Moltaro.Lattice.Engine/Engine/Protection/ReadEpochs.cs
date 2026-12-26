@@ -79,6 +79,9 @@ internal sealed class ReadEpochs
     // A read only loads a null field when the switch is unarmed.
     private Action<RootHandle>? _readSwitch;
 
+    // An action at the next read that finds every slot held (EngineDatabase.ArmSlotSwitch).
+    private Action? _slotSwitch;
+
     public ReadEpochs(InstanceLifecycle lifecycle)
     {
         Lifecycle = lifecycle;
@@ -168,6 +171,8 @@ internal sealed class ReadEpochs
                 return true;
             }
 
+            RunSlotSwitch();
+
             if (Refuses(closeRefuses))
             {
                 slot = 0;
@@ -251,6 +256,13 @@ internal sealed class ReadEpochs
 
     // Arms a one-shot action at the next read cut under protection.
     public void ArmReadSwitch(Action<RootHandle> action) => Volatile.Write(ref _readSwitch, action);
+
+    // Arms a one-shot action at the next read that finds every slot held, outside the protection.
+    public void ArmSlotSwitch(Action action) => Volatile.Write(ref _slotSwitch, action);
+
+    // Kept out of the reads, which are waiting here.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void RunSlotSwitch() => Interlocked.Exchange(ref _slotSwitch, null)?.Invoke();
 
     // Offers the read switch inside the epoch with the handle of a found root, or a default handle
     // where a read found none. An unarmed switch costs one field load.

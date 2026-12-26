@@ -395,6 +395,17 @@ internal sealed partial class EngineDatabase
         _epochs.ArmReadSwitch(action);
     }
 
+    // For the tests of the engine (exception X3, docs/work/exceptions.md): the next read, or step of a pass, that finds every
+    // slot of the protection held runs the action, once, on its own thread. It has taken the table of its set by then and is not
+    // inside the protection yet, where no other switch can hold it. A test that wants a read there takes every slot itself
+    // (Epochs), waits inside the action, with a bounded wait, and gives the slots back meanwhile. Only a read that finds every slot
+    // held loads the field. It can be armed before the instance is Ready.
+    public void ArmSlotSwitch(Action action) => _epochs.ArmSlotSwitch(action);
+
+    // For the tests of the engine: on a child that loads the database again, the position its old load showed last, from the end
+    // of its follower on and before that load goes; null on any other instance.
+    internal LatticePosition? LastVisible { get; private set; }
+
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next growth of the
     // primary index of the entity type runs the action, once, on the thread of the write that grows it and
     // inside the lock of the writes, after it has published the grown table and before it retires the
