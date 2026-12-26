@@ -76,13 +76,13 @@ internal sealed class Checkpoint
 
     private volatile int _failures;
 
-    public Checkpoint(ILatticePersistenceSession session, DatabaseParts parts, ReadEpochs epochs, DurableStore store,
+    public Checkpoint(ILatticePersistenceSession session, DatabaseParts parts, DurableStore store,
         TimeSpan age, TimeSpan timeout, int? batchRoots, Func<CancellationToken, Task>? beforeCopy,
         Func<CancellationToken, Task>? beforeRemovals)
     {
         _session = session;
         _parts = parts;
-        _epochs = epochs;
+        _epochs = parts.Epochs;
         _store = store;
         _age = age;
         _timeout = timeout;

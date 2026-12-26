@@ -10,8 +10,8 @@ namespace Moltaro.Lattice.Engine.Protection;
 // 3d104a76ec410499545bc7fb39d0e3168f8ee709; MIT licence, Copyright (c) Microsoft Corporation (see
 // THIRD-PARTY-NOTICES.md).
 //
-// The protection of the reads of one database by epochs (docs/design/arena-protocol.md, "Deferred
-// reclamation"). The database has one epoch, a number that only grows, and a table of slots. A read
+// The protection of the reads of the data of one load by epochs (docs/design/arena-protocol.md, "Deferred
+// reclamation"). The load has one epoch, a number that only grows, and a table of slots. A read
 // enters by writing the current epoch into a free slot and leaves by clearing it; that slot is the only
 // memory it writes, and no other read writes it while it is held. The publishing thread retires what a read
 // could still reach, tagged with the current epoch (RetiredMemory), and frees it once every slot is free
@@ -70,7 +70,7 @@ internal sealed class ReadEpochs
     // The slots less one: a number masked with it is a slot of the table.
     private readonly int _mask;
 
-    // The current epoch; 1 when the database opens. Only the publishing thread and the close move it on.
+    // The current epoch, from 1. Only the publishing thread and the close move it on.
     private long _current = 1;
 
     // An action at the next read cut under protection (EngineDatabase.ArmReadSwitch): before reading a

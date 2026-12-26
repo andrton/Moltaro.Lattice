@@ -8,8 +8,8 @@ namespace Moltaro.Lattice.Engine;
 // What an open instance is made of (EngineDatabase): the data of its load, and what lives as long as the
 // instance and reaches that data. Published as one field, which the close clears once it has freed the arena:
 // a member reads the field once and finds every part, or none, and then reports ObjectDisposedException. The
-// two dictionaries are filled by EngineDatabase.Build and only read afterwards. The network is made at moments
-// of its own and kept beside them.
+// two dictionaries are filled by EngineDatabase.BuildInstance and only read afterwards. The network is made at
+// moments of its own and kept beside them.
 internal sealed class OpenInstance
 {
     public required DatabaseParts Parts { get; init; }

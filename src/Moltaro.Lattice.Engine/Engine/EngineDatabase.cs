@@ -89,7 +89,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     private readonly CloseBarrier _barrier;
 
-    private readonly ReadEpochs _epochs;
+    // The lock of the writes: one for the life of the instance, whatever load it protects (DatabaseParts.Writes).
+    private readonly Lock _writes = new();
 
     // What a test of the engine gave besides the options (the second Create); null for every other
     // instance, which uses what each null member of EngineTestInputs stands for.
@@ -143,10 +144,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     // Registered at Ready under the state lock. Only admitted turns touch the parts; close
     // joins the cadence outside that lock before returning the arena.
-    private readonly AutomaticMaintenance _maintenance;
-
-    private readonly Action<DatabaseParts> _runMaintenance;
-
     private Task? _maintaining;
 
     // Close ends the open, following and the maintenance wait. An integrity fault
@@ -168,10 +165,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         _barrier = new CloseBarrier(this);
         _lifecycle = new InstanceLifecycle(this);
         _locks = new AdvisoryLocks(options, _lifecycle, testInputs?.OperationTime ?? TimeProvider.System);
-        _epochs = new ReadEpochs(_lifecycle);
-        _maintenance = new AutomaticMaintenance(
-            testInputs?.BeforeTextMigrationPageAllocation, testInputs?.BeforeRootReclamationAllocation);
-        _runMaintenance = _maintenance.Run;
     }
 
     // Both entry points check the options without touching the store or the network.
@@ -505,7 +498,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             {
                 _closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _lifecycle.TryClose();
-                readMark = _epochs.Close();
+
+                // Without parts nothing was ever read, and none are published any more (Build).
+                readMark = _instance?.Parts.Epochs.Close() ?? 0;
 
                 if (_options.Role == LatticeRoleEnum.Master)
                 {
@@ -543,12 +538,12 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     {
         if (_testInputs?.ObserveMaintenanceTurn is not { } observe)
         {
-            return TryRunMaintenanceStep(_runMaintenance, automatic: true);
+            return TryRunMaintenanceStep(static parts => parts.Maintenance.Step(parts), automatic: true);
         }
 
         var started = Stopwatch.GetTimestamp();
         MaintenanceTurnSample sample = default;
-        var admitted = TryRunMaintenanceStep(parts => sample = _maintenance.Step(parts), automatic: true);
+        var admitted = TryRunMaintenanceStep(parts => sample = parts.Maintenance.Step(parts), automatic: true);
         observe(sample with { Admitted = admitted, ElapsedTicks = Stopwatch.GetTimestamp() - started });
         return admitted;
     }
@@ -723,24 +718,23 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         try
         {
-            if (_epochs.HasReadsBefore(mark))
-            {
-                _testInputs?.BeforeCloseReadWait?.Invoke();
-                await Task.Run(() => _epochs.WaitForReadsBefore(mark, stopOnFault: false, CancellationToken.None)).ConfigureAwait(false);
-            }
-
             // The parts are set only when the open published them; an open that the close overtook
             // frees its own arena (Build). The arena is the only native memory of the database;
             // everything else is managed.
-            //
-            // The last drain frees what is retired, and with the roots it frees go their references to
-            // text entries (Storage.Text.TextTable): a change of a count, which runs only on the thread
-            // that holds the lock of the writes (Storage.Text.TextTable).
-            // The barrier has drained every counted operation, the network has stopped, and the
-            // reads have left. Nothing can contend for the writes lock here. Close takes the lock
-            // anyway so that the rule for changing the arena still holds.
             if (_instance is { Parts: var parts })
             {
+                if (parts.Epochs.HasReadsBefore(mark))
+                {
+                    _testInputs?.BeforeCloseReadWait?.Invoke();
+                    await Task.Run(() => parts.Epochs.WaitForReadsBefore(mark, stopOnFault: false, CancellationToken.None)).ConfigureAwait(false);
+                }
+
+                // The last drain frees what is retired, and with the roots it frees go their references to
+                // text entries (Storage.Text.TextTable): a change of a count, which runs only on the thread
+                // that holds the lock of the writes (Storage.Text.TextTable).
+                // The barrier has drained every counted operation, the network has stopped, and the
+                // reads have left. Nothing can contend for the writes lock here. Close takes the lock
+                // anyway so that the rule for changing the arena still holds.
                 lock (parts.Writes)
                 {
                     // Once the reads have left, a failure in one retirement step cannot keep the arena alive.
@@ -964,7 +958,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         {
             var hello = HelloCheck.Of(databaseId ?? Guid.NewGuid(), history, schema.Fingerprint, LatticeRoleEnum.Master, HeartbeatIntervalMilliseconds, _options.DatabaseName!,
                 parts.Clock.Leaderships);
-            var capture = new Capture(parts.Arena, parts.Roots, _epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
+            var capture = new Capture(parts.Arena, parts.Roots, parts.Epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
             var forwarded = new ForwardedWrites(parts.Coordinator, _lifecycle, parts.Tables, parts.Arena, _locks, parts.Clock);
             var listener = ChildListener.Start(listenUri, addresses!, capture, forwarded, _options.OpenTimeout, _options.ConcurrentChildLoadLimit,
                 _options.PeerSilenceTimeoutInForce, _testInputs);
@@ -1042,7 +1036,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var (schema, counts) = await ChildLoad.ReceiveSchemaAsync(master, masterUri, memoryLimit, token).ConfigureAwait(false);
             var instance = Build(schema, master.Master.History, master.Master.Leaderships, child: true);
             var parts = instance.Parts;
-            var changes = new ReceivedChanges(parts.Arena, parts.Roots, parts.Retired, parts.Clock, _epochs, parts.Tables, parts.Publisher,
+            var changes = new ReceivedChanges(parts.Arena, parts.Roots, parts.Retired, parts.Clock, parts.Epochs, parts.Tables, parts.Publisher,
                 parts.Writes, _barrier, Fault, _testInputs?.BeforeReceivedRootListGrowth,
                 beforePreparationMember: _testInputs?.BeforeChildPreparationMember);
             var end = await ChildLoad.ReceiveRootsAsync(master, changes, parts.Tables, parts.Roots, parts.Writes,
@@ -1147,111 +1141,17 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         ?? _options.MemoryLimit
         ?? Math.Max(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 2, LatticeDatabaseOptions.ArenaSegmentSize);
 
-    // Builds the parts of an empty database of the schema in the history and the leaderships given, with the forwarder of its
-    // writes on a child, publishes them as one and returns them; the caller makes the instance Ready. A
-    // close that came meanwhile wins: what was built is freed, and the open fails with
-    // ObjectDisposedException.
-    //
-    // What is live on a child. Its writes go to its master through the forwarder made here
-    // (Sets.SetOperations) and the sender of its connection (Child.Following.Follower); the coordinator
-    // made here admits no write but shares the fault path of an automatic turn. Application takes the
-    // writes lock itself (Child.Loading.ReceivedChanges).
+    // Builds an empty database of the schema in the history and the leaderships given, the parts of its load
+    // first and then those that live as long as the instance, publishes them as one and returns them; the caller
+    // makes the instance Ready. A close that came meanwhile wins: what was built is freed, and the open fails
+    // with ObjectDisposedException.
     private OpenInstance Build(LatticeSchema schema, ulong history, LeadershipLine leaderships, bool child, DatabaseLayout? prepared = null)
     {
-        // The seed of the hashes of the primary indexes and of the text table, drawn at every open from the
-        // random source of the system unless a test fixed it, so that nobody who does not know it can choose
-        // keys or texts that share a hash. It is never stored, sent or shown: a child and a reopened database
-        // draw their own, and the order of an enumeration, which follows the hashes, may differ between two
-        // instances that hold the same data.
-        var seed = _testInputs?.IndexSeed ?? DrawSeed();
-        var writes = new Lock();
-        var arenaOptions = _testInputs?.Arena ?? new ArenaOptions { MemoryLimit = _budget.Limit };
-
-        // The small fixed bookkeeping of the parts, reserved once, before anything is made for them, with the
-        // bytes of the reserve for one delete: of a master, or of a child for the single delete it forwards. The leaderships
-        // are the one part whose size neither the schema nor the options say.
-        var deleteReserve = child ? Headroom.ChildDeleteReserveBytes : Headroom.DeleteReserveBytes(schema);
-        _budget.ReserveHeadroom(Headroom.For(schema, _options) + leaderships.Bytes, deleteReserve);
-        var arena = new Arena(arenaOptions, _testInputs?.Allocator ?? new NativeAllocator(), seed, writes,
-            _testInputs?.MaintenanceTimeProvider, _budget);
+        var parts = BuildLoad(schema, history, leaderships, child, prepared);
 
         try
         {
-            // The journal of a Durable master, the one with a provider, numbers the lifetimes of its roots; a
-            // MemoryOnly master and a child count them as they take their entries.
-            var roots = new RootTable(
-                _budget, _testInputs?.RootPageLimit, countsLifetimes: _options.PersistenceProvider is null);
-            var retired = new RetiredMemory(_epochs, arena, roots, _testInputs?.BeforePublishedRetiredTrim)
-            {
-                BeforeRetirement = _testInputs?.BeforeRetirement,
-                AfterMaintenanceMutation = _testInputs?.AfterMaintenanceMutation,
-            };
-            var clock = new PositionClock(history, _lifecycle, _testInputs?.PositionWaitTime) { Leaderships = leaderships, Follows = child };
-            var delivery = !child && _options.ListenUri is not null
-                ? new DeliveryTail(_options.PendingDeliveryByteLimit ?? Math.Min(DeliveryTail.DefaultCeiling, _budget.Limit / 5),
-                    _options.SlowPeerTimeout, writes, _testInputs?.DeliveryTime ?? TimeProvider.System)
-                : new DeliveryTail();
-            var views = new ResidentViews(arena, schema.StringEncoding);
-            var tables = new EntityTables([.. schema.EntityTypes.Select(entityType =>
-                EntityTable.Open(entityType, schema, arena, roots, _epochs, retired, clock, views, seed, prepared))]);
-            var changes = new ChangePublisher(arena, roots, retired, clock, tables);
-
-            if (!child)
-            {
-                Headroom.HoldDeleteNodeBlocks(arena, tables);
-            }
-
-            var executor = new WriteExecutor(arena, roots, retired, clock, changes, delivery,
-                child ? null : new BlockImport(arena, descriptors: tables.MostDescriptors));
-            var coordinator = new WriteCoordinator(
-                writes,
-                executor,
-                changes,
-                retired,
-                _epochs,
-                delivery,
-                _testInputs?.Persistence,
-                _barrier,
-                clock,
-                schema.Fingerprint,
-                _options,
-                _testInputs?.OperationTime ?? TimeProvider.System,
-                _locks.ObserveUncertain,
-                Fault);
-            var forwarder = child
-                ? new Forwarder(clock, _lifecycle, _options.SynchronizationTimeout, _options.SlowPeerTimeout, _budget, _testInputs)
-                : null;
-            var reads = new ReadSettings(_options, _testInputs?.ReadTimestamps);
-            var operations = new Dictionary<LatticeEntityType, SetOperations>();
-            var recordSets = new Dictionary<LatticeEntityType, RecordSet>();
-
-            foreach (var table in tables.InSchemaOrder)
-            {
-                var forType = new SetOperations(this, table, coordinator, forwarder, reads);
-
-                operations.Add(table.EntityType, forType);
-                recordSets.Add(table.EntityType, new RecordSet(forType));
-            }
-
-            var instance = new OpenInstance
-            {
-                Parts = new DatabaseParts
-                {
-                    Schema = schema,
-                    Arena = arena,
-                    Roots = roots,
-                    Retired = retired,
-                    Clock = clock,
-                    Writes = writes,
-                    Coordinator = coordinator,
-                    Publisher = changes,
-                    Delivery = delivery,
-                    Tables = tables,
-                },
-                Forwarder = forwarder,
-                Operations = operations,
-                RecordSets = recordSets,
-            };
+            var instance = BuildInstance(parts, child);
 
             lock (_stateLock)
             {
@@ -1269,9 +1169,129 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         {
             // Nothing was published; the arena has no segment yet, so this frees nothing that a reader
             // could reach.
+            parts.Arena.Dispose();
+            throw;
+        }
+    }
+
+    // The parts of a load that holds nothing yet. The coordinator of a child admits no write but shares the
+    // fault path of an automatic turn; application takes the lock of the writes itself
+    // (Child.Loading.ReceivedChanges).
+    private DatabaseParts BuildLoad(LatticeSchema schema, ulong history, LeadershipLine leaderships, bool child, DatabaseLayout? prepared)
+    {
+        // The seed of the hashes of the primary indexes and of the text table, drawn at every open from the
+        // random source of the system unless a test fixed it, so that nobody who does not know it can choose
+        // keys or texts that share a hash. It is never stored, sent or shown: a child and a reopened database
+        // draw their own, and the order of an enumeration, which follows the hashes, may differ between two
+        // instances that hold the same data.
+        var seed = _testInputs?.IndexSeed ?? DrawSeed();
+        var arenaOptions = _testInputs?.Arena ?? new ArenaOptions { MemoryLimit = _budget.Limit };
+
+        // The small fixed bookkeeping, that of the instance (BuildInstance) included, reserved once, before
+        // anything is made for it, with the bytes of the reserve for one delete: of a master, or of a child for
+        // the single delete it forwards. The leaderships are the one part whose size neither the schema nor the
+        // options say.
+        var deleteReserve = child ? Headroom.ChildDeleteReserveBytes : Headroom.DeleteReserveBytes(schema);
+        _budget.ReserveHeadroom(Headroom.For(schema, _options) + leaderships.Bytes, deleteReserve);
+        var arena = new Arena(arenaOptions, _testInputs?.Allocator ?? new NativeAllocator(), seed, _writes,
+            _testInputs?.MaintenanceTimeProvider, _budget);
+
+        try
+        {
+            // The journal of a Durable master, the one with a provider, numbers the lifetimes of its roots; a
+            // MemoryOnly master and a child count them as they take their entries.
+            var roots = new RootTable(
+                _budget, _testInputs?.RootPageLimit, countsLifetimes: _options.PersistenceProvider is null);
+            var epochs = new ReadEpochs(_lifecycle);
+            var retired = new RetiredMemory(epochs, arena, roots, _testInputs?.BeforePublishedRetiredTrim)
+            {
+                BeforeRetirement = _testInputs?.BeforeRetirement,
+                AfterMaintenanceMutation = _testInputs?.AfterMaintenanceMutation,
+            };
+            var clock = new PositionClock(history, _lifecycle, _testInputs?.PositionWaitTime) { Leaderships = leaderships, Follows = child };
+            var delivery = !child && _options.ListenUri is not null
+                ? new DeliveryTail(_options.PendingDeliveryByteLimit ?? Math.Min(DeliveryTail.DefaultCeiling, _budget.Limit / 5),
+                    _options.SlowPeerTimeout, _writes, _testInputs?.DeliveryTime ?? TimeProvider.System)
+                : new DeliveryTail();
+            var views = new ResidentViews(arena, schema.StringEncoding);
+            var tables = new EntityTables([.. schema.EntityTypes.Select(entityType =>
+                EntityTable.Open(entityType, schema, arena, roots, epochs, retired, clock, views, seed, prepared))]);
+            var changes = new ChangePublisher(arena, roots, retired, clock, tables);
+
+            if (!child)
+            {
+                Headroom.HoldDeleteNodeBlocks(arena, tables);
+            }
+
+            var executor = new WriteExecutor(arena, roots, retired, clock, changes, delivery,
+                child ? null : new BlockImport(arena, descriptors: tables.MostDescriptors));
+            var coordinator = new WriteCoordinator(
+                _writes,
+                executor,
+                changes,
+                retired,
+                epochs,
+                delivery,
+                _testInputs?.Persistence,
+                _barrier,
+                clock,
+                schema.Fingerprint,
+                _options,
+                _testInputs?.OperationTime ?? TimeProvider.System,
+                _locks.ObserveUncertain,
+                Fault);
+
+            return new DatabaseParts
+            {
+                Schema = schema,
+                Arena = arena,
+                Roots = roots,
+                Retired = retired,
+                Clock = clock,
+                Epochs = epochs,
+                Writes = _writes,
+                Coordinator = coordinator,
+                Publisher = changes,
+                Delivery = delivery,
+                Tables = tables,
+                Maintenance = new AutomaticMaintenance(
+                    _testInputs?.BeforeTextMigrationPageAllocation, _testInputs?.BeforeRootReclamationAllocation),
+            };
+        }
+        catch
+        {
             arena.Dispose();
             throw;
         }
+    }
+
+    // What lives as long as the instance and reaches the parts of its load: the sets, and on a child the
+    // forwarder, through which its writes go to its master (Sets.SetOperations) by the sender of its connection
+    // (Child.Following.Follower).
+    private OpenInstance BuildInstance(DatabaseParts parts, bool child)
+    {
+        var forwarder = child
+            ? new Forwarder(parts.Clock, _lifecycle, _options.SynchronizationTimeout, _options.SlowPeerTimeout, _budget, _testInputs)
+            : null;
+        var reads = new ReadSettings(_options, _testInputs?.ReadTimestamps);
+        var operations = new Dictionary<LatticeEntityType, SetOperations>();
+        var recordSets = new Dictionary<LatticeEntityType, RecordSet>();
+
+        foreach (var table in parts.Tables.InSchemaOrder)
+        {
+            var forType = new SetOperations(this, table, parts.Coordinator, forwarder, reads);
+
+            operations.Add(table.EntityType, forType);
+            recordSets.Add(table.EntityType, new RecordSet(forType));
+        }
+
+        return new OpenInstance
+        {
+            Parts = parts,
+            Forwarder = forwarder,
+            Operations = operations,
+            RecordSets = recordSets,
+        };
     }
 
     // A publication or storage mutation failed (docs/design/write-path.md, "A fault"):

@@ -71,15 +71,15 @@ internal sealed partial class EngineDatabase
     internal void ResetBudgetPeak() => _budget.ResetPeak();
 
     // For the tests of the engine: the data of the instance, null before the open and after the close, the
-    // forwarder of a child, the budget, the read epochs, the close barrier, and on a child the follower of the
-    // connection it has or had last, and the task of that connection.
+    // forwarder of a child, the budget, the read epochs of that data, the close barrier, and on a child the follower
+    // of the connection it has or had last, and the task of that connection.
     internal DatabaseParts? Parts => _instance?.Parts;
 
     internal Forwarder? Forwarder => _instance?.Forwarder;
 
     internal MemoryBudget Budget => _budget;
 
-    internal ReadEpochs Epochs => _epochs;
+    internal ReadEpochs Epochs => Part(_instance).Parts.Epochs;
 
     internal CloseBarrier Barrier => _barrier;
 
@@ -392,7 +392,7 @@ internal sealed partial class EngineDatabase
         ArgumentNullException.ThrowIfNull(action);
         ThrowIfNotReady();
 
-        _epochs.ArmReadSwitch(action);
+        Epochs.ArmReadSwitch(action);
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next read, or step of a pass, that finds every
@@ -400,7 +400,7 @@ internal sealed partial class EngineDatabase
     // inside the protection yet, where no other switch can hold it. A test that wants a read there takes every slot itself
     // (Epochs), waits inside the action, with a bounded wait, and gives the slots back meanwhile. Only a read that finds every slot
     // held loads the field. It can be armed before the instance is Ready.
-    public void ArmSlotSwitch(Action action) => _epochs.ArmSlotSwitch(action);
+    public void ArmSlotSwitch(Action action) => Epochs.ArmSlotSwitch(action);
 
     // For the tests of the engine: on a child that loads the database again, the position its old load showed last, from the end
     // of its follower on and before that load goes; null on any other instance.

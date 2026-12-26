@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Maintenance;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
@@ -9,10 +10,10 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine;
 
-// The data of one load and what writes it, made together by EngineDatabase.Build and reached as one object
-// (OpenInstance.Parts): a part added here is let go of with the others, so an instance kept alive after its
-// close holds none of them, nor the managed memory of its root entries, its indexes and its text table. Every
-// reference is fixed once made.
+// The data of one load, what writes it and what protects its reads, made together by EngineDatabase.BuildLoad
+// and reached as one object (OpenInstance.Parts): a part added here is let go of with the others, so an instance
+// kept alive after its close holds none of them, nor the managed memory of its root entries, its indexes and its
+// text table. Every reference is fixed once made. What outlives a load is in OpenInstance and EngineDatabase.
 internal sealed class DatabaseParts
 {
     public required LatticeSchema Schema { get; init; }
@@ -25,8 +26,11 @@ internal sealed class DatabaseParts
 
     public required PositionClock Clock { get; init; }
 
-    // The lock of the writes of the instance, under which the data changes; the counters and the drain take it as
-    // well (Writes.WriteCoordinator).
+    // The protection of the reads of this data.
+    public required ReadEpochs Epochs { get; init; }
+
+    // The lock of the writes of the instance, the same for every load of it, under which the data changes; the
+    // counters and the drain take it as well (Writes.WriteCoordinator).
     public required Lock Writes { get; init; }
 
     public required WriteCoordinator Coordinator { get; init; }
@@ -38,4 +42,7 @@ internal sealed class DatabaseParts
     public required DeliveryTail Delivery { get; init; }
 
     public required EntityTables Tables { get; init; }
+
+    // The automatic maintenance of this data: its cursors name places of this arena.
+    public required AutomaticMaintenance Maintenance { get; init; }
 }
