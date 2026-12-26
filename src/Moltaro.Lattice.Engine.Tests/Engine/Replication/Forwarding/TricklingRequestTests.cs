@@ -35,9 +35,9 @@ public sealed class TricklingRequestTests
         Assert.True(frames.Count >= 3, "The request does not have enough frames.");
         await nodes.SendTakenAsync(frames[0]);
 
-        nodes.Pass(TimeLeft - Tick);
+        await nodes.PassAllButATickAsync(TimeLeft);
         await nodes.SendTakenAsync(frames[1]);
-        nodes.Pass(Tick + TimerResolution);
+        await nodes.PassTheEndAsync();
 
         await nodes.EndedAsync();
         Assert.Equal(nodes.RevisionBefore, LoadedPeer.RevisionOfCode(nodes.Master));
@@ -57,7 +57,7 @@ public sealed class TricklingRequestTests
         Assert.InRange(frames.Count, 1_000, int.MaxValue);
         await nodes.SendTakenAsync([.. frames.SkipLast(1)]);
 
-        nodes.Pass(TimeLeft - Tick);
+        await nodes.PassAllButATickAsync(TimeLeft);
         await nodes.SendTakenAsync(frames[^1]);
 
         Assert.Null((await nodes.Child.ReceiveReplyAsync(1)).Refusal);
@@ -75,7 +75,7 @@ public sealed class TricklingRequestTests
         nodes.Pass(TimeLeft / 2);
         var second = nodes.Child.RequestFrames(2, LoadedPeer.DeleteOfCode(), framePayload: FirstFrame, timeLeft: TimeLeft);
         await nodes.SendTakenAsync(second[0]);
-        nodes.Pass(TimeLeft - Tick);
+        await nodes.PassAllButATickAsync(TimeLeft);
         await nodes.SendTakenAsync([.. second.Skip(1)]);
 
         Assert.Null((await nodes.Child.ReceiveReplyAsync(2)).Refusal);
@@ -97,9 +97,9 @@ public sealed class TricklingRequestTests
         }
 
         await nodes.TakenAsync(1);
-        nodes.Pass((TimeLeft / 2) - Tick);
+        await nodes.PassAllButATickAsync(TimeLeft / 2);
         await nodes.SendTakenAsync(frames[1]);
-        nodes.Pass(Tick + TimerResolution);
+        await nodes.PassTheEndAsync();
 
         await nodes.EndedAsync();
         Assert.Equal(nodes.RevisionBefore, LoadedPeer.RevisionOfCode(nodes.Master));
@@ -120,9 +120,9 @@ public sealed class TricklingRequestTests
         }
 
         Assert.Equal(LatticeErrorEnum.Unavailable, (await nodes.Child.ReceiveReplyAsync(1)).Refusal?.Error);
-        nodes.Pass((TimeLeft / 2) - Tick);
+        await nodes.PassAllButATickAsync(TimeLeft / 2);
         await nodes.SendTakenAsync(frames[1]);
-        nodes.Pass(Tick + TimerResolution);
+        await nodes.PassTheEndAsync();
 
         await nodes.EndedAsync();
         Assert.Equal(nodes.RevisionBefore, LoadedPeer.RevisionOfCode(nodes.Master));
@@ -207,6 +207,13 @@ public sealed class TricklingRequestTests
             _time.DeliverDueTimers();
         }
 
+        // The time the request has left passes but for a tick, once the master waits for its next frame: it counts a frame
+        // as taken before that.
+        public Task PassAllButATickAsync(TimeSpan left) => _time.AdvanceOnceArmedAsync(left, left - Tick);
+
+        // From a tick before the time of the request is up.
+        public Task PassTheEndAsync() => _time.AdvanceOnceArmedAsync(TimerResolution, Tick + TimerResolution);
+
         // Sends the frames and waits until the master has taken them in: it still serves the child.
         public async Task SendTakenAsync(params WireFrame[] frames)
         {
@@ -218,12 +225,8 @@ public sealed class TricklingRequestTests
         public Task TakenAsync(int frames) =>
             Eventually.HoldsAsync(() => Taken == frames, () => $"The master took {Taken} frames of requests, not {frames}.");
 
-        // The wait that ends the connection can begin a moment after the clock moved, so what is due is delivered again.
-        public Task EndedAsync() => Eventually.HoldsAsync(() =>
-        {
-            _time.DeliverDueTimers();
-            return ConnectionProbe.Count(Master) == 0;
-        }, "The master still serves the child whose request is not whole.");
+        public Task EndedAsync() =>
+            Eventually.HoldsAsync(() => ConnectionProbe.Count(Master) == 0, "The master still serves the child whose request is not whole.");
 
         public async ValueTask DisposeAsync()
         {

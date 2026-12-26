@@ -95,6 +95,17 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
         }
     }
 
+    // Moves the clock and delivers what is due once so many timers are armed to fall due the time given from now. The
+    // engine reads the clock and then arms a timer for what is left: a clock moved in between would leave that timer due
+    // too late, on a clock that moves no further.
+    public async Task AdvanceOnceArmedAsync(TimeSpan dueTime, TimeSpan elapsed, int timers = 1)
+    {
+        await Eventually.HoldsAsync(() => TimersDueIn(dueTime) == timers,
+            () => $"The clock was not moved by {elapsed}: {TimersDueIn(dueTime)} timers are armed to fall due in {dueTime}, not {timers}.");
+        Advance(elapsed);
+        DeliverDueTimers();
+    }
+
     public int DeliverDueTimers()
     {
         Expiry[] timers;
