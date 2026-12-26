@@ -46,7 +46,7 @@ internal static class OperationRetrySample
         }
         catch (LatticeException error) when (error.Error == LatticeErrorEnum.IndeterminateOutcome)
         {
-            // A real disconnect would leave the original child unable to forward another call.
+            // After a real disconnect this child could not forward a call until it is connected again.
             Console.WriteLine($"Checking {error.OperationId} on the master.");
             repeatOn = master;
         }

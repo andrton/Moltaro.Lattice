@@ -199,7 +199,10 @@ public sealed class LockPressureTests
         using var held = new HeldEngineCallback();
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var master = await OpenMasterAsync(PieceSchema.Schema);
-        var options = ForwardingDeadline.Options(master.ListenUri!);
+
+        // Behind a link the child stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        var options = ForwardingDeadline.Options(link.Address);
         await using var child = await OpenChildAsync(options, new EngineTestInputs
         {
             DeliveryTime = delivery,

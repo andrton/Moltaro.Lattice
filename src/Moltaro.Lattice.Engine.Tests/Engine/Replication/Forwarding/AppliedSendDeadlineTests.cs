@@ -39,7 +39,8 @@ public sealed class AppliedSendDeadlineTests
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var holding = false;
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
-        await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(Options(link.Address), new EngineTestInputs
         {
             DeliveryTime = time,
             AfterMasterLost = () => lost.TrySetResult(),
@@ -88,7 +89,8 @@ public sealed class AppliedSendDeadlineTests
         var holding = false;
         var calls = 0;
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
-        await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(Options(link.Address), new EngineTestInputs
         {
             DeliveryTime = time,
             AfterMasterLost = () => lost.TrySetResult(),

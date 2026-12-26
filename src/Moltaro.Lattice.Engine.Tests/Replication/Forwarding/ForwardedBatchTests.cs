@@ -70,7 +70,8 @@ public sealed class ForwardedBatchTests
     [MemberData(nameof(Damages))]
     public async Task Batch_request_that_is_not_valid_ends_the_connection_and_nothing_of_it_is_executed(string damage)
     {
-        await using var master = await LoadedPeer.OpenMasterAsync();
+        var delivery = new ControlledTime();
+        await using var master = await LoadedPeer.OpenMasterAsync(inputs: new EngineTestInputs { DeliveryTime = delivery });
         var revision = LoadedPeer.RevisionOfCode(master);
         using var child = await LoadedPeer.ConnectAsync(master);
         var upsert = (ForwardPayload.Upsert, MarkedRoot.TypeId, ForwardPayload.KeyOf("code"), child.Root);
@@ -89,7 +90,7 @@ public sealed class ForwardedBatchTests
         await child.SendRequestAsync(1, body);
 
         Assert.Null(await child.ReceiveReplyOrTheEndAsync(1));
-        await LoadedPeer.ExpectNothingRegisteredAsync(master);
+        await LoadedPeer.ExpectNothingRegisteredAsync(master, delivery);
         Assert.Equal(revision, LoadedPeer.RevisionOfCode(master));
     }
 

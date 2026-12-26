@@ -169,6 +169,41 @@ public sealed class ChildDeleteTests
         await nodes.ExpectTheChildKeptItsMasterAsync(3);
     }
 
+    // The first delete holds the reserve and is not queued yet, so nothing but the end of the connection ends the wait
+    // of the second.
+    [Fact]
+    public async Task A_delete_that_waits_for_the_reserve_ends_at_once_not_executed_when_the_child_loses_its_master()
+    {
+        await using var nodes = await ForwardingNodes.OpenAsync();
+        await nodes.StoreAsync(1, 2);
+        await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master, nodes.ChildTime);
+        var pieces = nodes.Child.Set<PieceSchema.Piece>();
+        using var held = new HeldEngineCallback();
+        using var full = LeaveAbout(nodes.Child, 0, out _);
+        nodes.AtNextChildAdmission(held.Hold);
+        var first = Task.Run(() => pieces.DeleteAsync(1L).AsTask());
+
+        try
+        {
+            await held.ReachedAsync(first);
+            var second = pieces.DeleteAsync(2L).AsTask();
+            Assert.False(second.IsCompleted, "The second delete did not wait for the reserve.");
+
+            await nodes.Master.CloseAsync().AsTask().WaitAsync(Bound);
+
+            var refused = await Assert.ThrowsAsync<LatticeException>(() => second.WaitAsync(Bound));
+            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+            Assert.False(held.HasContinued);
+        }
+        finally
+        {
+            held.Release();
+        }
+
+        var holder = await Assert.ThrowsAsync<LatticeException>(() => first.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.Unavailable, holder.Error);
+    }
+
     // The length of the longest key of Named whose delete the child sends in one frame, found by halving between
     // a length of one frame and one of two, with the encoding of the child's request (Child.Forwarding.Forwarder).
     private static int LongestKeyInOneFrame(EngineDatabase child)

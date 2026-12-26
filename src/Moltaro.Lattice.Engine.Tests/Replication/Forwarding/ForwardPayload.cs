@@ -55,6 +55,9 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 //   unique index (0, or 1 and the identity of the index, an Int32) of UniqueConstraintViolation.
 internal static class ForwardPayload
 {
+    // The least payload of the first frame of a request a master takes: the announced length and the head.
+    public const int FirstRequestPayload = sizeof(ulong) + HeadLength;
+
     // The frame kinds of a forwarded write, FrameKindEnum.WriteRequest and FrameKindEnum.WriteReply.
     public const int OperationIdLength = 32;
 
@@ -188,9 +191,10 @@ internal static class ForwardPayload
     }
 
     // The frames of a request or a reply of the kind with the body, from the stream sequence given,
-    // cut into frames of the most bytes given: its announced length, unless the test gives another, then
-    // its body, the last frame marked.
-    public static List<WireFrame> Frames(FrameKindEnum kind, ulong correlationId, ulong firstStreamSequence, ReadOnlySpan<byte> body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload)
+    // cut into frames of the most bytes given, the first one of its own size when the test gives it: its announced
+    // length, unless the test gives another, then its body, the last frame marked.
+    public static List<WireFrame> Frames(FrameKindEnum kind, ulong correlationId, ulong firstStreamSequence, ReadOnlySpan<byte> body, ulong? announcedLength = null,
+        int framePayload = Protocol.MaxDataPayload, int? firstPayload = null)
     {
         var bytes = new byte[sizeof(ulong) + body.Length];
 
@@ -199,12 +203,13 @@ internal static class ForwardPayload
 
         var frames = new List<WireFrame>();
 
-        for (var offset = 0; offset < bytes.Length; offset += framePayload)
+        for (var offset = 0; offset < bytes.Length;)
         {
-            var part = bytes.AsSpan(offset, Math.Min(framePayload, bytes.Length - offset));
-            var last = offset + part.Length == bytes.Length;
+            var most = frames.Count == 0 ? firstPayload ?? framePayload : framePayload;
+            var part = bytes.AsSpan(offset, Math.Min(most, bytes.Length - offset));
+            offset += part.Length;
 
-            frames.Add(WireFrame.Make(kind, last ? Protocol.EndsABody : 0, correlationId, firstStreamSequence + (ulong)frames.Count, part));
+            frames.Add(WireFrame.Make(kind, offset == bytes.Length ? Protocol.EndsABody : 0, correlationId, firstStreamSequence + (ulong)frames.Count, part));
         }
 
         return frames;

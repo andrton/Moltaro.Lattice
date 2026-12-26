@@ -45,7 +45,7 @@ public sealed class SilenceDuringWritesTests
         await ExpectFailureAsync(writes.First, finalByte ? LatticeErrorEnum.Unavailable : LatticeErrorEnum.IndeterminateOutcome);
         await ExpectFailureAsync(writes.Queued, LatticeErrorEnum.Unavailable);
         await ExpectLossAsync(writes.Child, writes.Time, writes.Original);
-        Assert.Equal(0, writes.Delivery.LiveTimers);
+        await ReplicationNodes.PausesAsync(writes.Child, writes.Delivery);
         Assert.Equal(0UL, writes.Calls[1].CorrelationId);
         Assert.Equal(1, writes.Attempts);
         Assert.Equal(finalByte, writes.Retry.Task.IsCompleted);
@@ -89,13 +89,12 @@ public sealed class SilenceDuringWritesTests
         }
 
         await Eventually.HoldsAsync(() => writes.Calls[0].Request is null, "The sender did not release its first request.");
-        await writes.Child.FollowingTask!.WaitAsync(Bound);
+        await ReplicationNodes.PausesAsync(writes.Child, writes.Delivery);
         var status = writes.Child.GetLocalStatus();
         Assert.Equal(LatticeConnectionStateEnum.Disconnected, status.Connection);
         Assert.Equal(LatticeStatusReasonEnum.WriteTimeout, status.Reason);
         Assert.Equal(writes.Master.Position, status.Position);
         Assert.Equal(0, status.QueuedWrites);
-        Assert.Equal(0, writes.Delivery.LiveTimers);
         Assert.Equal(0, writes.Time.LiveTimers);
         Assert.Equal(0UL, writes.Calls[1].CorrelationId);
         Assert.Equal(1, writes.Attempts);
@@ -150,14 +149,17 @@ public sealed class SilenceDuringWritesTests
         Assert.Equal(1, child.GetLocalStatus().QueuedWrites);
         Assert.Equal(1, time.DeliverDueTimers());
         await ExpectLossAsync(child, time, original);
-        var error = await Assert.ThrowsAsync<LatticeException>(() => confirmed.WaitAsync(Bound));
-        Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, error.Error);
-        Assert.Equal(committed, error.CommittedPosition);
         await ExpectFailureAsync(possible, LatticeErrorEnum.IndeterminateOutcome);
         await ExpectFailureAsync(incomplete, LatticeErrorEnum.Unavailable);
         await ExpectFailureAsync(queued, LatticeErrorEnum.Unavailable);
-        Assert.Equal(0, delivery.LiveTimers);
-        await Eventually.HoldsAsync(() => application.LiveTimers == 0, "The application wait retained its timer after loss.");
+        await ReplicationNodes.PausesAsync(child, delivery);
+        Assert.False(confirmed.IsCompleted);
+        application.Advance(new LatticeDatabaseOptions().SynchronizationTimeout);
+        Assert.Equal(1, application.DeliverDueTimers());
+        var error = await Assert.ThrowsAsync<LatticeException>(() => confirmed.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, error.Error);
+        Assert.Equal(committed, error.CommittedPosition);
+        await Eventually.HoldsAsync(() => application.LiveTimers == 0, "The application wait retained its timer after its end.");
         Assert.Equal(0, application.ArmedTimers);
         Assert.Equal(original.Sequence + 2, master.Position.Sequence);
         Assert.Equal([1L, 2L, 3L], master.Set<PieceSchema.Piece>().Enumerate().Select(piece => piece.Id).Order());
@@ -190,7 +192,8 @@ public sealed class SilenceDuringWritesTests
         long body = 0;
         long arrays = 0;
         await using var master = await OpenAsync(4L * Segment, new CountingNativeAllocator(), listen: true);
-        await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(Options(link.Address), new EngineTestInputs
         {
             SilenceTime = time,
             DeliveryTime = delivery,
@@ -223,11 +226,11 @@ public sealed class SilenceDuringWritesTests
         time.Advance(DefaultTimeout);
         Assert.Equal(1, time.DeliverDueTimers());
         await ExpectLossAsync(child, time, original);
+        await ReplicationNodes.PausesAsync(child, delivery);
         delivery.Advance(Tick);
         stale();
         Assert.Same(refusal, await RefusedAsync(writing, LatticeLimitEnum.Memory));
         Assert.Equal(2, frames);
-        Assert.Equal(0, delivery.LiveTimers);
         Assert.Empty(master.Set<PieceSchema.Piece>().Enumerate());
         Assert.DoesNotContain(ExpectAtRest(child, allocator).Arrays, array => array.Owner == "FrameConnection");
 
@@ -281,11 +284,10 @@ public sealed class SilenceDuringWritesTests
         delivery.Advance(Interval / 2);
         Assert.Equal(1, delivery.DeliverDueTimers());
         await ExpectFailureAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
-        await child.FollowingTask!.WaitAsync(Bound);
+        await ReplicationNodes.PausesAsync(child, delivery);
         time.Advance(DefaultTimeout);
         stale();
         Assert.Equal(LatticeStatusReasonEnum.WriteTimeout, child.GetLocalStatus().Reason);
         Assert.Equal(0, time.LiveTimers);
-        Assert.Equal(0, delivery.LiveTimers);
     }
 }

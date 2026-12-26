@@ -36,7 +36,8 @@ public sealed class AppliedTests
     [MemberData(nameof(WrongAcknowledgments))]
     public async Task Master_ends_the_connection_of_a_child_that_acknowledges_what_it_cannot_have_applied(string acknowledgment)
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        var delivery = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { DeliveryTime = delivery });
         await Pieces.InsertBeyondALinkAsync(master);
         var handshake = await Handshake.RecordAsync(master);
         using var child = await Peer.ConnectAsync(master.ListenUri!);
@@ -76,7 +77,7 @@ public sealed class AppliedTests
         }
 
         await child.ReceiveUntilTheEndAsync();
-        await NothingRegistered.ExpectAsync(master, 100);
+        await NothingRegistered.ExpectAsync(master, 100, delivery);
     }
 
     // A child applies a transaction only once all of it has arrived (docs/design/milestone-1-engine-contract.md,
@@ -89,7 +90,8 @@ public sealed class AppliedTests
     [Fact]
     public async Task Master_ends_the_connection_of_a_child_that_acknowledges_a_transaction_whose_last_frame_it_has_not_been_sent()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        var delivery = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { DeliveryTime = delivery });
         await Pieces.InsertAsync(master, 1, 1, dataBytes: 16);
         var handshake = await Handshake.RecordAsync(master);
         using var child = await Peer.ConnectAsync(master.ListenUri!);
@@ -106,7 +108,7 @@ public sealed class AppliedTests
         await child.SendAppliedAsync(written);
 
         await child.ReceiveUntilTheEndAsync();
-        await NothingRegistered.ExpectAsync(master, 100);
+        await NothingRegistered.ExpectAsync(master, 100, delivery);
     }
 
     [Fact]

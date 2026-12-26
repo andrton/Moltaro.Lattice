@@ -505,20 +505,23 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // One session turn. ID ownership starts before the lookup and lasts until
+    // Under the turn, for the publishing thread or a status request: looks up, in one query, every retry, forwarded write and
+    // status request that waits. ID ownership starts before the lookup and lasts until
     // publication or a definite refusal (operation-retry-protocol.md).
     private async ValueTask<Hold> ResolveLookupsAsync(DurableStore store)
     {
         var hold = default(Hold);
         List<DurableAttempt> attempts;
+        List<StatusLookup> statuses;
         lock (_writes)
         {
             attempts = store.Admissions.TakeWaiting();
+            statuses = store.Admissions.TakeStatuses();
         }
 
         try
         {
-            await store.ResolveAsync(attempts).ConfigureAwait(false);
+            await store.ResolveAsync(attempts, statuses).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -833,9 +836,16 @@ internal sealed partial class WriteCoordinator
         var started = _operationTime.GetTimestamp();
         using var deadline = store.Deadline();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, cancellationToken);
+        var lookup = new StatusLookup(id);
+        lock (_writes)
+        {
+            store.Admissions.Add(lookup);
+        }
+
         try
         {
-            var status = await InTurnAsync(store, () => ReadStatusAsync(store, id, started), linked.Token).ConfigureAwait(false);
+            await store.EnterAsync(linked.Token).ConfigureAwait(false);
+            var status = await ReadStatusAsync(store, lookup).WaitOrLeaveAsync(linked.Token).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return store.TimedOut(started) ? new LatticeOperationStatus(LatticeOperationStateEnum.Unknown) : status;
         }
@@ -844,38 +854,40 @@ internal sealed partial class WriteCoordinator
             cancellationToken.ThrowIfCancellationRequested();
             return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
         }
+        finally
+        {
+            lock (_writes)
+            {
+                store.Admissions.Remove(lookup);
+            }
+        }
     }
 
-    // Under the turn, for a status request that started at the time given: Unknown once its deadline has passed by the
-    // clock, whose timer may not have run yet.
-    private async ValueTask<LatticeOperationStatus> ReadStatusAsync(DurableStore store, LatticeOperationId id, long started)
+    // Under the turn, which it leaves: the answer of a status request, looked up with everything else that waits unless an
+    // earlier turn has done it. It goes on when its caller has left, since the writes it looked up are not the caller's.
+    private async Task<LatticeOperationStatus> ReadStatusAsync(DurableStore store, StatusLookup lookup)
     {
-        _lifecycle.Read().ThrowIfNotReady();
-        if (store.TimedOut(started))
+        var hold = default(Hold);
+        try
         {
-            return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
-        }
+            if (!lookup.Taken && _lifecycle.Read().RefusalIfNotReady() is null)
+            {
+                hold = await ResolveLookupsAsync(store).ConfigureAwait(false);
+            }
 
-        var receipt = await store.FindAsync(id).ConfigureAwait(false);
-        AdmissionState state;
-        lock (_writes)
+            if (lookup.Expired)
+            {
+                return new LatticeOperationStatus(LatticeOperationStateEnum.Expired);
+            }
+
+            return lookup.Receipt is { } receipt
+                ? DurableOutcome.Decode(receipt, _clock.Leaderships).Status()
+                : new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
+        }
+        finally
         {
-            state = store.Candidate();
+            store.Leave();
+            CarryOutDecisions(ref hold);
         }
-
-        if (store.TimedOut(started))
-        {
-            return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
-        }
-
-        if (state.Expired(id, receipt))
-        {
-            await store.AdvanceAsync(state.Floor).ConfigureAwait(false);
-            return new LatticeOperationStatus(LatticeOperationStateEnum.Expired);
-        }
-
-        return receipt is { } value
-            ? DurableOutcome.Decode(value, _clock.Leaderships).Status()
-            : new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
     }
 }

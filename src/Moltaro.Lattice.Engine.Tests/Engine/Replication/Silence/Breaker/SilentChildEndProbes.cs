@@ -136,7 +136,7 @@ public sealed class SilentChildEndProbes
         await silent.Peer.SendAppliedAsync(master.Position.Sequence);
         await other.Peer.SendAppliedAsync(master.Position.Sequence);
         await MasterWaitsAsync(silence, children: 2);
-        var frames = silent.RequestFrames(1, silent.UpsertOfCode(), framePayload: 8);
+        var frames = silent.RequestFrames(1, silent.UpsertOfCode(), framePayload: 8, firstPayload: ForwardPayload.FirstRequestPayload);
         foreach (var frame in frames.SkipLast(1))
         {
             await silent.Peer.SendAsync(frame);

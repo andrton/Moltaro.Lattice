@@ -81,13 +81,20 @@ store, and a child gets them from its master when it connects. Every wait goes b
 | --- | --- | --- |
 | Known, and it ended at the position or after it | Done once applied | Done once applied |
 | Known, and it ended before the position | `HistoryMismatch` at once | `HistoryMismatch` at once |
-| Not known | `HistoryMismatch` at once | Not done: `SynchronizationTimeout` at the deadline, or once the child has lost its master |
+| Not known | `HistoryMismatch` at once | Not done: `SynchronizationTimeout` at the deadline of the wait, unless the child learns the leadership first and the wait is decided again |
 
 - **The end belongs.** The last sequence the standby received is one the next master holds
   as well, so positions from before the loss stay valid.
 - **A child may be behind** the master that gave the position, so it does not refuse a
-  leadership it does not know. It does not take the position for one it applied either. A
-  child that lost its master, and still answers reads, goes by the same rule.
+  leadership it does not know. It does not take the position for one it applied either.
+- **The loss of the master ends no wait on a child.** The child connects again by itself and
+  may be back in time, so a wait ends by its own deadline and not at the loss. A child that
+  comes back takes the leaderships of the master it comes back to, and every wait that still
+  runs is decided again by this table.
+
+  **Amended on 25 December 2026:** until then a wait on a child ended in
+  `SynchronizationTimeout` once the child had lost its master. That was right while a child
+  did not come back by itself. Now that it does, the loss says nothing about the position.
 - **The same position again.** A repeat of a write and a lookup of its outcome report the
   position of the original, also under a later leadership.
 - **The bound.** A store remembers the last 1,000 leaderships that wrote something, the

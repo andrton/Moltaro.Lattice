@@ -120,7 +120,7 @@ public sealed class IncompleteRequestChargeTests
     private static async Task HoldIncompleteRequestAsync(LoadedPeer loaded, Func<int> received)
     {
         var before = received();
-        var frames = loaded.RequestFrames(1, loaded.UpsertOfCode(), framePayload: 8);
+        var frames = loaded.RequestFrames(1, loaded.UpsertOfCode(), framePayload: 8, firstPayload: ForwardPayload.FirstRequestPayload);
         Assert.True(frames.Count > 2, "The request does not have several frames.");
 
         foreach (var frame in frames.SkipLast(1))

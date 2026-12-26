@@ -119,7 +119,7 @@ namespace Moltaro.Lattice.Access;
 /// </para>
 /// <para>
 /// After a confirmed commit the child waits separately for local application. If it
-/// cannot confirm application, including on close, fault or disconnection, the call
+/// cannot confirm application in time, or because it closes or faults, the call
 /// reports <see cref="LatticeErrorEnum.SynchronizationTimeout"/> with
 /// <see cref="LatticeException.CommittedPosition"/> set. The message explains why the wait
 /// ended when known.

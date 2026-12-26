@@ -46,6 +46,8 @@ public sealed class WithdrawnRequestTests
 
         link.Cut();
         await child.FollowingTask!.WaitAsync(Bound);
+        await Eventually.HoldsAsync(() => time.HasTimerDueIn(new LatticeDatabaseOptions().ShortestReconnectPause),
+            "The child does not pause between two attempts to come back.");
         ExpectAtRest(child, allocator);
         Assert.Null(master.Set<PieceSchema.Piece>().Get(1L));
         GC.KeepAlive(writing);

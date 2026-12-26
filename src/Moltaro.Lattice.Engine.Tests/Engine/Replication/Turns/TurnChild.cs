@@ -63,6 +63,13 @@ internal sealed class TurnChild : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Child.DisposeAsync();
+
+        if (Opening.IsCompletedSuccessfully)
+        {
+            await _relay.ClosedAsync();
+            await _link.ClosedAsync();
+        }
+
         await _relay.DisposeAsync();
         await _link.DisposeAsync();
     }

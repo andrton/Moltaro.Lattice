@@ -74,9 +74,6 @@ internal sealed class MessageAssembler(MemoryBudget budget)
         }
     }
 
-    // The body of the message in progress, as far as its pieces hold it.
-    public ReadOnlySequence<byte> Received => TakeBody();
-
     // The bytes of the piece Accept takes for the frame, which the caller reserves first; 0 for a frame that takes
     // none: a frame of a request being dropped, a first frame that announces more than the largest body or is too
     // short to announce one, a reply of one frame, read in place, a frame of another message, and one with no byte

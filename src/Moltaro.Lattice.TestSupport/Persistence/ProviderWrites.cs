@@ -289,7 +289,7 @@ internal static class ProviderWrites
         Assert.Equal(state, session.HeadAtOpen.AdmissionState.ToArray());
     }
 
-    private static void AssertReceipt(
+    public static void AssertReceipt(
         LatticePersistenceReceipt? snapshot, LatticePersistenceAdmission expected,
         LatticeOperationStateEnum state, ulong? sequence, byte[] outcome)
     {

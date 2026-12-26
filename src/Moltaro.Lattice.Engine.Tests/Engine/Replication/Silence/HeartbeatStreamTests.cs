@@ -124,7 +124,7 @@ public sealed class HeartbeatStreamTests
         await held.ReachedAsync();
         await Eventually.HoldsAsync(() => sending.ArmedTimers == connections, "The connections did not wait idle while the write was held.");
         whileHeld();
-        sending.Advance(DefaultTimeout / 3);
+        sending.Advance(DefaultInterval);
 
         // The senders run inside DeliverDueTimers: one that waits for the lock must not block the test thread.
         var waking = Task.Run(sending.DeliverDueTimers);
@@ -155,7 +155,7 @@ public sealed class HeartbeatStreamTests
             for (var step = 1; step <= 4; step++)
             {
                 var previous = sending.ArmCount;
-                sending.Advance(TimeSpan.FromMilliseconds(2_500));
+                sending.Advance(DefaultInterval / 4);
                 await ExpectFailureAsync(busy.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask(),
                     LatticeErrorEnum.DuplicateKey);
                 await Eventually.HoldsAsync(() => sending.ArmCount >= previous + 2 && sending.ArmedTimers == 2,
@@ -187,18 +187,21 @@ public sealed class HeartbeatStreamTests
             DeliveryTime = delivery,
             BeforeMasterSend = held.WaitAsync,
         });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { SilenceTime = new ControlledTime() });
+
+        // Behind a link the child stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
         using (held)
         {
             await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The master did not start the idle interval.");
-            sending.Advance(TimeSpan.FromSeconds(9));
+            sending.Advance(DefaultInterval - TimeSpan.FromSeconds(1));
             var previous = sending.ArmCount;
             var change = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
             await Eventually.AtAsync(child, change.Position);
             await ReplicationNodes.WaitForAcknowledgementAsync(master);
             await Eventually.HoldsAsync(() => sending.ArmCount > previous && sending.ArmedTimers == 1,
                 "The master did not resume its idle wait.");
-            sending.Advance(TimeSpan.FromSeconds(10) - Tick);
+            sending.Advance(DefaultInterval - Tick);
             Assert.Equal(0, sending.DeliverDueTimers());
             sending.Advance(Tick);
             Assert.Equal(1, sending.DeliverDueTimers());

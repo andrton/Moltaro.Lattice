@@ -3,41 +3,18 @@ using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Positions;
 
-// Tracks the history and coherently published position of one open database, and decides every wait
-// for a position. The sequence is on its own cache lines and anyone can read it. A wait that finds its
-// position already published decides at once, without registering, taking a lock or sampling the time.
-//
-// The publication. Pending waiters of one sequence share a target and its signal.
-// - A registration writes its target and _lowest under the gate, makes a full fence and reads the
-//   sequence. If the sequence covers its target, the wait is reached at the time it read the sequence,
-//   and it leaves its target under the gate, wherever the publication has put it.
-// - Publish stores the sequence by an interlocked exchange, a full fence, and then reads _lowest. It
-//   takes the gate only when _lowest is at or below the sequence, so it takes no lock when no wait is
-//   registered; it then moves the reached targets out of the ordered pending set and records when it
-//   reached them. A lagging notification does not change that time, and each waiter compares it against
-//   its own budget (docs/decisions/session-consistency.md).
-// - A registration and a publication each write one place and then read the other's, behind a full
-//   fence, so at least one sees the other: the registration finds its sequence, or the publication
-//   finds its target.
-// The gate protects the targets, waiter counts and the list still waiting for notification. The
-// publishing thread takes it inside the lock of the writes; nothing inside the gate takes the lock of
-// the writes. Wake detaches the list; no signal is completed by a thread holding either lock.
-//
-// The outcome. The lifecycle of the instance decides, by the precedence of
-// docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance". The database calls WakeAll
-// after it sets a mark, outside every lock; a waiter registers under the gate and reads the word after
-// that, so a mark set before a wake reaches every waiter, through the wake or through its read. Each
-// decision reads its evidence first (the sequence, or the time of reach and the budget spent), then the
-// token, then the word. Lost ranks below reach: the follower publishes what it applied before it marks
-// the loss, so a decision that finds Lost and no reach looks at its evidence once more, and that look
-// is final.
+// Tracks the history and coherently published position of one open database, and decides every wait for a position. The
+// protocol of a publication and a registration, the decision of a wait and a changed line of leaderships are in
+// docs/design/write-path.md, "Waiting for a published position". The gate protects the targets, their waiters and the list
+// that waits for notification; it is taken inside the lock of the writes, never around it, and no signal is completed
+// under either.
 internal sealed class PositionClock
 {
     // On lines of its own (SequenceLine).
     private SequenceLine _sequence;
 
     // The lowest pending target; ulong.MaxValue when none is pending that a publication can reach. Written under the gate, and read
-    // by Publish without it (see the class).
+    // by Publish without it (see the design).
     private ulong _lowest = ulong.MaxValue;
 
     private readonly Lock _lock = new();
@@ -63,8 +40,14 @@ internal sealed class PositionClock
 
     public ulong History { get; }
 
-    // The leaderships that wrote the history; a MemoryOnly master has none. Set before the first publication.
-    public LeadershipLine Leaderships { get; init; } = LeadershipLine.Empty;
+    // The leaderships that wrote the history; a MemoryOnly master has none. Set before the first publication under them.
+    private LeadershipLine _leaderships = LeadershipLine.Empty;
+
+    public LeadershipLine Leaderships
+    {
+        get => Volatile.Read(ref _leaderships);
+        init => _leaderships = value;
+    }
 
     // Whether the node follows a master, so that its line can lack a leadership its master's has.
     public bool Follows { get; init; }
@@ -86,14 +69,14 @@ internal sealed class PositionClock
     // The one rule of a position, for every wait (docs/decisions/session-consistency.md, "A position names its leadership"):
     // the sequence whose publication reaches it, or HistoryMismatch. A child that does not know the leadership may be behind
     // the master that gave the position, so there no publication reaches it and the wait ends as for one that does not come.
-    private ulong SequenceToReach(LatticePosition position)
+    private ulong SequenceToReach(LatticePosition position, LeadershipLine leaderships)
     {
         if (position.History != History)
         {
             throw OtherHistory();
         }
 
-        return Leaderships.EndOf(position.Leadership) switch
+        return leaderships.EndOf(position.Leadership) switch
         {
             { } end when position.Sequence <= end => position.Sequence,
             null when Follows => ulong.MaxValue,
@@ -103,12 +86,12 @@ internal sealed class PositionClock
     }
 
     // Under the lock of the writes: publishes the coherent sequence and records first reach for the
-    // targets it covers, taking the gate only when a target may be covered (see the class). Wake notifies
+    // targets it covers, taking the gate only when a target may be covered (see the design). Wake notifies
     // their waiters after the publishing thread leaves the lock.
     public void Publish(ulong sequence)
     {
         // The exchange is a full fence: the read of _lowest after it sees every registration that read
-        // the sequence before this store (see the class).
+        // the sequence before this store (see the design).
         Interlocked.Exchange(ref _sequence.Value, sequence);
 
         if (Volatile.Read(ref _lowest) > sequence)
@@ -164,35 +147,46 @@ internal sealed class PositionClock
         Complete(reached);
     }
 
-    // After the database set a mark of the lifecycle, outside every lock: completes every target, so
-    // that each waiter decides again with the mark (see the class). Only a mark wakes them all: a target
-    // taken here is no longer reached by a publication.
+    // For a child that has come back, before it publishes anything of its new connection: the line of its master, which
+    // the waits are decided with again when it is another one (see the design).
+    public void Continue(LeadershipLine leaderships)
+    {
+        if (leaderships.Matches(_leaderships))
+        {
+            return;
+        }
+
+        Target? taken;
+
+        lock (_lock)
+        {
+            // In the hold that takes the targets: one registered with the new line is not among them.
+            Volatile.Write(ref _leaderships, leaderships);
+            taken = TakeAll();
+        }
+
+        Complete(taken);
+    }
+
+    // After the database set a mark of the lifecycle, outside every lock: completes every target, so that each waiter
+    // decides again (see the design).
     public void WakeAll()
     {
         Target? taken;
 
         lock (_lock)
         {
-            taken = DetachReady();
-
-            while (_targets.Count > 0)
-            {
-                var target = Take(_targets.Min);
-                target.Next = taken;
-                taken = target;
-            }
-
-            UpdateLowest();
+            taken = TakeAll();
         }
 
         Complete(taken);
     }
 
     // Completes when the position is published: at once for a position up to the last published one.
-    // The decision at the call (see the class): cancelled, then Closed (ObjectDisposedException), then
+    // The decision at the call (see the design): cancelled, then Closed (ObjectDisposedException), then
     // Faulted or not Ready (Unavailable), then a position that does not belong (HistoryMismatch), then
-    // reached, then the loss of the master (SynchronizationTimeout); otherwise the wait registers
-    // (WaitForLaterAsync). Each ends only the wait. Every outcome but the token's is thrown at the call.
+    // reached; otherwise the wait registers (WaitForLaterAsync). Each ends only the wait. Every outcome but
+    // the token's is thrown at the call.
     public ValueTask WaitAsync(LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var sequence = Sequence;
@@ -204,29 +198,11 @@ internal sealed class PositionClock
         }
 
         state.ThrowIfNotReady();
-        var target = SequenceToReach(position);
 
-        if (target <= sequence)
-        {
-            return ValueTask.CompletedTask;
-        }
-
-        if (state.IsLost)
-        {
-            // The follower publishes what it applied before it marks the loss: this look is final.
-            if (target <= Sequence)
-            {
-                return ValueTask.CompletedTask;
-            }
-
-            throw Lost(position);
-        }
-
-        return new ValueTask(WaitForLaterAsync(position, target, timeout, cancellationToken));
+        return SequenceToReach(position, Leaderships) <= sequence
+            ? ValueTask.CompletedTask
+            : new ValueTask(WaitForLaterAsync(position, timeout, cancellationToken));
     }
-
-    private static LatticeException Lost(LatticePosition position) =>
-        new(LatticeErrorEnum.SynchronizationTimeout, $"This child has lost its master and cannot reach position {position}.");
 
     private static LatticeException TimedOut(LatticePosition position, TimeSpan timeout) =>
         new(LatticeErrorEnum.SynchronizationTimeout, $"This node did not reach position {position} within the synchronization deadline of {timeout}.");
@@ -234,13 +210,13 @@ internal sealed class PositionClock
     private static LatticeException ClosedWhileWaiting() =>
         new(LatticeErrorEnum.Unavailable, "The database was closed while the operation was waiting for a position.");
 
-    // The decision of a registered wait (see the class), from the evidence its caller read: the time of
+    // The decision of a registered wait (see the design), from the evidence its caller read: the time of
     // reach, null when the target was not reached, and the budget left. Then the token, then the word:
-    // Closed, then Faulted (Unavailable), then cancelled, then reached within the budget, then the loss of
-    // the master, then the budget spent (SynchronizationTimeout). True when the wait succeeded, false when
-    // it waits on; it throws every other outcome. A signal or a timer can resume the wait before the
-    // callback of the token runs, so the token is read here and not taken from how the wait resumed.
-    private bool Decide(LatticePosition position, TimeSpan timeout, long started, Target? target, long? reachedAt, TimeSpan remaining,
+    // Closed, then Faulted (Unavailable), then cancelled, then reached within the budget, then the budget
+    // spent (SynchronizationTimeout). True when the wait succeeded, false when it waits on; it throws every
+    // other outcome. A signal or a timer can resume the wait before the callback of the token runs, so the
+    // token is read here and not taken from how the wait resumed.
+    private bool Decide(LatticePosition position, TimeSpan timeout, long started, long? reachedAt, TimeSpan remaining,
         CancellationToken cancellationToken)
     {
         var cancelled = cancellationToken.IsCancellationRequested;
@@ -261,15 +237,6 @@ internal sealed class PositionClock
             throw new OperationCanceledException(cancellationToken);
         }
 
-        if (reachedAt is null && state.IsLost && target is not null)
-        {
-            // The follower publishes what it applied before it marks the loss: this look is final.
-            lock (_lock)
-            {
-                reachedAt = target.ReachedAt;
-            }
-        }
-
         if (reachedAt is { } stamp)
         {
             if (ReachedInTime(started, stamp, timeout))
@@ -278,11 +245,6 @@ internal sealed class PositionClock
             }
 
             throw TimedOut(position, timeout);
-        }
-
-        if (state.IsLost)
-        {
-            throw Lost(position);
         }
 
         if (remaining <= TimeSpan.Zero)
@@ -302,58 +264,75 @@ internal sealed class PositionClock
         }
     }
 
-    private async Task WaitForLaterAsync(LatticePosition position, ulong sequence, TimeSpan timeout, CancellationToken cancellationToken)
+    // One registration for each line of leaderships it is decided with; its budget runs from the call, over all of them.
+    // One method, since a forwarded write waits here for its own position: a second asynchronous one adds 160 bytes to 616.
+    private async Task WaitForLaterAsync(LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var started = _time.GetTimestamp();
-        var target = Enter(sequence, out var observedAt);
 
-        if (target is null)
+        while (true)
         {
-            // The sequence covered the target at its registration. Only the time it observed the
-            // published position can prove that its own budget was met.
-            Decide(position, timeout, started, target: null, observedAt, TimeSpan.Zero, cancellationToken);
+            var leaderships = Leaderships;
+            var target = Enter(SequenceToReach(position, leaderships), out var observedAt);
 
-            return;
-        }
-
-        try
-        {
-            while (true)
+            if (target is null)
             {
-                long? reachedAt;
-                TimeSpan remaining;
-
-                // Reaching the target and observing an expired budget are ordered by the same gate.
-                lock (_lock)
+                if (leaderships != Leaderships)
                 {
-                    reachedAt = target.ReachedAt;
-                    remaining = reachedAt.HasValue ? TimeSpan.Zero : timeout - _time.GetElapsedTime(started);
+                    continue;
                 }
 
-                if (Decide(position, timeout, started, target, reachedAt, remaining, cancellationToken))
-                {
-                    return;
-                }
+                // The sequence covered the target at its registration. Only the time it observed the
+                // published position can prove that its own budget was met.
+                Decide(position, timeout, started, observedAt, TimeSpan.Zero, cancellationToken);
 
-                try
+                return;
+            }
+
+            try
+            {
+                while (true)
                 {
-                    await target.Signal.Task.WaitAsync(PeerDeadline.TimerDelay(remaining), _time, cancellationToken).ConfigureAwait(false);
-                }
-                catch (TimeoutException)
-                {
-                    // The signal can still be pending after a coherent publication: the next round
-                    // decides even when timer delivery won.
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    // A mark can be in the lifecycle while its wake is still pending, and it outranks the
-                    // token: the next round decides.
+                    long? reachedAt;
+                    TimeSpan remaining;
+
+                    // Reaching the target and observing an expired budget are ordered by the same gate.
+                    lock (_lock)
+                    {
+                        reachedAt = target.ReachedAt;
+                        remaining = reachedAt.HasValue ? TimeSpan.Zero : timeout - _time.GetElapsedTime(started);
+                    }
+
+                    if (leaderships != Leaderships)
+                    {
+                        break;
+                    }
+
+                    if (Decide(position, timeout, started, reachedAt, remaining, cancellationToken))
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        await target.Signal.Task.WaitAsync(PeerDeadline.TimerDelay(remaining), _time, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (TimeoutException)
+                    {
+                        // The signal can still be pending after a coherent publication: the next round
+                        // decides even when timer delivery won.
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        // A mark can be in the lifecycle while its wake is still pending, and it outranks the
+                        // token: the next round decides.
+                    }
                 }
             }
-        }
-        finally
-        {
-            Leave(target);
+            finally
+            {
+                Leave(target);
+            }
         }
     }
 
@@ -362,7 +341,7 @@ internal sealed class PositionClock
     private bool ReachedInTime(long started, long stamp, TimeSpan timeout) =>
         (Int128)(stamp - started) * TimeSpan.TicksPerSecond <= (Int128)timeout.Ticks * _time.TimestampFrequency;
 
-    // The registration (see the class): returns the registered target, or null with the time it observed
+    // The registration (see the design): returns the registered target, or null with the time it observed
     // the sequence when the sequence covers the target, which it then leaves.
     private Target? Enter(ulong sequence, out long observedAt)
     {
@@ -385,7 +364,7 @@ internal sealed class PositionClock
             target.Waiters++;
         }
 
-        // The write of _lowest before the read of the sequence (see the class).
+        // The write of _lowest before the read of the sequence (see the design).
         Interlocked.MemoryBarrier();
 
         if (sequence <= Sequence)
@@ -423,6 +402,23 @@ internal sealed class PositionClock
                 UpdateLowest();
             }
         }
+    }
+
+    // Under the gate: the reached targets and all pending ones, which no publication reaches from now on.
+    private Target? TakeAll()
+    {
+        var taken = DetachReady();
+
+        while (_targets.Count > 0)
+        {
+            var target = Take(_targets.Min);
+            target.Next = taken;
+            taken = target;
+        }
+
+        UpdateLowest();
+
+        return taken;
     }
 
     // Under the gate: takes a target out of the pending set.

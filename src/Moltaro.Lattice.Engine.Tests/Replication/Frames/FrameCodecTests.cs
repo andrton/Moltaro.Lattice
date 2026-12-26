@@ -179,7 +179,7 @@ public sealed class FrameCodecTests
         byte[] header =
         [
             0x4C, 0x41, 0x54, 0x54,                                 // the magic, the bytes "LATT"
-            0x07, 0x00,                                             // the protocol version, 7
+            0x08, 0x00,                                             // the protocol version, 8
             0x03, 0x00,                                             // the kind, Schema
             0x00, 0x00, 0x00, 0x00,                                 // no flag
             0x07, 0x00, 0x00, 0x00,                                 // the body length: three bytes and the check
@@ -210,7 +210,10 @@ public sealed class FrameCodecTests
             LatticeRoleEnum.Child,
             HeartbeatIntervalMilliseconds: 0x01060708,
             DatabaseName: "orders",
-            LeadershipLine.Empty);
+            LeadershipLine.Empty,
+            Instance: Guid.Parse("a0a1a2a3-a4a5-a6a7-a8a9-aaabacadaeaf"),
+            Leadership: 0x1112131415161718,
+            Sequence: 0x2122232425262728);
         byte[] expected =
         [
             0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66,         // the database identity, in the order of Guid.TryWriteBytes
@@ -222,6 +225,10 @@ public sealed class FrameCodecTests
             0x01, 0x00, 0x00, 0x00,                                 // the version of the case table
             0x01, 0x00, 0x00, 0x00,                                 // the role, Child
             0x08, 0x07, 0x06, 0x01,                                 // the heartbeat interval in milliseconds
+            0xA3, 0xA2, 0xA1, 0xA0, 0xA5, 0xA4, 0xA7, 0xA6,         // the number of the instance, as the database identity
+            0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF,
+            0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11,         // the leadership of the last transaction applied
+            0x28, 0x27, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21,         // its sequence
             0x06,                                                   // the length of the database name
             .. "orders"u8,                                          // the name, in ASCII
             .. new byte[63 - 6],                                    // zeros after it, to 63 bytes

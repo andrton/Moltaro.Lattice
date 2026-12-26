@@ -45,6 +45,9 @@ internal sealed class Peer : IDisposable
     // grows a buffer left to it.
     public int ReceiveBufferSize => _socket.ReceiveBufferSize;
 
+    // What has arrived and was not received yet.
+    public int Unread => _socket.Available;
+
     public static async Task<Peer> ConnectAsync(Uri masterUri, int? receiveBuffer = LoopbackLink.ReceiveBuffer)
     {
         var peer = new Peer(receiveBuffer);
@@ -258,6 +261,14 @@ internal sealed class Peer : IDisposable
     {
         // A linger of zero makes the close a reset.
         _socket.LingerState = new LingerOption(true, 0);
+        _socket.Dispose();
+    }
+
+    // Ends the connection as a child that closes does: the end of its stream arrives in order, also while bytes of the
+    // master lie unread.
+    public void EndInOrder()
+    {
+        _socket.Shutdown(SocketShutdown.Send);
         _socket.Dispose();
     }
 

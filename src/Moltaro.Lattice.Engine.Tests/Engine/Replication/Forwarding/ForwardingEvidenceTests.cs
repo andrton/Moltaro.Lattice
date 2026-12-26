@@ -90,8 +90,7 @@ public sealed class ForwardingEvidenceTests
             decision.Release();
             await ExpectFailureAsync(first, LatticeErrorEnum.IndeterminateOutcome);
             await ExpectFailureAsync(second, sameDeadline ? LatticeErrorEnum.IndeterminateOutcome : LatticeErrorEnum.Unavailable);
-            await child.FollowingTask!.WaitAsync(Bound);
-            Assert.Equal(0, time.LiveTimers);
+            await ReplicationNodes.PausesAsync(child, time);
         }
         finally
         {
@@ -221,8 +220,7 @@ public sealed class ForwardingEvidenceTests
             await ExpectFailureAsync(first, LatticeErrorEnum.IndeterminateOutcome);
         }
 
-        await child.FollowingTask!.WaitAsync(Bound);
-        Assert.Equal(0, time.LiveTimers);
+        await ReplicationNodes.PausesAsync(child, time);
         Assert.Equal(unrelated.Position, master.Position);
         Assert.Equal(8, master.Set<PieceSchema.Piece>().Get(1L)?.Name.Length);
         Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));

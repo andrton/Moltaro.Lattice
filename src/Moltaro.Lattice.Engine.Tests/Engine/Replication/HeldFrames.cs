@@ -80,6 +80,19 @@ internal sealed class HeldFrames : IAsyncDisposable
         await LoopbackLink.SendAsync(child, part, deadline.Token);
     }
 
+    // Ends the connection of the child: by a reset, or in order (LoopbackLink).
+    public void End(bool inOrder)
+    {
+        if (inOrder)
+        {
+            _link.EndToChildInOrder();
+        }
+        else
+        {
+            _link.Cut();
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _link.DisposeAsync();

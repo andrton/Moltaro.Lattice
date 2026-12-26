@@ -95,7 +95,13 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
     private async Task LiveAsync(NetworkProxy proxy)
     {
         var plain = _random.Next(2) == 0;
-        var attempt = TimeSpan.FromSeconds(_random.Next(1, 3));
+        var drawn = TimeSpan.FromSeconds(_random.Next(1, 3));
+
+        // On a path that needs longer for the most a call sends without a report of progress, no attempt would ever succeed.
+        // The margin is for what shares the path with it. The provider still judges the silence of a call by the time drawn,
+        // which is also about that of a connect.
+        var needed = 3 * await CarriedAsync();
+        var attempt = drawn > needed ? drawn : needed;
 
         // How long the store waits before it writes a commit to the disk, so that a fault can meet that moment.
         var writing = _random.Next(3) * 25;
@@ -108,10 +114,10 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
             Options = $"-c commit_delay={writing * 1000} -c commit_siblings=0" + (logging ? " -c log_min_duration_statement=0 -c log_parameter_max_length=0" : ""),
         }.ConnectionString;
         _provider = new WitnessProvider(new LatticePostgreSqlProvider(connection, _store), () => proxy.Forwarded,
-            attempt, attempt + (2 * TimeSpan.FromSeconds(ConnectSeconds)) + Lag, direct, _store);
+            drawn, attempt + (2 * TimeSpan.FromSeconds(ConnectSeconds)) + Lag, direct, _store);
         var inputs = new EngineTestInputs { CheckpointBatchRoots = _random.Next(1, 8), DisableBackgroundMaintenance = true };
         (_faulted, _outlasted) = (false, 0);
-        Note($"open, attempts of {attempt.TotalSeconds} s, {inputs.CheckpointBatchRoots} roots a save, {writing} ms a commit{(plain ? ", plain" : "")}");
+        Note($"open, attempts of {attempt.TotalSeconds:0.#} s, {inputs.CheckpointBatchRoots} roots a save, {writing} ms a commit{(plain ? ", plain" : "")}");
         await OpenAsync(attempt, inputs);
         try
         {
@@ -384,8 +390,22 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
             }
 
             Steps[^1] += $" => {(failure as LatticeException)?.Error.ToString() ?? failure.GetType().Name}. {await SessionsAsync()}";
-            Assert.True(Stopwatch.GetElapsedTime(began) < TestWait.Bound, $"No checkpoint succeeded in {TestWait.Bound.TotalSeconds} s, the last failed with {failure}");
+            if (Stopwatch.GetElapsedTime(began) >= TestWait.Bound)
+            {
+                Assert.Fail($"No checkpoint succeeded in {TestWait.Bound.TotalSeconds} s, and the path now takes {(await CarriedAsync()).TotalSeconds:0.0} s for a statement. The last failed with {failure}");
+            }
         }
+    }
+
+    // How long the path takes for the payload of one statement, which is the most a call sends without a report of progress.
+    private async Task<TimeSpan> CarriedAsync()
+    {
+        await using var connection = new NpgsqlConnection(direct);
+        await connection.OpenAsync();
+        await using var send = new NpgsqlCommand("SELECT length($1)", connection) { Parameters = { new() { Value = new byte[Transfer.LargeGroupBytes] } } };
+        var began = Stopwatch.GetTimestamp();
+        await send.ExecuteScalarAsync();
+        return Stopwatch.GetElapsedTime(began);
     }
 
     private void Break(NetworkProxy proxy, TransferFaultEnum fault, long rate)

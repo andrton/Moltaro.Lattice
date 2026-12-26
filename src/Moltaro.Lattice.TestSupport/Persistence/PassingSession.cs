@@ -15,14 +15,15 @@ internal abstract class PassingSession(ILatticePersistenceSession inner) : ILatt
         ReadOnlyMemory<LatticePersistenceDecision> decisions, Action reportProgress, CancellationToken cancellationToken) =>
         inner.CommitAsync(expectedSequence, lastRootId, admissionState, decisions, reportProgress, cancellationToken);
 
-    public virtual ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(LatticeOperationId operationId, CancellationToken cancellationToken) =>
-        inner.FindReceiptAsync(operationId, cancellationToken);
+    public virtual ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> FindReceiptsAsync(
+        ReadOnlyMemory<LatticeOperationId> operationIds, CancellationToken cancellationToken) =>
+        inner.FindReceiptsAsync(operationIds, cancellationToken);
 
-    public IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
+    public virtual IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
         ulong afterSequence, ulong throughSequence, CancellationToken cancellationToken) =>
         inner.ReadJournalAsync(afterSequence, throughSequence, cancellationToken);
 
-    public IAsyncEnumerable<ReadOnlySequence<byte>> ReadBaseAsync(CancellationToken cancellationToken) =>
+    public virtual IAsyncEnumerable<ReadOnlySequence<byte>> ReadBaseAsync(CancellationToken cancellationToken) =>
         inner.ReadBaseAsync(cancellationToken);
 
     public virtual ValueTask SaveBaseAsync(

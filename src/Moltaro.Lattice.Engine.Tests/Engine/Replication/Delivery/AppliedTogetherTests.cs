@@ -61,7 +61,8 @@ public sealed class AppliedTogetherTests
     [Fact]
     public async Task Master_ends_the_connection_of_a_child_whose_acknowledgements_received_together_go_back_in_the_middle()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        var delivery = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { DeliveryTime = delivery });
         using var child = await LoadedChildAsync(master);
         var sequences = await WriteAsync(master, child);
 
@@ -69,7 +70,7 @@ public sealed class AppliedTogetherTests
         await child.SendAppliedTogetherAsync(sequences[1], sequences[0], sequences[^1]);
 
         await child.ReceiveUntilTheEndAsync();
-        await NothingRegistered.ExpectAsync(master, 100);
+        await NothingRegistered.ExpectAsync(master, 100, delivery);
     }
 
     // The child sends an Applied and the first frame of a request whose piece the master cannot hold, in one send of its

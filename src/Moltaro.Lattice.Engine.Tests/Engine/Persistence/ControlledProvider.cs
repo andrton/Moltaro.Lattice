@@ -68,7 +68,12 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     // Every commit with operations, in call order. A commit without operations only counts.
     public List<LatticeOperationId[]> Commits { get; } = [];
     public int StateCommits { get; private set; }
-    public List<LatticeOperationId> Lookups { get; } = [];
+
+    // Every lookup of receipts, in call order: one query each, with the operations it asked for.
+    public List<LatticeOperationId[]> LookupCalls { get; } = [];
+
+    // Every operation looked up, in call order.
+    public IReadOnlyList<LatticeOperationId> Lookups => [.. LookupCalls.SelectMany(ids => ids)];
 
     // Every save of the base that reached the store, with what it removed and stored, and
     // every move of its position.
@@ -311,19 +316,20 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
     }
 
-    public async ValueTask<LatticePersistenceReceipt?> FindReceiptAsync(
-        LatticeOperationId operationId, CancellationToken cancellationToken)
+    public async ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> FindReceiptsAsync(
+        ReadOnlyMemory<LatticeOperationId> operationIds, CancellationToken cancellationToken)
     {
         Enter();
         try
         {
-            Lookups.Add(operationId);
+            var ids = operationIds.ToArray();
+            LookupCalls.Add(ids);
             if (LookingUp is not null)
             {
                 await LookingUp(cancellationToken);
             }
 
-            return Receipts.TryGetValue(operationId, out var receipt) ? receipt : null;
+            return [.. ids.Select(id => Receipts.TryGetValue(id, out var receipt) ? receipt : (LatticePersistenceReceipt?)null)];
         }
         finally
         {

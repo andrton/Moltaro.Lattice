@@ -47,7 +47,6 @@ public sealed class ReplicationStatusTests
 
     [Theory]
     [InlineData("close")]
-    [InlineData("loss")]
     [InlineData("timeout")]
     public async Task A_confirmed_commit_names_what_ended_the_application_wait_even_after_the_caller_cancels(string end)
     {
@@ -72,15 +71,7 @@ public sealed class ReplicationStatusTests
         Assert.Equal(0, child.GetLocalStatus().QueuedWrites);
         await cancellation.CancelAsync();
         Assert.False(write.IsCompleted);
-        if (end == "loss")
-        {
-            relay.Cut();
-            await child.FollowingTask!.WaitAsync(Bound);
-            var lost = child.GetLocalStatus();
-            Assert.Equal(LatticeConnectionStateEnum.Disconnected, lost.Connection);
-            Assert.Equal(LatticeStatusReasonEnum.ConnectionLost, lost.Reason);
-        }
-        else if (end == "close")
+        if (end == "close")
         {
             await child.CloseAsync().AsTask().WaitAsync(Bound);
         }
@@ -102,13 +93,7 @@ public sealed class ReplicationStatusTests
         Assert.Contains("Do not submit", error.Message, StringComparison.OrdinalIgnoreCase);
         var cause = Assert.IsType<LatticeException>(error.InnerException);
         Assert.Equal(end is "close" or "fault" ? LatticeErrorEnum.Unavailable : LatticeErrorEnum.SynchronizationTimeout, cause.Error);
-        var reason = end switch
-        {
-            "loss" => "lost",
-            "timeout" => "within",
-            _ => end,
-        };
-        Assert.Contains(reason, error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(end == "timeout" ? "within" : end, error.Message, StringComparison.OrdinalIgnoreCase);
         if (end != "timeout")
         {
             Assert.DoesNotContain("deadline", error.Message, StringComparison.OrdinalIgnoreCase);

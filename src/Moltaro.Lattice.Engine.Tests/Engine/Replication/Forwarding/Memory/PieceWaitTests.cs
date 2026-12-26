@@ -169,10 +169,10 @@ public sealed class PieceWaitTests
             await nodes.ExpectPieceAttemptsAsync(first, 1);
             await nodes.ExpectDeadlineArmedAsync(first, arms);
             await nodes.ExpectPieceWaitingAsync(first);
-            var arrived = nodes.ArrivedBytes;
+            var unread = nodes.UnreadBytes;
 
             var second = pieces.InsertAsync(PieceSchema.Of(Waiting + 1, 8)).AsTask();
-            await Eventually.HoldsAsync(() => nodes.ArrivedBytes > arrived, "The second request did not reach the master.");
+            await Eventually.HoldsAsync(() => nodes.UnreadBytes > unread, "The second request did not reach the master.");
             await nodes.ExpectEndedAtTheDeadlineAsync(first, () => nodes.Master.Budget.HasWaiter, timeLeft / 2);
 
             await Eventually.HoldsAsync(() => second.IsCompleted,

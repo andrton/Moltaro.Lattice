@@ -226,7 +226,10 @@ public sealed class ForwardedRetryTests
         using var held = new HeldEngineCallback();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, FrozenMaster());
         var result = await master.Set("Piece").DeleteAsync(4L);
-        await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
+
+        // Behind a link the child stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(Options(link.Address), new EngineTestInputs
         {
             DeliveryTime = delivery,
             BeforeChildEvidenceDecision = _ => held.Hold(),

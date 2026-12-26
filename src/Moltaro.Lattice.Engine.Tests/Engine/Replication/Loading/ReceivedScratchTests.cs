@@ -132,6 +132,37 @@ public sealed class ReceivedScratchTests
         }
     }
 
+    // Nothing is held between two connections to the master. The first change of the next one takes what it needs, or is
+    // refused whole and tried again.
+    [Fact]
+    public void A_change_after_the_end_of_a_connection_is_applied_and_the_child_then_holds_what_it_held_before()
+    {
+        var allocator = new CountingNativeAllocator();
+        try
+        {
+            using var arena = OpenArena(32, allocator);
+            var receiver = new ReceivedScratchFixture(arena);
+            receiver.ApplyOne(2, key: 1);
+            var held = receiver.Held();
+            Assert.NotEmpty(held);
+
+            receiver.EndConnection();
+            Assert.Empty(receiver.Held());
+            var failedAllocation = new OutOfMemoryException("Scratch allocation was refused.");
+            receiver.ScratchFailure = failedAllocation;
+            Assert.Same(failedAllocation, Record.Exception(() => receiver.ApplyOne(3, FollowUpKey)));
+            receiver.ExpectState(2, members: 1);
+
+            receiver.ApplyOne(3, FollowUpKey);
+            receiver.ExpectState(3, members: 1, FollowUpKey);
+            Assert.Equal(held, receiver.Held());
+        }
+        finally
+        {
+            allocator.ExpectEverythingReturned();
+        }
+    }
+
     private static Arena OpenArena(int segments, CountingNativeAllocator allocator) => new(new ArenaOptions
     {
         SegmentSize = Arena.MaxBlockSize,

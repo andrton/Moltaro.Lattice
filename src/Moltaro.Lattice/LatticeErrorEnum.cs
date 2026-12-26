@@ -113,9 +113,11 @@ public enum LatticeErrorEnum
     /// error from <see cref="ILatticeDatabase.OpenAsync"/> and closes before it becomes ready.
     /// </para>
     /// <para>
-    /// <b>Not implemented yet.</b> A child whose connection to its master has ended does not
-    /// connect again: it goes on serving its reads, and every later write through it is reported
-    /// so.
+    /// A child that has lost its master reports every write and lock request so until it is
+    /// connected again. It connects by itself, and goes on serving its reads meanwhile. Look at
+    /// <see cref="ILatticeDatabase.GetLocalStatus"/>: with
+    /// <see cref="LatticeStatusReasonEnum.ReloadRequired"/> the child has to be closed and opened
+    /// again.
     /// </para>
     /// </remarks>
     Unavailable = 9,
@@ -133,12 +135,11 @@ public enum LatticeErrorEnum
     /// <see cref="HistoryMismatch"/> when it does not hold the write.
     /// </para>
     /// <para>
-    /// A wait for a position the child has yet to reach ends when it loses its master.
-    /// Once the child knows a write committed, it reports this error with the position
-    /// if it closes, faults or loses the connection before it can confirm application,
-    /// or if the separate synchronization wait expires. The message explains why the
-    /// application wait ended when known, and the inner exception preserves the failure of
-    /// that wait.
+    /// The loss of its master does not end a wait on a child: the wait succeeds when the child is
+    /// back in time. Once the child knows a write committed, it reports this error with the position
+    /// if it closes or faults before it can confirm application, or if the separate synchronization
+    /// wait expires. The message explains why the application wait ended when known, and the inner
+    /// exception preserves the failure of that wait.
     /// </para>
     /// </remarks>
     SynchronizationTimeout = 11,
@@ -150,11 +151,12 @@ public enum LatticeErrorEnum
     /// position and read what the database holds now.
     /// </summary>
     /// <remarks>
-    /// A child that has lost its master may itself hold the replaced database: open a new child
-    /// before you drop the position. Positions of different histories are never compared. A store
-    /// remembers the last 1,000 times a master opened it and wrote something, the current one
-    /// among them. A master refuses a position from before them as well, though its write was not
-    /// lost.
+    /// A child that has lost its master may itself hold the replaced database. Before you drop the
+    /// position, look at <see cref="ILatticeDatabase.GetLocalStatus"/>: unless the child is
+    /// connected, wait on another node, or on a new child. Positions of different histories are
+    /// never compared. A store remembers the last 1,000 times a master opened it and wrote
+    /// something, the current one among them. A master refuses a position from before them as
+    /// well, though its write was not lost.
     /// </remarks>
     HistoryMismatch = 12,
 

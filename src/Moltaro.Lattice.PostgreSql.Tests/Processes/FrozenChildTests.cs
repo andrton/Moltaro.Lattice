@@ -45,7 +45,7 @@ public sealed class FrozenChildTests
             frozen.GoOn();
 
             Assert.True(await frozen.ReadAsync<bool>(), "The loss token of the stopped child was not set.");
-            Assert.Equal(LatticeConnectionStateEnum.Disconnected, await frozen.ReadAsync<LatticeConnectionStateEnum>());
+            Assert.True(await frozen.ReadAsync<bool>(), "The stopped child came back with the lock that has passed on.");
             Assert.False(next.LockLostToken.IsCancellationRequested);
             Assert.Equal(LatticeConnectionStateEnum.Connected, other.GetLocalStatus().Connection);
         }

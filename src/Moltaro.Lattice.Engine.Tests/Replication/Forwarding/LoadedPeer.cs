@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -74,26 +75,28 @@ internal sealed class LoadedPeer : IDisposable
     public static byte[] DeleteOfCode() => ForwardPayload.Request(ForwardPayload.Delete, MarkedRoot.TypeId, ForwardPayload.KeyOf("code"), []);
 
     // Sends the frames of a request with the body and the id, from the next stream sequence of the peer.
-    public async Task SendRequestAsync(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload)
+    public async Task SendRequestAsync(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload,
+        int? firstPayload = null)
     {
-        foreach (var frame in RequestFrames(correlationId, body, announcedLength, framePayload))
+        foreach (var frame in RequestFrames(correlationId, body, announcedLength, framePayload, firstPayload: firstPayload))
         {
             await Peer.SendAsync(frame);
         }
     }
 
     // The frames of such a request, numbered from the stream sequence given or the next of the peer, for a test that
-    // sends only some of them. Every request has an hour left, more than any test waits.
+    // sends only some of them. The call of a request has the time given left, or an hour, more than any test waits.
     public List<WireFrame> RequestFrames(ulong correlationId, byte[] body, ulong? announcedLength = null, int framePayload = Protocol.MaxDataPayload,
-        ulong? firstSequence = null)
+        ulong? firstSequence = null, TimeSpan? timeLeft = null, int? firstPayload = null)
     {
         var request = new byte[ForwardPayload.HeadLength + body.Length];
         BinaryPrimitives.WriteUInt64LittleEndian(request, _history);
         BinaryPrimitives.WriteInt64LittleEndian(request.AsSpan(8), _generation);
         Guid.NewGuid().TryWriteBytes(request.AsSpan(16));
-        BinaryPrimitives.WriteInt64LittleEndian(request.AsSpan(ForwardPayload.OperationIdLength), TimeSpan.FromHours(1).Ticks);
+        BinaryPrimitives.WriteInt64LittleEndian(request.AsSpan(ForwardPayload.OperationIdLength), (timeLeft ?? TimeSpan.FromHours(1)).Ticks);
         body.CopyTo(request, ForwardPayload.HeadLength);
-        return ForwardPayload.Frames(ForwardPayload.WriteRequest, correlationId, firstSequence ?? Peer.NextStreamSequence, request, announcedLength, framePayload);
+        return ForwardPayload.Frames(ForwardPayload.WriteRequest, correlationId, firstSequence ?? Peer.NextStreamSequence, request, announcedLength,
+            framePayload, firstPayload);
     }
 
     // The reply to the request of the id, put together from its frames; the transactions of the stream
@@ -121,9 +124,10 @@ internal sealed class LoadedPeer : IDisposable
         master.Set("Marked").TryGet("code", out _, out var revision) ? revision : null;
 
     // Waits until the master holds nothing for a hand-made child any more (NothingRegistered), with
-    // writes of the record "filler".
-    public static Task ExpectNothingRegisteredAsync(EngineDatabase master) =>
-        NothingRegistered.ExpectAsync(master, async () => await master.Set("Marked").UpsertAsync(MarkedRoot.RecordOf(master.Set("Marked").EntityType, "filler")));
+    // writes of the record "filler" and the clock of delivery of the master, when the test gave it one.
+    public static Task ExpectNothingRegisteredAsync(EngineDatabase master, ControlledTime? delivery = null) =>
+        NothingRegistered.ExpectAsync(master,
+            async () => await master.Set("Marked").UpsertAsync(MarkedRoot.RecordOf(master.Set("Marked").EntityType, "filler")), delivery);
 
     private static bool IsLastOfReply(WireFrame frame, ulong correlationId) =>
         frame.Kind == ForwardPayload.WriteReply && frame.CorrelationId == correlationId && frame.EndsABody;

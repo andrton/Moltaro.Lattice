@@ -69,6 +69,8 @@ internal sealed class BreakerNodes : IAsyncDisposable
                 DisableBackgroundMaintenance = true,
                 OperationTime = nodes.Time,
                 SilenceTime = nodes.Silence,
+                // Nobody moves it: a request of several frames has as long as the test needs to be whole.
+                ChildSilenceTime = new ControlledTime(),
                 BeforeForwardedPieceReservation = nodes.OnPiece,
             });
             await ListenFailure.ExplainAsync(BoundedWait.ForAsync(nodes.Master.OpenAsync().AsTask(), "The open of the master"));

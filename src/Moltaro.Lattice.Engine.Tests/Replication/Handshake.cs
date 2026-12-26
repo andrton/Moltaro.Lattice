@@ -9,19 +9,22 @@ namespace Moltaro.Lattice.Engine.Tests.Replication;
 // identity, history zero and an empty schema fingerprint — with the formats and the case table version
 // of this process; and the HelloReply of the master, which names its database, its history and the
 // fingerprint of its schema. A test that sends a Hello of its own starts from the child's, and takes
-// the identity of the master from its reply where a value has to be the master's. The child loads and
-// is closed before Record returns; the master sees it go a moment later.
+// the identity of the master from its reply where a value has to be the master's. The child loads, and
+// the master has seen it close before Record returns.
 internal sealed class Handshake
 {
+    private readonly WireFrame _hello;
+
     private Handshake(WireFrame hello, HelloBody child, HelloBody master)
     {
-        Hello = hello;
+        _hello = hello;
         Child = child;
         Master = master;
     }
 
-    // The frame of the child's Hello, as the child sent it.
-    public WireFrame Hello { get; }
+    // The frame of the child's Hello, as another child like it sends it: each one read names an instance of its own, since a
+    // master ends the older connections of the same instance.
+    public WireFrame Hello => HelloWith(Child with { Instance = Guid.NewGuid() });
 
     public HelloBody Child { get; }
 
@@ -34,6 +37,8 @@ internal sealed class Handshake
         await using (await ReplicationNodes.OpenChildAsync(relay.Address))
         {
         }
+
+        await relay.ClosedAsync();
 
         var hello = relay.FromChild[0];
         var reply = relay.FromMaster[0];
@@ -66,7 +71,7 @@ internal sealed class Handshake
         var output = new ArrayBufferWriter<byte>();
 
         FrameCodec.WriteHelloBody(output, in body);
-        return Hello.WithPayload(output.WrittenSpan);
+        return _hello.WithPayload(output.WrittenSpan);
     }
 
     private static HelloBody HelloOf(WireFrame frame) => FrameCodec.ReadHelloBody(new ReadOnlySequence<byte>(frame.Payload));

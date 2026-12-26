@@ -89,6 +89,9 @@ internal sealed class FrameRelay : IAsyncDisposable
     // cut or ended; fails when that has not happened within the bound.
     public Task ChildEndedAsync() => BoundedWait.ForAsync(_childEnded.Task, "The end of the connection of the child");
 
+    // Completes once the child has closed and the master has seen it (LoopbackLink.ClosedAsync).
+    public Task ClosedAsync() => _link.ClosedAsync();
+
     public void Cut() => _link.Cut();
 
     public ValueTask DisposeAsync() => _link.DisposeAsync();
@@ -106,9 +109,10 @@ internal sealed class FrameRelay : IAsyncDisposable
             {
                 // The master ended its side in order: so does the relay toward the child, which reads
                 // what was passed and then the end, as from its master, and the copy waits until the
-                // child ends its side and the link ends.
+                // child has ended its side too.
                 child.Shutdown(SocketShutdown.Send);
-                await Task.Delay(Timeout.Infinite, cancellationToken);
+                await _childEnded.Task.WaitAsync(cancellationToken);
+                return;
             }
 
             pending.AddRange(buffer.AsSpan(0, read));

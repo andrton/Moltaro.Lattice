@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.TestSupport.Replication;
+using static Moltaro.Lattice.TestSupport.Replication.ConnectionEnds;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 
@@ -10,10 +11,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 // child is the one a test gives (HeldLink holds or paces it, the frame relay of the tests of the
 // protocol reads it frame by frame); the copy from the child to the master is a plain one unless a test
 // gives another. Cut ends both connections with a reset, as the network does when the process of a peer
-// is gone; when one side ends its connection, the link resets the other, so that the master sees the
-// child go when the child closes. The link passes one connection, resets every later one and keeps its
-// port until it ends: a freed port can go to any listener, which a child retrying it would then reach.
-// Every wait is bounded, and DisposeAsync ends everything the link runs.
+// is gone. A child that ends its connection in order has closed, and the link ends its side toward the
+// master in order as well; when a side ends otherwise, the link resets the other. The link passes one
+// connection, resets every later one and keeps its port until it ends: a freed port can go to any
+// listener, which a child retrying it would then reach. So a child behind it that loses its master stays
+// without it. Every wait is bounded, and DisposeAsync ends everything the link runs.
 internal sealed class LoopbackLink : IAsyncDisposable
 {
     // The receive buffer of each socket of a link and of a peer of the tests (Peer), fixed before the
@@ -41,6 +43,8 @@ internal sealed class LoopbackLink : IAsyncDisposable
 
     private readonly Func<Socket, Socket, CancellationToken, Task> _toMaster;
 
+    private readonly Action? _childEnded;
+
     private readonly CancellationTokenSource _ended = new();
 
     private readonly Task _run;
@@ -52,12 +56,15 @@ internal sealed class LoopbackLink : IAsyncDisposable
     // fails; an exception of a socket or of the token ends the copy and so the link. A link whose socket
     // the system refuses fails with the state of the system in the message (ListenFailure): when it
     // listens, at once; when it accepts the child or connects to the master, in DisposeAsync, as a copy
-    // that fails otherwise does.
-    public LoopbackLink(Uri masterUri, Func<Socket, Socket, CancellationToken, Task> toChild, Func<Socket, Socket, CancellationToken, Task>? toMaster = null)
+    // that fails otherwise does. childEnded is called when the child has ended its connection in order, once
+    // the master has been told.
+    public LoopbackLink(Uri masterUri, Func<Socket, Socket, CancellationToken, Task> toChild,
+        Func<Socket, Socket, CancellationToken, Task>? toMaster = null, Action? childEnded = null)
     {
         _master = new IPEndPoint(IPAddress.Parse(masterUri.Host), masterUri.Port);
         _toChild = toChild;
         _toMaster = toMaster ?? CopyAsync;
+        _childEnded = childEnded;
 
         try
         {
@@ -140,6 +147,11 @@ internal sealed class LoopbackLink : IAsyncDisposable
         child.Shutdown(SocketShutdown.Send);
     }
 
+    // Completes once the child has ended its connection in order, or lost it, and the master has ended its own: the master then
+    // holds nothing for a child that closed. A link that ends before that resets the connection to the master, which is
+    // told that the child was lost and may come back.
+    public Task ClosedAsync() => BoundedWait.ForAsync(_run, "The end of the connection of a child that closed");
+
     // Ends the link; a second call waits for the same end. The source of the token is not disposed, so
     // that a call after the first can still cancel it: it holds no timer and nothing to release.
     public async ValueTask DisposeAsync()
@@ -151,24 +163,6 @@ internal sealed class LoopbackLink : IAsyncDisposable
         await BoundedWait.ForAsync(_run, "The end of the link");
         await BoundedWait.ForAsync(_refusing, "The end of the link");
     }
-
-    private static void Reset(Socket socket)
-    {
-        try
-        {
-            // A linger of zero makes the close a reset.
-            socket.LingerState = new LingerOption(true, 0);
-        }
-        catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
-        {
-            // The socket has already ended.
-        }
-
-        socket.Dispose();
-    }
-
-    private static bool EndsTheLink(Exception exception) =>
-        exception is OperationCanceledException or SocketException or ObjectDisposedException;
 
     private async Task RunAsync()
     {
@@ -201,19 +195,37 @@ internal sealed class LoopbackLink : IAsyncDisposable
             var toMaster = RunCopyAsync(_toMaster, child, master);
             var toChild = RunCopyAsync(_toChild, master, child);
 
-            // One side ended its connection: the other is reset.
-            await Task.WhenAny(toMaster, toChild);
-            Cut();
+            // A child that has closed refuses what is still sent to it, which the link can see before the end of that child:
+            // how the child ended is what the copy from it tells.
+            if ((await Task.WhenAny(toMaster, toChild) == toMaster || !child.Connected) && await toMaster)
+            {
+                // What the master still sends goes on to the child, whose system refuses it once it has closed.
+                master.Shutdown(SocketShutdown.Send);
+                _childEnded?.Invoke();
+                await toChild;
+                await ReadToTheEndAsync(master, _ended.Token);
+            }
 
+            Cut();
             await Task.WhenAll(toMaster, toChild);
         }
-        catch (Exception exception) when (EndsTheLink(exception))
+        catch (Exception exception) when (EndsAConnection(exception))
         {
             // The test ended the link, or a peer ended its connection.
         }
         finally
         {
             Cut();
+        }
+    }
+
+    // Drops what the master sends until it has ended its connection too: a reset could overtake the end in order it was told.
+    private static async Task ReadToTheEndAsync(Socket master, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[64 * 1024];
+
+        while (await master.ReceiveAsync(buffer, SocketFlags.None, cancellationToken) > 0)
+        {
         }
     }
 
@@ -226,7 +238,7 @@ internal sealed class LoopbackLink : IAsyncDisposable
             {
                 Reset(await _listener.AcceptSocketAsync(_ended.Token));
             }
-            catch (Exception exception) when (_ended.IsCancellationRequested || EndsTheLink(exception))
+            catch (Exception exception) when (_ended.IsCancellationRequested || EndsAConnection(exception))
             {
                 // The link ended (a listener stopped between the check and the accept throws
                 // InvalidOperationException), or an attempt ended before it was accepted. A pause keeps a
@@ -239,15 +251,18 @@ internal sealed class LoopbackLink : IAsyncDisposable
         }
     }
 
-    private async Task RunCopyAsync(Func<Socket, Socket, CancellationToken, Task> copy, Socket from, Socket to)
+    // True when the copy ended because its sender ended its connection in order.
+    private async Task<bool> RunCopyAsync(Func<Socket, Socket, CancellationToken, Task> copy, Socket from, Socket to)
     {
         try
         {
             await copy(from, to, _ended.Token);
+            return true;
         }
-        catch (Exception exception) when (EndsTheLink(exception))
+        catch (Exception exception) when (EndsAConnection(exception))
         {
             // The link was cut or ended, or a peer reset its connection.
+            return false;
         }
     }
 

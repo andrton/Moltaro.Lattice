@@ -6,6 +6,7 @@ using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Transactions;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Loading;
@@ -85,6 +86,16 @@ internal sealed class ReceivedScratchFixture
         var effects = new ArrayBufferWriter<byte>();
         WriteEffect(effects, sequence, member: 1, Encode(key));
         _received.Apply(sequence, new ReadOnlySequence<byte>(effects.WrittenMemory), 1, CancellationToken.None);
+    }
+
+    // The connection to the master has ended.
+    public void EndConnection() => _received.ReleaseTransferBacking();
+
+    public List<HeldArray> Held()
+    {
+        var held = new List<HeldArray>();
+        _received.ReportHeld(held);
+        return held;
     }
 
     public void ExpectState(ulong sequence, int members, int? followUp = null)

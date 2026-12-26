@@ -2,9 +2,6 @@ namespace Moltaro.Lattice.Engine.Lifecycle;
 
 // The word of an InstanceLifecycle as read at one moment. A decision reads it once and ranks the
 // conditions it shows; reading it again may show a later moment. It is a copy and never changes.
-//
-// Lost is no public state: a child that lost its master stays Ready and serves its reads, and its
-// position waits and its writes report the loss on their own.
 internal readonly struct LifecycleState
 {
     private readonly int _word;
@@ -42,9 +39,6 @@ internal readonly struct LifecycleState
                 : LatticeMaintenanceFailureEnum.None;
         }
     }
-
-    // For a child: its connection to its master has ended for good.
-    public bool IsLost => (_word & InstanceLifecycle.LostMark) != 0;
 
     // Closed or Faulted: a new read is refused (ThrowForRead).
     public bool RefusesReads => (_word & (InstanceLifecycle.ClosedMark | InstanceLifecycle.FaultedMark)) != 0;

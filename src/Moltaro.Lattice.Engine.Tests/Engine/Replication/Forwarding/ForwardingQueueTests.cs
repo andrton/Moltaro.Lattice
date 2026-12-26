@@ -237,8 +237,7 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
         time.Advance(Tick);
         Assert.Equal(1, time.DeliverDueTimers());
         await ExpectFailureAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
-        await child.FollowingTask!.WaitAsync(Bound);
-        Assert.Equal(0, time.LiveTimers);
+        await ReplicationNodes.PausesAsync(child, time);
 
         // A cleared payload would hide a call still registered by correlation id.
         GC.Collect();
@@ -300,9 +299,8 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
             Assert.False(admission.HasContinued);
         }
 
-        await child.FollowingTask!.WaitAsync(Bound);
+        await ReplicationNodes.PausesAsync(child, time);
         Assert.Equal(0, sender.QueuedCount);
-        Assert.Equal(0, time.LiveTimers);
         var settled = ExpectAtRest(child, allocator).Charged;
         output.WriteLine($"Child charge in bytes, idle {idle}, stalled with two queued {stalled}, after expiry {settled}.");
         Assert.True(settled < idle);

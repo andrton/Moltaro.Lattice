@@ -664,9 +664,9 @@ below; this does not turn local reads into synchronized reads.
 Q08.1.3 now accepts [bounded resume or full reload](#q08.1.3-how-does-a-replica-recover-after-falling-behind).
 Single-arena reload with bounded read waiting is accepted below. See [question register](../design/questions.md#current-discussion).
 The engine provides [local status](../guide/replication.md#checking-local-status) on both roles.
-An on-demand comparison with the master and automatic recovery by resuming
-or reloading remain planned. Today, open a new child after a disconnection
-to load the current data.
+A child that loses its master [resumes by itself](../guide/replication.md#when-a-child-falls-behind-or-disconnects)
+while the master still holds what it lacks. An on-demand comparison with the master and
+automatic reload remain planned: a child that needs a load has to be closed and opened again.
 
 ### Read consistency boundaries
 

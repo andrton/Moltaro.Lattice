@@ -144,14 +144,14 @@ public sealed class PausedPiecesTests
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
         await using var relay = FrameRelay.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
+        var delivery = new ControlledTime();
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address,
-            new EngineTestInputs { Allocator = allocator, DisableBackgroundMaintenance = true });
-        var following = child.FollowingTask!;
+            new EngineTestInputs { Allocator = allocator, DeliveryTime = delivery, DisableBackgroundMaintenance = true });
         await _inserts.InsertAsync(master, child, Large);
         var watched = Watch(child.Follower!.Assembler.Large.Pieces);
 
         relay.Cut();
-        await following.WaitAsync(Bound);
+        await ReplicationNodes.PausesAsync(child, delivery);
 
         Assert.True(watched.Count > 2 * FourPieces, $"At the end the connection held {watched.Count / 2} pieces.");
         Assert.DoesNotContain(ExpectAtRest(child, allocator).Arrays, array => array.Owner == "TransferBuffer");

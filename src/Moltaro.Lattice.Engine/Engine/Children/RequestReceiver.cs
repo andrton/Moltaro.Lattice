@@ -49,16 +49,17 @@ internal sealed class RequestReceiver : IDisposable
     private readonly TimeSpan _peerTimeout;
 
     // The pause of the reading, on the operation clock: from its first wait, for a piece or for uncharged replies, until
-    // the stream of the child has been read as far as it had arrived when its last wait ended (_pauseEnds).
+    // the reading has caught up with the child (EndPauseOnceCaughtUp).
     private readonly ReadingPause _pause;
-
-    private long _pauseEnds;
 
     // The correlation id of the last request of the connection, and when its first frame arrived on the
     // operation clock (Writes.ForwardedDeadline).
     private ulong _lastId;
 
     private long _arrival;
+
+    // The time its call had left when the child took it, from its head.
+    private TimeSpan _timeLeft;
 
     // What the request being submitted holds of the budget: its pieces and its registration, the charge of the count
     // of a batch and its decoded commands (TryChargeAsync). Its record takes it, and it is 0 then.
@@ -100,9 +101,10 @@ internal sealed class RequestReceiver : IDisposable
     // master"). A request behind an uncharged reply, and a piece the budget cannot hold, are waited for before the next
     // frame is read, until their bound (WaitWithinBoundAsync) or the close of the master (finishing), which give the
     // request up; a status request or a single delete received whole in that frame needs no piece and is read in place.
-    // ValidationFailed for a request that is not valid; OperationCanceledException once the connection ends (ending) or
-    // the child departs during such a wait.
-    public async ValueTask AcceptAsync(ReceivedFrame frame, CancellationToken ending, CancellationToken finishing)
+    // A request that is not whole when the time of its call is up ends the reading, whatever the master did with it
+    // meanwhile. ValidationFailed for a request that is not valid; OperationCanceledException once the connection ends
+    // (ending) or the child departs during such a wait.
+    public async ValueTask AcceptAsync(ReceivedFrame frame, ReadProgress reading, CancellationToken ending, CancellationToken finishing)
     {
         var gaveUp = false;
         var begins = !_requests.InProgress;
@@ -111,6 +113,12 @@ internal sealed class RequestReceiver : IDisposable
             if (frame.CorrelationId != _lastId + 1)
             {
                 throw Protocol.Invalid($"A forwarded write has the correlation id {frame.CorrelationId}, where {_lastId + 1} comes next.");
+            }
+
+            _timeLeft = TimeLeftIn(frame);
+            if (!frame.EndsABody)
+            {
+                reading.EndAfter(_timeLeft);
             }
 
             // A request that arrived during a pause counts its arrival from the start of the pause.
@@ -141,15 +149,17 @@ internal sealed class RequestReceiver : IDisposable
             reserved = 0;
             if (!ReadsInPlace(whole))
             {
-                // The head of the request is in the first frame, or among the pieces taken before this one.
-                var received = begins ? BodyIn(frame) : _requests.Received;
-
-                gaveUp = !await WaitForPieceAsync(pieceBytes, TimeLeftIn(received), ending, finishing).ConfigureAwait(false);
+                gaveUp = !await WaitForPieceAsync(pieceBytes, _timeLeft, ending, finishing).ConfigureAwait(false);
                 reserved = gaveUp ? 0 : pieceBytes;
             }
         }
 
         var step = _requests.Accept(frame, memoryLimit, reserved, gaveUp, out var correlationId, out var body);
+        if (!begins && frame.EndsABody)
+        {
+            reading.EndAfter(null);
+        }
+
         _observeFrame?.Invoke(this);
         if (gaveUp)
         {
@@ -175,10 +185,11 @@ internal sealed class RequestReceiver : IDisposable
         }
     }
 
-    // Before the next frame is read: the pause ends once what arrived during it has been read.
-    public void EndPauseOnceRead()
+    // Before the next frame is read: the pause ends once that frame has to be waited for, so that all that arrived during
+    // the pause has been read. How many bytes the system holds is not asked: Windows was seen to say none while some waited.
+    public void EndPauseOnceCaughtUp()
     {
-        if (_pause.Since is not null && _connection.TakenBytes >= _pauseEnds)
+        if (_pause.Since is not null && !_connection.HoldsFrame && !_connection.HoldsUnreceived)
         {
             _pause.End();
         }
@@ -194,30 +205,24 @@ internal sealed class RequestReceiver : IDisposable
     {
         var answered = _replies.WhenAnswered();
         var inTime = answered.IsCompleted || AnsweredFromMemory(BodyIn(frame)) ||
-            await WaitWithinBoundAsync((_, token) => answered.WaitAsync(token), TimeLeftIn(BodyIn(frame)), ending, finishing).ConfigureAwait(false);
+            await WaitWithinBoundAsync((_, token) => answered.WaitAsync(token), _timeLeft, ending, finishing).ConfigureAwait(false);
 
         var sent = _replies.WhenSent();
         if (!sent.IsCompleted)
         {
             _pause.Begin(_writes.OperationTime.GetTimestamp());
             await sent.WaitAsync(ending).ConfigureAwait(false);
-            _pauseEnds = _connection.ArrivedBytes;
         }
 
         return inTime;
     }
 
-    // Whether the master answers the request from memory, without a wait (Writes.WriteCoordinator.AnswersFromMemory);
-    // the head is in the first frame, as a child sends it. The answer comes later, on the ordinary path. A receipt that
-    // holds an outcome ends only as expired, which is answered at once too; a request admitted after all is any
-    // forwarded write, which waits for memory off this task, within its deadline (Writes.ForwardedDeadline).
+    // Whether the master answers the request from memory, without a wait (Writes.WriteCoordinator.AnswersFromMemory).
+    // The answer comes later, on the ordinary path. A receipt that holds an outcome ends only as expired, which is
+    // answered at once too; a request admitted after all is any forwarded write, which waits for memory off this task,
+    // within its deadline (Writes.ForwardedDeadline).
     private bool AnsweredFromMemory(ReadOnlySequence<byte> received)
     {
-        if (received.Length < ForwardEncoding.IdLength + ForwardEncoding.TimeLeftLength)
-        {
-            return false;
-        }
-
         var reader = new SequenceReader<byte>(received);
         var (id, _, status) = ForwardEncoding.ReadRequestHead(ref reader);
 
@@ -225,8 +230,7 @@ internal sealed class RequestReceiver : IDisposable
     }
 
     // The part of the body of a request in its first frame, after the length the frame announces.
-    private static ReadOnlySequence<byte> BodyIn(ReceivedFrame frame) =>
-        frame.Payload.Length < sizeof(ulong) ? default : new ReadOnlySequence<byte>(frame.Payload[sizeof(ulong)..]);
+    private static ReadOnlySequence<byte> BodyIn(ReceivedFrame frame) => new(frame.Payload[sizeof(ulong)..]);
 
     // Whether a request received whole in the frame whose piece the budget refused needs no piece: a status
     // request, or a single delete, of whose body nothing is kept once it is submitted. Whole is empty for a frame
@@ -244,10 +248,18 @@ internal sealed class RequestReceiver : IDisposable
         return head.Status || (!ForwardEncoding.IsBatch(reader) && ForwardEncoding.ReadMemberHead(ref reader).Kind == WriteKindEnum.Delete);
     }
 
-    // The time the call of a request had left, from the part of its body received; zero while that part does not
-    // hold the head, which a child always sends in the first frame, so that a piece of such a request does not wait.
-    private static TimeSpan TimeLeftIn(ReadOnlySequence<byte> received) =>
-        received.Length < ForwardEncoding.IdLength + ForwardEncoding.TimeLeftLength ? TimeSpan.Zero : ForwardEncoding.ReadTimeLeft(received);
+    // The time the call of a request had left, from its first frame. A child sends the head in one piece: a frame that
+    // does not hold it does not say how long the master may wait for the rest.
+    private static TimeSpan TimeLeftIn(ReceivedFrame frame)
+    {
+        const int FirstPart = sizeof(ulong) + ForwardEncoding.IdLength + ForwardEncoding.TimeLeftLength;
+        if (frame.Payload.Length < FirstPart)
+        {
+            throw Protocol.Invalid($"The first frame of a request has {frame.Payload.Length} bytes, fewer than its head takes.");
+        }
+
+        return ForwardEncoding.ReadTimeLeft(BodyIn(frame));
+    }
 
     // Waits in the line of memory for the bytes of a piece while the reading pauses: true once they are reserved,
     // otherwise as WaitWithinBoundAsync.
@@ -322,8 +334,9 @@ internal sealed class RequestReceiver : IDisposable
             await watch.ConfigureAwait(false);
         }
 
-        // A reset of the connection may dispose its socket before it ends the reading.
-        _pauseEnds = _connection.ArrivedBytes;
+        // A reset the watch met as the wait ended: Linux does not tell the next receive of it.
+        departed.Token.ThrowIfCancellationRequested();
+
         return inTime;
     }
 

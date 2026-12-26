@@ -23,9 +23,51 @@ internal sealed class DeliveryHistory
 
     public ulong FirstSequence { get; private set; }
 
+    public ulong LastSequence { get; private set; }
+
     public long Oldest => _first!.Entries[_start].Timestamp;
 
     public long BeyondLargest => PendingBytes - _maxima.Largest;
+
+    // When the pending transaction of the sequence was published. Most children lack little, so one in the last page is
+    // found without a walk, as one in the first is.
+    public long PublishedAt(ulong sequence)
+    {
+        var fromEnd = LastSequence - sequence;
+        if (fromEnd < (ulong)_end)
+        {
+            return _last!.Entries[_end - 1 - (int)fromEnd].Timestamp;
+        }
+
+        var page = _first!;
+        var place = (int)(sequence - FirstSequence) + _start;
+        for (; place >= DeliveryPage.Size; place -= DeliveryPage.Size)
+        {
+            page = page.Next!;
+        }
+
+        return page.Entries[place].Timestamp;
+    }
+
+    // The bytes of the pending transactions through the sequence: a walk over all of them, once for each return of a child.
+    public long LengthThrough(ulong sequence)
+    {
+        var length = 0L;
+        var page = _first;
+        var place = _start;
+        for (var next = FirstSequence; next <= sequence; next++)
+        {
+            if (place == DeliveryPage.Size)
+            {
+                page = page!.Next;
+                place = 0;
+            }
+
+            length += page!.Entries[place++].Length;
+        }
+
+        return length;
+    }
 
     public long CapacityBytes =>
         _pages * MemoryBudget.ArrayBytes<(long, long)>(DeliveryPage.Size) + _maxima.CapacityBytes;
@@ -70,6 +112,7 @@ internal sealed class DeliveryHistory
             _end = 0;
         }
 
+        LastSequence = sequence;
         _last!.Entries[_end++] = (length, timestamp);
         Volatile.Write(ref _pendingBytes, _pendingBytes + length);
         _maxima.Append(length, sequence);

@@ -32,6 +32,13 @@ internal sealed class LoadTurn : IDisposable
         _since = since;
     }
 
+    // For a connection that has no turn (LoadTurns.WithoutTurn).
+    internal LoadTurn(LoadTurns turns)
+    {
+        _turns = turns;
+        _state = StateEnum.Left;
+    }
+
     private enum StateEnum
     {
         Waiting,
@@ -113,6 +120,11 @@ internal sealed class LoadTurn : IDisposable
     public Task ReserveMoreAsync(long bytes, CancellationToken cancellationToken) =>
         ReserveAsync(bytes, MemoryRankEnum.RunningLoad, cancellationToken);
 
+    // For a child that comes back: reserves the bytes of its connection as the piece of a request, and waits for them for an
+    // OpenTimeout from the start of this wait.
+    public Task ReserveResumeAsync(long bytes, CancellationToken cancellationToken) =>
+        ReserveAsync(bytes, MemoryRankEnum.Piece, cancellationToken);
+
     // For the connection of a Ready child, whose turn has ended: reserves the bytes of a piece of a request that
     // the budget refused, in the line of memory behind the running loads and ahead of the loads that wait for
     // their first reservation, until the bound passes on the clock given, TimeoutException, or the token ends the
@@ -178,7 +190,7 @@ internal sealed class LoadTurn : IDisposable
 
                     if (left <= TimeSpan.Zero)
                     {
-                        throw new TimeoutException($"No memory for a load was freed within the open timeout of {_turns.OpenTimeout}.");
+                        throw new TimeoutException($"No memory for a child was freed within the open timeout of {_turns.OpenTimeout}.");
                     }
 
                     if (wait.IsCompleted)

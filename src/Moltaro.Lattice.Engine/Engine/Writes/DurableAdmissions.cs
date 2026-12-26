@@ -7,11 +7,14 @@ namespace Moltaro.Lattice.Engine.Writes;
 // One group's worth of active IDs. A slot covers the entire attempt, including
 // preparation, dependencies and the provider call. A fresh write starts at once;
 // a retry or a forwarded request first waits here for its receipt lookup.
-// The write lock protects both lists. Only callers outside it wait for a slot.
+// The write lock protects the lists. Only callers outside it wait for a slot.
 internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
 {
     private readonly List<DurableAttempt> _active = new(CommitGroup.MaxOperations);
     private readonly List<DurableAttempt> _lookups = [];
+
+    // The status requests that wait for a turn of the store. They hold no slot.
+    private readonly List<StatusLookup> _statuses = [];
     private readonly SemaphoreSlim _room = new(CommitGroup.MaxOperations, CommitGroup.MaxOperations);
     private readonly SemaphoreSlim _reserve = new(1, 1);
     private readonly CancellationTokenSource _stopping = new();
@@ -61,6 +64,23 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
         foreach (var attempt in waiting)
         {
             attempt.Write.State = PendingWriteStateEnum.Admitting;
+        }
+
+        return waiting;
+    }
+
+    public void Add(StatusLookup status) => _statuses.Add(status);
+
+    public void Remove(StatusLookup status) => _statuses.Remove(status);
+
+    // Every status request that waits goes with the lookups of the same turn.
+    public List<StatusLookup> TakeStatuses()
+    {
+        var waiting = new List<StatusLookup>(_statuses);
+        _statuses.Clear();
+        foreach (var status in waiting)
+        {
+            status.Taken = true;
         }
 
         return waiting;

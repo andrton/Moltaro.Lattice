@@ -85,6 +85,25 @@ internal sealed class Capture
         return new CaptureStart(captureStart, _roots.SlotExtent, [.. _tables.InSchemaOrder.Select(table => (long)table.Count)], Tail.Subscribe(captureStart, reset));
     }
 
+    // Under the lock of the writes, registers a child that comes back with what it has applied, and returns its cursor and
+    // the published sequence, at which it has caught up. Null when it needs a load: its leadership is unknown here or ended
+    // before its sequence, so it holds a state this master never had; or the tail no longer holds the change after it.
+    public (DeliveryCursor Cursor, ulong Readiness)? Resume(in HelloBody child, Action reset)
+    {
+        if (_epochs.Lifecycle.Read().IsFaulted)
+        {
+            throw InstanceLifecycle.FaultedRefusal();
+        }
+
+        var published = _clock.Sequence;
+        if (_clock.Leaderships.EndOf(child.Leadership) is not { } end || child.Sequence > Math.Min(end, published))
+        {
+            return null;
+        }
+
+        return Tail.Resume(child.Instance, child.Sequence, published, reset) is { } cursor ? (cursor, published) : null;
+    }
+
     // Copies the root of the slot into the buffer when the slot holds a live root (see the class): its
     // type id and the sequence of its last mutation, little-endian, then what BlockExport writes. False,
     // with the buffer as it was, when the slot holds none. ObjectDisposedException once the database is

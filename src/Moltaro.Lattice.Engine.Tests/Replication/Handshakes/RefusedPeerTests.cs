@@ -69,6 +69,10 @@ public sealed class RefusedPeerTests
     public Task The_last_format_in_which_a_write_through_a_child_carried_a_position_is_refused_before_any_load() =>
         Peer_whose_Hello_differs_is_refused_with_the_matching_reason_before_any_data_and_leaves_nothing_registered("the wire format 9", "Format");
 
+    [Fact]
+    public Task The_last_format_in_which_a_child_did_not_say_what_it_had_applied_is_refused_before_any_load() =>
+        Peer_whose_Hello_differs_is_refused_with_the_matching_reason_before_any_data_and_leaves_nothing_registered("the wire format 10", "Format");
+
     // The Hello of the child with the one difference.
     private static HelloBody Changed(Handshake handshake, string difference)
     {
@@ -98,6 +102,7 @@ public sealed class RefusedPeerTests
 
             // The format before a write through a child stopped carrying the position it depended on.
             "the wire format 9" => child with { WireFormat = 9 },
+            "the wire format 10" => child with { WireFormat = 10 },
             "another layout format" => child with { LayoutFormat = child.LayoutFormat + 1 },
 
             // The layout version is bits 0 to 15 of the layout format. Version 1 is the form of a root

@@ -14,11 +14,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Child.Following;
 
-// How a child follows its master over one connection after its load: it receives the transactions, applies each
+// How a child follows its master over one connection: it receives the transactions, applies each
 // whole and in order (ReceivedChanges), and tells the master what it has applied
 // (docs/design/milestone-1-engine-contract.md, "Following the master"). One task runs it and holds no lock while
-// it waits; the lock of the suspensions of the tests is taken alone. What lives as long as the connection, its
-// queue with its lock connection, its sender and its receiver of replies, is made, run and ended here.
+// it waits. What lives as long as the connection, its queue with its lock connection, its sender and its receiver
+// of replies, is made, run and ended here (FollowingLoop makes the next one).
 internal sealed class Follower
 {
     private readonly MasterLink _link;
@@ -30,6 +30,8 @@ internal sealed class Follower
     private readonly ReplyReceiver _replies;
 
     private readonly Forwarder _forwarder;
+
+    private readonly InstanceLifecycle _lifecycle;
 
     private readonly PositionClock _clock;
 
@@ -45,6 +47,9 @@ internal sealed class Follower
 
     private volatile LatticeStatusReasonEnum _pause;
 
+    // Why a master did not take the child back, after the end of the connection.
+    private volatile LatticeStatusReasonEnum _refusal;
+
     // The advisory locks of this connection, for the database to attach once the child has caught up.
     public ChildLockConnection Locks => _pending.Locks;
 
@@ -56,7 +61,25 @@ internal sealed class Follower
 
     public LatticeStatusReasonEnum Pause => _pause;
 
-    public LatticeStatusReasonEnum Loss => _pending.EndReason;
+    // Why the child is without its master, which its state says until it is back: the last answer of a master, or how the
+    // connection ended. None while the connection stands.
+    public LatticeStatusReasonEnum Loss
+    {
+        get
+        {
+            var refusal = _refusal;
+
+            return refusal != LatticeStatusReasonEnum.None ? refusal : _pending.EndReason;
+        }
+    }
+
+    public bool IsRefused => _refusal != LatticeStatusReasonEnum.None;
+
+    public void Refuse(LatticeStatusReasonEnum reason) => _refusal = reason;
+
+    // Once the connection has ended: whether the child had applied everything the master had published when it took the
+    // child.
+    public bool CaughtUp => _applied >= _end.Readiness;
 
     internal ReceivedChanges Changes => _changes;
 
@@ -66,22 +89,24 @@ internal sealed class Follower
 
     private readonly EngineTestInputs? _inputs;
 
-    // Guards the count of the suspensions and the task their end completes.
-    private readonly Lock _suspensions = new();
+    private readonly Suspensions _suspensions;
 
-    private int _suspended;
-
-    private TaskCompletionSource? _resumed;
+    // Where the stream of the connection begins and what it has to bring until the child has caught up.
+    private readonly LoadEndBody _end;
 
     // The sequence of the last transaction applied; the task of the follower is the only one that changes
     // it.
     private ulong _applied;
 
-    public Follower(MasterLink link, Forwarder forwarder, InstanceLifecycle lifecycle, PositionClock clock,
-        ReceivedChanges changes, MemoryBudget budget, LatticeDatabaseOptions options, EngineTestInputs? inputs)
+    public Follower(MasterLink link, LoadEndBody end, Forwarder forwarder, InstanceLifecycle lifecycle, PositionClock clock,
+        ReceivedChanges changes, Suspensions suspensions, MemoryBudget budget, LatticeDatabaseOptions options, EngineTestInputs? inputs)
     {
         _link = link;
+        _end = end;
+        _applied = end.CaptureStart;
         _forwarder = forwarder;
+        _lifecycle = lifecycle;
+        _suspensions = suspensions;
         _pending = new PendingRequests(options, lifecycle, clock, budget, inputs);
         _sender = new ChildSender(link, _pending, inputs);
         _replies = new ReplyReceiver(clock, budget, _pending);
@@ -89,7 +114,7 @@ internal sealed class Follower
         _changes = changes;
         _assembler = new TransactionAssembler(budget.Limit, budget);
         budget.KeepIdle(_assembler.ReturnIdlePieces);
-        _silenceTimeout = options.PeerSilenceTimeout;
+        _silenceTimeout = options.PeerSilenceTimeoutInForce;
         _budget = budget;
         _inputs = inputs;
     }
@@ -103,22 +128,21 @@ internal sealed class Follower
         _replies.ReportHeld(held);
     }
 
-    // Applies the transactions after S up to R, which LoadEnd announced
+    // After a load: applies the transactions after S up to R, which LoadEnd announced
     // (docs/design/milestone-1-engine-contract.md, "Following the master"), and reports what it applied. A
     // failure passes through, and the open of the child fails.
-    public async Task<CatchUpReport> CatchUpAsync(LoadEndBody end, CancellationToken cancellationToken)
+    public async Task<CatchUpReport> CatchUpAsync(CancellationToken cancellationToken)
     {
         var started = Stopwatch.GetTimestamp();
         var applied = _changes.AppliedStates;
         var skipped = _changes.SkippedStates;
 
-        _applied = end.CaptureStart;
-        _forwarder.Generation = end.Generation;
+        _forwarder.Generation = _end.Generation;
         await using var reading = _link.OpenReading(cancellationToken);
 
         try
         {
-            while (_applied < end.Readiness)
+            while (_applied < _end.Readiness)
             {
                 if (!await ApplyNextAsync(reading, ready: false, cancellationToken).ConfigureAwait(false))
                 {
@@ -136,18 +160,16 @@ internal sealed class Follower
             throw;
         }
 
-        // From here on the writes of the child go to the queue of its sender, before the child is Ready,
-        // so that none finds the child without a connection while the task that follows has not begun;
-        // that task begins with the sender (FollowAsync).
-        _forwarder.Attach(_sender);
-
-        return new CatchUpReport(end.CaptureStart, end.Readiness, end.Roots, Stopwatch.GetElapsedTime(started), _changes.AppliedStates - applied, _changes.SkippedStates - skipped);
+        return new CatchUpReport(_end.CaptureStart, _end.Readiness, _end.Roots, Stopwatch.GetElapsedTime(started), _changes.AppliedStates - applied, _changes.SkippedStates - skipped);
     }
+
+    // The writes of the child go to the queue of this connection, before its task has begun (FollowAsync).
+    public void AttachWrites() => _forwarder.Attach(_sender);
 
     // Follows the master once the child is Ready, and forwards the writes of the child through its sender,
     // until the child stops following or closes (docs/design/milestone-1-engine-contract.md, "Following the
-    // master"). The task ends with the connection. The child keeps its applied position, and a checked live
-    // divergence faults it.
+    // master"). The task ends after everything of the connection. The child keeps its applied position, and a
+    // checked live divergence faults it.
     public async Task FollowAsync(CancellationToken closing)
     {
         // The end of either side of the connection ends the other: the sender cancels it when it ends.
@@ -178,52 +200,32 @@ internal sealed class Follower
         {
             _pause = LatticeStatusReasonEnum.None;
             _replies.Reset();
+            _budget.KeepIdle(null);
             _assembler.Dispose();
             _changes.ReleaseTransferBacking();
 
-            // Mark the loss before ending our side, so a master waiting for
-            // this child to disconnect finds it marked.
-            _forwarder.LoseMaster();
+            // The loss shows before this side ends, so that a master waiting for this child to
+            // disconnect finds it.
+            _forwarder.Detach();
             _inputs?.AfterMasterLost?.Invoke();
             _pending.End();
             await ending.CancelAsync().ConfigureAwait(false);
-            _link.Dispose();
+
+            // The master drops what it holds for a child that ends the connection in order, and keeps it
+            // for one that comes back.
+            if (_lifecycle.Read().RefusesReads)
+            {
+                _link.Dispose();
+            }
+            else
+            {
+                _link.Reset();
+            }
 
             await sending.ConfigureAwait(false);
             await _pending.DisposeTimerAsync().ConfigureAwait(false);
             _link.ReleaseBacking();
         }
-    }
-
-    // Holds back the application of what the child receives until the suspension is disposed.
-    public IDisposable Suspend()
-    {
-        lock (_suspensions)
-        {
-            if (_suspended++ == 0)
-            {
-                _resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            }
-        }
-
-        return new Suspension(this);
-    }
-
-    // The end of one suspension: the application goes on once none is left.
-    public void Resume()
-    {
-        TaskCompletionSource? resumed = null;
-
-        lock (_suspensions)
-        {
-            if (--_suspended == 0)
-            {
-                resumed = _resumed;
-                _resumed = null;
-            }
-        }
-
-        resumed?.TrySetResult();
     }
 
     // Receives the next transaction whole and applies it; false, with nothing applied, when the master sent
@@ -326,7 +328,7 @@ internal sealed class Follower
 
             // Once Ready, a frame the child cannot hold waits for memory, after the idle pieces of the buffer of
             // transactions are returned (docs/design/milestone-1-engine-contract.md, "Assembly", "Capacity").
-            var framePause = default(RetryPause);
+            var framePause = RetryPause.ForMemory;
             while (refused is { } limit)
             {
                 _assembler.ReturnIdlePieces();
@@ -386,7 +388,7 @@ internal sealed class Follower
         // Once Ready, a transaction the child cannot hold waits for memory, after the idle pieces of the buffer of
         // transactions are returned (docs/design/milestone-1-engine-contract.md, "Assembly", "Capacity"). The pressure
         // is observed after the refused attempt gave back what it prepared, before the follower marks itself.
-        var pause = default(RetryPause);
+        var pause = RetryPause.ForMemory;
         while (pressure is { } limit)
         {
             _assembler.ReturnIdlePieces();
@@ -449,7 +451,7 @@ internal sealed class Follower
     }
 
     // Waits until memory is freed after the ticket, or the close, or at most the retry pause: the test
-    // input when it is given, otherwise the paced pause of the transport (Replication.RetryPause).
+    // input when it is given, otherwise the paced pause of a wait for memory (Replication.RetryPause).
     private Task WaitForFreeAsync(long ticket, ref RetryPause pause, CancellationToken cancellationToken)
     {
         var pace = _inputs?.ChildRetryPause ?? pause.Next();
@@ -473,19 +475,7 @@ internal sealed class Follower
     // Completes at once when no suspension is held, otherwise when the last one ends.
     private Task WhileSuspendedAsync(CancellationToken cancellationToken)
     {
-        Task? resumed;
-
-        lock (_suspensions)
-        {
-            resumed = _resumed?.Task;
-        }
-
-        if (resumed is null)
-        {
-            return Task.CompletedTask;
-        }
-
-        var waiting = resumed.WaitAsync(cancellationToken);
+        var waiting = _suspensions.WhenNone().WaitAsync(cancellationToken);
         if (!waiting.IsCompleted)
         {
             _inputs?.AfterChildApplicationSuspended?.Invoke();

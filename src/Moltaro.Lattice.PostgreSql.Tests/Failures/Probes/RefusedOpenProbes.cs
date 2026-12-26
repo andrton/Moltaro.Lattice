@@ -208,6 +208,33 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
     {
         const string store = "lock_after_refusal";
         await CreateAsync(store);
+
+        await ExpectFreeAfterFailedOpensAsync(store,
+            _ => throw new LatticeException(LatticeErrorEnum.InvalidConfiguration, "Refused by the probe."), LatticeErrorEnum.InvalidConfiguration);
+    }
+
+    // The same for an open that failed by itself once it held the store: it found another layout, or the server refused a
+    // statement and with it the whole transaction. A retry at that moment is told what is wrong with the store, and not
+    // that another master owns it.
+    [PostgreSqlTheory]
+    [InlineData("lock_after_layout", "ALTER TABLE lock_after_layout.catalog ADD COLUMN version integer")]
+    [InlineData("lock_after_statement", "ALTER TABLE lock_after_statement.leadership ADD CONSTRAINT stop CHECK (number >> 32 = 1)")]
+    public async Task The_advisory_lock_of_a_store_is_free_when_an_open_that_failed_after_it_took_the_lock_returns(string store, string damage)
+    {
+        await CreateAsync(store);
+        await using (var connection = new NpgsqlConnection(database.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand(damage, connection);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await ExpectFreeAfterFailedOpensAsync(store, _ => { }, LatticeErrorEnum.Unavailable);
+    }
+
+    // Each of many opens fails with the error, and right after each a connection that is already open finds the lock free.
+    private async Task ExpectFreeAfterFailedOpensAsync(string store, Action<ReadOnlyMemory<byte>> check, LatticeErrorEnum error)
+    {
         var provider = database.Provider(store);
         await using var watcher = new NpgsqlConnection(database.ConnectionString);
         await watcher.OpenAsync();
@@ -224,8 +251,8 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
             {
                 // A bound for each open: on a busy machine the opens together take longer than one bound.
                 using var limit = new CancellationTokenSource(TestWait.Bound);
-                await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null,
-                    _ => throw new LatticeException(LatticeErrorEnum.InvalidConfiguration, "Refused by the probe."), 0, limit.Token).AsTask());
+                var failure = await Assert.ThrowsAsync<LatticeException>(() => provider.OpenAsync(null, check, 0, limit.Token).AsTask());
+                Assert.Equal(error, failure.Error);
 
                 if ((bool)(await held.ExecuteScalarAsync())!)
                 {

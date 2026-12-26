@@ -137,6 +137,8 @@ public sealed class ReceiveDeadlineTests
     public async Task A_stalled_stream_ends_one_timeout_after_its_last_byte_and_retains_only_the_last_whole_change(string stall)
     {
         var time = new ControlledTime();
+        var delivery = new ControlledTime();
+        var waits = new ControlledTime();
         var reads = 0;
         var afterPrefix = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allocator = new CountingNativeAllocator();
@@ -162,6 +164,8 @@ public sealed class ReceiveDeadlineTests
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs
         {
             SilenceTime = time,
+            DeliveryTime = delivery,
+            PositionWaitTime = waits,
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
             BeforeChildReceiveCompletion = _ =>
@@ -216,14 +220,19 @@ public sealed class ReceiveDeadlineTests
         time.Advance(Tick);
         Assert.Equal(1, time.DeliverDueTimers());
         await ExpectLossAsync(child, time, original.Position);
+        var afterTheLoss = child.WaitForPositionAsync(later.Position).AsTask();
+        await Eventually.HoldsAsync(() => waits.TimersDueIn(Bound) == 2, "A wait for the position ended with the loss, or has no deadline.");
+        waits.Advance(Bound);
+        Assert.Equal(2, waits.DeliverDueTimers());
         await ExpectFailureAsync(waiting, LatticeErrorEnum.SynchronizationTimeout);
-        await ExpectFailureAsync(child.WaitForPositionAsync(later.Position).AsTask(), LatticeErrorEnum.SynchronizationTimeout);
+        await ExpectFailureAsync(afterTheLoss, LatticeErrorEnum.SynchronizationTimeout);
         await ExpectFailureAsync(local.InsertAsync(PieceSchema.Of(4, 8)).AsTask(), LatticeErrorEnum.Unavailable);
         Assert.Equal(8, local.Get(1L)?.Name.Length);
         Assert.Null(local.Get(2L));
         Assert.Null(local.Get(3L));
         Assert.NotNull(healthy.Set<PieceSchema.Piece>().Get(3L));
         await relay.ChildEndedAsync();
+        await ReplicationNodes.PausesAsync(child, delivery);
         Assert.DoesNotContain(Acknowledged.By(relay), sequence => sequence > original.Position.Sequence);
         Assert.DoesNotContain(ExpectAtRest(child, allocator).Arrays, array => array.Owner == "FrameConnection");
         await child.CloseAsync().AsTask().WaitAsync(Bound);
@@ -240,7 +249,10 @@ public sealed class ReceiveDeadlineTests
         var time = new ControlledTime();
         using var held = new HeldEngineCallback();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+
+        // Behind a link the child stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
         {
             SilenceTime = time,
             BeforeChildReceiveCompletion = async token => await held.HoldAsync().WaitAsync(token),
@@ -423,7 +435,10 @@ public sealed class ReceiveDeadlineTests
         var nextWait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resumed = false;
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+
+        // Behind a link the child stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
         {
             SilenceTime = time,
             BeforeChildTransactionFrame = pause == "application" ? (_, _) => held.Hold() : null,

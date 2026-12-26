@@ -36,7 +36,36 @@ public enum LatticeStatusReasonEnum
     /// <summary>
     /// A ready child waited <see cref="LatticeDatabaseOptions.PeerSilenceTimeout"/>
     /// and read no byte from its master. The child stays ready for local reads but is disconnected.
-    /// Reopen it to resume replication.
+    /// It connects again by itself.
     /// </summary>
     MasterTimeout = 8,
+
+    /// <summary>
+    /// The instance this child reached answered and refused it: it serves a database of another
+    /// <see cref="LatticeDatabaseOptions.DatabaseName"/>, it is not a master, or the two run versions
+    /// of Lattice whose formats differ. Somebody has to correct the address, the options or the
+    /// version of one of the two. The child stays ready for local reads, which can be stale, and asks
+    /// again every <see cref="LatticeDatabaseOptions.LongestReconnectPause"/>, so it comes back by
+    /// itself once the master accepts it. The reason stays until a master answers again, also when an
+    /// attempt reaches nobody. A child that is still opening does not report this reason: its open
+    /// fails at once.
+    /// </summary>
+    /// <remarks>
+    /// A master whose version is too different to read the request of the child ends the connection
+    /// without an answer. The child then keeps the reason of its loss, such as
+    /// <see cref="MasterClosed"/>, <see cref="ConnectionLost"/> or <see cref="MasterTimeout"/>: it says
+    /// how the connection ended, not why the child is not back.
+    /// </remarks>
+    MasterRefused = 9,
+
+    /// <summary>
+    /// The child cannot go on from its position. Its master no longer holds the changes the child
+    /// lacks, or does not have the state the child holds: the child was away for too long, an
+    /// in-memory master was opened again, a durable master was opened again and the child lacked a
+    /// change or somebody wrote before it was back, or a failover of the store lost writes. The child
+    /// stays ready for local reads, which are stale and stay so. Close it and open a new one, which
+    /// loads the current data. Until then it asks its master again every
+    /// <see cref="LatticeDatabaseOptions.LongestReconnectPause"/>.
+    /// </summary>
+    ReloadRequired = 10,
 }

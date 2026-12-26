@@ -54,13 +54,15 @@ internal sealed class SeveredLink : IAsyncDisposable
         while (true)
         {
             var read = 0;
+            SocketException? reset = null;
             try
             {
                 read = await from.ReceiveAsync(buffer, SocketFlags.None, cancellationToken);
             }
-            catch (SocketException)
+            catch (SocketException exception)
             {
-                // A reset: it reaches the other side as an end, once the direction passes again.
+                // It reaches the other side once the direction passes again.
+                reset = exception;
             }
 
             count(read);
@@ -74,6 +76,11 @@ internal sealed class SeveredLink : IAsyncDisposable
                 {
                     await cut.Healed.Task.WaitAsync(cancellationToken);
                 }
+            }
+
+            if (reset is not null)
+            {
+                throw reset;
             }
 
             if (read == 0)

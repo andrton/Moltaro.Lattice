@@ -3,15 +3,14 @@ using System.Net.Sockets;
 namespace Moltaro.Lattice.Replication;
 
 // How long a reader may wait for its peer (docs/design/milestone-1-engine-contract.md, "Waiting"): for the next byte, so
-// that the time counts only while it waits and each byte read starts it again, or for one whole frame, so that the time
-// counts from its first read until the frame is there. At the timeout the timer cancels the posted receive, and the
-// reader decides when that receive ends (ReadsOnAsync). The lock guards the wait and the source the timer cancels.
+// that the time counts only while it waits and each byte read starts it again, and for a message to be whole, an end no
+// byte moves (EndAfter). At the earlier of the two the timer cancels the posted receive, and the reader decides when that
+// receive ends (ReadsOnAsync). The lock guards the wait and the source the timer cancels.
 internal sealed class ReadProgress : IAsyncDisposable
 {
     private readonly Lock _gate = new();
     private readonly TimeProvider _time;
     private readonly TimeSpan _timeout;
-    private readonly bool _wholeFrame;
     private readonly CancellationToken _ending;
     private readonly Action? _beforeRead;
     private readonly Func<CancellationToken, ValueTask>? _beforeTake;
@@ -27,22 +26,32 @@ internal sealed class ReadProgress : IAsyncDisposable
     private long _since;
     private bool _waiting;
 
-    // A reading on the clock given, until the token ends, for the next byte or for one whole frame. The hooks are for
-    // the tests of the engine: before each socket read, after a read that returned bytes and before they are taken, and
-    // before the decision at the timeout.
+    // Within what time a message has to be whole, and since when it counts; null while none has to.
+    private (long Since, TimeSpan Time)? _end;
+
+    // A reading on the clock given, until the token ends. The hooks are for the tests of the engine: before each socket
+    // read, after a read that returned bytes and before they are taken, and before the decision at the timeout.
     public ReadProgress(TimeProvider time, TimeSpan timeout, CancellationToken ending, Action? beforeRead = null,
-        Func<CancellationToken, ValueTask>? beforeTake = null, Func<Socket, ValueTask>? beforeDecision = null,
-        bool wholeFrame = false)
+        Func<CancellationToken, ValueTask>? beforeTake = null, Func<Socket, ValueTask>? beforeDecision = null)
     {
         _time = time;
         _timeout = timeout;
-        _wholeFrame = wholeFrame;
         _ending = ending;
         _beforeRead = beforeRead;
         _beforeTake = beforeTake;
         _beforeDecision = beforeDecision;
         _timer = PeerDeadline.CreateTimer(time, static state => ((ReadProgress)state!).Expire(), this);
         _endingRegistration = ending.UnsafeRegister(static state => ((ReadProgress)state!).End(), this);
+    }
+
+    // For the reader, between two waits: from now on every wait ends once the time given has passed, whatever came and
+    // whether the reader waited meanwhile; null when the message is whole.
+    public void EndAfter(TimeSpan? time)
+    {
+        lock (_gate)
+        {
+            _end = time is { } given ? (_time.GetTimestamp(), given) : null;
+        }
     }
 
     // Before each socket receive: the wait counts from now unless it already does, the timer is armed for what is left
@@ -53,10 +62,9 @@ internal sealed class ReadProgress : IAsyncDisposable
 
         lock (_gate)
         {
-            var now = _time.GetTimestamp();
             if (!_waiting)
             {
-                _since = now;
+                _since = _time.GetTimestamp();
                 _waiting = true;
             }
 
@@ -65,7 +73,7 @@ internal sealed class ReadProgress : IAsyncDisposable
                 _receive = new CancellationTokenSource();
             }
 
-            _timer.Change(PeerDeadline.TimerDelay(_timeout - _time.GetElapsedTime(_since, now)), Timeout.InfiniteTimeSpan);
+            _timer.Change(PeerDeadline.TimerDelay(Left()), Timeout.InfiniteTimeSpan);
             token = _receive.Token;
         }
 
@@ -79,7 +87,7 @@ internal sealed class ReadProgress : IAsyncDisposable
     {
         lock (_gate)
         {
-            BytesCame();
+            _waiting = false;
         }
 
         return _beforeTake?.Invoke(_ending) ?? ValueTask.CompletedTask;
@@ -101,12 +109,12 @@ internal sealed class ReadProgress : IAsyncDisposable
         {
             if (returnsAtOnce)
             {
-                BytesCame();
+                _waiting = false;
 
                 return true;
             }
 
-            return _time.GetElapsedTime(_since) < _timeout;
+            return Left() > TimeSpan.Zero;
         }
     }
 
@@ -126,14 +134,17 @@ internal sealed class ReadProgress : IAsyncDisposable
         await _timer.DisposeAsync().ConfigureAwait(false);
     }
 
-    // Under the lock: the wait for a byte ends, so the time until the next one does not count. The wait for a whole frame
-    // goes on until Stop, whatever part of the frame came.
-    private void BytesCame()
+    // Under the lock: what is left of the current wait, until the silence or the end, whichever comes first.
+    private TimeSpan Left()
     {
-        if (!_wholeFrame)
+        var silence = _timeout - _time.GetElapsedTime(_since);
+        if (_end is not { } end)
         {
-            _waiting = false;
+            return silence;
         }
+
+        var whole = end.Time - _time.GetElapsedTime(end.Since);
+        return whole < silence ? whole : silence;
     }
 
     // The timer may wake early or for an earlier wait: the clock decides, and what is left arms it again.
@@ -148,7 +159,7 @@ internal sealed class ReadProgress : IAsyncDisposable
                 return;
             }
 
-            var left = _timeout - _time.GetElapsedTime(_since);
+            var left = Left();
             if (left > TimeSpan.Zero)
             {
                 _timer.Change(PeerDeadline.TimerDelay(left), Timeout.InfiniteTimeSpan);

@@ -88,8 +88,9 @@ when capacity returns.
 
 Suppose a machine loses power, or a network cable is pulled. Nothing tells the other end that
 the connection is gone. So each end listens for the other: a node with nothing to send still
-sends a small heartbeat every 10 seconds, and a node that receives nothing for 30 seconds
-treats the other as lost. That time is `PeerSilenceTimeout`. Every byte that arrives starts it
+sends a small heartbeat every few seconds, and a node that receives nothing for a while
+treats the other as lost. That time is `PeerSilenceTimeout`: 30 seconds on a master and 20 on a
+child, unless you set it. Every byte that arrives starts it
 again, and a byte has arrived once it reaches the machine, even when the instance there is too
 busy to read it.
 
@@ -99,15 +100,15 @@ the reason `MasterTimeout`. It still answers local reads, which may be stale.
 **A master that hears nothing from a child** ends the connection of that child and goes on
 without it.
 
-Either way the child has lost its [locks](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent),
-and you [open a new child](#when-a-child-falls-behind-or-disconnects) to go on.
+Either way the child has lost its [locks](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent)
+and [connects again by itself](#when-a-child-falls-behind-or-disconnects).
 
 | What happened to the child | What follows |
 | --- | --- |
 | Its process ended, and its machine runs | The system closes the connection, so the master usually notices at once. |
 | Its machine died | The master notices after its `PeerSilenceTimeout`. |
 | It is cut off from the network, but still runs | Each end notices by itself, after its own `PeerSilenceTimeout`. Until then the child believes that it is connected. |
-| Its process was frozen, in a debugger or a suspended virtual machine | A pause of less than two thirds of the timeout, 20 seconds by default, usually changes nothing. After a longer one the child can find itself disconnected. |
+| Its process was frozen, in a debugger or a suspended virtual machine | A pause of less than two thirds of the master's timeout, 20 seconds by default, usually changes nothing. After a longer one the child can find itself disconnected. |
 | It runs, but blocking calls, such as `Task.Wait`, hold every thread of its thread pool | It sends no heartbeats until a thread is free, so the same holds as for a frozen process. |
 | It is busy with a large change, or waits for memory | It still sends heartbeats, so it is not silent. But the master disconnects it if it has not applied a change within the master's `SlowPeerTimeout`. |
 
@@ -116,8 +117,10 @@ The default suits most applications. If you change it, change it on the node tha
 - **Shorten it** when callers wait for locks that a dead child may hold. Do so on the master and
   on its children alike, since a child that is cut off goes on working
   [under a lock it has lost](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent)
-  until it notices by itself. The price is that a healthy node that pauses can be disconnected
-  too, and a child then has to load all its data again.
+  until it notices by itself. Keep the value of a child at two thirds of the master's, or below,
+  as the defaults do: the child then usually notices before its locks go on. The price is that a
+  healthy node that pauses can be disconnected too. Its child connects again, but its locks are
+  gone and its writes in flight can have an unknown outcome.
 - **Lengthen it** when your machines or your network pause for longer and recover, as a virtual
   machine can while it is moved: on the master for children that pause, on the children for a
   master that pauses, on all of them for the network. Raise `SlowPeerTimeout` on the same nodes.
@@ -132,37 +135,126 @@ of its own timeout. Values from three milliseconds to one day are accepted; othe
 
 ## When a child falls behind or disconnects
 
-Suppose a child pauses for a long garbage collection while orders keep arriving. The master
-keeps accepting writes, keeps one copy of the changes its children still need, and
-disconnects a child that falls too far behind. The other children go on.
+Suppose the network between the nodes fails for a few seconds. The child connects again by itself
+and goes on from the last change it has applied. It loads nothing, and you do nothing. It tries at
+once, then after pauses that grow from 100 milliseconds to 5 seconds, for as long as it is open.
+After a longer outage or a restart of the master you may have to replace the child:
 
-A child does not reconnect by itself. A disconnected child still answers local reads, but they
-may be stale; a `WaitForPositionAsync` for a position the child has not reached fails with
-`SynchronizationTimeout` instead of letting you read older data as current.
-To resume:
+| What happened | What the child does |
+| --- | --- |
+| The network was gone for less than about 30 seconds | It goes on, unless more was written than `PendingDeliveryByteLimit` allows. |
+| The network was gone for a minute, or an hour | It goes on if nothing was written meanwhile. Otherwise it reports `ReloadRequired`. |
+| A durable master was restarted | It goes on if it has every change and nobody writes before it is back. Otherwise it reports `ReloadRequired`. On a busy database, expect that. |
+| A `MemoryOnly` master was restarted | It reports `ReloadRequired`: the master started a new database. |
+| The master moved to another address | It keeps trying the old one. Open a new child with the new `MasterUri`. |
+| Its address now leads to a database of another name | It reports `MasterRefused`. |
+
+Until the child is back it is `Ready` and `Disconnected`:
+
+| What you call on a disconnected child | What happens |
+| --- | --- |
+| A read | It answers from what the child has, which may be stale. |
+| `WaitForPositionAsync` | It keeps waiting. It succeeds if the child is back in time, and otherwise fails with `SynchronizationTimeout` instead of letting you read older data as current. |
+| A write, or a lock | It fails with `Unavailable`. Nothing was executed. Try again when the child is connected. |
+| `GetOperationStatusAsync` | It answers `Unknown`. Ask again when the child is connected. |
+
+A new connection does not carry on what was under way when the old one ended:
+
+- **A write.** The database never sends it a second time. `Unavailable` says that it did not run.
+  `IndeterminateOutcome` says that it may have run: once the child is connected, look it up by its
+  operation ID ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)). A write the
+  master had already confirmed only waits until the child has applied it, and succeeds if the child
+  is back in time. If it is not back in time, the write ends in `SynchronizationTimeout` with a
+  `CommittedPosition`: it is saved, so do not repeat it.
+- **A lock.** It is lost, and connecting again does not bring it back.
+  [Take it again](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent) before you go on.
+
+### When a child has to load again
+
+While a child is away, the master keeps the changes it misses: for 30 seconds (`SlowPeerTimeout`),
+and up to `PendingDeliveryByteLimit`. The same limits hold for a connected child that is slow. Past
+them the master disconnects it. The other children go on.
+
+When the master no longer has what the child lacks, only a new load helps. The child then reports
+`Disconnected` with the reason `ReloadRequired`. It still answers reads, but they are stale and stay
+so: the child does not load again by itself yet. Watch for this reason, for example in a health
+check:
+
+```csharp
+var needsNewChild = child.GetLocalStatus().Reason == LatticeStatusReasonEnum.ReloadRequired;
+```
+
+Until you replace the child, no wait for a newer position on it succeeds. Most take their full time,
+10 seconds by default, before they fail; one for a position of a new database fails at once with
+`HistoryMismatch`. Replace it like this:
 
 1. If a write was in flight, keep its operation ID and its inputs, outside the process if you
    will restart it.
 2. Dispose the child and open a new one with the same options. It loads the current data.
    If the database comes from dependency injection, restart the process: it opens a new child.
-3. Check the outcome of that write on the new child, since a disconnected one cannot know it
-   ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)). If you held a lock,
-   [take it again first](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent).
+3. Check the outcome of that write on the new child. If the lookup fails with `HistoryMismatch`, the
+   master started a new database and the write is gone with the old one. Read what the database
+   holds now and decide whether to make it again.
+
+[ReconnectSample.cs](../../src/Moltaro.Lattice.Samples/Replication/ReconnectSample.cs) shows a child
+that loses its master and is then replaced.
+
+A child has to load again when:
+
+- the child was away longer than the limits allow, and changes were made meanwhile;
+- a `MemoryOnly` master was opened again, since it starts a new database;
+- a durable master was opened again, and the child lacked a change or somebody wrote before it was
+  back;
+- PostgreSQL failed over and lost writes that the child holds;
+- the child connects through a proxy that closes the connection normally when the child is cut off.
+  The master then takes the child for closed and keeps nothing for it.
+
+### When the master refuses the child
+
+`MasterRefused` says that the child reached something that will not serve it: a master of another
+`DatabaseName`, an instance that is not a master, or another version of Lattice. Correct the
+address, the name or the version. The child asks again every 5 seconds, so it comes back by itself
+once the master accepts it. If the mistake is in the options of the child, open it again with the
+right ones.
+
+If a child stays `Disconnected` with any reason other than `MasterRefused` or `ReloadRequired`, it
+has not got a usable answer from a master since. The reason says how the connection ended, not why
+the child is not back. Check the address, the port and whether the master runs. If it does, compare
+the versions of Lattice on both nodes: a master of a very different version cannot read what the
+child asks, and hangs up without an answer.
+
+### How often a child tries
+
+Keep the defaults unless you have many children or need them back sooner. A child that loses its
+master tries at once. `ShortestReconnectPause`, 100 milliseconds, is the pause after the first failed
+attempt. Each further pause is twice as long, up to `LongestReconnectPause`, 5 seconds. A connection
+that is lost again within `LongestReconnectPause` counts as a failed attempt. So on a network that
+fails again and again the pauses grow too, up to `LongestReconnectPause`. A child that opens pauses
+in the same way until its `OpenTimeout` has passed. Shorter pauses find the master sooner and cost it
+more attempts from every child while it starts. Lengthen them if many children together burden a
+master that is starting.
+Keep `LongestReconnectPause` well below the master's `SlowPeerTimeout`: a child that comes back
+later than that needs a new load if anything was written. Values from one millisecond to one day are
+accepted, the shortest not above the longest; others give `InvalidConfiguration`.
 
 ### Delivery settings on the master
 
 Start with the defaults. Change them only when a normal burst or a long initial load
-disconnects a child you want to keep, or when children that start together fail to open.
+disconnects a child you want to keep, when your network fails for longer than 30 seconds, or
+when children that start together fail to open.
 
 - `PendingDeliveryByteLimit` is how much change history each child may have outstanding,
   plus its single largest change. It defaults to the smaller of 32 MiB and one fifth of the
   memory budget. A larger value gives children more room during bursts, and lets the master
   hold more memory outside `MemoryLimit`; the history is shared by all children.
 - `SlowPeerTimeout`, 30 seconds by default, is how long a child has to confirm each change
-  from its publication, even while loading. It also limits a stalled send, and gives all
+  from its publication, even while loading or disconnected. It also limits a stalled send, and gives all
   connections together that long to finish when the master closes. A new connection has a third
   of it to introduce itself. Increase `SlowPeerTimeout` for a long load under writes if the
-  extra retention and longer shutdown are acceptable. Raise `OperationRetention` with it, so
+  extra retention and longer shutdown are acceptable. Raise it, and `PendingDeliveryByteLimit`
+  with it, if your network fails for longer than 30 seconds and the children should go on without a
+  new load. The master then holds more memory for a child that is away. Raise
+  `OperationRetention` with `SlowPeerTimeout`, so
   that a write through a child still reaches the master within the window of its ID; otherwise
   such a write can be refused with `OperationExpired`
   ([writes through a child](writes-and-outcomes.md#writes-through-a-child)).
@@ -209,9 +301,11 @@ new object: check on demand or on a timer, not in a busy loop.
 | Observation | What to check |
 | --- | --- |
 | `Connected` with `Memory` or `RootSlots` | The child waits for space to receive or apply a change. Check its budget and let long reads finish; it resumes when space returns. |
-| `Ready` and `Disconnected` | `MasterClosed` is an orderly end of the stream, `ConnectionLost` a transport loss, `Unknown` no more specific cause. Replace the child, then check the outcome of writes that were in flight. |
+| `Ready` and `Disconnected` | The child [connects again by itself](#when-a-child-falls-behind-or-disconnects). `MasterClosed`: the master was closed. `ConnectionLost`: the connection broke. `Unknown`: the cause is not known. If it lasts, check the address, the network and the version of the master. |
 | `MasterTimeout` | The child read no byte from its master in time. Check the connection and the load on both nodes. |
-| `WriteTimeout` | A forwarded write or lookup timed out after the sender took it, and the child disconnected. Check outstanding writes on a connected node. |
+| `WriteTimeout` | A forwarded write or lookup timed out after the sender took it, and the child disconnected. Look up the write once it is connected again. |
+| `MasterRefused` | The master is another database, not a master, or another version. [Correct it](#when-the-master-refuses-the-child); the child then comes back by itself. |
+| `ReloadRequired` | The child cannot go on, and its reads stay stale. [Close it and open a new one](#when-a-child-has-to-load-again). |
 | `Faulted` | The instance cannot serve further data operations. Resolve outstanding write outcomes and close it. |
 
 - `MemoryUsedBytes` against `MemoryLimitBytes` shows the budget; the charge can exceed the

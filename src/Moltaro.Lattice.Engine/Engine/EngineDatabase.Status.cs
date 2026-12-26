@@ -14,7 +14,7 @@ internal sealed partial class EngineDatabase
             var ready = state == LatticeDatabaseStateEnum.Ready;
             var hasBudget = state is not (LatticeDatabaseStateEnum.Created or LatticeDatabaseStateEnum.Closed);
             var parts = ready ? Volatile.Read(ref _instance)?.Parts : null;
-            var follower = ready && child ? Volatile.Read(ref _follower) : null;
+            var follower = ready && child ? _followingLoop?.Current : null;
             var position = parts?.Clock.Position;
             var pending = child ? null : parts?.Delivery.PendingBytes;
             var queued = child ? follower?.QueuedWrites : parts?.Coordinator.QueuedWrites;

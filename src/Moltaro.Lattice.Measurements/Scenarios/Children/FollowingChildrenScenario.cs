@@ -283,7 +283,7 @@ internal static class FollowingChildrenScenario
 
             lock (tail.Writes)
             {
-                cursors = tail.CursorCount;
+                cursors = DeliveryChecks.Connected(tail);
                 pending = tail.PendingBytes;
             }
 

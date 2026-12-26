@@ -187,7 +187,7 @@ Categories must be defined without double-counting; thresholds remain Q14/Q17 wo
 MemoryOnly enforces peak preparation and publication capacity in one instance budget,
 which [the memory budget](#the-memory-budget) below describes. A child
 reports its current pressure through [local status](#status-observations-and-failures).
-Automatic reconnection and reload remain separate work. The [engine contract](milestone-1-engine-contract.md#initial-bounded-settings)
+Automatic reload remains separate work. The [engine contract](milestone-1-engine-contract.md#initial-bounded-settings)
 defines the accounting boundary.
 
 By the owner's decision of 15 November 2026 an entity has no size limit of its own, and the

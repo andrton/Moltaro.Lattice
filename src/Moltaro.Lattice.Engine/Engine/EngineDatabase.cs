@@ -119,8 +119,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // The network of the instance, set under the lock of the state and let go of only by the close: the
     // listener of a master with a ListenUri, set by the open while it is inside the barrier of the close,
     // so that a close that begins meanwhile finds it once the open has left the barrier; and on a child,
-    // the connection to its master, set when the master accepted the child, and the end of the task of
-    // its open, made when the open begins.
+    // while it loads, the connection to its master, set when the master accepted the child, and the end of
+    // the task of its open, made when the open begins.
     private ChildListener? _listener;
 
     // An integrity fault stops the listener inside the operation barrier. Close
@@ -131,12 +131,15 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     private TaskCompletionSource? _loaded;
 
-    // On a child that is Ready: how it follows its master, and the task that does, which the close waits
-    // for. Set under the lock of the state before the state becomes Ready, and let go of only by the
-    // close.
-    private Follower? _follower;
+    // On a child that is Ready: how it stays with its master, with the connection it has, and the task that
+    // does, which the close waits for. Set under the lock of the state before the state becomes Ready, and let
+    // go of only by the close.
+    private volatile FollowingLoop? _followingLoop;
 
     private Task? _following;
+
+    // The number of this instance, by which a master knows a child that comes back while its earlier connection still stands.
+    private readonly Guid _number = Guid.NewGuid();
 
     // Registered at Ready under the state lock. Only admitted turns touch the parts; close
     // joins the cadence outside that lock before returning the arena.
@@ -216,9 +219,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
     // Served on a master and on a child: a master has applied every position it gave out; a child has applied
     // every position of its history up to the one it is at, and a wait for a later one ends when it applies
-    // it or at its timeout, and at once on a child that has lost its master (Positions.PositionClock). It
-    // throws at the call only a mistake of its arguments; the state of the database, a close, a fault,
-    // another history and the loss of the master come through its task, also when no wait is needed.
+    // it or at its timeout, also over a loss of the master and the return to it (Positions.PositionClock). It
+    // throws at the call only a mistake of its arguments; the state of the database, a close, a fault and
+    // another history come through its task, also when no wait is needed.
     public ValueTask WaitForPositionAsync(LatticePosition position, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
         if (!position.IsValid)
@@ -811,7 +814,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _listener = null;
             _aborting = null;
             _master = null;
-            _follower = null;
+            _followingLoop = null;
             _following = null;
             _maintaining = null;
             _checkpointing = null;
@@ -821,6 +824,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _releasing = null;
         }
 
+        // An attempt to come back can have attached its connection after the locks were stopped.
+        _locks.Attach(null);
         _budget.Close();
 
         if (failure is null)
@@ -946,7 +951,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     }
 
     // How often this node asks its peer for a sign of life: a third of the timeout, so that a late one does not end it.
-    private int HeartbeatIntervalMilliseconds => (int)(_options.PeerSilenceTimeout.Ticks / (3 * TimeSpan.TicksPerMillisecond));
+    private int HeartbeatIntervalMilliseconds => (int)(_options.PeerSilenceTimeoutInForce.Ticks / (3 * TimeSpan.TicksPerMillisecond));
 
     // Inside the close barrier, so shutdown finds the listener even if it races startup.
     // A MemoryOnly master needs a new identity only if it accepts children.
@@ -962,7 +967,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var capture = new Capture(parts.Arena, parts.Roots, _epochs, parts.Clock, parts.Writes, parts.Delivery, parts.Tables, hello, SchemaTransfer.Saved(schema));
             var forwarded = new ForwardedWrites(parts.Coordinator, _lifecycle, parts.Tables, parts.Arena, _locks, parts.Clock);
             var listener = ChildListener.Start(listenUri, addresses!, capture, forwarded, _options.OpenTimeout, _options.ConcurrentChildLoadLimit,
-                _options.PeerSilenceTimeout, _testInputs);
+                _options.PeerSilenceTimeoutInForce, _testInputs);
 
             lock (_stateLock)
             {
@@ -984,9 +989,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            await CloseAsync(CancellationToken.None).ConfigureAwait(false);
+            // Decided before the close of the failed open, which would look like one the application asked for.
+            var failure = ChildLoad.OpenFailure(exception, cancellationToken, IsClosed, _options.MasterUri, _options.OpenTimeout);
 
-            var failure = ChildLoad.OpenFailure(exception, cancellationToken, _closing.IsCancellationRequested, _options.MasterUri, _options.OpenTimeout);
+            await CloseAsync(CancellationToken.None).ConfigureAwait(false);
 
             if (ReferenceEquals(failure, exception))
             {
@@ -997,29 +1003,27 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
     }
 
-    // Connects to the master at MasterUri (Child.MasterLink), receives the schema, builds the parts of
+    // Connects to the master at MasterUri (Child.MasterConnector), receives the schema, builds the parts of
     // an empty database with the history of its master, so that the revision of a loaded entity is its
     // revision on the master, places every root it receives under its own lock of the writes
     // (Child.Loading.ChildLoad, RootPlacement), applies the transactions of (S, R] by the same rule
     // (Child.Loading.ReceivedChanges, Child.Following.Follower), and becomes Ready at R. It then follows
-    // its master, and tells it what it applied, until the connection ends or it cannot apply a
-    // transaction; then it stops following and stays Ready at its position (reconnection is not built
-    // yet). The task ends when the open has ended, whatever ended it, and only then: the close waits for
-    // it (_loaded).
+    // its master, and comes back to it after every loss (Child.Following.FollowingLoop), until it closes or
+    // is faulted. The task ends when the open has ended, whatever ended it, and only then: the close waits
+    // for it (_loaded).
     private async Task LoadFromMasterAsync(CancellationToken cancellationToken)
     {
         try
         {
             using var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
             var token = opening.Token;
-            // Validate has checked its form: lattice://host:port, with a port other than 0.
             var masterUri = _options.MasterUri!;
 
             // A child holds nothing before it loads: an empty identity, history zero, an empty
             // fingerprint; it names the database it was given (Replication.HelloBody).
-            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, HeartbeatIntervalMilliseconds, _options.DatabaseName!, LeadershipLine.Empty);
-            var master = await MasterLink.ConnectAsync(masterUri, _options.OpenTimeout, hello, _budget,
-                _testInputs?.DeliveryTime ?? TimeProvider.System, _testInputs?.BeforeChildSocketRead, token).ConfigureAwait(false);
+            var hello = HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, HeartbeatIntervalMilliseconds, _options.DatabaseName!, LeadershipLine.Empty) with { Instance = _number };
+            var connector = new MasterConnector(_options, _budget, _testInputs);
+            var master = await connector.OpenAsync(hello, token).ConfigureAwait(false);
 
             lock (_stateLock)
             {
@@ -1056,8 +1060,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _lifecycle.Enter(LatticeDatabaseStateEnum.CatchingUp);
             }
 
-            var follower = new Follower(master, instance.Forwarder!, _lifecycle, parts.Clock, changes, _budget, _options, _testInputs);
-            var catchUp = await follower.CatchUpAsync(end, token).ConfigureAwait(false);
+            var following = new FollowingLoop(connector, hello, master, end, instance.Forwarder!, _locks, _lifecycle, parts.Clock, changes, _budget,
+                _options, _testInputs);
+            var catchUp = await following.Current.CatchUpAsync(token).ConfigureAwait(false);
 
             lock (_stateLock)
             {
@@ -1067,9 +1072,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 }
 
                 CatchUp = catchUp;
-                _locks.Attach(follower.Locks);
-                _follower = follower;
-                _following = InstanceWorker.Start(() => follower.FollowAsync(_closing.Token));
+                _master = null;
+                following.Start(_closing.Token);
+                _followingLoop = following;
+                _following = InstanceWorker.Start(() => following.RunAsync(_closing.Token));
                 BecomeReady();
             }
         }
@@ -1300,7 +1306,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         {
             // Never promise a child that every missing reply means non-execution.
             _aborting = _listener?.StopAsync(abort: true);
-            if (_follower is { } follower)
+            if (_followingLoop?.Current is { } follower)
             {
                 follower.EndRequests();
                 _closing.Cancel();

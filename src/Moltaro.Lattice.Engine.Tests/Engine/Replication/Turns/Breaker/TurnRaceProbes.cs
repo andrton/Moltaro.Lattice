@@ -93,8 +93,9 @@ public sealed class TurnRaceProbes
 
             await Eventually.HoldsAsync(() => turns.Held == 0 && turns.Waiting == 0 && master.Counters.ActiveCaptures == 0,
                 $"The turns did not settle: held {turns.Held}, waiting {turns.Waiting}, captures {master.Counters.ActiveCaptures}.");
-            await Eventually.HoldsAsync(() => TurnMaster.Cursors(master) == staying.Count,
-                $"The master has {TurnMaster.Cursors(master)} cursors for {staying.Count} children that stayed.");
+            // A peer that resets after its load was sent leaves the claim of a child that may come back.
+            await Eventually.HoldsAsync(() => TurnMaster.Cursors(master) - TurnMaster.Claims(master) == staying.Count,
+                $"The master has {TurnMaster.Cursors(master)} cursors, {TurnMaster.Claims(master)} of them claims, for {staying.Count} children that stayed.");
             Assert.InRange(maxCaptures, 1, limit);
             Assert.InRange(maxHeld, 1, limit);
         }

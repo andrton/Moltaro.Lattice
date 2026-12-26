@@ -88,7 +88,7 @@ public sealed class LockFrameTests
         Assert.Equal(Protocol.MaxFrame, requests[2].Bytes.Length);
         foreach (var frame in requests.Concat(replies))
         {
-            Assert.Equal(7, frame.ProtocolVersion);
+            Assert.Equal(8, frame.ProtocolVersion);
             Assert.Equal(0U, frame.Flags);
             Assert.Equal(0UL, frame.CorrelationId);
         }
@@ -116,7 +116,10 @@ public sealed class LockFrameTests
     {
         var damaged = false;
         await using var master = await OpenMasterAsync(PieceSchema.Schema);
-        await using var child = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { ChildSocketSend = SendAsync });
+
+        // Behind a link the child stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await OpenChildAsync(link.Address, new EngineTestInputs { ChildSocketSend = SendAsync });
         await WaitForAcknowledgementAsync(master);
         var holder = await child.Locks.AcquireExclusiveAsync(Team);
         var lost = holder.LockLostToken;

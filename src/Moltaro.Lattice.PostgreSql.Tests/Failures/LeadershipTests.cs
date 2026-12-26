@@ -95,6 +95,22 @@ public sealed class LeadershipTests(PostgreSqlDatabase database) : IClassFixture
         Assert.Null(reopened.Set("Item").Get(Key(2)));
     }
 
+    // The master has not noticed the end of its session yet when it releases the leadership.
+    [PostgreSqlFact]
+    public async Task A_master_that_closes_right_after_its_session_was_ended_reports_Unavailable_and_leaves_its_writes_in_a_free_store()
+    {
+        var master = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, "ended_at_close"));
+        var items = master.Set("Item");
+        await items.InsertAsync(Item(items, 1, 1));
+        Assert.True(await database.EndLeadershipAsync("ended_at_close"));
+
+        var failure = await Assert.ThrowsAsync<LatticeException>(() => master.CloseAsync().AsTask().WaitAsync(TestWait.Bound));
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
+        Assert.Equal(new Dictionary<int, int> { [1] = 1 }, await StoredAsync(database.ConnectionString, "ended_at_close"));
+    }
+
     private static ulong Sequence(LatticePosition position) => TestSupport.Positions.PositionSequence.Of(position);
 
     // Another master opens the store as soon as the ended session has let it go.

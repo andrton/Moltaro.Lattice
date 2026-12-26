@@ -86,7 +86,8 @@ internal static class Program
         }));
     }
 
-    // Holds the lock until it is lost, then reports whether the loss token was set and how the child is connected.
+    // Holds the lock until it is lost, then reports whether the loss token was set and, once the child is back at its master,
+    // whether it is back without the lock, which another child holds.
     private static async Task WatchLockAsync(Uri address)
     {
         await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
@@ -99,9 +100,25 @@ internal static class Program
         await using var held = await child.Locks.AcquireExclusiveAsync(NodeLock.Name, TestWait.Bound);
         Console.WriteLine(JsonSerializer.Serialize(true));
         Console.WriteLine(JsonSerializer.Serialize(held.LockLostToken.WaitHandle.WaitOne(TestWait.Bound)));
-        SpinWait.SpinUntil(() => child.GetLocalStatus().Connection == LatticeConnectionStateEnum.Disconnected, TestWait.Bound);
-        Console.WriteLine(JsonSerializer.Serialize(child.GetLocalStatus().Connection));
+        Console.WriteLine(JsonSerializer.Serialize(await IsBackWithoutTheLockAsync(child)));
         Console.ReadLine();
+    }
+
+    // The parent bounds the attempts: without its master a child refuses each with Unavailable.
+    private static async Task<bool> IsBackWithoutTheLockAsync(ILatticeDatabase child)
+    {
+        while (true)
+        {
+            try
+            {
+                await using var attempt = await child.Locks.TryAcquireExclusiveAsync(NodeLock.Name);
+                return attempt is null;
+            }
+            catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.Unavailable)
+            {
+                await Task.Delay(10);
+            }
+        }
     }
 
     private static async Task RunMasterAsync(string command, string store)

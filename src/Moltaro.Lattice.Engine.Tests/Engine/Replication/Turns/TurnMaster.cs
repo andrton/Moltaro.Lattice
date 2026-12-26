@@ -42,4 +42,14 @@ internal static class TurnMaster
             return delivery.CursorCount;
         }
     }
+
+    // The cursors among them whose connection was lost: the claims of children that may come back.
+    public static int Claims(EngineDatabase master)
+    {
+        var delivery = master.Parts!.Delivery;
+        lock (delivery.Writes)
+        {
+            return delivery.ClaimCount;
+        }
+    }
 }

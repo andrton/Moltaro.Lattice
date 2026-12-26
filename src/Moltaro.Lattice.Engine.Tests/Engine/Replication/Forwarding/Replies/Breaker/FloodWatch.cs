@@ -166,15 +166,15 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
     }
 
     // Where the stream of the peer stood: the frames the peer handed its socket in sends that completed, those the
-    // master received, and the bytes that had arrived at the master and were not taken.
+    // master received, and the bytes it had received and not taken.
     private string Stream(ChildConnection connection)
     {
         var frames = ConnectionProbe.Frames(connection);
         var received = (ulong)typeof(FrameConnection).GetField("_expected", Private)!.GetValue(frames)! - 1;
-        var unread = frames.ArrivedBytes - frames.TakenBytes;
+        var unread = ConnectionProbe.Unread(frames);
 
         return $"The peer had handed its socket {nodes.Peer.Peer.NextStreamSequence - 1} frames of its stream in sends that completed, the master had received "
-            + $"{received}, and {unread} bytes had arrived at the master and were not taken, {(frames.HoldsFrame ? "a whole frame" : "no whole frame")} among them.";
+            + $"{received}, and {unread} bytes were received and not taken, {(frames.HoldsFrame ? "a whole frame" : "no whole frame")} among them.";
     }
 
     // What TCP of the whole system counted during the wait that tells of lost segments and of its memory: the counters

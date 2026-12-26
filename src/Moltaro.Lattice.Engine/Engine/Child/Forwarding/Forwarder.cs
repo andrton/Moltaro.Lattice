@@ -14,29 +14,9 @@ using Moltaro.Lattice.Storage.Roots;
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
 // The writes of a child: each is forwarded to its master over the one connection of the child, and the
-// call returns once the master has executed it and this child has applied it
-// (docs/decisions/replication-and-hosting.md, "Completion of a write forwarded through a child";
-// docs/decisions/session-consistency.md). docs/design/milestone-1-engine-contract.md, "A write through a
-// child", walks through the path across the two nodes, the steps of a call, a write batch and how a call
-// ends.
-//
-// A write carries no position it depends on: the master never waits for one before it executes it.
-// The token can withdraw a call until ChildSender takes it. A refusal before admission leaves
-// no request behind. Each stage decides by the precedence of
-// docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance". A committed write succeeds
-// only when this child has applied it within its budget and still serves at that decision; a wait for the
-// application that ends any other way, the close of the child included, ends in SynchronizationTimeout
-// with the committed position, never as not executed, since the write must not be repeated. A write
-// batch is one call and one request, applied at its one position, and no part of it is acknowledged. A
-// write reserves the estimate of a write unit before its request is encoded and the encoded length of
-// the request before it is queued. The estimate and batch input return at the reply.
-// PendingRequests keeps the encoded body charged while the sender still owns it.
-// A refusal before admission returns all reservations here or in the batch builder. A single delete
-// that the memory of the child cannot hold takes the reserve for one delete instead (DeleteReserve).
-//
-// The child's SlowPeerTimeout spans queuing, sending and the master's answer.
-// The separate wait for application uses the synchronization timeout of the
-// child. Loss, a fault and close also end that wait.
+// call returns once the master has executed it and this child has applied it. docs/design/milestone-1-engine-contract.md,
+// "A write through a child", walks through the steps of a call, a write batch and how a call ends, and "The lifecycle of an
+// instance" gives the precedence each stage decides by. No lock of its own: the queue of a connection is PendingRequests.
 internal sealed class Forwarder
 {
     private readonly PositionClock _clock;
@@ -54,8 +34,8 @@ internal sealed class Forwarder
 
     private readonly DeleteReserve _deleteReserve;
 
-    // The sender of the connection while the child follows its master; null before and once it has lost
-    // it (Following.Follower).
+    // The sender of the connection while the child follows its master; null before, and from a loss until the child is back
+    // (Following.Follower). A call keeps the sender it began with, so that it never finds the queue of a later connection.
     private volatile ChildSender? _sender;
 
     public Forwarder(PositionClock clock, InstanceLifecycle lifecycle, TimeSpan synchronizationTimeout, TimeSpan slowPeerTimeout,
@@ -86,18 +66,9 @@ internal sealed class Forwarder
     // For the inspection of the tests: the arrays the calls of the connection hold beside their bodies.
     public void ReportHeld(List<HeldArray> held) => _sender?.ReportHeld(held);
 
-    // The child has lost its master: every write from now on is Unavailable, and a wait for a position it
-    // has not reached or for the reserve for one delete ends at once (Lost in the lifecycle, the wake of the
-    // clock, the stop of the reserve). Called once the follower has published what it applied, and before the
-    // child ends its side of the connection, so that the master's close, which waits for that, finds the child
-    // marked.
-    public void LoseMaster()
-    {
-        _sender = null;
-        _lifecycle.Lose();
-        _clock.WakeAll();
-        _deleteReserve.Stop();
-    }
+    // The child has lost its master: a write is Unavailable until the next Attach. Called once the queue of the connection
+    // has stopped and before the child ends its side of it.
+    public void Detach() => _sender = null;
 
     // A write of the child (docs/design/milestone-1-engine-contract.md, "A write through a child"). The values
     // are those of a complete entity for an insert, a replace and an upsert, and null for a delete. Every
@@ -127,7 +98,7 @@ internal sealed class Forwarder
             }
             else if (kind != WriteKindEnum.Delete)
             {
-                throw RefusalForMemory(RootWriter.RefusalForMemory(table.Layout), cancellationToken);
+                throw RefusalForMemory(sender, RootWriter.RefusalForMemory(table.Layout), cancellationToken);
             }
 
             var request = new OutgoingMessage();
@@ -146,12 +117,12 @@ internal sealed class Forwarder
 
             if (kind != WriteKindEnum.Delete)
             {
-                throw RefusalForMemory(RootWriter.RefusalForMemory(table.Layout), cancellationToken);
+                throw RefusalForMemory(sender, RootWriter.RefusalForMemory(table.Layout), cancellationToken);
             }
 
             if (request.FrameCount != 1)
             {
-                throw RefusalForMemory(RefusalOfLongDelete(table), cancellationToken);
+                throw RefusalForMemory(sender, RefusalOfLongDelete(table), cancellationToken);
             }
 
             Release(estimate);
@@ -194,7 +165,7 @@ internal sealed class Forwarder
             var total = checked(call.RequestBytes - request.ReferredLength + AttemptBytes(attempted));
             if (!_budget.TryReserveTakingIdle(total))
             {
-                throw RefusalForMemory(WriteRejection.Of(LatticeLimitEnum.Memory), cancellationToken);
+                throw RefusalForMemory(sender, WriteRejection.Of(LatticeLimitEnum.Memory), cancellationToken);
             }
 
             charge.Take(request.ReferredLength);
@@ -259,7 +230,7 @@ internal sealed class Forwarder
 
             try
             {
-                waited = await _deleteReserve.TakeAsync(started, cancellationToken).ConfigureAwait(false);
+                waited = await _deleteReserve.TakeAsync(started, call.Sender.Disconnected, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -300,7 +271,7 @@ internal sealed class Forwarder
 
             if (!_deleteReserve.TryReserve(bytes))
             {
-                throw RefusalForMemory(RootWriter.RefusalForMemory(table.Layout), cancellationToken);
+                throw RefusalForMemory(call.Sender, RootWriter.RefusalForMemory(table.Layout), cancellationToken);
             }
 
             reserved = true;
@@ -327,11 +298,11 @@ internal sealed class Forwarder
     // decision at the call, so the call is decided again with it as the evidence read first: a close, a
     // fault, a loss of the master or a token that came meanwhile outranks it, and the closed charge of the
     // budget never decides the outcome alone. WriteRejected with Memory otherwise.
-    private Exception RefusalForMemory(LatticeException memory, CancellationToken cancellationToken)
+    private Exception RefusalForMemory(ChildSender sender, LatticeException memory, CancellationToken cancellationToken)
     {
         _testInputs?.BeforeChildMemoryRefusalDecision?.Invoke();
 
-        return RefusalAtCall(_sender, cancellationToken) ?? memory;
+        return RefusalAtCall(sender, cancellationToken) ?? memory;
     }
 
     private void Release(long estimate)
@@ -395,7 +366,7 @@ internal sealed class Forwarder
             return refusal;
         }
 
-        return disconnected || state.IsLost ? NoMaster() : null;
+        return disconnected ? NoMaster() : null;
     }
 
     // A refused call never entered the queue. Rank its token and the instance
@@ -537,7 +508,7 @@ internal sealed class Forwarder
         catch (Exception exception) when (exception is LatticeException or ObjectDisposedException)
         {
             // A late position may be visible when the caller observes a timeout. The underlying
-            // failure names what ended the wait: the timeout, the loss of the master, a fault or the close.
+            // failure names what ended the wait: the timeout, a fault, the close, or a failover that lost the write.
             var reason = exception is ObjectDisposedException ? "This child closed before the wait began." : exception.Message;
             throw new LatticeException(
                 LatticeErrorEnum.SynchronizationTimeout,

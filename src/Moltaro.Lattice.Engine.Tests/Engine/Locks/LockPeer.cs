@@ -14,6 +14,9 @@ internal sealed class LockPeer
 {
     private int _retirements;
 
+    // What the application calls on the child.
+    private readonly AdvisoryLocks _locks;
+
     public LockPeer(ulong history = 1, TimeSpan? slow = null, Action? notify = null, Action? retire = null,
         Func<ControlledTime, TimeProvider>? childTime = null)
     {
@@ -34,6 +37,8 @@ internal sealed class LockPeer
             Interlocked.Increment(ref _retirements);
             retire?.Invoke();
         }, new MemoryBudget());
+        _locks = new AdvisoryLocks(Options, lifecycle, time);
+        _locks.Attach(Client);
     }
 
     public ControlledTime Time { get; } = new();
@@ -66,8 +71,17 @@ internal sealed class LockPeer
     }
 
     public Task<ILatticeLockHandle?> Request(string name = "team", LatticeLockModeEnum mode = LatticeLockModeEnum.Exclusive,
-        TimeSpan timeout = default, bool tryOnly = false, CancellationToken cancellationToken = default) =>
-        Client.AcquireAsync(name, mode, timeout, tryOnly, cancellationToken).AsTask();
+        TimeSpan timeout = default, bool tryOnly = false, CancellationToken cancellationToken = default)
+    {
+        var shared = mode == LatticeLockModeEnum.Shared;
+
+        if (tryOnly)
+        {
+            return (shared ? _locks.TryAcquireSharedAsync(name, timeout, cancellationToken) : _locks.TryAcquireExclusiveAsync(name, timeout, cancellationToken)).AsTask();
+        }
+
+        return (shared ? _locks.AcquireSharedAsync(name, timeout, cancellationToken) : _locks.AcquireExclusiveAsync(name, timeout, cancellationToken)).AsTask()!;
+    }
 
     public async Task<LockRequest> NextAsync()
     {

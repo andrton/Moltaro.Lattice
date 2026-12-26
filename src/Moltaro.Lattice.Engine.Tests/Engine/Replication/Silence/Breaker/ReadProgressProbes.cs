@@ -22,7 +22,10 @@ public sealed class ReadProgressProbes
             SilenceTime = new ControlledTime(),
             DeliveryTime = new ControlledTime(),
         });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { SilenceTime = time });
+
+        // Behind a link the child stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { SilenceTime = time });
         await AwaitReceiveAsync(time);
         var original = child.Position;
 
