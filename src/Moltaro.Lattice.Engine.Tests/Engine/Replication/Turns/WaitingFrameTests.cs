@@ -32,8 +32,7 @@ public sealed class WaitingFrameTests
         await TurnMaster.WaitingAsync(master, 3);
 
         // No turn frees: nothing is sent, however long they wait short of the OpenTimeout of the master.
-        time.Advance(OpenTimeout - Tick);
-        time.DeliverDueTimers();
+        await time.AdvanceOnceArmedAsync(OpenTimeout, OpenTimeout - Tick, timers: 3);
         Assert.Equal(3, master.LoadTurns!.Waiting);
         Assert.All(new[] { first, second, third }, child => Assert.Empty(child.FromMaster));
 
