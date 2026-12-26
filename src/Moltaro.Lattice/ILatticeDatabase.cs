@@ -64,9 +64,13 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     ValueTask<LatticeOperationStatus> GetOperationStatusAsync(LatticeOperationId id, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// The schema of the database. A child has the schema of its master, and keeps answering while it
-    /// loads the database again.
+    /// The schema of the database. A child has the schema its master had when the child was opened, for
+    /// as long as it is open. The property answers also while a child loads the database again.
     /// </summary>
+    /// <remarks>
+    /// When the master is opened again with another schema, the child does not take it and reports
+    /// <see cref="LatticeStatusReasonEnum.SchemaChanged"/>.
+    /// </remarks>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/>: the open has not completed, or the database is
     /// faulted.
@@ -200,7 +204,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// While its connection remains usable, it resumes applying in order when it can hold
     /// the first blocked change. A child that loses its master comes back by itself, and loads the
     /// database again when it has to (<see cref="LatticeStatusReasonEnum.ReloadRequired"/>): it is
-    /// not opened again.
+    /// not opened again, unless the master has another schema
+    /// (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>).
     /// </para>
     /// <para>
     /// Background maintenance, the listener and replication workers run without the execution

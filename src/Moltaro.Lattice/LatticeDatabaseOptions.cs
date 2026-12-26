@@ -482,8 +482,10 @@ public sealed class LatticeDatabaseOptions
     /// at once (<see cref="ShortestReconnectPause"/>).
     /// </para>
     /// <para>
-    /// A ready child pauses for this long from the first time when an earlier attempt would not
-    /// help: when its master refuses it (<see cref="LatticeStatusReasonEnum.MasterRefused"/>).
+    /// Once it has been ready, a child pauses for this long from the first time when an earlier
+    /// attempt would not help: when its master refuses it
+    /// (<see cref="LatticeStatusReasonEnum.MasterRefused"/>) or has another schema
+    /// (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>).
     /// </para>
     /// <para>
     /// <see cref="Validate"/> and opening refuse a value below one millisecond, above one day or

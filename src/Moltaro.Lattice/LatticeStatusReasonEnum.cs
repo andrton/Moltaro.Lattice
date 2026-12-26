@@ -60,10 +60,17 @@ public enum LatticeStatusReasonEnum
     /// fails at once.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// A child that loads the database again has let go of its old data. If such a child is refused, it
+    /// is <see cref="LatticeDatabaseStateEnum.Connecting"/> with this reason and has nothing to serve:
+    /// reads wait as <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/> says.
+    /// </para>
+    /// <para>
     /// A master whose version is too different to read the request of the child ends the connection
     /// without an answer. The child then keeps the reason of its loss, such as
     /// <see cref="MasterClosed"/>, <see cref="ConnectionLost"/> or <see cref="MasterTimeout"/>: it says
     /// how the connection ended, not why the child is not back.
+    /// </para>
     /// </remarks>
     MasterRefused = 9,
 
@@ -73,7 +80,8 @@ public enum LatticeStatusReasonEnum
     /// in-memory master was opened again, a durable master was opened again and the child lacked a
     /// change or somebody wrote before it was back, or a failover of the store lost writes. The child
     /// loads the current data by itself. Until the first of it arrives, the child stays ready for local
-    /// reads, which are stale.
+    /// reads, which are stale. A master with another schema is not this reason but
+    /// <see cref="SchemaChanged"/>: the child cannot load that database.
     /// </summary>
     /// <remarks>
     /// The child reports this reason from the answer of its master until the load begins, also while it
@@ -95,4 +103,25 @@ public enum LatticeStatusReasonEnum
     /// database.
     /// </remarks>
     ViewCallback = 11,
+
+    /// <summary>
+    /// The master has another schema than this child, for example because it was opened again by a new
+    /// version of the application. A child keeps the schema it was opened with and cannot load this
+    /// database. It stays ready for local reads, which are stale, for as long as it still has its old
+    /// data. Close it and open a new one, which takes the schema of the master.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The child asks again every <see cref="LatticeDatabaseOptions.LongestReconnectPause"/>. Once a
+    /// master has the schema of the child again, as after a deployment that was rolled back, the child
+    /// goes on by itself. Until a master answers, the reason stays, also when an attempt reaches nobody.
+    /// </para>
+    /// <para>
+    /// A child that loads the database again has let go of its old data. If it meets another schema then,
+    /// because its connection was lost during the load, it is
+    /// <see cref="LatticeDatabaseStateEnum.Connecting"/> with this reason and has nothing to serve: reads
+    /// wait as <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/> says.
+    /// </para>
+    /// </remarks>
+    SchemaChanged = 12,
 }

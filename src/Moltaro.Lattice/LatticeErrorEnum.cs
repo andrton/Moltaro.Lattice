@@ -114,7 +114,9 @@ public enum LatticeErrorEnum
     /// </para>
     /// <para>
     /// A child that has lost its master reports every write and lock request so until it is
-    /// connected again. It connects by itself, and goes on serving its reads meanwhile.
+    /// connected again. It connects by itself, and goes on serving its reads meanwhile. Only a master
+    /// with another schema needs you (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>): close the
+    /// child and open a new one.
     /// </para>
     /// <para>
     /// A child that was away for too long loads the whole database again by itself. During that load a
@@ -122,7 +124,9 @@ public enum LatticeErrorEnum
     /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>, and a write or a lock request reports it
     /// at once and was not executed. An enumeration or a search that began before the load reports it at
     /// its next step: begin it again. Look at <see cref="ILatticeDatabase.GetLocalStatus"/>: a child that
-    /// is not <see cref="LatticeDatabaseStateEnum.Faulted"/> becomes ready again by itself.
+    /// is not <see cref="LatticeDatabaseStateEnum.Faulted"/> becomes ready again by itself, except from
+    /// a master that refuses it (<see cref="LatticeStatusReasonEnum.MasterRefused"/>) or has another
+    /// schema (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>).
     /// </para>
     /// </remarks>
     Unavailable = 9,
@@ -158,10 +162,11 @@ public enum LatticeErrorEnum
     /// <remarks>
     /// A child that has lost its master may itself hold the replaced database. Before you drop the
     /// position, look at <see cref="ILatticeDatabase.GetLocalStatus"/>: unless the child is
-    /// connected, wait on another node, or until this one is connected again. Positions of different
-    /// histories are never compared. A store remembers the last 1,000 times a master opened it and wrote
-    /// something, the current one among them. A master refuses a position from before them as
-    /// well, though its write was not lost.
+    /// connected, wait on another node, or until this one is connected again. A child whose master has
+    /// another schema (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>) does not connect again: close
+    /// it, open a new one and wait there. Positions of different histories are never compared. A store
+    /// remembers the last 1,000 times a master opened it and wrote something, the current one among
+    /// them. A master refuses a position from before them as well, though its write was not lost.
     /// </remarks>
     HistoryMismatch = 12,
 
