@@ -187,7 +187,7 @@ database:
 | | Its old data, until the new data begins to arrive | The load |
 | --- | --- | --- |
 | Status | `Ready`, `Disconnected`, reason `ReloadRequired` | `Loading`, then `CatchingUp` |
-| A read | It answers at once. What it returns is stale. | It waits and answers from the new data. After 30 seconds (`ReloadReadTimeout`) it fails with `Unavailable`. |
+| A read | It answers at once. What it returns is stale. | It waits and answers from the new data. Once the load has taken one second (`ReloadReadTimeout`), reads fail with `Unavailable` at once until it is over. |
 | An enumeration or a search already under way | It goes on. | Its next step fails with `Unavailable`. Begin it again. |
 | `WaitForPositionAsync` | It keeps waiting. | It keeps waiting, and succeeds once the child is `Ready` with that position. If the new data does not hold that write, it fails with `HistoryMismatch`. |
 | A write, or a lock | It fails with `Unavailable` at once. Nothing was executed. | The same. |
@@ -201,9 +201,25 @@ whether to make it again.
 [ReconnectSample.cs](../../src/Moltaro.Lattice.Samples/Replication/ReconnectSample.cs) shows a child
 that loses its master and loads from the next one.
 
-**Behind a load balancer.** Reads that wait hold their threads, and their callers wait too. If other
-nodes can answer, take this one out while it loads. Let the health check of the load balancer ask
-for the state:
+**How long your application can stand still.** A read that waits holds its thread. In a web application
+each new request that reads takes another thread, until none is left for anything else. For the time of
+`ReloadReadTimeout` the whole application can stand still, its health check included. A longer value
+lengthens exactly that. The time is one for the whole load, and not for each read, so when it is up,
+the application answers again: requests that need no database as always, and reads with an error that
+you can turn into "try again in a moment".
+
+A load that ends within that time is only a short pause for your callers. How long yours takes depends
+on the size of the database and on the network between the nodes.
+
+<!-- The time of a reload by the size of the database comes here, a small table from the scenario child-reload. -->
+
+Raise the value only when your database takes a little longer to load than the default, and your
+callers would rather wait than get an error. Before you read in a background worker, let it wait with
+`WaitForPositionAsync` for the position it needs: this holds no thread, and you can give it as long as
+the load may take.
+
+**Behind a load balancer.** If other nodes can answer, take this one out while it loads. Let the
+health check of the load balancer ask for the state:
 
 ```csharp
 app.MapGet("/health/ready", (ILatticeDatabase database) =>
@@ -213,13 +229,13 @@ app.MapGet("/health/ready", (ILatticeDatabase database) =>
 ```
 
 and set `ReloadReadTimeout` to `TimeSpan.Zero`, so that a request that still arrives fails at once
-and can go to another node. If this node is the only one, keep a value above the time your database
-takes to load, and below the time your callers wait.
+and can go to another node, and the health check always gets its answer.
 
 **Do not call the database in a view callback.** The load waits until every `TryView` callback on
 the child has returned, because the callback reads the old data. The status then says `ViewCallback`,
-and there is no time limit. A callback that reads the same database waits for the load, which waits
-for the callback, until `ReloadReadTimeout` ends that read.
+and there is no time limit. The time of `ReloadReadTimeout` runs meanwhile, so a callback that takes
+long makes other reads fail. A callback that reads the same database waits for the load, which waits
+for the callback, until that time is up and ends the read.
 
 A child loads again when:
 
@@ -356,9 +372,9 @@ new object: check on demand or on a timer, not in a busy loop.
 | `MasterRefused` | The master is another database, not a master, or another version. [Correct it](#when-the-master-refuses-the-child); the child then comes back by itself. |
 | `SchemaChanged` | The master has another schema. [Open a new child](#when-the-master-has-another-schema). |
 | `ReloadRequired` | The child cannot go on from where it was, and its reads are stale. It [loads again by itself](#when-a-child-loads-again). If this lasts, other children load before it: see `ConcurrentChildLoadLimit` in the [delivery settings](#delivery-settings-on-the-master). |
-| `Loading` or `CatchingUp` on a child that was `Ready` | It [loads again](#when-a-child-loads-again). Reads wait. |
+| `Loading` or `CatchingUp` on a child that was `Ready` | It [loads again](#when-a-child-loads-again). Reads wait for a second and then fail until it is `Ready`. |
 | `Loading` with `ViewCallback` | The load waits for a `TryView` callback of your application. If this stays, look for a callback that waits, does I/O or calls the database. |
-| `Connecting` on a child that was `Ready` | It lost its master during the load and tries again. It has nothing to serve until then, so reads wait. |
+| `Connecting` on a child that was `Ready` | It lost its master during the load and tries again. It has nothing to serve until then, so reads wait or fail as during the load. |
 | `Faulted` with `Memory` | The child has [too little memory](#a-child-with-too-little-memory) for the database. |
 | `Faulted` | The instance cannot serve further data operations. Resolve outstanding write outcomes and close it. |
 

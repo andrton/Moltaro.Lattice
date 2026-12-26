@@ -441,7 +441,7 @@ viewer leaves the epoch before it reaches a caller's exception filter.
 The caller must avoid waiting, I/O and nested database operations in the viewer. The
 engine adds no guard. A separate read still takes its own slot. Independent views share
 no snapshot. A read made in the viewer while the child loads again waits for a reload that
-waits for the viewer: it ends when its `ReloadReadTimeout` is up.
+waits for the viewer: it ends when the `ReloadReadTimeout` of that reload is up.
 
 ### The end of a load
 

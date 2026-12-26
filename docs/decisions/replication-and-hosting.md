@@ -1123,13 +1123,23 @@ replacement is introduced. The master and other replicas continue independently.
 
 **Amended on 25 December 2026, when the reload was built.** What was open below is now decided:
 
-- The wait is bounded by time alone: `ReloadReadTimeout`, 30 seconds unless the application says
+- The wait is bounded by time alone: `ReloadReadTimeout`, one second unless the application says
   otherwise. Zero refuses a read at once, which suits a node behind a load balancer. There is
   no count of waiting reads and no memory budget for them. A read is synchronous and waits on the
   thread of its caller, so the engine keeps no queue of requests, and what waits is the
   application's own threads. A count would refuse ordinary load without protecting anything of the engine.
-- A read is refused with `Unavailable`. The wait begins once for each call, whatever number of loads
-  fail meanwhile, and does not count into `ReadTimeLimit`.
+- That time is one for the whole reload. It counts from the moment reads are kept from the old data
+  until the child serves the new, over loads that fail in between and over the wait for a view
+  callback. A read that comes before it is up waits for the rest of it. When it is up, the reads that
+  wait are refused with `Unavailable`, and those that come later at once. The next reload has a time
+  of its own. The wait does not count into `ReadTimeLimit`.
+
+  *Amended on 26 December 2026.* Until then every read had a time of its own, and the default was 30
+  seconds. A web application with the default thread pool was run against that. Every new read took a
+  thread and began a wait of its own, so the pool stayed full until the load ended, at 30 seconds, one
+  second and 250 milliseconds alike: requests that need no database waited for seconds, and some got
+  no connection. With zero nothing happened to them. One second is the default until the time of a
+  reload is measured.
 - An enumeration or a search that began before the reload is not moved to the new data. Its next step
   fails with `Unavailable`.
 - Reads that are inside when the reload begins finish first, as step 3 says. An application's view

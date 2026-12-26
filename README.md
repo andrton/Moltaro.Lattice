@@ -324,7 +324,7 @@ database.
 
 A child answers reads from what it has applied, which may lag behind the master. If it loses
 its master it keeps answering local reads and connects again by itself. Only while it loads the
-database again do its reads wait, 30 seconds unless you say otherwise.
+database again do its reads wait, and fail once that has taken a second, unless you say otherwise.
 [Master and children](docs/guide/replication.md) covers the database name, delivery settings,
 local status and what to do when a child cannot go on.
 

@@ -434,7 +434,8 @@ a connected child, so a short interruption needs no load. When the
 master no longer holds it, or the child holds a state the master does not have, the child
 loads the whole database again, in the same instance: the objects an application holds stay
 usable. It serves its old data until the new load begins to arrive, then frees it and holds one
-arena at any time. Reads that begin meanwhile wait up to <code>ReloadReadTimeout</code>. A child with too
+arena at any time. Reads wait meanwhile until the reload has taken <code>ReloadReadTimeout</code>, and then fail
+until it is over. A child with too
 little memory for the database stops after a second attempt and is <code>Faulted</code> with the reason
 <code>Memory</code>. See <a href="milestone-1-engine-contract.md#coming-back">coming back</a> and
 <a href="milestone-1-engine-contract.md#loading-again">loading again</a>.</p>

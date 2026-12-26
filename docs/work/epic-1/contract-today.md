@@ -129,9 +129,9 @@ open goes on with what the store holds.
 Since part 4A a child that lost its master connects again by itself (protocol version 8). Meanwhile
 it serves reads at its position and refuses writes, and a wait for a position goes on until its own
 deadline. It goes on from its position while the master holds what it lacks. Otherwise it loads the
-database again by itself, in the same instance, from part 4B on: a read that begins meanwhile waits
-within `ReloadReadTimeout`, and a master of another schema is refused and named by `SchemaChanged`
-while the child keeps its data. From S14 every declared secondary
+database again by itself, in the same instance, from part 4B on: reads wait until that has taken
+`ReloadReadTimeout` and then fail until it is over, and a master of another schema is refused and named
+by `SchemaChanged` while the child keeps its data. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes
 never change and a reader takes no lock; the entries of a write are installed in the hold
 that publishes its root, the upkeep of every index of a type in one place

@@ -448,8 +448,8 @@ and a request whose cookie carries a position the child has not reached waits fo
 
 After a longer outage or a restart of the master the child may have to
 [load the whole database again](replication.md#when-a-child-loads-again), which it does by itself.
-A request that reads users meanwhile waits for up to 30 seconds (`ReloadReadTimeout`) and then
-fails. If the master was MemoryOnly, its restart lost every user, and the child loads the new
+A request that reads users meanwhile waits. Once the load has taken one second (`ReloadReadTimeout`),
+such requests fail at once until it is over. If the master was MemoryOnly, its restart lost every user, and the child loads the new
 database.
 
 The [Identity sample](../../src/Moltaro.Lattice.Samples/Hosting/IdentitySample.cs) registers a user,

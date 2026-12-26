@@ -36,8 +36,9 @@ internal static class ReconnectSample
 
         // A durable master would load its data here. A child that had every change would go on from there
         // without loading anything, if nobody wrote before it was back. A MemoryOnly master starts a new,
-        // empty database, so the child loads that one. It finds the master and loads by itself; a read
-        // meanwhile waits for the load, for as long as ReloadReadTimeout allows.
+        // empty database, so the child loads that one. It finds the master and loads by itself. Reads wait
+        // meanwhile, and fail with Unavailable once the load has taken longer than ReloadReadTimeout, one
+        // second by default.
         await using var restarted = await OpenMasterAsync(schema, address);
         var back = await WaitForStatusAsync(child, status => status is
         {
