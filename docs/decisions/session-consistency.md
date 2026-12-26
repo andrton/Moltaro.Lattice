@@ -29,9 +29,16 @@ was written and he approved it. The guarantee stays the same; only its form chan
   position.
 - **What the wait guarantees.** After a successful wait, the reads on that node see the
   position or a later one. A reload or a change of history between the wait and a read may
-  not give that read older or unrelated data as current. S34 designs how a child keeps this
-  across a disconnect and a reload. The checks of the last section still apply to this
-  form.
+  not give that read older or unrelated data as current. The checks of the last section still
+  apply to this form.
+- **How a child keeps this.** After a lost connection a child goes on from its position, so
+  it never goes back. A reload replaces all of its data at once, and a read that begins meanwhile
+  waits for the new data or fails. Within one leadership a child refuses a load that ends below the
+  last position it has shown. A child whose master lost writes in a failover can go back:
+  waiting for the position of such a write then fails with `HistoryMismatch`, as every wait for
+  a position of another history does. A wait that is running when the reload begins goes on over it,
+  within its own time, and is decided by the history of the new load
+  ([engine contract](../design/milestone-1-engine-contract.md#loading-again)).
 - **Writes carry no dependency.** The master is never behind a position it issued, so a
   write through a child needs none. A write through a child still succeeds only once that
   child has applied it.
@@ -261,7 +268,7 @@ The reads after the wait take no context: they are ordinary local reads.
   [session-consistency.md#no-session-object-amended-on-18-december-2026](#no-session-object-amended-on-18-december-2026).
   The following reads take no `MinPosition`; after a wait with the `Position` of the last
   write, a reload or a change of history before a read still may not give that read older
-  or unrelated data as current.
+  or unrelated data as current. How a child keeps this is said there too.
 
 For example, the host receives a token covering position 120, waits locally through
 120, then searches `Users.ByEmail`. It may find the value from 120 or a later committed

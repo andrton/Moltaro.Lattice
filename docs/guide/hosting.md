@@ -182,10 +182,10 @@ When one address follows the primary instead, move it only after the promotion; 
 five seconds by default, although no standby has it. So do not promote a standby that was away
 until it has caught up.
 
-If a failover lost writes all the same, nothing brings them back. Close the master, open it
-again, and replace the children that report `ReloadRequired`: they still hold the lost writes
-([when a child has to load again](replication.md#when-a-child-has-to-load-again)). A child that
-holds none of them goes on by itself if nobody wrote before it was back. A wait for the position of
+If a failover lost writes all the same, nothing brings them back. Close the master and open it
+again. The children come back by themselves: one that still holds the lost writes
+[loads the database again](replication.md#when-a-child-loads-again), and one that holds none of
+them goes on from where it was if nobody wrote before it was back. A wait for the position of
 a lost write then fails instead of returning other data
 ([reading your own writes](reading.md#reading-your-own-writes)); positions from before the loss
 stay valid. Read what the database holds now, and decide whether to make the writes again.
@@ -461,8 +461,8 @@ not taken yet. In any of these pauses it disconnects the child when:
 - the changes the child has not confirmed pass the master's `PendingDeliveryByteLimit`. Their age
   does not count during such a pause.
 
-The child connects again by itself, or reports `ReloadRequired` when the master kept too little for
-it ([when a child has to load again](replication.md#when-a-child-has-to-load-again)). If this
+The child connects again by itself. When the master kept too little for it, it
+[loads the database again](replication.md#when-a-child-loads-again). If this
 repeats, raise the master's `MemoryLimit`.
 
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).

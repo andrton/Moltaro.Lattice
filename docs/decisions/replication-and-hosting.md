@@ -665,8 +665,9 @@ Q08.1.3 now accepts [bounded resume or full reload](#q08.1.3-how-does-a-replica-
 Single-arena reload with bounded read waiting is accepted below. See [question register](../design/questions.md#current-discussion).
 The engine provides [local status](../guide/replication.md#checking-local-status) on both roles.
 A child that loses its master [resumes by itself](../guide/replication.md#when-a-child-falls-behind-or-disconnects)
-while the master still holds what it lacks. An on-demand comparison with the master and
-automatic reload remain planned: a child that needs a load has to be closed and opened again.
+while the master still holds what it lacks, and otherwise
+[loads the database again](../guide/replication.md#when-a-child-loads-again) in the same
+instance. An on-demand comparison with the master remains planned.
 
 ### Read consistency boundaries
 
@@ -1119,6 +1120,26 @@ scope covers the database under the full-loading contract; no fine-grained per-t
 replacement is introduced. The master and other replicas continue independently.
 
 #### Readiness waiting, deadlines and failures
+
+**Amended on 25 December 2026, when the reload was built.** What was open below is now decided:
+
+- The wait is bounded by time alone: `ReloadReadTimeout`, 30 seconds unless the application says
+  otherwise. Zero refuses a read at once, which suits a node behind a load balancer. There is
+  no count of waiting reads and no memory budget for them. A read is synchronous and waits on the
+  thread of its caller, so the engine keeps no queue of requests, and what waits is the
+  application's own threads. A count would refuse ordinary load without protecting anything of the engine.
+- A read is refused with `Unavailable`. The wait begins once for each call, whatever number of loads
+  fail meanwhile, and does not count into `ReadTimeLimit`.
+- An enumeration or a search that began before the reload is not moved to the new data. Its next step
+  fails with `Unavailable`.
+- Reads that are inside when the reload begins finish first, as step 3 says. An application's view
+  callback is the one of them without a limit of its own: the reload waits for it, and the status says so
+  ([exception X6](../work/exceptions.md)).
+- A load that the memory of the child refuses is tried once more. Refused again, the child is
+  Faulted for `Memory`, and the waiting reads fail.
+
+The text below is the decision of 13 November 2026. Where it speaks of a count, a memory budget or
+asynchronous reads, the amendment holds.
 
 Bound waiting by a finite configured duration, pending-request count and retained
 request-memory budget, including retained query/parameter state. Exact values and API

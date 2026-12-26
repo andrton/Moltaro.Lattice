@@ -172,7 +172,7 @@
   <ul>
     <li>An owned read holds an epoch while it copies an entity. A protected view holds the epoch
       for the duration of the callback, which can delay writes and child application under memory
-      pressure, closing and entry once all slots are held.</li>
+      pressure, closing, a child that loads again, and entry once all slots are held.</li>
     <li>Retired memory is counted and counts against the memory budget of the instance. A write
       that meets the budget first frees what can be freed.</li>
     <li>It is not a snapshot and not versioning: an old state lives only until the readers that

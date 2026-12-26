@@ -53,7 +53,9 @@ a time in primary-key order. A version is not stored: read it with `Get<long>` o
 
 A write may publish while the view reads the earlier state. An active view delays the reuse
 of memory retired meanwhile. Under memory pressure that can delay a write, a child's
-progress, new reads once all protection slots are occupied, and closing. See the
+progress, new reads once all protection slots are occupied, and closing. A child that has to
+[load the database again](replication.md#when-a-child-loads-again) waits for every callback
+before it can begin, and all other reads on that child wait with it. See the
 [view sample](../../src/Moltaro.Lattice.Samples/Basics/ViewSample.cs).
 
 ### Generated views for a class
@@ -149,11 +151,11 @@ User? read = child.Set<User>().Get(ada.Id);
   failed over to a standby that had not received the write
   ([hosting](hosting.md#keeping-data-in-postgresql)). Waiting again does not help.
 
-  On a child, first look at `GetLocalStatus()`. If its `Connection` is `Disconnected`, the child
-  itself is out of date. After `SynchronizationTimeout`, wait again: it
-  [connects again by itself](replication.md#when-a-child-falls-behind-or-disconnects). After
-  `HistoryMismatch`, waiting on this child does not help: wait on another node. If its `Reason` is
-  `ReloadRequired`, [open a new child](replication.md#when-a-child-has-to-load-again) and wait there.
+  On a child, first look at `GetLocalStatus()`. If its `Connection` is not `Connected`, the child
+  itself may be out of date. It [comes up to date by
+  itself](replication.md#when-a-child-falls-behind-or-disconnects): wait again once it is
+  connected, also after `HistoryMismatch`, since the write can be of a new database that this child
+  has not loaded yet. Or wait on another node.
   If the child is connected and the position still times out, wait for it on the master, which
   answers `HistoryMismatch` at once when it does not hold the write.
 

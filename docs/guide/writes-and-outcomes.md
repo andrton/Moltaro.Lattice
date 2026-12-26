@@ -182,11 +182,13 @@ write refused before it got one: it never executed.
   attempt with that ID did run, the repeat returns its outcome instead of running it
   twice. Submit a write without an ID again as a new write. On a child, check
   `GetLocalStatus()` first: a `Disconnected` child connects again by itself, so repeat once it
-  is `Connected`. With the `Reason` `ReloadRequired` or `MasterRefused` it does not come back
-  without you ([master and children](replication.md#when-a-child-falls-behind-or-disconnects)).
+  is `Connected`. With the `Reason` `MasterRefused` or `SchemaChanged` it does not come back
+  without you ([master and children](replication.md#when-the-master-refuses-the-child)).
 - **`Closed`.** The instance was closed while the write waited. Repeat on an open instance.
-- **Any other state.** The instance is not open yet. Call `OpenAsync`, or await the call
-  already made, then repeat.
+- **Any other state.** The instance is not open yet, or it is a child that was open and
+  [loads the database again](replication.md#when-a-child-loads-again). For the first, call
+  `OpenAsync` or await the call already made. For the second, do nothing. Repeat once the state is
+  `Ready`.
 
 ### Looking up a write
 

@@ -204,7 +204,7 @@ when another write publishes a new state.
 The caller keeps the callback short and avoids awaiting, yielding, I/O, external
 waits and nested database calls. Copy reference keys and leave the view before
 resolving another root. The engine does not guard against nested calls or preempt
-user code. An open viewer can delay reclamation and the four waits that depend on it.
+user code. An open viewer can delay reclamation and the five waits that depend on it.
 A fault refuses new views and keeps retired memory until close. See the
 [protected view protocol](arena-protocol.md#protected-views) for position sampling,
 memory lifetime and exception propagation. Unsafe caller code is outside the managed
@@ -680,7 +680,8 @@ child does not retry, since the same master at that address answers the same. Th
 refusal is the child's: a `Refuse` could not carry the two names. A child makes one
 connection to its master at a time and that connection carries everything, so the one check
 covers the load, the stream, forwarded writes, lookups and locks. Each connection repeats it: a child
-that comes back to a master of another name says `MasterRefused` in its state and tries again.
+that comes back to a master of another name says `MasterRefused` in its state and tries again,
+also when it asks for a load.
 
 **Advisory lock frames.** A ready child sends LockRequest (16). The master
 returns LockReply (17). Each uses one frame, zero flags and zero header
@@ -822,7 +823,7 @@ an observed connection end ends the pause with its connection, and the child
 [comes back](#coming-back) and is sent the transaction again. The engine can
 remain paused without reading past the held frame. Delivery limits on the
 master still apply during the pause. A child whose position the master no longer
-holds has to be closed and opened again; loading it again by itself remains planned.
+holds [loads the database again](#loading-again).
 
 **Decided by the owner on 14 November 2026:** children that start together are loaded
 in parallel, not one after another. A deployment of 5–10 children has to come up on
@@ -836,11 +837,13 @@ starting value of one capture at a time is withdrawn. The bootstrap experiment c
 one capture; several at once, and their cost to the master's readers and writers, are a
 release test.
 
-Before a full reload, close readiness, finish protected reads, discard the old arena
-and load one new arena. Requests may wait at the bounded readiness gate, initially
-30 seconds, with request/count limits. No unbounded retained closures or second arena.
-Child restart always starts empty. Missing same-history RAM tail or a new history
-requires full reload; ordinary master restart preserves history but may lose the tail.
+A full reload replaces the data of a child in the same instance, with one arena: the child
+leaves Ready, its reads end, the old arena goes, and only then the new one takes memory
+([loading again](#loading-again)). A read that begins meanwhile waits on the thread of its
+caller, at most `ReloadReadTimeout`, 30 seconds by default. A child process that restarts
+always starts empty. A master that no longer holds what the child lacks, or has another
+history, requires a full reload; an ordinary restart of a durable master preserves the
+history, but not the changes it kept in memory for its children.
 
 A child forwards a write as a request on its one connection. For a complete write it
 sends the encoded root. For an update it sends the key, condition and original ordered
@@ -1439,7 +1442,7 @@ does not read owe a confirmation. A delayed callback rechecks the current entry.
 accepting Applied so that late acknowledgement cannot revive a claim.
 The sender cannot prolong retention by sending more bytes. Interrupt
 evicted connections after releasing the writes lock. No write waits for
-a peer. Such a child needs a load: it has to be closed and opened again.
+a peer. Such a child comes back by [loading again](#loading-again).
 
 **The claims of lost children.** A child whose connection ended otherwise than in order may
 come back ([a connection on the master](#a-connection-on-the-master)). Its cursor stays in
@@ -1810,7 +1813,8 @@ time again. The clock is that of delivery.
   cannot be reached is tried again after a pause; an answer decides the open, a refusal fails
   it at once.
 - **A child that has been Ready** makes one attempt at a time and never gives up. An attempt
-  that gets no valid answer changes nothing.
+  that gets no valid answer changes nothing. One that gets the first frame of a load
+  [replaces the database](#loading-again).
 
 The pauses begin at `ShortestReconnectPause`, double after each attempt and stop growing at
 `LongestReconnectPause` (Replication.RetryPause). They have no random part: a master takes a
@@ -1829,13 +1833,23 @@ second one a moment after the return by an attempt after the shortest pause. The
 again only after a connection that stood for at least `LongestReconnectPause` and over which
 the child had caught up: a master that accepts the child and loses it each time would otherwise
 be asked without a pause for good. The time is that of the pauses, looked at when the connection
-has ended. After a refusal every pause is the longest:
-what the master said does not mend itself, but the address may lead to another master later.
-The attempts end when the child closes, at once, or is faulted, at the end of the pause.
+has ended. The attempts end when the child closes, at once, or is faulted, at the end of the
+pause. An answer of the master moves the child on the ladder too:
 
-**What the child sends** is the history, the schema and the position it has applied, with the
-number of its instance. The master goes on from there or says that only a load helps. The
-child takes S and R from the LoadEnd of the answer and follows from S.
+- It says that only a load helps: the child asks for one at once, since the master is there and
+  orders the children that load.
+- It refuses the child, `MasterRefused` or `SchemaChanged`: every pause is the longest from
+  then on. What the master said does not mend itself, but it can be opened again, or the
+  address may lead to another one.
+
+**What the child sends** is the database, the history, the schema and the position it has
+applied, with the number of its instance. The master goes on from there or refuses, and the
+child takes S and R from the LoadEnd of the answer and follows from S. The master compares the
+name and the schema first, then the database, the history and the position, so a child that a
+load cannot help learns that and not that it needs one. After every refusal but
+`ReloadRequired` the child sends the same again: when the master it had is back, it goes on
+without a load. After `ReloadRequired`, and once it has no database, it sends its name and its
+schema only, and gets a load.
 
 **The order.** The next attempt begins after the task of the last follower, so nothing of the
 old connection runs beside the new one. Before anything of the new connection is published,
@@ -1844,21 +1858,82 @@ decided again with them: a wait for a write that a failover lost ends with `Hist
 and never succeeds because another leadership reaches the same sequence. The locks and the
 writes go to the new connection next, and only then the state of the child says Connected.
 
-**What outlives a connection** is the database of the child with its indexes, the clock with
+**What outlives a connection** is the load of the child with its indexes, the clock with
 its waits, the reserve for one delete, the locks object and the forwarder. The queue of
 requests with the lock connection, the sender, the receiver of replies and the assembler are
 made for each connection (Follower), so a grant, a reply or a request of an old one cannot
 reach the next.
 
-**The state of the child.** From the loss until it is back it is Ready and Disconnected. The
-reason is how the connection ended or, once a master refused it, that answer:
-`MasterRefused` or `ReloadRequired`. A later attempt that reaches nobody leaves the reason as
-it is.
+**The state of the child.** From the loss until it is back, or until a new load begins, it is
+Ready and Disconnected. The reason is how the connection ended or, once a master refused it,
+that answer: `MasterRefused`, `SchemaChanged` or `ReloadRequired`. A later attempt that reaches
+nobody leaves the reason as it is.
 
 **Memory.** An attempt charges the buffers of its connection (196,800 bytes) and gives them
 back when it fails. The line of leaderships is charged to the headroom by its length, at most
 1,000 of them and about 16 KB. When it changes only the difference is reserved or released; a
 child without memory for either has made a failed attempt.
+
+### Loading again
+
+`Engine/EngineDatabase.Reload.cs`: a child loads the database again in the same instance, on
+the task of its following, over a connection on which it said that it holds nothing.
+
+**Two lifetimes.** What an instance is made of falls into two parts. The data of one load is
+one object (`DatabaseParts`): the arena, the roots, the tables with their indexes, the
+protection of reads, the retired memory, the clock and a budget of its own. The rest belongs to
+the instance (`OpenInstance`): the sets, the locks, the forwarder, the lock of the writes and
+the budget the load charges. A set holds the table of its load and is given that of the next
+one. An index handle looks its index up when a search begins. So whatever an application holds
+stays usable, and no read costs more for it.
+
+**The order.**
+
+1. The child connects as one that holds nothing and reads the first frame of the load. Until
+   then it serves what it has: a master that refuses it, makes it wait for its turn or
+   goes away takes nothing from it.
+2. It remembers the last position it showed (`EngineDatabase.LastVisible`), sets the mark
+   `Reloading` in [the word of the lifecycle](#the-lifecycle-of-an-instance) and is `Loading`.
+   No read and no write begins from here on, and the waits for a position go on with the clock
+   of the new load ([write path](write-path.md#waiting-for-a-published-position)).
+3. The worker of the maintenance ends, since the child is not Ready. The reads inside the old
+   load leave, and its protection takes every slot for good
+   ([the end of a load](arena-protocol.md#the-end-of-a-load)).
+4. Under the lock of the writes the old arena is freed, and the budget of that load gives back
+   everything it still charged. Only now is anything of the new load made.
+5. The new load comes as at an open: roots, then the transactions of (S, R].
+6. The sets get the new tables, the locks and the writes the new connection, and the child is
+   Ready. That clears the mark. The reads that waited begin, and then each wait for a position
+   that the new load has reached ends.
+
+**A failure** ends the attempt and frees what it had made. Before step 2 the child is Ready as
+before. After it the child holds nothing, is `Connecting` for the reason its load ended, and
+begins again at step 1 after the next pause of the ladder. The mark stays from the first of these attempts to Ready, so a
+read waits once, however many loads fail.
+
+**A position never goes back within one leadership.** A load that ends below the last position
+shown, in the same history and under the same leadership, is not what it claims to be, and the
+child does not take it. Under another leadership or in another history the position can be
+lower, and a read that depends on no position returns the state of the new master.
+
+**Another schema.** An instance has one schema for its life. A child whose master has another
+one keeps its data and says `SchemaChanged`. It learns this from the answer to its Hello, so
+the old data never goes for a load it could not take. When the master changes while the child
+already holds nothing, it is `Connecting` with that reason until a master has its schema again.
+
+**Memory.** Within a load, a root, a growth or a change that is refused memory frees what
+waits for its release and is tried once more. Refused again, that load has failed. The child
+then holds nothing at all, which gives the next load more room than this one had, so it
+tries once more. A second load refused before the child was Ready makes it `Faulted` with the
+reason `Memory`: under unchanged conditions a third would end the same way. An allocation the
+system refuses ends its load at once and counts the same. A connection lost in between does not
+begin the count anew.
+
+**The status** during all this is `Loading`, then `CatchingUp`, with the connection
+`Connected`. While a view callback keeps step 3 waiting, the reason is `ViewCallback`.
+
+**A close** ends the attempt wherever it stands and then frees the load the instance has, if
+any. A view callback keeps the close waiting as at any other time.
 
 ### Applying what a child receives
 
@@ -1984,15 +2059,17 @@ operation ([the rule of precedence](#the-rule-of-precedence)), and not by which 
 field happened to show first.
 
 **The word.** One `int`: the phase in its low bits (`Created`, `Connecting`, `Loading`,
-`CatchingUp`, `Ready`) and two end marks, `Faulted` and `Closed`.
+`CatchingUp`, `Ready`), two end marks, `Faulted` and `Closed`, and the mark `Reloading`.
 The same word records a stopped maintenance worker, a failure inside
 automatic maintenance and uncertainty about retirement. Each change uses
 one interlocked operation, so a reader sees the phase and the marks of one moment. A mark,
-once set by any thread, survives through close. Every read
+once set by any thread, survives through close; only `Reloading` is cleared. Every read
 loads it (`ReadEpochs.TryEnter`), and it lies alone on its cache lines (`LifecycleLine`):
 reads beside a writer measured slower with the word in a small object of its own, for a
 reason not established.
-- The phase moves on under the lock of the state of the database, as the open goes.
+- The phase moves under the lock of the state of the database, as the open goes and, on a child
+  that [loads again](#loading-again), once more from `Loading` to `Ready`. `Reloading` is set in
+  the change that leaves `Ready` and cleared in the one that comes back to it.
 - `Closed` is set by the close, under the lock of the state, before anything else of the
   close.
 - The writes lock orders a fault against the next write or child application.
@@ -2007,7 +2084,9 @@ reason not established.
 
 The public state is `Closed` when closed, otherwise `Faulted` when faulted, otherwise the
 phase. A read is refused when the word is Closed (`ObjectDisposedException`) or Faulted
-(`Unavailable`).
+(`Unavailable`). While it is Reloading a read that begins waits (`Lifecycle.ReloadWaits`), and
+one that has begun, an enumeration or a search between two steps, ends with `Unavailable`,
+whether it goes on during the reload or after it.
 
 **After a mark.** What a mark sets going runs after the lock under which it was set, outside
 every lock. After `Closed`: the hook of the tests, the wake of every wait for a position
@@ -2084,13 +2163,15 @@ time of reach and the budget spent), then the token, and the word last.
 OCE is `OperationCanceledException` with the caller's token; ODE is
 `ObjectDisposedException`; U is `Unavailable`; ST is `SynchronizationTimeout`; ST+C is ST with
 `CommittedPosition`; IO is `IndeterminateOutcome`. Not Ready is Created, Connecting, Loading
-or CatchingUp.
+or CatchingUp. During a reload a child is not Ready either, but a wait for a position and a
+read are taken as the table says.
 
 | Kind and stage | Order at the decision, with outcomes |
 | --- | --- |
-| Position wait, at the call | cancelled OCE > Closed ODE > Faulted or not Ready U > another history, or a leadership the position does not belong to, `HistoryMismatch` > reached, success |
-| Position wait, registered | Another line of leaderships has come: `HistoryMismatch` when the position does not belong to it, else registered again within the same budget. Otherwise Closed U > Faulted U > cancelled OCE > reached within its budget, success > timed out ST |
-| A read, at its entry | Closed ODE > Faulted U. The token counts only while the read waits for a free slot |
+| Position wait, at the call | cancelled OCE > Closed ODE > Faulted, or not Ready and not Reloading, U > another history, or a leadership the position does not belong to, `HistoryMismatch` > reached and not Reloading, success |
+| Position wait, registered | Another line of leaderships or another load has come: `HistoryMismatch` when the position does not belong to it, else registered again within the same budget. Otherwise Closed U > Faulted U > cancelled OCE > reached within its budget, success > timed out ST |
+| A read, at its entry | Closed ODE > Faulted U > Reloading: it waits, and its time is up U. The token counts only while the read waits for a free slot |
+| An enumeration or a search, at a later step | Closed ODE > Faulted U > its load has ended U |
 | A read inside the protection that waits for a publication in progress | Faulted U > cancelled OCE. Closed is no condition: the close waits for the read and for that publication |
 | Write of a master, at the call, and a batch whose parts the close let go of | cancelled OCE > Closed ODE (the barrier refuses, or `ExecuteAsync` finds no parts) |
 | Write of a master, inside the barrier, before dispatch | Faulted U > cancelled OCE > another history `HistoryMismatch`. For a durable call waiting for admission capacity, see the next row. Otherwise the close waits for the write. A fault ends every write admitted and not handed to storage with U |
@@ -2198,7 +2279,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Internal group | Up to 32 operations / 8 MiB; 1 ms collection delay for a durable commit only, not built before S27; never split a WriteBatch |
 | Queued write input | No limit of its own, by the owner's decision of 15 November 2026: neither on the number of requests nor on their bytes. A write waits for its turn, what waits is counted in the instance budget, and a write is refused only when the budget cannot hold it |
 | Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`), which a send begun within it may outlast / 5 s without progress per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait |
-| Position wait (`SynchronizationTimeout`) / reload readiness wait | 10 s / 30 s, configurable; cancellation allowed for position waits |
+| Position wait (`SynchronizationTimeout`) / wait of a read for a reload (`ReloadReadTimeout`) | 10 s / 30 s, configurable, zero for the second refuses reads during a reload at once; cancellation allowed for position waits |
 | Scan/query temporary memory and execution | No limit by default, by the owner's decision of 15 November 2026. An application may set a limit on the memory an enumeration remembers and on the engine time of a read, for the database (`ReadMemoryLimit`, `ReadTimeLimit`); only time inside the engine counts, not the time a caller spends between two items. That memory is not counted in the instance budget |
 | Child open | 30 s to reach the master and between two parts of the load, configurable; then the open fails with Unavailable |
 | Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable (`LeadershipCheckInterval`). A store remembers the last 1,000 leaderships that wrote something, the current one among them |
@@ -2212,7 +2293,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, a third of it the Hello of a new connection there, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
 | Silence of a peer | Each node uses its own `PeerSilenceTimeout`, by default 30 s on a master and 20 s on a child, three milliseconds through one day inclusive: a Ready child for its master, a master for each child from its first frame after the load. The peer sends a `Heartbeat` after a third of it without a send. |
 | Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |
-| Pauses between the attempts of a child to reach its master | `ShortestReconnectPause`, 100 ms by default, doubled after each attempt up to `LongestReconnectPause`, 5 s by default. An open tries until `OpenTimeout` has passed, a child that has been Ready until it closes |
+| Pauses between the attempts of a child to reach its master | `ShortestReconnectPause`, 100 ms by default, doubled after each attempt up to `LongestReconnectPause`, 5 s by default. An open tries until `OpenTimeout` has passed, a child that has been Ready until it closes. After an answer that a person has to mend every pause is the longest |
 | Pauses of a child that waits for memory | 100 ms doubled up to 5 s, constants; freed memory ends a pause. A master accepts again 100 ms after its listening socket failed, a constant |
 
 An internal group or a batch of base application takes a transaction
