@@ -1,0 +1,37 @@
+using Moltaro.Lattice.Engine.Child.Forwarding;
+using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Allocation;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
+
+// What a test gives the child of ReloadingNodes beside the defaults of those nodes.
+internal sealed class ReloadSetup
+{
+    public TimeSpan? ReloadReadTimeout { get; init; }
+
+    public TimeSpan? ReadTimeLimit { get; init; }
+
+    public Func<long>? ReadTimestamps { get; init; }
+
+
+    public Action<LatticeOperationId>? OperationSubmitting { get; init; }
+
+    public NativeAllocator? Allocator { get; init; }
+
+    // The memory of the instance and the size of its segments.
+    public ArenaOptions? Arena { get; init; }
+
+    // The clock of everything the child waits for but a reload and a position: the pauses between two attempts, the answers
+    // and the signs of life of its master.
+    public CountedTime Time { get; } = new();
+
+    public Action? BeforeMaintenanceWrites { get; init; }
+
+    // Called when the memory has refused a load, before the child tries once more (ReloadStepEnum.Refused).
+    public Action? Refused { get; init; }
+
+    public Action<ChildSender, ForwardedCall>? BeforeWriteAdmission { get; init; }
+
+    // The length of the data of an entry.
+    public int Data { get; init; } = ReloadSchema.SmallData;
+}

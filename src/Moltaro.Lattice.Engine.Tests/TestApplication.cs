@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace Moltaro.Lattice.Engine.Tests;
 
@@ -15,6 +16,23 @@ internal static class TestApplication
     // tests of this assembly and runs the method, in two to six seconds on a workstation (Windows x64, Release
     // and Debug).
     private static readonly TimeSpan AloneTimeout = TimeSpan.FromMinutes(2);
+
+    private const string PoolVariable = "LATTICE_TEST_POOL_MAKES_UP_FOR";
+
+    // The environment of a process whose thread pool makes up at once for so many threads that wait for a task, where it
+    // otherwise adds a few a second. The runtime takes this setting from its configuration alone and reads it at the first
+    // such wait, so the process hands it on before anything else runs.
+    public static IReadOnlyDictionary<string, string> PoolThatMakesUpFor(int threads) =>
+        new Dictionary<string, string> { [PoolVariable] = threads.ToString(CultureInfo.InvariantCulture) };
+
+    [ModuleInitializer]
+    internal static void TakeOverThePoolSetting()
+    {
+        if (Environment.GetEnvironmentVariable(PoolVariable) is { } threads)
+        {
+            AppContext.SetData("System.Threading.ThreadPool.Blocking.ThreadsToAddWithoutDelay_ProcCountFactor", threads);
+        }
+    }
 
     // Runs the test method named, explicit or not, in a process of its own with the environment given beside the
     // one of this process, asserts that its cases all ran and passed, and returns its output. Started without the
