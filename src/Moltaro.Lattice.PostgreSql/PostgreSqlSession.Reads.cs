@@ -163,14 +163,20 @@ internal sealed partial class PostgreSqlSession
     }
 
     // The end of a read that may be left with much unread: reads the rest under the token first, which the disposal of
-    // the reader would do without one, for as long as a silent network lasts. The caller has what it read, or a failure
-    // of its own; a connection that ends here is found by its next use.
+    // the reader would do without one, for as long as a silent network lasts.
     private static async ValueTask EndAsync(NpgsqlDataReader reader, CancellationToken token)
     {
-        await using (reader.ConfigureAwait(false))
+        try
         {
-            Task rest = reader.NextResultAsync(token);
-            await rest.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await using (reader.ConfigureAwait(false))
+            {
+                await reader.NextResultAsync(token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            // The caller has what it read, or a failure of its own. Npgsql closes the reader with a connection that ended,
+            // and a call on it then throws. A connection that ends here is found by its next use.
         }
     }
 
