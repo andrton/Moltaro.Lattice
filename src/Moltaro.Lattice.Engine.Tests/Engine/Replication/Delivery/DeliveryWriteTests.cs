@@ -64,7 +64,10 @@ public sealed class DeliveryWriteTests
             PositionWaitTime = waitTime,
             BeforeMasterSend = held.WaitAsync,
         });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+
+        // The relay passes one connection, so the child stays away once its master has given it up.
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
         var parts = master.Parts!;
 
         // Applied frames are ordered. Once the seed is acknowledged, no delayed

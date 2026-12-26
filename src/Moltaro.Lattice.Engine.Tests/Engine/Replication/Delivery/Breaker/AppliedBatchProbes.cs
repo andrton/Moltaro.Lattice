@@ -144,7 +144,10 @@ public sealed class AppliedBatchProbes
     public async Task A_child_that_applies_nothing_under_16_writers_loses_its_claim_at_a_small_pending_limit()
     {
         await using var master = await DeliveryMaster.OpenAsync(limit: 256 * 1024);
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+
+        // The relay passes one connection, so the child stays away once its master has given it up.
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
 
         using (child.SuspendApplying())
         {
