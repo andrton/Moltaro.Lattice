@@ -28,7 +28,7 @@ public sealed class RefusedChildTests
         string difference, LatticeStatusReasonEnum reason)
     {
         await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
-        await using var stranger = await OpenStrangerAsync(difference);
+        await using var stranger = await OpenStrangerAsync(difference, UniqueSchema.Schema);
         if (difference == "name")
         {
             nodes.Link.LeadTo(stranger.ListenUri!);
@@ -69,7 +69,7 @@ public sealed class RefusedChildTests
     public async Task The_reason_of_a_refusal_stays_while_the_next_attempts_reach_nobody(string difference, LatticeStatusReasonEnum reason)
     {
         await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
-        await using var stranger = await OpenStrangerAsync(difference);
+        await using var stranger = await OpenStrangerAsync(difference, UniqueSchema.Schema);
         nodes.Link.LeadTo(stranger.ListenUri!);
         nodes.Link.Cut();
         await nodes.PauseArmedAsync(Longest);

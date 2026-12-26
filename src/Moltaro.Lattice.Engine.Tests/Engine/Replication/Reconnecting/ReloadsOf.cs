@@ -1,9 +1,9 @@
 using System.Buffers;
-using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
+
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 
 // Whether a child whose master told it that it needs a load does load again, and what a test expects of it then.
 internal static class ReloadsOf

@@ -52,8 +52,7 @@ public sealed class PositionWaitsOverAReloadTests
         var missed = Ahead(nodes.Child.Position, 2);
         var clock = nodes.PositionTime;
         var before = nodes.Child.WaitForPositionAsync(missed, Patience).AsTask();
-        await Eventually.HoldsAsync(() => clock.HasTimerDueIn(Patience), "The first wait armed no timer for its own time.");
-        clock.Advance(Patience - Left);
+        await clock.AdvanceOnceArmedAsync(Patience, Patience - Left);
         using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
         var during = nodes.Child.WaitForPositionAsync(missed, Patience).AsTask();
         var end = clock.GetUtcNow() + Patience;
@@ -61,24 +60,27 @@ public sealed class PositionWaitsOverAReloadTests
 
         Pass(Left - Tick);
         ExpectGoingOn(before, during);
-
-        // The reload may have woken the first wait, which read its clock before the clock moved and arms its timer only now, to
-        // fall due later by what it had left. So the clock moves on for a little, and never for a time that begins again.
-        clock.Advance(Tick);
-        await Eventually.HoldsAsync(() =>
-        {
-            Pass(TimeSpan.FromMilliseconds(1));
-            return before.IsCompleted;
-        }, "The first wait goes on when its own time is up.");
-        await ErrorAsync(before, LatticeErrorEnum.SynchronizationTimeout);
+        await EndsAsync(before);
 
         Pass(end - Tick - clock.GetUtcNow());
         ExpectGoingOn(during);
-        Pass(Tick);
-        await ErrorAsync(during, LatticeErrorEnum.SynchronizationTimeout);
+        await EndsAsync(during);
 
         held.Release();
         await nodes.ReloadedAsync();
+
+        // The reload may have woken the wait, which read its clock before the clock moved and arms its timer only now, to fall
+        // due later by what it had left. So the clock moves on for a little, and never for a time that begins again.
+        async Task EndsAsync(Task wait)
+        {
+            clock.Advance(Tick);
+            await Eventually.HoldsAsync(() =>
+            {
+                Pass(TimeSpan.FromMilliseconds(1));
+                return wait.IsCompleted;
+            }, "A wait goes on when its own time is up.");
+            await ErrorAsync(wait, LatticeErrorEnum.SynchronizationTimeout);
+        }
 
         void Pass(TimeSpan later)
         {

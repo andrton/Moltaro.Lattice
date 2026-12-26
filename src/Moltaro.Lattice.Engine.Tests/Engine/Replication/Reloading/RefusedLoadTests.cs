@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
@@ -19,9 +20,8 @@ public sealed class RefusedLoadTests
     private static readonly TimeSpan Timeout = new LatticeDatabaseOptions().ReloadReadTimeout;
 
     // The child meets the other master at once, or only with the connection of its load, after a master that it could have
-    // loaded from told it that it needs a load. A MemoryOnly master that was opened again with another schema is another
-    // database first: it refuses the child for that, and the child learns the schema when it comes to load. The reason stays
-    // the same at every later answer.
+    // loaded from told it that it needs a load. The reason stays the same at every later answer, also that of a master whose
+    // database is another one as well.
     [Theory]
     [InlineData("schema", false, LatticeStatusReasonEnum.SchemaChanged)]
     [InlineData("schema", true, LatticeStatusReasonEnum.SchemaChanged)]
@@ -31,18 +31,9 @@ public sealed class RefusedLoadTests
     {
         await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
         await using var before = await OpenMasterAsync();
-        await using var other = await OpenStrangerAsync(difference);
+        await using var other = await OpenStrangerAsync(difference, ReloadSchema.Schema);
         var waiting = nodes.Child.WaitForPositionAsync(Ahead(nodes.Master.Position, 1), ReplicationNodes.BeyondTheBound).AsTask();
-        nodes.Link.LeadTo((atTheLoad ? before : other).ListenUri!);
-        nodes.Link.Accepted = attempt =>
-        {
-            if (attempt == 3)
-            {
-                nodes.Link.LeadTo(other.ListenUri!);
-            }
-        };
-        nodes.Link.Cut();
-        await nodes.PauseArmedAsync(Longest);
+        await MeetAsync(nodes, atTheLoad ? before : other, other);
         await ExpectAwayAsync(nodes.Child, reason, held: 1, waiting);
 
         var seen = new ConcurrentQueue<LatticeStatusReasonEnum>();
@@ -66,28 +57,85 @@ public sealed class RefusedLoadTests
         }
     }
 
-    // The deployment was rolled back: the master the child had is there again, or one that was opened with that schema and
-    // holds a database of its own.
+    // The deployment was rolled back, or the address leads to the right master again. The child kept what it had, so it
+    // goes on from there, also when it had been told to load and asked for that already.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_child_goes_on_by_itself_once_its_master_has_the_schema_of_the_child_again(bool sameDatabase)
+    [InlineData("schema", false, LatticeStatusReasonEnum.SchemaChanged)]
+    [InlineData("schema", true, LatticeStatusReasonEnum.SchemaChanged)]
+    [InlineData("name", false, LatticeStatusReasonEnum.MasterRefused)]
+    [InlineData("name", true, LatticeStatusReasonEnum.MasterRefused)]
+    public async Task A_child_goes_on_from_its_position_by_itself_once_the_master_it_had_is_back(
+        string difference, bool atTheLoad, LatticeStatusReasonEnum reason)
     {
         await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
-        await using var changed = await OpenStrangerAsync("schema");
-        await using var another = await OpenMasterAsync();
-        nodes.Link.LeadTo(changed.ListenUri!);
-        nodes.Link.Cut();
-        await nodes.PauseArmedAsync(Longest);
+        await using var before = await OpenMasterAsync();
+        await using var other = await OpenStrangerAsync(difference, ReloadSchema.Schema);
+        await MeetAsync(nodes, atTheLoad ? before : other, other);
+        await AwayAsync(nodes.Child, reason);
+
+        var missed = await InsertAsync(nodes.Master, 2);
+        nodes.Link.LeadTo(nodes.Master.ListenUri!);
+        await nodes.PassPauseAsync(Longest);
+
+        var pass = await ResumedAsync(nodes.Child, nodes.Link, nodes.Link.Attempts);
+        await Eventually.AtAsync(nodes.Child, missed.Position);
+        Assert.Equal([missed.Position.Sequence], TransactionsOf(pass));
+        Assert.Equal([1, 2], KeysOf(nodes.Child));
+        var own = await InsertAsync(nodes.Child, 3).WaitAsync(Bound);
+        Assert.Equal(nodes.Master.Position, own.Position);
+    }
+
+    // The master of the deployment before, opened on its store again. Nothing was written meanwhile, so the child lacks
+    // nothing, and no read of it ever waited.
+    [Fact]
+    public async Task A_child_of_a_durable_master_that_comes_back_with_its_schema_goes_on_without_having_left_Ready()
+    {
+        var steps = 0;
+        var time = new ControlledTime();
+        var (store, _) = await FailoverNodes.LedByAsync(1);
+        await using var changed = await OpenStrangerAsync("schema", ReloadSchema.Schema);
+        await using var master = await FailoverNodes.OpenMasterAsync(store);
+        await using var link = ReturningLink.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(
+            ChildOptions(link.Address, TimeSpan.FromMilliseconds(Shortest), TimeSpan.FromMilliseconds(Longest)),
+            new EngineTestInputs { DeliveryTime = time, AtReloadStep = _ => Interlocked.Increment(ref steps) });
+        var last = await InsertAsync(master, 2);
+        await Eventually.AtAsync(child, last.Position);
+        var waiting = child.WaitForPositionAsync(Ahead(last.Position, 1), ReplicationNodes.BeyondTheBound).AsTask();
+
+        link.LeadTo(changed.ListenUri!);
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
+        await PausedNodes.PauseArmedAsync(time, Longest);
+        await ExpectAwayAsync(child, LatticeStatusReasonEnum.SchemaChanged, held: 2, waiting);
+
+        await using var again = await FailoverNodes.OpenMasterAsync(store);
+        link.LeadTo(again.ListenUri!);
+        await PausedNodes.PassPauseAsync(link, time, Longest);
+
+        await ResumedAsync(child, link, link.Attempts);
+        Assert.Equal(last.Position, child.GetLocalStatus().Position);
+        Assert.Equal(0, Volatile.Read(ref steps));
+        await InsertAsync(child, 3).WaitAsync(Bound);
+        await waiting.WaitAsync(Bound);
+        Assert.Equal([1, 2, 3], KeysOf(child));
+    }
+
+    // It was opened with that schema and holds a database of its own.
+    [Fact]
+    public async Task A_child_loads_by_itself_once_its_master_has_the_schema_of_the_child_and_another_database()
+    {
+        await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
+        await using var changed = await OpenStrangerAsync("schema", ReloadSchema.Schema);
+        await using var next = await OpenMasterAsync();
+        await MeetAsync(nodes, changed, changed);
         await AwayAsync(nodes.Child, LatticeStatusReasonEnum.SchemaChanged);
 
-        var next = sameDatabase ? nodes.Master : another;
         var written = await InsertAsync(next, 2);
         nodes.Link.LeadTo(next.ListenUri!);
-        nodes.Pass(TimeSpan.FromMilliseconds(Longest));
+        await nodes.PassPauseAsync(Longest);
 
-        await FollowsAtAsync(nodes.Child, written.Position);
-        Assert.Equal(sameDatabase ? [1L, 2L] : [2L], KeysOf(nodes.Child));
+        await ReloadsOf.ExpectAsync(nodes.Child, nodes.Link, written.Position);
+        Assert.Equal([2], KeysOf(nodes.Child));
         var own = await InsertAsync(nodes.Child, 3).WaitAsync(Bound);
         Assert.Equal(next.Position, own.Position);
     }
@@ -102,7 +150,7 @@ public sealed class RefusedLoadTests
     {
         await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
         await using var next = await OpenMasterAsync();
-        await using var other = await OpenStrangerAsync(difference);
+        await using var other = await OpenStrangerAsync(difference, ReloadSchema.Schema);
         var written = await InsertAsync(next, 2);
         var pieces = nodes.Child.Set<PieceSchema.Piece>();
         nodes.Link.FromMaster = async (pass, frame) =>
@@ -128,8 +176,7 @@ public sealed class RefusedLoadTests
             var status = nodes.Child.GetLocalStatus();
             Assert.Equal((LatticeDatabaseStateEnum.Connecting, LatticeConnectionStateEnum.Connecting, reason), (status.State, status.Connection, status.Reason));
             var reading = await BeginReadAsync();
-            nodes.ReadTime.Advance(Timeout);
-            nodes.ReadTime.DeliverDueTimers();
+            await nodes.ReadTime.AdvanceOnceArmedAsync(Timeout, Timeout);
             await ErrorAsync(reading, LatticeErrorEnum.Unavailable);
             await ErrorAsync(InsertAsync(nodes.Child, 1_000), LatticeErrorEnum.Unavailable);
             await nodes.PassPauseAsync(Longest);
@@ -138,7 +185,7 @@ public sealed class RefusedLoadTests
         await nodes.PauseArmedAsync(Longest);
         var last = await BeginReadAsync();
         nodes.Link.LeadTo(next.ListenUri!);
-        nodes.Pass(TimeSpan.FromMilliseconds(Longest));
+        await nodes.PassPauseAsync(Longest);
         Assert.Equal(2, (await last.WaitAsync(Bound))?.Id);
         await FollowsAtAsync(nodes.Child, written.Position);
 
@@ -148,5 +195,22 @@ public sealed class RefusedLoadTests
             await Eventually.HoldsAsync(() => nodes.ReadTime.HasTimerDueIn(Timeout), "The read does not wait for the load.");
             return reading;
         }
+    }
+
+    // The child loses its master and is answered by the first of the two, and by the second from its next attempt on. It
+    // rests for the longest pause then.
+    private static async Task MeetAsync(PausedNodes nodes, EngineDatabase first, EngineDatabase second)
+    {
+        nodes.Link.LeadTo(first.ListenUri!);
+        nodes.Link.Accepted = attempt =>
+        {
+            if (attempt == 3)
+            {
+                nodes.Link.LeadTo(second.ListenUri!);
+            }
+        };
+        nodes.Link.Cut();
+        await nodes.PauseArmedAsync(Longest);
+        nodes.Link.Accepted = null;
     }
 }

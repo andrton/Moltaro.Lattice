@@ -1,8 +1,8 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -40,12 +40,12 @@ internal static class Returning
         DeliveryMaster.OpenAsync(timeout: ReplicationNodes.BeyondTheBound, inputs: inputs);
 
     // Another master, which holds nothing and has a history of its own. It serves a database of another name, or one with
-    // another schema, or differs in nothing else.
-    public static Task<EngineDatabase> OpenStrangerAsync(string difference) => ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
+    // the other schema given, or differs in nothing else.
+    public static Task<EngineDatabase> OpenStrangerAsync(string difference, LatticeSchema otherSchema) => ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
     {
         DatabaseName = difference == "name" ? "another" : TestOptions.DatabaseName,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-        Schema = difference == "schema" ? ReloadSchema.Schema : PieceSchema.Schema,
+        Schema = difference == "schema" ? otherSchema : PieceSchema.Schema,
         ListenUri = MasterAndChild.Loopback,
     }, new EngineTestInputs());
 

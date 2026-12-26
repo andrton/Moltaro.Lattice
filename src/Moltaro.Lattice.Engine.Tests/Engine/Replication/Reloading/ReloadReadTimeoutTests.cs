@@ -75,8 +75,8 @@ public sealed class ReloadReadTimeoutTests
         using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
 
         var read = reads.Begin("view by class");
-        await Eventually.HoldsAsync(() => nodes.ReadTime.LiveTimers == 1 || read.IsCompleted, "The read did not wait.");
-        nodes.PassReadTime(TimeSpan.FromMilliseconds(1));
+        var least = TimeSpan.FromMilliseconds(1);
+        await nodes.ReadTime.AdvanceOnceArmedAsync(least, least);
         await ErrorAsync(read, LatticeErrorEnum.Unavailable);
 
         held.Release();
@@ -139,29 +139,37 @@ public sealed class ReloadReadTimeoutTests
         await nodes.ReloadedAsync(2);
     }
 
-    // The load that was under way is lost with its connection, and the next one begins anew.
+    // Each load that was under way is lost with its connection, and the next one begins anew. The read ends when its time is
+    // up once, however many of them failed meanwhile.
     [Fact]
-    public async Task A_child_that_loses_its_master_while_it_reloads_does_not_renew_the_wait_of_a_read()
+    public async Task A_child_that_loses_its_master_again_and_again_while_it_reloads_does_not_renew_the_wait_of_a_read()
     {
+        const int losses = 3;
+        var untilTheLoss = Timeout / (losses + 1);
         await using var nodes = await ReloadingNodes.OpenAsync();
         var reads = new EntryReads(nodes.Child);
-        using var first = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
+        var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
         var read = reads.Begin("get by class");
-        await nodes.WaitingAsync([read], Timeout);
-        nodes.PassReadTime(BeforeTheLoss);
+        var left = Timeout;
+        for (var loss = 1; loss <= losses; loss++)
+        {
+            await nodes.WaitingAsync([read], left);
+            nodes.PassReadTime(untilTheLoss);
+            left -= untilTheLoss;
 
-        using var second = nodes.HoldAt(ReloadMomentEnum.Loading);
-        nodes.Link.Cut();
-        await nodes.ReachedAsync(ReloadMomentEnum.Loading, second);
+            var next = nodes.HoldAt(ReloadMomentEnum.Loading);
+            nodes.Link.Cut();
+            await nodes.ReachedAsync(ReloadMomentEnum.Loading, next);
+            held.Dispose();
+            held = next;
+        }
 
-        // The load that failed did not wake the read: it has the one timer it armed when it began to wait.
-        await nodes.WaitingAsync([read], Timeout - BeforeTheLoss);
-        Assert.Equal(1, nodes.ReadTime.ArmCount);
-        nodes.PassReadTime(Timeout - BeforeTheLoss - Tick);
+        await nodes.WaitingAsync([read], left);
+        nodes.PassReadTime(left - Tick);
         ReloadingNodes.ExpectWaiting([read]);
         nodes.PassReadTime(Tick);
         await ErrorAsync(read, LatticeErrorEnum.Unavailable);
-        second.Release();
+        held.Release();
         await nodes.ReloadedAsync();
     }
 

@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
-using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
@@ -12,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 
 // Whether a master lets a child that comes back go on from its position: only when what the child holds is a state this
 // master had, and everything after it is still there. Otherwise the child loads the database of this master
-// (Reloading.ReloadsOf). Two masters of one history and leadership are made of two copies of one store and one random half.
+// (ReloadsOf). Two masters of one history and leadership are made of two copies of one store and one random half.
 public sealed class ResumeDecisionTests
 {
     private const uint Nonce = 7;
@@ -274,7 +273,6 @@ public sealed class ResumeDecisionTests
                 "A change is missing between two connections.");
         }
     }
-
 
     // A closed store in which one master wrote piece 1.
     private static async Task<ControlledProvider> LedStoreAsync() => (await FailoverNodes.LedByAsync(1)).Store;
