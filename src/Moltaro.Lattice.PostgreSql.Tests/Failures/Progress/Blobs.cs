@@ -10,7 +10,7 @@ internal static class Blobs
 {
     public static readonly TimeSpan DefaultAttempt = new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName }.PersistenceAttemptTimeout;
 
-    public static LatticeDatabaseOptions Options(ILatticePersistenceProvider provider, TimeSpan? attempt = null) => new()
+    public static LatticeDatabaseOptions Options(ILatticePersistenceProvider provider, TimeSpan? attempt = null, long? memory = null) => new()
     {
         DatabaseName = TestOptions.DatabaseName,
         PersistenceProvider = provider,
@@ -20,6 +20,7 @@ internal static class Blobs
 
         // No checkpoint starts before the close or the test.
         CheckpointAge = TimeSpan.FromDays(1),
+        MemoryLimit = memory,
     };
 
     // An entity whose value takes the bytes given, which no layer can compress.

@@ -19,11 +19,11 @@ internal abstract class PassingSession(ILatticePersistenceSession inner) : ILatt
         ReadOnlyMemory<LatticeOperationId> operationIds, CancellationToken cancellationToken) =>
         inner.FindReceiptsAsync(operationIds, cancellationToken);
 
-    public IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
+    public virtual IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
         ulong afterSequence, ulong throughSequence, CancellationToken cancellationToken) =>
         inner.ReadJournalAsync(afterSequence, throughSequence, cancellationToken);
 
-    public IAsyncEnumerable<ReadOnlySequence<byte>> ReadBaseAsync(CancellationToken cancellationToken) =>
+    public virtual IAsyncEnumerable<ReadOnlySequence<byte>> ReadBaseAsync(CancellationToken cancellationToken) =>
         inner.ReadBaseAsync(cancellationToken);
 
     public virtual ValueTask SaveBaseAsync(

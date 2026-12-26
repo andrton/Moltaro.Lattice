@@ -268,11 +268,19 @@ internal sealed class NetworkProxy : IAsyncDisposable
             pairs = [.. _pairs];
         }
 
-        foreach (var pair in pairs)
+        End(pairs);
+    }
+
+    // Ends the connections on which a reply is held, and leaves the others and the new ones.
+    public void CutHeld()
+    {
+        List<Pair> pairs;
+        lock (_gate)
         {
-            pair.Client.Dispose();
-            pair.Server.Dispose();
+            pairs = [.. _pairs.Where(pair => pair.ReplyHeld)];
         }
+
+        End(pairs);
     }
 
     // Delivers what Stall held, and ends the connections whose client has left.
@@ -338,6 +346,15 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
         await _accepting.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         _stopping.Dispose();
+    }
+
+    private static void End(List<Pair> pairs)
+    {
+        foreach (var pair in pairs)
+        {
+            pair.Client.Dispose();
+            pair.Server.Dispose();
+        }
     }
 
     private async Task AcceptAsync()
