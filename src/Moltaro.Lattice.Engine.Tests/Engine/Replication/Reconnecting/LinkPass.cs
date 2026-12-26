@@ -23,6 +23,10 @@ internal sealed class LinkPass(ReturningLink link, int number, Socket child, Soc
 
     private readonly TaskCompletionSource _masterEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    private readonly LinkSends _toChild = new();
+
+    private readonly LinkSends _toMaster = new();
+
     private bool _childLost;
 
     // From 1, in the order of the connections that reached a master.
@@ -129,6 +133,11 @@ internal sealed class LinkPass(ReturningLink link, int number, Socket child, Soc
             var read = await from.ReceiveAsync(buffer, SocketFlags.None, _over.Token);
             if (read == 0)
             {
+                if (await (from == child ? _toChild : _toMaster).MetAResetAsync(_over.Token))
+                {
+                    throw new SocketException((int)SocketError.ConnectionReset);
+                }
+
                 return;
             }
 
@@ -154,7 +163,7 @@ internal sealed class LinkPass(ReturningLink link, int number, Socket child, Soc
     {
         try
         {
-            await LoopbackLink.SendAsync(to, frame.Bytes, _over.Token);
+            await (to == child ? _toChild : _toMaster).SendAsync(to, frame.Bytes, _over.Token);
         }
         catch (Exception exception) when (EndsAConnection(exception) && to == child && Volatile.Read(ref _childLost))
         {

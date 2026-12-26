@@ -41,14 +41,14 @@ public sealed class OneInstanceProbes(ITestOutputHelper output)
 
         // All are back, and then all have left.
         await MasterServesAsync(master, Instances);
-        Assert.Equal((Instances, 0), Kept(master));
+        Assert.Equal((Instances, 0), await KeptAsync(master));
         instances.ForEach(instance => instance.Leave());
         await MasterServesAsync(master, 0);
-        Assert.Equal((Instances, Instances), Kept(master));
+        Assert.Equal((Instances, Instances), await KeptAsync(master));
         await Task.WhenAll(instances.Select(instance => instance.StartAsync()));
         instances.ForEach(instance => instance.Leave());
         await MasterServesAsync(master, 0);
-        Assert.Equal((Instances, Instances), Kept(master));
+        Assert.Equal((Instances, Instances), await KeptAsync(master));
     }
 
     // One write after another until it is stopped: how many.
@@ -64,10 +64,12 @@ public sealed class OneInstanceProbes(ITestOutputHelper output)
         return key - 10;
     }
 
-    private static (int Places, int Claims) Kept(EngineDatabase master)
+    // The step does not wait for the lock of the writes, which the end of a connection may still hold.
+    private static async Task<(int Places, int Claims)> KeptAsync(EngineDatabase master)
     {
         var kept = (-1, -1);
-        _ = master.TryRunMaintenanceStep(parts => kept = (parts.Delivery.CursorCount, parts.Delivery.ClaimCount));
+        await Eventually.HoldsAsync(() => master.TryRunMaintenanceStep(parts => kept = (parts.Delivery.CursorCount, parts.Delivery.ClaimCount)),
+            "The places of the children could not be counted.");
         return kept;
     }
 
