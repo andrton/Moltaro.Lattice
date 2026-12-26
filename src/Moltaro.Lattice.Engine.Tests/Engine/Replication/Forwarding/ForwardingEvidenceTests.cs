@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.ForwardingDeadline;
@@ -24,6 +25,9 @@ public sealed class ForwardingEvidenceTests
             BeforeChildEvidenceDecision = _ => decision.Hold(),
         });
         var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask();
+
+        // Taken before the loss: the child comes back at once, and then follows its master in another task.
+        var following = child.FollowingTask!;
         using (decision)
         {
             await decision.ReachedAsync(writing);
@@ -41,7 +45,7 @@ public sealed class ForwardingEvidenceTests
         else
         {
             await ExpectFailureAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
-            await child.FollowingTask!.WaitAsync(Bound);
+            await following.WaitAsync(Bound);
         }
     }
 
@@ -51,6 +55,7 @@ public sealed class ForwardingEvidenceTests
     public async Task Closed_proves_non_execution_only_for_the_calls_still_in_time(bool sameDeadline)
     {
         var time = new ControlledTime();
+        var signs = new SignsOfLife();
         using var decision = new HeldEngineCallback();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var link = HeldChildLink.Start(master.ListenUri!);
@@ -58,6 +63,8 @@ public sealed class ForwardingEvidenceTests
         await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
         {
             DeliveryTime = time,
+            ChildSilenceTime = signs.Time,
+            BeforeChildSendAdmission = signs.Sending,
             BeforeChildEvidenceDecision = id =>
             {
                 if (id == 0)
@@ -80,6 +87,9 @@ public sealed class ForwardingEvidenceTests
         await link.HeldAsync();
         await Eventually.HoldsAsync(() => relay.FromChild.Count(frame => frame.Kind == FrameKindEnum.WriteRequest
             && frame.EndsABody) == 2, "The child did not send both requests.");
+
+        // The sender reads the clock after a send too: it would take the reading that belongs to the decision.
+        await signs.WaitsAfterTheLastSendAsync();
         Assert.Empty(master.Set<PieceSchema.Piece>().Enumerate());
         var closing = master.CloseAsync().AsTask();
         try

@@ -28,11 +28,12 @@ public sealed class SeveredHolderProbes
         await using var link = SeveredLink.Start(master.ListenUri!);
         await using var old = await OpenStandingStillAsync(link.Address);
         await using var other = await OpenStandingStillAsync(master.ListenUri!);
-
+        await MasterWaitsAsync(silence, children: 2);
         await using var held = await old.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
 
-        // The master has the confirmation of this change by each child, the last that either owes it.
-        Advance(silence, Tick);
+        // The master has the confirmation of this change by the child behind the link, the last that child owes: it waited
+        // for both before, and waits at a later time only for one that has sent since.
+        await silence.AdvanceOnceArmedAsync(SilenceTimeout, Tick, timers: 2);
         await other.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
         await MasterWaitsAsync(silence, children: 2);
 
