@@ -316,7 +316,9 @@ internal sealed class ReloadingNodes : ReturningNodes
         }
 
         _entities?.Release();
-        await base.DisposeAsync();
+
+        // A close waits for the reads inside, and one in the memory of a load that has ended may never leave.
+        await base.DisposeAsync().AsTask().WaitAsync(Bound);
         foreach (var master in _earlier)
         {
             await master.DisposeAsync();
