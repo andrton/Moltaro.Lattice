@@ -1,4 +1,6 @@
-namespace Moltaro.Lattice.Engine.Tests.Engine;
+using Xunit;
+
+namespace Moltaro.Lattice.TestSupport.Concurrency;
 
 // Tests move monotonic time and deliver notifications separately. Change can rearm a
 // one-shot timer even after it has fired. The lock protects registrations and deadlines.
