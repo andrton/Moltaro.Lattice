@@ -61,7 +61,9 @@ public sealed class IncompleteRequestChargeTests
                 healthyArrays = HeldInventory.Added(ConnectionArrays(master), alone);
 
                 await HoldIncompleteRequestAsync(loaded, () => Volatile.Read(ref requestFrames));
-                time.Advance(SlowPeerTimeout);
+
+                // The claim is the one deadline left once the last send to the healthy child has ended.
+                await time.AdvanceOnceArmedAsync(SlowPeerTimeout, SlowPeerTimeout);
                 await Eventually.HoldsAsync(() =>
                 {
                     time.DeliverDueTimers();
