@@ -22,7 +22,10 @@ public sealed class RandomTransferProbes(PostgreSqlDatabase database) : IClassFi
         var (first, count) = given is [var start, var number] ? (start, number) : (Random.Shared.Next(1_000_000), Masters);
         var failures = new ConcurrentQueue<string>();
         var seen = new ConcurrentDictionary<string, int>();
-        await Parallel.ForEachAsync(Enumerable.Range(first, count), new ParallelOptions { MaxDegreeOfParallelism = 3 }, async (seed, _) =>
+
+        // Masters that share a slow path to the store take the time of each other, so only a longer search runs them together.
+        var together = given is null ? 1 : 3;
+        await Parallel.ForEachAsync(Enumerable.Range(first, count), new ParallelOptions { MaxDegreeOfParallelism = together }, async (seed, _) =>
         {
             // Every other server logs the duration of its statements, as one in production does for the slow ones: a cancel that
             // comes while a commit is written to the disk then answers a commit that stood with an error.
