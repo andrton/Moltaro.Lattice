@@ -1921,6 +1921,9 @@ all of them where the pool has a largest size: nothing would then end them, and 
 threads too, would never come. A read whose reload ended in time is answered, however late its thread
 goes on.
 
+**The status of a write** is `Unknown` until the new load is served, for an ID of any history. The
+history of a load that is under way decides nothing yet: that load can be lost, and the child then
+come back to the master it had.
 
 **A position never goes back within one leadership.** A load that ends below the last position
 shown, in the same history and under the same leadership, is not what it claims to be, and the

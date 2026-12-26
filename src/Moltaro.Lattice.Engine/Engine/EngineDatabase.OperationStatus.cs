@@ -19,18 +19,25 @@ internal sealed partial class EngineDatabase
     private async ValueTask<LatticeOperationStatus> LookupAsync(LatticeOperationId id, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
-        // A child that loads again has no connection to ask over: it does not know, as after every loss of its master.
-        ThrowIfNotOpen();
+        var state = _lifecycle.Read();
+        state.ThrowIfNotOpen();
         var instance = Part(_instance);
-        if (id.History != instance.Clock.History)
+
+        // A child that loads again does not know, as after every loss of its master. The history of a load that is not
+        // served yet decides nothing: that load can still be lost, and the child then come back to the master it had.
+        if (state.IsReloading || instance.Parts is not { } parts)
+        {
+            return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
+        }
+
+        if (id.History != parts.Clock.History)
         {
             throw PositionClock.OtherHistory();
         }
 
         return instance.Forwarder is { } forwarder
             ? await forwarder.StatusAsync(id, cancellationToken).ConfigureAwait(false)
-            : await instance.Parts!.Coordinator.StatusAsync(id, cancellationToken).ConfigureAwait(false);
+            : await parts.Coordinator.StatusAsync(id, cancellationToken).ConfigureAwait(false);
     }
 
     // For a child: the ID a repeat gives, or a new one of the generation supplied by the master. The master
