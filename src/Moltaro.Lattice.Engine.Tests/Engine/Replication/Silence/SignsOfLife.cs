@@ -9,10 +9,21 @@ internal sealed class SignsOfLife
     // The looks at the clock (ControlledTime.LookCount) when the last send was admitted; -1 before the first send.
     private int _looksAtLastSend = -1;
 
+    // The timers set (ControlledTime.ArmCount) when the last send was admitted.
+    private int _armsAtLastSend = int.MaxValue;
+
     public ControlledTime Time { get; } = new();
 
     // For EngineTestInputs.BeforeChildSendAdmission of the child.
-    public void Sending(ReadOnlyMemory<byte> bytes) => Volatile.Write(ref _looksAtLastSend, Time.LookCount);
+    public void Sending(ReadOnlyMemory<byte> bytes)
+    {
+        Volatile.Write(ref _armsAtLastSend, Time.ArmCount);
+        Volatile.Write(ref _looksAtLastSend, Time.LookCount);
+    }
+
+    // The child has done all it does for its last send, and waits for more: only then does it set the timer again.
+    public Task WaitsAfterTheLastSendAsync() =>
+        Eventually.HoldsAsync(() => Time.ArmCount > Volatile.Read(ref _armsAtLastSend), "The child did not come to wait after its last send.");
 
     public Task CountFromTheLastSendAsync()
     {

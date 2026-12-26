@@ -2,6 +2,7 @@ using System.Collections;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Children;
+using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -68,6 +69,25 @@ internal static class ConnectionProbe
     public static bool AnyPauseGrows(EngineDatabase master) =>
         Connections(master).Any(connection => Grows((ReadingPause)typeof(ChildConnection).GetField("_pause", Private)!.GetValue(connection)!));
 
+    // Under the lock of the pause, which holds it until its timer is armed: a test moves the clock once the count grows.
+    public static bool Grows(ReadingPause pause)
+    {
+        lock ((Lock)typeof(ReadingPause).GetField("_gate", Private)!.GetValue(pause)!)
+        {
+            return pause.Grows;
+        }
+    }
+
+    // Whether the tail leaves the time from now on out of the age of what some child owes (DeliveryTail.StopReading).
+    public static bool LeavesOutTheTime(EngineDatabase master)
+    {
+        var tail = master.Parts!.Delivery!;
+        lock (tail.Writes)
+        {
+            return ((List<DeliveryCursor>)typeof(DeliveryTail).GetField("_cursors", Private)!.GetValue(tail)!).Any(cursor => cursor.UnreadSince is not null);
+        }
+    }
+
     // Every weak reference is dead after a full collection.
     public static void ExpectCollected(List<WeakReference> weak)
     {
@@ -83,15 +103,6 @@ internal static class ConnectionProbe
         }
 
         Assert.All(weak, reference => Assert.False(reference.IsAlive, $"A {reference.Target?.GetType().Name} of an ended connection is still reachable."));
-    }
-
-    // Under the lock of the pause, which holds it until its timer is armed: a test moves the clock once the count grows.
-    private static bool Grows(ReadingPause pause)
-    {
-        lock ((Lock)typeof(ReadingPause).GetField("_gate", Private)!.GetValue(pause)!)
-        {
-            return pause.Grows;
-        }
     }
 
     private static int PlaceOf(FrameConnection frames, string field) =>

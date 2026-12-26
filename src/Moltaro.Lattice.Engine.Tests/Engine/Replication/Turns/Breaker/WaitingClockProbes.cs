@@ -37,9 +37,9 @@ public sealed class WaitingClockProbes
 
             for (var freed = 1; freed <= 4; freed++)
             {
-                masterTime.Advance(OpenTimeout * 0.6);
+                // Every connection still in the line waits for a whole OpenTimeout since the last turn that freed.
+                await masterTime.AdvanceOnceArmedAsync(OpenTimeout, OpenTimeout * 0.6, timers: 4 - freed + 1);
                 childTime.Advance(OpenTimeout * 0.6);
-                masterTime.DeliverDueTimers();
                 childTime.DeliverDueTimers();
                 Assert.Equal(LatticeDatabaseStateEnum.Connecting, child.Child.State);
                 Assert.Equal(4 - freed + 1, master.LoadTurns!.Waiting);

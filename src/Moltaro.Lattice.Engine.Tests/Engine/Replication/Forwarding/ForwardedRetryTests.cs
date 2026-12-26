@@ -323,6 +323,9 @@ public sealed class ForwardedRetryTests
             BeforeChildEvidenceDecision = _ => held.Hold(),
         });
         var writing = write(child).AsTask();
+
+        // Taken before the loss: the child comes back at once, and then follows its master in another task.
+        var following = child.FollowingTask!;
         LatticeException lost;
         using (held)
         {
@@ -334,7 +337,7 @@ public sealed class ForwardedRetryTests
             Assert.False(held.HasContinued);
         }
 
-        await child.FollowingTask!.WaitAsync(Bound);
+        await following.WaitAsync(Bound);
         Assert.Same(lost, await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound)));
         return Assert.IsType<LatticeOperationId>(lost.OperationId);
     }
