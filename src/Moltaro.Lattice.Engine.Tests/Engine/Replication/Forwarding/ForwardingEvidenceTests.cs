@@ -25,6 +25,9 @@ public sealed class ForwardingEvidenceTests
             BeforeChildEvidenceDecision = _ => decision.Hold(),
         });
         var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask();
+
+        // Taken before the loss: the child comes back at once, and then follows its master in another task.
+        var following = child.FollowingTask!;
         using (decision)
         {
             await decision.ReachedAsync(writing);
@@ -42,7 +45,7 @@ public sealed class ForwardingEvidenceTests
         else
         {
             await ExpectFailureAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
-            await child.FollowingTask!.WaitAsync(Bound);
+            await following.WaitAsync(Bound);
         }
     }
 
