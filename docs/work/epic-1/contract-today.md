@@ -207,7 +207,7 @@ Ordinary reads and writes do not consult the lock table.
 
 | Feature | Sprint |
 | --- | --- |
-| Child reconnect and reload | S34 |
+| Reload of a child in place | S34, part 4B |
 | Activation of a restored database | S36 |
 | Schema migration | S37 |
 | Diagnostics | S39 |

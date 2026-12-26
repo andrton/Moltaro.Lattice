@@ -282,12 +282,13 @@ faster, reopen the master after each step and compare how long a close takes rig
 
 1. On Linux, run `sysctl net.core.wmem_max` on the master's machine, for a container on its host. Linux
    cuts a buffer that a program asks for to this value and reports nothing. If it is below 524288, often
-   212992, even the default is cut: to about 20 MiB/s at 10 ms, by calculation. Raise it to 4194304,
-   which also prepares step 2.
+   212992, even the default is cut: in our measurement at 10 ms a save then took nearly twice the time.
+   Raise it to 4194304, which also prepares step 2.
 2. If that is not enough, add `Socket Send Buffer Size=4194304`, in bytes, to the connection string. In
    our measurement at 10 ms a save then took a little over half the time. Do this only if both hold:
    - On Linux, `net.core.wmem_max` is at least 4194304. The size applies to the commits too, and one
-     that is cut slows large commits, whose buffer Linux otherwise grows up to 4 MiB by itself.
+     that is cut slows large commits, whose buffer Linux otherwise grows up to 4 MiB by itself: at 10 ms
+     and 212992 a commit of 12 MiB took four times as long.
    - The network has plenty of bandwidth. On a slow one, by calculation below about 14 Mbit/s with the
      default timeouts, a save can fail each time it is tried: no confirmed write is lost, but the journal
      grows. If `CheckpointFailures` in the [local status](replication.md#checking-local-status) goes on

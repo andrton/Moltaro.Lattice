@@ -324,7 +324,9 @@ budget and its token has not been cancelled. An already satisfied first check us
 local sequence and the lifecycle word without a gate or time sample. A forwarded write
 waits for its own position on the child, so what a registered wait allocates is kept
 small: 616 bytes on .NET 10, with its target, its signal, its timer and one asynchronous
-method.
+method. With 16 callers on 16 cores just under one forwarded write in a hundred meets a
+garbage collection, so their 99th percentile stands at that edge: 160 bytes more for a wait
+made it 15% longer.
 
 A publisher calls `Wake` after it releases the lock of the writes. Timer delivery is
 independent of `Wake`. A registered waiter reads the target's reach time or the
