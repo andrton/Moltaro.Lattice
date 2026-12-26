@@ -171,7 +171,10 @@ internal sealed class ReadEpochs
                 return true;
             }
 
-            RunSlotSwitch();
+            if (Volatile.Read(ref _slotSwitch) is not null)
+            {
+                RunSlotSwitch();
+            }
 
             if (Refuses(closeRefuses))
             {
@@ -260,7 +263,7 @@ internal sealed class ReadEpochs
     // Arms a one-shot action at the next read that finds every slot held, outside the protection.
     public void ArmSlotSwitch(Action action) => Volatile.Write(ref _slotSwitch, action);
 
-    // Kept out of the reads, which are waiting here.
+    // Kept out of the reads, which spin here: an unarmed switch costs each round one field load.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void RunSlotSwitch() => Interlocked.Exchange(ref _slotSwitch, null)?.Invoke();
 
