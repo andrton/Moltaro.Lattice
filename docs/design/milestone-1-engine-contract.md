@@ -1035,6 +1035,10 @@ or the master closes. What it leaves depends on how it ended:
 - After every other end, a reset, a silence or a failure, the child may come back. In the
   hold that ends the registration its cursor becomes its claim on the changes it has not
   confirmed. A child that was still loading leaves none.
+- Linux tells a process of a reset once, through the send or the receive that asks first, and
+  the other one then finds the end of the stream or a closed connection. So a send that failed
+  by a reset outweighs the end the receiver read. After an end in order the send fails otherwise,
+  on Linux and on Windows.
 - A child shuts down only its sending side before it closes the socket, so its end arrives in
   order also while bytes of the master lie unread at the child. The reset the system sends for
   those bytes follows. Where it overtakes the end, because the master is not reading then, the
