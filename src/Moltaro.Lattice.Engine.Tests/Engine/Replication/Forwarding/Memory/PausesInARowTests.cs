@@ -13,14 +13,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory;
 // request pauses the reading for half of the SlowPeerTimeout.
 public sealed class PausesInARowTests
 {
-    private static readonly TimeSpan Step = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan SlowPeerTimeout = new LatticeDatabaseOptions().SlowPeerTimeout;
 
-    // The full frames of the first request: with 2 everything has arrived when the first pause ends, and one pause covers
-    // it. With 4 the second request can arrive after it, and pauses the reading again.
-    [Theory]
-    [InlineData(2)]
-    [InlineData(4)]
-    public async Task A_healthy_child_whose_Applied_waits_behind_two_pauses_of_the_reading_is_not_ended(int fullFrames)
+    [Fact]
+    public async Task A_healthy_child_whose_Applied_waits_behind_two_pauses_of_the_reading_is_not_ended()
     {
         var operations = new ControlledTime();
         var delivery = new ControlledTime();
@@ -39,42 +35,39 @@ public sealed class PausesInARowTests
         var marked = master.Set("Marked");
         await marked.InsertAsync(MarkedRoot.RecordOf(marked.EntityType, "fresh"));
 
-        // The bodies are zeros: both requests are given up before anything reads them.
-        var first = loaded.RequestFrames(1, new byte[(fullFrames * Protocol.MaxDataPayload) - sizeof(ulong) - ForwardPayload.HeadLength]);
-        Assert.Equal(fullFrames, first.Count);
-        var next = loaded.Peer.NextStreamSequence + (ulong)first.Count;
-        var second = loaded.RequestFrames(2, new byte[200], firstSequence: next);
-        var applied = Peer.AppliedFrame(master.Position.Sequence, next + (ulong)second.Count);
-        byte[] bytes = [.. first.Concat(second).Append(applied).SelectMany(frame => frame.Bytes)];
-
-        Task sending;
         using (LoadRoom.Leave(master, 0))
         {
-            sending = loaded.Peer.SendBytesAsync(bytes, completedFrames: 0);
-            await Eventually.HoldsAsync(() => master.Budget.HasWaiter, "The first piece does not wait.");
-            for (var elapsed = Step; elapsed <= TimeSpan.FromSeconds(35); elapsed += Step)
-            {
-                operations.Advance(Step);
-                delivery.Advance(Step);
+            // The bodies are zeros: both requests are given up before anything reads them. The second and the Applied come
+            // once the master has read everything before them, so that the second pauses the reading anew.
+            await SendAsync(loaded, loaded.RequestFrames(1, new byte[200]));
+            await PauseForHalfOfTheTimeoutAsync(master, operations, delivery);
+            await Eventually.HoldsAsync(() => operations.ArmedTimers == 0, "The master did not read on after the first pause.");
 
-                // What the master does at this time follows from the clocks in turns: a pause ends, a wait begins.
-                for (var turn = 0; turn < 30; turn++)
-                {
-                    operations.DeliverDueTimers();
-                    delivery.DeliverDueTimers();
-                    await Task.Delay(10);
-                }
-
-                Assert.True(ConnectionProbe.Count(master) == 1, $"The master ended the healthy child after {elapsed.TotalSeconds} s.");
-            }
+            var second = loaded.RequestFrames(2, new byte[200]);
+            await SendAsync(loaded, second.Append(Peer.AppliedFrame(master.Position.Sequence, loaded.Peer.NextStreamSequence + (ulong)second.Count)));
+            await PauseForHalfOfTheTimeoutAsync(master, operations, delivery);
         }
 
-        await sending;
-        await Eventually.HoldsAsync(() =>
-        {
-            operations.DeliverDueTimers();
-            return master.Counters.PendingDeliveryBytes == 0;
-        }, "The master did not read the Applied of the child.");
+        await Eventually.HoldsAsync(() => master.Counters.PendingDeliveryBytes == 0, "The master did not read the Applied of the child.");
+        Assert.Equal(1, master.Parts!.Delivery!.CursorCount);
         Assert.Equal(1, ConnectionProbe.Count(master));
+    }
+
+    private static Task SendAsync(LoadedPeer loaded, IEnumerable<WireFrame> frames)
+    {
+        var whole = frames.ToList();
+        return loaded.Peer.SendBytesAsync((byte[])[.. whole.SelectMany(frame => frame.Bytes)], whole.Count);
+    }
+
+    private static async Task PauseForHalfOfTheTimeoutAsync(EngineDatabase master, ControlledTime operations, ControlledTime delivery)
+    {
+        await Eventually.HoldsAsync(() => ConnectionProbe.LeavesOutTheTime(master), "The master does not leave the time of its pause out.");
+
+        // The clock of delivery first: a tail that counts the time ends the child before the master reads on.
+        delivery.Advance(SlowPeerTimeout / 2);
+        delivery.DeliverDueTimers();
+
+        // The reading stops before the wait for memory is armed when the refusal of the request before it is not sent yet.
+        await operations.AdvanceOnceArmedAsync(SlowPeerTimeout / 2, SlowPeerTimeout / 2);
     }
 }

@@ -2,6 +2,7 @@ using System.Collections;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Children;
+using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -74,6 +75,16 @@ internal static class ConnectionProbe
         lock ((Lock)typeof(ReadingPause).GetField("_gate", Private)!.GetValue(pause)!)
         {
             return pause.Grows;
+        }
+    }
+
+    // Whether the tail leaves the time from now on out of the age of what some child owes (DeliveryTail.StopReading).
+    public static bool LeavesOutTheTime(EngineDatabase master)
+    {
+        var tail = master.Parts!.Delivery!;
+        lock (tail.Writes)
+        {
+            return ((List<DeliveryCursor>)typeof(DeliveryTail).GetField("_cursors", Private)!.GetValue(tail)!).Any(cursor => cursor.UnreadSince is not null);
         }
     }
 
