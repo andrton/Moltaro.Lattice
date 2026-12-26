@@ -102,6 +102,9 @@ public sealed class HundredLossesTests
             if (expected is null)
             {
                 await Eventually.HoldsAsync(() => clocks[5].LiveTimers == 0, "The child still counts the time of a lock request that ended.");
+
+                // A child makes the timer of its sends at the first send on a connection.
+                await Eventually.HoldsAsync(() => delivery.LiveTimers == 1, "The child sent nothing on its new connection.");
             }
 
             if (expected is { } before)
