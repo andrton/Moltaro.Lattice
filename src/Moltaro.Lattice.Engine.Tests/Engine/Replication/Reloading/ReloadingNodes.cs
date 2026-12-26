@@ -40,6 +40,8 @@ internal sealed class ReloadingNodes : ReturningNodes
 
     private bool _writesDuringTheLoad;
 
+    private HeldEngineCallback? _entities;
+
     private ReloadingNodes(ReloadSetup setup)
     {
         _setup = setup;
@@ -177,6 +179,29 @@ internal sealed class ReloadingNodes : ReturningNodes
         return held;
     }
 
+    // The same for a connection that is lost at the moment, with a part of the load still missing: on Linux a connection
+    // that was reset still gives what it had brought before, and the child completes a load that had come whole.
+    public async Task<HeldEngineCallback> ReloadPartlyUntilAsync(ReloadMomentEnum moment)
+    {
+        if (moment >= ReloadMomentEnum.Loading)
+        {
+            return await ReloadUntilAsync(moment);
+        }
+
+        var held = HoldAt(moment);
+        await LoseTooMuchWithoutEntitiesAsync();
+        await ReachedAsync(moment, held);
+        return held;
+    }
+
+    // The link keeps the entities of the load that begins, until that connection is lost.
+    public async Task LoseTooMuchWithoutEntitiesAsync()
+    {
+        _entities = HoldAt(ReloadMomentEnum.Loading);
+        await LoseTooMuchAsync();
+        await ReachedAsync(ReloadMomentEnum.Marked, _entities);
+    }
+
     // The same instance is Ready again, follows its master, and holds what the master holds.
     public async Task ReloadedAsync(int reloads = 1)
     {
@@ -272,6 +297,7 @@ internal sealed class ReloadingNodes : ReturningNodes
             held.Release();
         }
 
+        _entities?.Release();
         await base.DisposeAsync();
         foreach (var master in _earlier)
         {

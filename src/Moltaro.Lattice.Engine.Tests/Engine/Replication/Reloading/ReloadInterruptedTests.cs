@@ -49,7 +49,7 @@ public sealed class ReloadInterruptedTests
         await using var nodes = await ReloadingNodes.OpenAsync();
         var child = nodes.Child;
         var applying = child.WaitForPositionAsync(Ahead(child.Position, 2), ReplicationNodes.BeyondTheBound).AsTask();
-        using var held = await nodes.ReloadUntilAsync((ReloadMomentEnum)moment);
+        using var held = await nodes.ReloadPartlyUntilAsync((ReloadMomentEnum)moment);
         var reading = new EntryReads(child).Begin("get by class");
         await nodes.WaitingAsync([reading], Timeout);
 
@@ -124,7 +124,7 @@ public sealed class ReloadInterruptedTests
 
         var last = callback ? reads.BeginView(byName: false, inside.Hold) : reads.BeginOne("get by class");
         await inside.ReachedAsync(last);
-        await nodes.LoseTooMuchAsync();
+        await nodes.LoseTooMuchWithoutEntitiesAsync();
         await nodes.StepAsync(ReloadStepEnum.Marked);
 
         nodes.Link.Cut(refusing: true);
@@ -171,7 +171,7 @@ public sealed class ReloadInterruptedTests
         await using var nodes = await ReloadingNodes.OpenAsync();
         var child = nodes.Child;
         var applying = child.WaitForPositionAsync(Ahead(child.Position, 100), ReplicationNodes.BeyondTheBound).AsTask();
-        using var held = await nodes.ReloadUntilAsync((ReloadMomentEnum)moment);
+        using var held = await nodes.ReloadPartlyUntilAsync((ReloadMomentEnum)moment);
         var reading = new EntryReads(child).Begin("enumerate by class");
         await nodes.WaitingAsync([reading], Timeout);
         var next = await nodes.OpenMasterAsync(round: 7);
