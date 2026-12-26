@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Diagnostics;
 using System.Globalization;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes;
@@ -81,7 +80,7 @@ public sealed class SharedTextChunkRelocationTests
             var revision = ExpectedCopy(node, text, encoding);
             for (var turn = 0; turn < 256; turn++)
             {
-                RunAdmittedTurn(node);
+                MaintenanceStep.RunTurn(node);
             }
 
             Assert.Equal(chunk, Inspect(node, id, movingTail: false).Full);
@@ -161,7 +160,7 @@ public sealed class SharedTextChunkRelocationTests
                 for (var turn = 0; current.Source == original.Source; turn++)
                 {
                     Assert.True(turn < 40_000, "The sparse shared block did not move.");
-                    RunAdmittedTurn(node);
+                    MaintenanceStep.RunTurn(node);
                     current = Inspect(node, ids[index], movingTail);
                 }
 
@@ -194,17 +193,6 @@ public sealed class SharedTextChunkRelocationTests
         Assert.Equal(removed.Position, loaded.Position);
         Assert.Equal(revisions[0], ExpectedCopy(loaded, text, encoding));
         Assert.Equal(transfers[0], Export(loaded));
-    }
-
-    private static void RunAdmittedTurn(EngineDatabase node)
-    {
-        var started = Stopwatch.GetTimestamp();
-        var wait = new SpinWait();
-        while (!node.TryRunMaintenanceTurn())
-        {
-            Assert.True(Stopwatch.GetElapsedTime(started) < Bound, "The engine did not admit the maintenance turn.");
-            wait.SpinOnce();
-        }
     }
 
     private static void AssertGeometry(EngineDatabase node, Placement placement, bool movingTail, int slot)

@@ -351,7 +351,7 @@ public sealed class MaintenanceAdmissionTests
     private static Lock WritesOf(EngineDatabase database)
     {
         Lock? writes = null;
-        Assert.True(database.TryRunMaintenanceStep(parts => writes = parts.Writes));
+        MaintenanceStep.Run(database, parts => writes = parts.Writes);
 
         return writes ?? throw new InvalidOperationException("The step did not provide the writes lock.");
     }

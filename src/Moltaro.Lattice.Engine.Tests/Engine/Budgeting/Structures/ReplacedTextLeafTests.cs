@@ -95,7 +95,7 @@ public sealed class ReplacedTextLeafTests
             for (var turn = 0; !UnderWrites(node, parts => LocatorRoot(parts.Arena.Texts) is TextLocator.Leaf { Capacity: 2 * Kept }); turn++)
             {
                 Assert.True(turn < 10_000, "The maintenance turns did not collapse and trim the locator.");
-                Assert.True(node.TryRunMaintenanceTurn());
+                MaintenanceStep.RunTurn(node);
             }
 
             var whileIn = ExpectKept(node, allocator, atEntry);

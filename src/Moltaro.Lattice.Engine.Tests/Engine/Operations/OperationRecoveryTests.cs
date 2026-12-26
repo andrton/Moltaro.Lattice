@@ -178,7 +178,7 @@ public sealed class OperationRecoveryTests
         }
 
         time.Advance(TimeSpan.FromMinutes(21));
-        Assert.True(node.TryRunMaintenanceTurn());
+        MaintenanceStep.RunTurn(node);
         await ExpectExpiredAsync(node, old.OperationId, 4L);
         Assert.Equal(start, node.InspectHeld().Charged);
     }
@@ -207,7 +207,7 @@ public sealed class OperationRecoveryTests
             time.Advance(TimeSpan.FromMinutes(2));
             for (var turn = 0; turn < 20; turn++)
             {
-                Assert.True(node.TryRunMaintenanceTurn());
+                MaintenanceStep.RunTurn(node);
             }
 
             storage.ReleaseAll();
@@ -244,7 +244,7 @@ public sealed class OperationRecoveryTests
         time.Advance(TimeSpan.FromMinutes(2));
         for (var turn = 0; turn < 100; turn++)
         {
-            Assert.True(node.TryRunMaintenanceTurn());
+            MaintenanceStep.RunTurn(node);
         }
 
         Assert.Equal(last, (await node.GetOperationStatusAsync(last.OperationId)).Result);

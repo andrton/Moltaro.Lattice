@@ -70,7 +70,7 @@ public sealed class TextMetadataMaintenanceTests
         Assert.False(Capacity(node).Migrating);
 
         var retiredBefore = node.Counters.Arena.RetiredBytes;
-        Assert.True(node.TryRunMaintenanceTurn());
+        MaintenanceStep.RunTurn(node);
         Assert.True(last.Admitted);
         Assert.Equal(1, last.TextMetadataWork);
         Assert.Equal(AutomaticMaintenance.ReclamationWorkLimit, last.ReclamationWork);

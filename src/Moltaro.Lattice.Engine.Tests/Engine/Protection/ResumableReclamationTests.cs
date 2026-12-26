@@ -382,14 +382,14 @@ public sealed class ResumableReclamationTests
     {
         await using var database = await EngineMaster.OpenAsync(FixedSchema, new EngineTestInputs { DisableBackgroundMaintenance = true });
         const int Tables = 4;
-        Assert.True(database.TryRunMaintenanceStep(parts =>
+        MaintenanceStep.Run(database, parts =>
         {
             parts.Retired.Reserve(Tables);
             for (var table = 0; table < Tables; table++)
             {
                 parts.Retired.RetireTable(new object(), 1);
             }
-        }));
+        });
 
         Assert.Equal(Tables, database.Counters.RetiredIndexBytes);
         var initial = database.Epochs.Current;
@@ -408,7 +408,7 @@ public sealed class ResumableReclamationTests
         const long ManagedBytes = 7_168;
         Arena? arena = null;
         ArenaAddress raw = default;
-        Assert.True(database.TryRunMaintenanceStep(parts =>
+        MaintenanceStep.Run(database, parts =>
         {
             arena = parts.Arena;
             Assert.True(arena.TryAllocatePrepared(100, BlockKindEnum.Value, default, out raw));
@@ -418,7 +418,7 @@ public sealed class ResumableReclamationTests
             parts.Retired.RetireTable(new object(), ManagedBytes);
             Assert.True(parts.Retired.TryReserveRelocated());
             parts.Retired.RetireRelocated(raw);
-        }));
+        });
 
         Assert.NotNull(arena);
         var retired = database.Counters;
@@ -471,14 +471,14 @@ public sealed class ResumableReclamationTests
     internal static int Step(EngineDatabase database, int workLimit)
     {
         var spent = -1;
-        Assert.True(database.TryRunMaintenanceStep(parts => spent = parts.Retired.DrainStep(workLimit)));
+        MaintenanceStep.Run(database, parts => spent = parts.Retired.DrainStep(workLimit));
         return spent;
     }
 
     private static bool HandleIsCurrent(EngineDatabase database, RootHandle handle)
     {
         var current = false;
-        Assert.True(database.TryRunMaintenanceStep(parts => current = parts.Roots.IsCurrent(handle)));
+        MaintenanceStep.Run(database, parts => current = parts.Roots.IsCurrent(handle));
         return current;
     }
 

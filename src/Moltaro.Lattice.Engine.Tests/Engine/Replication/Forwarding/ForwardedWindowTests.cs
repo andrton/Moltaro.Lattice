@@ -76,7 +76,7 @@ public sealed class ForwardedWindowTests
         var later = await pieces.InsertAsync(PieceSchema.Of(2, 8)).AsTask().WaitAsync(Bound);
         if (store is null)
         {
-            Assert.True(nodes.Master.TryRunMaintenanceTurn());
+            MaintenanceStep.RunTurn(nodes.Master);
         }
         else
         {

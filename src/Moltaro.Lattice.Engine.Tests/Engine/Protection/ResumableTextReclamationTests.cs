@@ -322,7 +322,7 @@ public sealed class ResumableTextReclamationTests
     {
         Arena? arena = null;
         ArenaAddress address = default;
-        Assert.True(database.TryRunMaintenanceStep(parts =>
+        MaintenanceStep.Run(database, parts =>
         {
             Assert.True(parts.Schema.TryGetEntityType("Ranked", out var entityType));
             Assert.True(entityType.TryGetIndex("ByLogin", out var definition));
@@ -332,7 +332,7 @@ public sealed class ResumableTextReclamationTests
             var packed = index.Tree.Root;
             address = new ArenaAddress((uint)(packed >> 32), unchecked((uint)packed));
             arena = parts.Arena;
-        }));
+        });
 
         Assert.NotNull(arena);
         Assert.False(address.IsNull);
@@ -342,7 +342,7 @@ public sealed class ResumableTextReclamationTests
     private static bool HoldsId(EngineDatabase database, uint id)
     {
         var taken = false;
-        Assert.True(database.TryRunMaintenanceStep(parts => taken = parts.Arena.Texts.Locator.LeafOf(id) is not null));
+        MaintenanceStep.Run(database, parts => taken = parts.Arena.Texts.Locator.LeafOf(id) is not null);
         return taken;
     }
 
@@ -355,7 +355,7 @@ public sealed class ResumableTextReclamationTests
             Assert.True(turns++ < 512, "The final text reference did not unlink.");
             Assert.Equal(1, Step(database, 1));
             linked = false;
-            Assert.True(database.TryRunMaintenanceStep(parts => linked = parts.Arena.Texts.TryLocation(id, out _, out _)));
+            MaintenanceStep.Run(database, parts => linked = parts.Arena.Texts.TryLocation(id, out _, out _));
         }
         while (linked);
     }

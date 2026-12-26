@@ -227,7 +227,7 @@ public sealed class IndexedCollectionPressureTests
     private static (int Bytes, int Used, BlockKindEnum[] Retired)[] Regions(EngineDatabase database)
     {
         var observed = new List<(int, int, BlockKindEnum[])>();
-        Assert.True(database.TryRunMaintenanceStep(parts =>
+        MaintenanceStep.Run(database, parts =>
         {
             var arena = parts.Arena;
             var segments = ArenaSegmentTable.Slots(arena);
@@ -261,7 +261,7 @@ public sealed class IndexedCollectionPressureTests
                     observed.Add((size, count, retired.ToArray()));
                 }
             }
-        }));
+        });
         return observed.ToArray();
     }
 

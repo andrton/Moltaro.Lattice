@@ -211,11 +211,11 @@ public sealed class FixedRootRelocationTests
         var position = database.Position;
         var later = stage.Spare[0].Address;
         Assert.True(later.Segment > source.Address.Segment);
-        Assert.True(database.TryRunMaintenanceStep(parts =>
+        MaintenanceStep.Run(database, parts =>
         {
             var slotClass = SizeClasses.IndexFor(SlotBytes - BlockHeader.Size);
             Assert.Equal(Arena.RegionOf(later), parts.Arena.RelocationHead(slotClass, uint.MaxValue));
-        }));
+        });
         Assert.False(TryMove(database, source, later));
         ExpectUnchanged(database, source, initial, position);
 
@@ -375,12 +375,12 @@ public sealed class FixedRootRelocationTests
             var position = database.Position;
             var moved = false;
             var managedBytes = -1L;
-            Assert.True(database.TryRunMaintenanceStep(parts =>
+            MaintenanceStep.Run(database, parts =>
             {
                 var start = GC.GetAllocatedBytesForCurrentThread();
                 moved = RootRelocation.TryMove(parts, source.Handle, source.Address, Arena.RegionOf(stage.Destination[0].Address), out _);
                 managedBytes = GC.GetAllocatedBytesForCurrentThread() - start;
-            }));
+            });
             Assert.False(moved);
             Assert.Equal(0, managedBytes);
             Assert.Equal((capacity, capacity), RetirementQueueOf(database));
@@ -554,26 +554,26 @@ public sealed class FixedRootRelocationTests
     private static (int Count, int Capacity) RetirementQueueOf(EngineDatabase database)
     {
         var observed = (Count: 0, Capacity: 0);
-        Assert.True(database.TryRunMaintenanceStep(parts =>
+        MaintenanceStep.Run(database, parts =>
         {
             var queue = parts.Retired.Items;
             observed = (queue.Count, queue.Capacity);
-        }));
+        });
         return observed;
     }
 
     private static bool TryMove(EngineDatabase database, Location location, ArenaAddress destination)
     {
         var moved = false;
-        Assert.True(database.TryRunMaintenanceStep(parts =>
-            moved = RootRelocation.TryMove(parts, location.Handle, location.Address, Arena.RegionOf(destination), out _)));
+        MaintenanceStep.Run(database, parts =>
+            moved = RootRelocation.TryMove(parts, location.Handle, location.Address, Arena.RegionOf(destination), out _));
         return moved;
     }
 
     private static bool TryReclaim(EngineDatabase database)
     {
         var reclaimed = false;
-        Assert.True(database.TryRunMaintenanceStep(parts => reclaimed = parts.Retired.DrainStep(1) == 1));
+        MaintenanceStep.Run(database, parts => reclaimed = parts.Retired.DrainStep(1) == 1);
         return reclaimed;
     }
 

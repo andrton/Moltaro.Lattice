@@ -103,7 +103,7 @@ public sealed class OperationRetentionTests
         Assert.NotEqual(first.OperationId.Generation, second.OperationId.Generation);
 
         time.Advance(TimeSpan.FromSeconds(1));
-        Assert.True(node.TryRunMaintenanceTurn());
+        MaintenanceStep.RunTurn(node);
         await ExpectExpiredAsync(node, second.OperationId, 2L);
         time.AdjustUtc(TimeSpan.FromSeconds(-1));
         await ExpectExpiredAsync(node, second.OperationId, 2L);
@@ -114,7 +114,7 @@ public sealed class OperationRetentionTests
         time.Advance(TimeSpan.FromTicks(1));
         await ExpectExpiredAsync(node, first.OperationId, 1L);
         time.Advance(TimeSpan.FromTicks(1));
-        Assert.True(node.TryRunMaintenanceTurn());
+        MaintenanceStep.RunTurn(node);
         time.AdjustUtc(TimeSpan.FromMinutes(-15));
         await ExpectExpiredAsync(node, first.OperationId, 1L);
     }
@@ -166,7 +166,7 @@ public sealed class OperationRetentionTests
         time.Advance(TimeSpan.FromMinutes(15));
         for (var turn = 0; turn < 4097 && node.InspectHeld().Charged > before.Charged; turn++)
         {
-            Assert.True(node.TryRunMaintenanceTurn());
+            MaintenanceStep.RunTurn(node);
         }
 
         Assert.Equal(before.Charged, ExpectAtRest(node, allocator).Charged);

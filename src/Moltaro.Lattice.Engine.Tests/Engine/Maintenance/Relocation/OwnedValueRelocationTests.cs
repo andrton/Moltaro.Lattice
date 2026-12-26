@@ -271,7 +271,7 @@ public sealed class OwnedValueRelocationTests
         Assert.False(await MoveAfterAdmissionAsync(master, source.Handle, default, destination));
         Assert.False(await MoveAfterAdmissionAsync(master, source.Handle, stage.Source[1].Value, destination));
 
-        Assert.True(master.TryRunMaintenanceStep(parts =>
+        MaintenanceStep.Run(master, parts =>
         {
             ref var header = ref parts.Arena.Header(source.Value);
             var originalOffset = header.DescriptorOffset;
@@ -307,7 +307,7 @@ public sealed class OwnedValueRelocationTests
                 header.Parent = originalParent;
                 originalBytes.CopyTo(rootBytes);
             }
-        }));
+        });
 
         Assert.Equal(source, Find(master, source.Key));
         Assert.Equal(initial, master.Counters);
@@ -569,7 +569,7 @@ public sealed class OwnedValueRelocationTests
         var initial = master.Counters;
         var position = master.Position;
         var requests = allocator.Requests;
-        Assert.True(master.TryRunMaintenanceStep(parts =>
+        MaintenanceStep.Run(master, parts =>
         {
             Assert.True(parts.Arena.TryFindRelocationDestination(source.Value, destination, out _));
             var queue = parts.Retired.Items;
@@ -587,7 +587,7 @@ public sealed class OwnedValueRelocationTests
             {
                 parts.Retired.Release(capacity);
             }
-        }));
+        });
 
         Assert.Equal(source, Find(master, source.Key));
         Assert.Equal(initial, master.Counters);

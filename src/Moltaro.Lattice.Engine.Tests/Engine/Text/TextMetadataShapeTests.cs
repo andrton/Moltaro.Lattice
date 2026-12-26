@@ -173,14 +173,11 @@ public sealed class TextMetadataShapeTests
         {
             var used = -1;
             TextCapacity? snapshot = null;
-            if (!node.TryRunMaintenanceStep(parts =>
+            MaintenanceStep.Run(node, parts =>
             {
                 used = parts.Arena.Texts.Maintain(64);
                 snapshot = TextCapacity.Of(parts.Arena.Texts);
-            }))
-            {
-                continue;
-            }
+            });
 
             Assert.InRange(used, 0, 64);
             if (used == 0)
