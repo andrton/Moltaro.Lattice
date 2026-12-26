@@ -264,82 +264,75 @@ internal sealed class PositionClock
         }
     }
 
-    // Its budget runs from the call, over every line of leaderships it is decided with.
+    // One registration for each line of leaderships it is decided with; its budget runs from the call, over all of them.
+    // One method, since each forwarded write waits here: a second asynchronous one adds 160 bytes to a wait of 616.
     private async Task WaitForLaterAsync(LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var started = _time.GetTimestamp();
 
-        bool reached;
-
-        do
+        while (true)
         {
-            reached = await WaitUnderOneLineAsync(position, started, timeout, cancellationToken).ConfigureAwait(false);
-        }
-        while (!reached);
-    }
+            var leaderships = Leaderships;
+            var target = Enter(SequenceToReach(position, leaderships), out var observedAt);
 
-    // One registration, with the line of leaderships in force: true when the position is reached, false when another line
-    // has come and the wait is decided again with that one; it throws every other outcome.
-    private async Task<bool> WaitUnderOneLineAsync(LatticePosition position, long started, TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        var leaderships = Leaderships;
-        var target = Enter(SequenceToReach(position, leaderships), out var observedAt);
-
-        if (target is null)
-        {
-            if (leaderships != Leaderships)
+            if (target is null)
             {
-                return false;
-            }
-
-            // The sequence covered the target at its registration. Only the time it observed the
-            // published position can prove that its own budget was met.
-            return Decide(position, timeout, started, observedAt, TimeSpan.Zero, cancellationToken);
-        }
-
-        try
-        {
-            while (true)
-            {
-                long? reachedAt;
-                TimeSpan remaining;
-
-                // Reaching the target and observing an expired budget are ordered by the same gate.
-                lock (_lock)
-                {
-                    reachedAt = target.ReachedAt;
-                    remaining = reachedAt.HasValue ? TimeSpan.Zero : timeout - _time.GetElapsedTime(started);
-                }
-
                 if (leaderships != Leaderships)
                 {
-                    return false;
+                    continue;
                 }
 
-                if (Decide(position, timeout, started, reachedAt, remaining, cancellationToken))
-                {
-                    return true;
-                }
+                // The sequence covered the target at its registration. Only the time it observed the
+                // published position can prove that its own budget was met.
+                Decide(position, timeout, started, observedAt, TimeSpan.Zero, cancellationToken);
 
-                try
+                return;
+            }
+
+            try
+            {
+                while (true)
                 {
-                    await target.Signal.Task.WaitAsync(PeerDeadline.TimerDelay(remaining), _time, cancellationToken).ConfigureAwait(false);
-                }
-                catch (TimeoutException)
-                {
-                    // The signal can still be pending after a coherent publication: the next round
-                    // decides even when timer delivery won.
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    // A mark can be in the lifecycle while its wake is still pending, and it outranks the
-                    // token: the next round decides.
+                    long? reachedAt;
+                    TimeSpan remaining;
+
+                    // Reaching the target and observing an expired budget are ordered by the same gate.
+                    lock (_lock)
+                    {
+                        reachedAt = target.ReachedAt;
+                        remaining = reachedAt.HasValue ? TimeSpan.Zero : timeout - _time.GetElapsedTime(started);
+                    }
+
+                    if (leaderships != Leaderships)
+                    {
+                        break;
+                    }
+
+                    if (Decide(position, timeout, started, reachedAt, remaining, cancellationToken))
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        await target.Signal.Task.WaitAsync(PeerDeadline.TimerDelay(remaining), _time, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (TimeoutException)
+                    {
+                        // The signal can still be pending after a coherent publication: the next round
+                        // decides even when timer delivery won.
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        // A mark can be in the lifecycle while its wake is still pending, and it outranks the
+                        // token: the next round decides.
+                    }
                 }
             }
-        }
-        finally
-        {
-            Leave(target);
+            finally
+            {
+                Leave(target);
+            }
         }
     }
 
