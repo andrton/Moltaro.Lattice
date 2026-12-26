@@ -292,8 +292,9 @@ public sealed class LatticeDatabaseOptions
     /// Raise the limit to let a child catch up after a burst of writes at the cost of
     /// retaining more memory. When a child exceeds the limit, the master disconnects it and
     /// keeps nothing more for it. The child still serves local reads that may be stale, and
-    /// reports <see cref="LatticeStatusReasonEnum.ReloadRequired"/> once its master has told it:
-    /// close it and open a new one. The time limit in <see cref="SlowPeerTimeout"/> still applies.
+    /// reports <see cref="LatticeStatusReasonEnum.ReloadRequired"/> once its master has told it. It
+    /// then loads the database again by itself. The time limit in <see cref="SlowPeerTimeout"/>
+    /// still applies.
     /// </para>
     /// <para>
     /// A child that lost its connection keeps its place within the same two limits, so it can go on
@@ -370,9 +371,9 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// The master keeps the changes of a child that lost its connection for this long too, counted
     /// from the oldest change the child lacks, or from the loss while nobody writes. A child that
-    /// is back within that time resumes from its position; a later one can need a load
-    /// (<see cref="LatticeStatusReasonEnum.ReloadRequired"/>). A child that was closed leaves
-    /// nothing behind.
+    /// is back within that time resumes from its position; a later one can need the whole database
+    /// again, which it loads by itself (<see cref="LatticeStatusReasonEnum.ReloadRequired"/>). A
+    /// child that was closed leaves nothing behind.
     /// </para>
     /// <para>
     /// A write through a child needs the window of its ID to hold the sum of three times: two
@@ -474,7 +475,7 @@ public sealed class LatticeDatabaseOptions
     /// longer. A shorter value brings the children back sooner, and costs an attempt of every child
     /// each time while the master is away. Lengthen it if many children together burden a master that
     /// is starting, but keep it well below the master's <see cref="SlowPeerTimeout"/>: a child that
-    /// comes back later than that needs a new load if anything was written.
+    /// comes back later than that loads the whole database again if anything was written.
     /// </para>
     /// <para>
     /// It is also how long a connection has to last before the attempts after its loss begin again
@@ -482,9 +483,7 @@ public sealed class LatticeDatabaseOptions
     /// </para>
     /// <para>
     /// A ready child pauses for this long from the first time when an earlier attempt would not
-    /// help: when its master refuses it (<see cref="LatticeStatusReasonEnum.MasterRefused"/>) and
-    /// when its master no longer holds what it lacks
-    /// (<see cref="LatticeStatusReasonEnum.ReloadRequired"/>).
+    /// help: when its master refuses it (<see cref="LatticeStatusReasonEnum.MasterRefused"/>).
     /// </para>
     /// <para>
     /// <see cref="Validate"/> and opening refuse a value below one millisecond, above one day or
@@ -494,6 +493,41 @@ public sealed class LatticeDatabaseOptions
     /// </para>
     /// </remarks>
     public TimeSpan LongestReconnectPause { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How long a read on a child waits while the child loads the database again. The default is 30
+    /// seconds. Zero refuses such a read at once. Only a child uses this setting.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A child whose master no longer holds the changes it lacks loads the whole database again by
+    /// itself. It serves its old data until the first of the new data arrives, and then nothing until
+    /// the load has ended: a child never holds two copies of the database. A read by key, a view, a
+    /// search or an enumeration that begins in between waits, and answers from the new data. When this
+    /// time has passed first, it fails with <see cref="LatticeErrorEnum.Unavailable"/>.
+    /// </para>
+    /// <para>
+    /// The time counts once for each call. When the child loses its master during the load and begins
+    /// the load again, a read that waits goes on with what is left of its time. The wait is not part
+    /// of <see cref="ReadTimeLimit"/>. It blocks the thread of the read.
+    /// </para>
+    /// <para>
+    /// Writes and lock requests do not wait: they report <see cref="LatticeErrorEnum.Unavailable"/> at
+    /// once and were not executed. An enumeration or a search that began before the load does not wait
+    /// either: its next step reports <see cref="LatticeErrorEnum.Unavailable"/>, because the data it
+    /// was reading has gone. Begin it again.
+    /// </para>
+    /// <para>
+    /// Keep the value above the time your database takes to load, and below the time the callers of
+    /// your application wait for an answer. Use zero when another node can answer instead, for example
+    /// behind a load balancer: the application learns at once that this node cannot.
+    /// </para>
+    /// <para>
+    /// <see cref="Validate"/> and opening refuse a negative value and one above one day with
+    /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> on either role.
+    /// </para>
+    /// </remarks>
+    public TimeSpan ReloadReadTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// How long this instance waits for the next byte from the node at the other end of a
@@ -722,7 +756,8 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// It counts the time inside the steps of the enumeration, added up over the pass, a wait
     /// inside the engine included. It does not count a wait for a position, which
-    /// <see cref="ILatticeDatabase.WaitForPositionAsync"/> bounds, nor the
+    /// <see cref="ILatticeDatabase.WaitForPositionAsync"/> bounds, nor the wait for a child that loads
+    /// the database again, which <see cref="ReloadReadTimeout"/> bounds, nor the
     /// time between two steps: a caller that is slow between two entities does not use it up.
     /// The engine checks it at the points of a step where it can stop safely, so a step may
     /// end shortly after the limit is reached.
@@ -790,6 +825,12 @@ public sealed class LatticeDatabaseOptions
     /// when it cannot hold the next change. It continues serving local reads at its applied
     /// position. While its connection remains usable, it retries the blocked change in order
     /// when capacity becomes available.
+    /// </para>
+    /// <para>
+    /// A child that has to load the database again lets its old data go first, so it needs no room for
+    /// both. When the budget holds the new data at neither of its two attempts, the child is
+    /// <see cref="LatticeDatabaseStateEnum.Faulted"/> with the reason
+    /// <see cref="LatticeStatusReasonEnum.Memory"/>.
     /// </para>
     /// </remarks>
     public long? MemoryLimit { get; init; }
@@ -912,6 +953,12 @@ public sealed class LatticeDatabaseOptions
         if (ShortestReconnectPause > LongestReconnectPause)
         {
             throw Invalid($"{nameof(ShortestReconnectPause)} must not be above {nameof(LongestReconnectPause)}.");
+        }
+
+        // Zero is a value of its own: a read then does not wait at all.
+        if (ReloadReadTimeout != TimeSpan.Zero && !IsFiniteTimeout(ReloadReadTimeout))
+        {
+            throw Invalid($"{nameof(ReloadReadTimeout)} must be zero, for no wait, or positive and at most one day.");
         }
 
         if (PeerSilenceTimeout is { } silence && (silence < TimeSpan.FromMilliseconds(3) || !IsFiniteTimeout(silence)))

@@ -33,8 +33,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// answer, including a lost reply, leaves the outcome <see cref="LatticeOperationStateEnum.Unknown"/>.
     /// </summary>
     /// <remarks>
-    /// A child that has lost its master answers <see cref="LatticeOperationStateEnum.Unknown"/> at
-    /// once; ask again when it is connected.
+    /// A child that has lost its master, or that loads the database again, answers
+    /// <see cref="LatticeOperationStateEnum.Unknown"/> at once; ask again when it is connected and ready.
     /// A Durable master reports <see cref="LatticeOperationStateEnum.Unknown"/> until the
     /// group of the write commits; it never reports
     /// <see cref="LatticeOperationStateEnum.Pending"/>. For an inactive ID the master consults
@@ -56,18 +56,20 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <exception cref="ArgumentException">The ID is invalid. Thrown by the call.</exception>
     /// <exception cref="LatticeException">
     /// The returned task reports <see cref="LatticeErrorEnum.HistoryMismatch"/> for an ID
-    /// from another history or <see cref="LatticeErrorEnum.Unavailable"/> when the instance
-    /// is not ready.
+    /// from another history or <see cref="LatticeErrorEnum.Unavailable"/> when the open has not
+    /// completed or the instance is faulted.
     /// </exception>
     /// <exception cref="OperationCanceledException">The lookup was cancelled.</exception>
     /// <exception cref="ObjectDisposedException">The returned task reports a closed instance.</exception>
     ValueTask<LatticeOperationStatus> GetOperationStatusAsync(LatticeOperationId id, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// The schema of the database. A child has the schema of its master.
+    /// The schema of the database. A child has the schema of its master, and keeps answering while it
+    /// loads the database again.
     /// </summary>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/>: the database is not ready.
+    /// <see cref="LatticeErrorEnum.Unavailable"/>: the open has not completed, or the database is
+    /// faulted.
     /// </exception>
     LatticeSchema Schema { get; }
 
@@ -75,8 +77,15 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// The position this instance has reached: on a master the last write it has published,
     /// on a child the last write it has applied.
     /// </summary>
+    /// <remarks>
+    /// It never goes back on one instance, except on a child that loaded the database again from a
+    /// master that no longer has the last writes: an in-memory master that was opened again, or one
+    /// whose store lost them in a failover. The history or the leadership of the position is then
+    /// another one.
+    /// </remarks>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/>: the database is not ready.
+    /// <see cref="LatticeErrorEnum.Unavailable"/>: the database is not ready, also while a child loads
+    /// it again. The property does not wait.
     /// </exception>
     LatticePosition Position { get; }
 
@@ -120,13 +129,17 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <para>
     /// Success is a lower bound, not a snapshot: later writes may already be visible, and
     /// nothing is locked. Once the wait has succeeded, the reads that follow on this
-    /// instance see that position or a later one. A reload or a change of history between
-    /// the wait and a read never gives that read older or unrelated data as current.
+    /// instance see that position or a later one, also when a child loads the database again
+    /// in between. Only when the write itself is gone does a later read answer without it, from the
+    /// database as it is now: an in-memory master was opened again, or a failover of the store lost
+    /// the write. A read names no position, so it cannot tell. Another wait for the position can,
+    /// and ends in <see cref="LatticeErrorEnum.HistoryMismatch"/>.
     /// </para>
     /// <para>
-    /// A child that loses its master connects again by itself, and a wait goes on meanwhile: it
-    /// succeeds when the child is back and reaches the position in time. When the child comes back
-    /// to a master whose store lost the write of the position in a failover, the wait ends in
+    /// A child that loses its master connects again by itself and, when it was away for too long,
+    /// loads the database again. A wait goes on meanwhile: it succeeds when the child is ready and
+    /// has reached the position in time. When the child comes back to a master of another history, or
+    /// to one whose store lost the write of the position in a failover, the wait ends in
     /// <see cref="LatticeErrorEnum.HistoryMismatch"/>.
     /// </para>
     /// <para>
@@ -149,7 +162,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// position in time.
     /// <see cref="LatticeErrorEnum.HistoryMismatch"/>: the position belongs to another
     /// database history, or a failover of the store lost its write.
-    /// <see cref="LatticeErrorEnum.Unavailable"/>: the database is not ready.
+    /// <see cref="LatticeErrorEnum.Unavailable"/>: the open has not completed, or the database is
+    /// faulted or was closed during the wait.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
     /// The database was closed; through the returned task.
@@ -184,7 +198,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// initial state exceeds the child's memory budget or addressable root slots.
     /// Once ready, a child under capacity pressure keeps its local reads and applied position.
     /// While its connection remains usable, it resumes applying in order when it can hold
-    /// the first blocked change.
+    /// the first blocked change. A child that loses its master comes back by itself, and loads the
+    /// database again when it has to (<see cref="LatticeStatusReasonEnum.ReloadRequired"/>): it is
+    /// not opened again.
     /// </para>
     /// <para>
     /// Background maintenance, the listener and replication workers run without the execution
@@ -246,6 +262,11 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// from the schema; the returned object is cached and safe to share between threads.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// Keep the object for as long as the instance is open. It stays usable, with the indexes taken
+    /// from it, when a child loads the database again, and the call answers during such a load too;
+    /// the reads of the set then wait as <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/> says.
+    /// </para>
     /// <para>
     /// The class is bound to its entity type here, once: every field of the entity type is
     /// matched with a property of the class, and the class is not checked again when an
@@ -360,19 +381,22 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// class and, where one is concerned, the property or the member that stands in its
     /// place, every property without a field among them; for a field of an owned type that names
     /// no <c>ClrType</c> and for a <see cref="LatticeOwnedValue"/> it names the owned type as well.
-    /// <see cref="LatticeErrorEnum.Unavailable"/>: the database is not ready.
+    /// <see cref="LatticeErrorEnum.Unavailable"/>: the open has not completed, or the database is
+    /// faulted.
     /// </exception>
     ILatticeSet<TEntity> Set<TEntity>()
         where TEntity : class;
 
     /// <summary>
     /// Returns the entities of an entity type by its name, as records. Works for every
-    /// entity type of the schema and needs no .NET class.
+    /// entity type of the schema and needs no .NET class. The object stays usable as the one of
+    /// <see cref="Set{TEntity}"/> does.
     /// </summary>
     /// <param name="entityName">The entity type name declared in the schema.</param>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.BindingFailed"/>: the schema has no such entity type.
-    /// <see cref="LatticeErrorEnum.Unavailable"/>: the database is not ready.
+    /// <see cref="LatticeErrorEnum.Unavailable"/>: the open has not completed, or the database is
+    /// faulted.
     /// </exception>
     ILatticeSet Set(string entityName);
 
@@ -384,10 +408,12 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <remarks>
     /// Adding an operation reserves memory on this instance without contacting the master.
     /// Disposal never submits or cancels a write. Always await the commit and check its
-    /// outcome. See <see cref="ILatticeWriteBatch"/>.
+    /// outcome. See <see cref="ILatticeWriteBatch"/>. A child that loads the database again still
+    /// prepares batches, and one prepared before or during that load can be committed after it.
     /// </remarks>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/>: the database is not ready.
+    /// <see cref="LatticeErrorEnum.Unavailable"/>: the open has not completed, or the database is
+    /// faulted.
     /// </exception>
     ILatticeWriteBatch CreateWriteBatch();
 

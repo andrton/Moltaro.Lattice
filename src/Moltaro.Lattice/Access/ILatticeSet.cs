@@ -58,7 +58,7 @@ public interface ILatticeSet
     /// <returns>An empty update of this entity type and database instance.</returns>
     /// <exception cref="ArgumentException">The key has an incompatible type or value.</exception>
     /// <exception cref="ObjectDisposedException">The database is closed.</exception>
-    /// <exception cref="LatticeException"><see cref="LatticeErrorEnum.Unavailable"/> when the database is not ready.</exception>
+    /// <exception cref="LatticeException"><see cref="LatticeErrorEnum.Unavailable"/> when the database is faulted.</exception>
     LatticeUpdate CreateUpdate<TKey>(TKey key)
         where TKey : notnull;
 
@@ -119,7 +119,9 @@ public interface ILatticeSet
     /// <para>
     /// An open viewer holds back reclamation of all memory replaced since it began. Exhausting
     /// the memory budget can make writes and a child's application of them wait. Closing also
-    /// waits for active viewers, and new reads wait if all protection slots are occupied.
+    /// waits for active viewers, and new reads wait if all protection slots are occupied. A child that
+    /// has to load the database again waits for them too, however long they take, and serves nothing
+    /// meanwhile (<see cref="LatticeStatusReasonEnum.ViewCallback"/>).
     /// </para>
     /// </remarks>
     /// <typeparam name="TKey">The type of primary key supplied.</typeparam>

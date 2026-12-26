@@ -12,7 +12,16 @@ public enum LatticeStatusReasonEnum
     /// <summary>The child knows it has lost its master but cannot identify the cause.</summary>
     Unknown = 1,
 
-    /// <summary>The child has paused replication until it has enough memory to continue.</summary>
+    /// <summary>
+    /// A ready child has paused replication until it has enough memory to continue. On a child that
+    /// is <see cref="LatticeDatabaseStateEnum.Faulted"/>: it had to load the database again, and its
+    /// memory did not hold the new data at either of two attempts.
+    /// </summary>
+    /// <remarks>
+    /// The pause ends by itself. The fault does not, and the child tries nothing more: it has too
+    /// little memory for this database. Raise <see cref="LatticeDatabaseOptions.MemoryLimit"/>, or
+    /// give the process more memory, then close the child and open a new one.
+    /// </remarks>
     Memory = 2,
 
     /// <summary>The child has paused replication until a slot for an entity becomes available.</summary>
@@ -63,9 +72,27 @@ public enum LatticeStatusReasonEnum
     /// lacks, or does not have the state the child holds: the child was away for too long, an
     /// in-memory master was opened again, a durable master was opened again and the child lacked a
     /// change or somebody wrote before it was back, or a failover of the store lost writes. The child
-    /// stays ready for local reads, which are stale and stay so. Close it and open a new one, which
-    /// loads the current data. Until then it asks its master again every
-    /// <see cref="LatticeDatabaseOptions.LongestReconnectPause"/>.
+    /// loads the current data by itself. Until the first of it arrives, the child stays ready for local
+    /// reads, which are stale.
     /// </summary>
+    /// <remarks>
+    /// The child reports this reason from the answer of its master until the load begins, also while it
+    /// waits for its turn among other children that load
+    /// (<see cref="LatticeDatabaseOptions.ConcurrentChildLoadLimit"/>). The load itself shows as
+    /// <see cref="LatticeDatabaseStateEnum.Loading"/>.
+    /// </remarks>
     ReloadRequired = 10,
+
+    /// <summary>
+    /// The child has to load the database again and waits for a view callback of the application that
+    /// still reads the old data (<see cref="Access.ILatticeSet.TryView{TKey, TResult}"/>). The load goes
+    /// on once the callback returns. Until then reads wait as
+    /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/> says.
+    /// </summary>
+    /// <remarks>
+    /// The wait has no time limit, because the memory a callback reads cannot be taken from it. If
+    /// this reason stays, a callback does not return: look for one that waits, does I/O or calls the
+    /// database.
+    /// </remarks>
+    ViewCallback = 11,
 }

@@ -40,7 +40,10 @@ namespace Moltaro.Lattice.Access;
 /// left, wait for its position once with <see cref="ILatticeDatabase.WaitForPositionAsync"/>.
 /// </para>
 /// <para>
-/// The object is safe to keep and to share between threads.
+/// The object is safe to keep and to share between threads. It stays usable when a child loads the
+/// database again. A search that began before such a load never goes on over the new data: it fails with
+/// <see cref="LatticeErrorEnum.Unavailable"/>, a lazy one at its next step. A search that begins during
+/// the load waits for its end, as <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/> says.
 /// </para>
 /// </remarks>
 /// <typeparam name="TEntity">The entity class, or <see cref="LatticeRecord"/>.</typeparam>
@@ -72,6 +75,9 @@ public interface ILatticeIndex<TEntity>
     /// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/> and
     /// <see cref="LatticeDatabaseOptions.ReadTimeLimit"/> state. The entities returned before stay
     /// valid; every further step fails with the same error.
+    /// <see cref="LatticeErrorEnum.Unavailable"/>: the child has begun to load the database again since
+    /// the first step, or has not ended it within
+    /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/> of a first step during it.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
     /// The database was closed: thrown by the step of the enumeration that meets the close, and by
@@ -95,6 +101,8 @@ public interface ILatticeIndex<TEntity>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.ReadLimitExceeded"/>: the search would have exceeded a read
     /// limit of the options, which <see cref="LatticeException.Limit"/> names; it returns nothing.
+    /// <see cref="LatticeErrorEnum.Unavailable"/>: a child began to load the database again during the
+    /// search, or did not end it within <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The database was closed.</exception>
     LatticeFindResult<TEntity> Find(IndexKey key, LatticeFindOptions options);

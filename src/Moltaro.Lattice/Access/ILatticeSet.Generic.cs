@@ -26,6 +26,14 @@ namespace Moltaro.Lattice.Access;
 /// see that position or a later one.
 /// </para>
 /// <para>
+/// A child whose master no longer holds the changes it lacks loads the database again by itself, and
+/// this set stays usable. A read that begins during the load waits for its end, for at most
+/// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>, and then fails with
+/// <see cref="LatticeErrorEnum.Unavailable"/>. No read returns data of the time before the load and of
+/// the time after it together. A write during the load is refused at once with the same error and was
+/// not executed.
+/// </para>
+/// <para>
 /// <b>Writes</b> are executed by the master, which orders conflicting writes. A write
 /// completes successfully only after the master has published the change and, in Durable
 /// mode, the provider has acknowledged it. A Durable master commits the operation ID,
@@ -263,7 +271,9 @@ public interface ILatticeSet<TEntity>
     /// Nothing is held between two steps, so an enumeration that is abandoned, disposed or
     /// not, leaves nothing behind and holds back no write. A step after the database was
     /// closed throws <see cref="ObjectDisposedException"/>; an enumeration never goes on over
-    /// a closed database.
+    /// a closed database. Nor does it go on on a child that has loaded the database again since its
+    /// first step: every further step throws <see cref="LatticeErrorEnum.Unavailable"/>. The entities
+    /// returned before stay valid. Enumerate again to read the new data.
     /// </para>
     /// <para>
     /// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/> and
@@ -277,6 +287,9 @@ public interface ILatticeSet<TEntity>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.ReadLimitExceeded"/>: the step would have exceeded a read
     /// limit of the options, which <see cref="LatticeException.Limit"/> names.
+    /// <see cref="LatticeErrorEnum.Unavailable"/>: the child has begun to load the database again since
+    /// the first step, or has not ended it within
+    /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/> of a first step during it.
     /// </exception>
     /// <exception cref="ObjectDisposedException">A step came after the database was closed.</exception>
     IEnumerable<TEntity> Enumerate();
