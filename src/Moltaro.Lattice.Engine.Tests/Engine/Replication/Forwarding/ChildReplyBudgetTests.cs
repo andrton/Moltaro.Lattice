@@ -117,7 +117,13 @@ public sealed class ChildReplyBudgetTests
         }
 
         var deadline = TimeSpan.FromSeconds(30);
-        time.Advance(deadline - ForwardingDeadline.Tick);
+
+        // A refusal read in place has ended the call, and nothing holds the child back: it may pause already, by the clock as it stands.
+        if (!writing.IsCompleted)
+        {
+            time.Advance(deadline - ForwardingDeadline.Tick);
+        }
+
         if (end is "deadline" or "late decision")
         {
             using (decision)
