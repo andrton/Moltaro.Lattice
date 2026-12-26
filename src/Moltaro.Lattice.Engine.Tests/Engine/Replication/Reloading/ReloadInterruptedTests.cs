@@ -99,6 +99,8 @@ public sealed class ReloadInterruptedTests
             await nodes.PassPauseAsync(pause);
         }
 
+        // The last load has failed before the next one is let through.
+        await nodes.PauseArmedAsync(400);
         Volatile.Write(ref failing, false);
         await nodes.PassPauseAsync(400);
         await FollowsAtAsync(nodes.Child, written.Position);

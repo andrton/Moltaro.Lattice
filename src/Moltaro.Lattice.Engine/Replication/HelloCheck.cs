@@ -15,10 +15,12 @@ namespace Moltaro.Lattice.Replication;
 //   the checks below, so that a child of another database learns that the name differs, whatever it holds. The
 //   child compares the names after them and ends its open with both in the message (Engine.Child.MasterConnector).
 // - Role: a master accepts only a child, and a child only a master.
-// - Database, History, Schema: a child that comes back has to hold the master's database, in the master's history, with
-//   the master's schema; one that opens holds none. Whether the master can go on from its position is decided after
-//   these, under the lock of the writes (Engine.Children.Capture.Resume). A child requires of its master that it names a
-//   database, a history and a schema.
+// - Schema: a child that has a schema names it, also when it asks for a load, and the master's has to be the same: a child
+//   keeps its schema as long as it is open. Checked before the next two, which a load mends, so that the child learns of
+//   what no load mends. One that opens has none.
+// - Database, History: a child that comes back has to hold the master's database, in the master's history. Whether the
+//   master can go on from its position is decided after these, under the lock of the writes
+//   (Engine.Children.Capture.Resume). A child requires of its master that it names a database, a history and a schema.
 internal static class HelloCheck
 {
     // The Hello of a node of this process: its identity and what it holds, with the formats of this
@@ -51,6 +53,11 @@ internal static class HelloCheck
             return RefuseReasonEnum.Role;
         }
 
+        if (child.SchemaFingerprint != default && child.SchemaFingerprint != master.SchemaFingerprint)
+        {
+            return RefuseReasonEnum.Schema;
+        }
+
         if (child.HoldsDatabase)
         {
             if (child.DatabaseId != master.DatabaseId)
@@ -61,11 +68,6 @@ internal static class HelloCheck
             if (child.History != master.History)
             {
                 return RefuseReasonEnum.History;
-            }
-
-            if (child.SchemaFingerprint != master.SchemaFingerprint)
-            {
-                return RefuseReasonEnum.Schema;
             }
         }
 

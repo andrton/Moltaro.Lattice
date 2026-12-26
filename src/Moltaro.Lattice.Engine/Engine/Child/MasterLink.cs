@@ -49,26 +49,28 @@ internal sealed class MasterLink : IDisposable
     public ReadProgress OpenReading(CancellationToken cancellationToken) =>
         new(_time, _openTimeout, cancellationToken, _beforeRead);
 
-    // Receives the first part of the load: the schema of the master and the count of roots of each of
-    // its entity types (Replication.Load.SchemaTransfer). Schema bytes beyond the memory the child may
+    // The first frame of a load, whose arrival says that the master sends it. It stands until the next receive.
+    public async Task<ReceivedFrame> ReceiveFirstAsync(CancellationToken cancellationToken)
+    {
+        await using var reading = OpenReading(cancellationToken);
+
+        return CheckOfSchema(await _connection.ReceiveAsync(reading, cancellationToken).ConfigureAwait(false));
+    }
+
+    // Receives the first part of the load, which begins with the frame given: the schema of the master and the count of
+    // roots of each of its entity types (Replication.Load.SchemaTransfer). Schema bytes beyond the memory the child may
     // take for its database cannot be held: Unavailable with the reason.
-    public async Task<(LatticeSchema Schema, long[] Counts)> ReceiveSchemaAsync(long memoryLimit, CancellationToken cancellationToken)
+    public async Task<(LatticeSchema Schema, long[] Counts)> ReceiveSchemaAsync(ReceivedFrame first, long memoryLimit, CancellationToken cancellationToken)
     {
         await using var reading = OpenReading(cancellationToken);
         using var bytes = new TransferBuffer(_budget);
+        var frame = first;
 
         while (true)
         {
-            var frame = await _connection.ReceiveAsync(reading, cancellationToken).ConfigureAwait(false);
-
-            if (frame.Kind != FrameKindEnum.Schema)
-            {
-                throw new LatticeException(LatticeErrorEnum.ValidationFailed, $"The master sent a {frame.Kind} frame where the schema comes.");
-            }
-
             if (bytes.Length + frame.Payload.Length > memoryLimit)
             {
-                throw new LatticeException(LatticeErrorEnum.Unavailable, $"The schema of the master takes more than the memory limit of this child, {memoryLimit} bytes: the child cannot hold the database of its master.");
+                throw BudgetRefusedException.Explained($"The schema of the master takes more than the memory limit of this child, {memoryLimit} bytes: the child cannot hold the database of its master.");
             }
 
             bytes.Write(frame.Payload.Span);
@@ -77,8 +79,15 @@ internal sealed class MasterLink : IDisposable
             {
                 return SchemaTransfer.Read(bytes.Sequence);
             }
+
+            frame = CheckOfSchema(await _connection.ReceiveAsync(reading, cancellationToken).ConfigureAwait(false));
         }
     }
+
+    private static ReceivedFrame CheckOfSchema(ReceivedFrame frame) =>
+        frame.Kind == FrameKindEnum.Schema
+            ? frame
+            : throw Protocol.Invalid($"The master sent a {frame.Kind} frame where the schema comes.");
 
     // Receives the roots and places each as soon as it is whole, until LoadEnd, ends the load with it
     // (RootPlacement.End) and returns it. A root announced beyond the memory the child may take for its

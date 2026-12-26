@@ -67,7 +67,7 @@ internal sealed class SetOperations : IUpdateExecutor
         where TKey : notnull
     {
         var normalized = FieldValues.NormalizeKey(Table.EntityType, key);
-        _database.ThrowIfNotReady();
+        _database.ThrowIfNotOpen();
         return new LatticeUpdate(Table.EntityType, normalized, FieldValues.KeyWidths(key), _database, this, fields);
     }
 

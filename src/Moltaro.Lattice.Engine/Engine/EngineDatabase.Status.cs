@@ -3,8 +3,8 @@ namespace Moltaro.Lattice.Engine;
 internal sealed partial class EngineDatabase
 {
     // Sampling uses only managed scalars. An observation can race disposal of
-    // the native arena. Repeat only across a lifecycle transition, of which
-    // an instance has a fixed number. Counters do not have to stand still.
+    // the native arena. Repeat only across a lifecycle transition, each of which
+    // is work of far longer than a look. Counters do not have to stand still.
     public LatticeDatabaseStatus GetLocalStatus()
     {
         var child = _options.Role == LatticeRoleEnum.Child;
@@ -14,7 +14,8 @@ internal sealed partial class EngineDatabase
             var ready = state == LatticeDatabaseStateEnum.Ready;
             var hasBudget = state is not (LatticeDatabaseStateEnum.Created or LatticeDatabaseStateEnum.Closed);
             var parts = ready ? Volatile.Read(ref _instance)?.Parts : null;
-            var follower = ready && child ? _followingLoop?.Current : null;
+            var following = child ? _followingLoop : null;
+            var follower = ready ? following?.Current : null;
             var position = parts?.Clock.Position;
             var pending = child ? null : parts?.Delivery.PendingBytes;
             var queued = child ? follower?.QueuedWrites : parts?.Coordinator.QueuedWrites;
@@ -24,7 +25,9 @@ internal sealed partial class EngineDatabase
             // On disconnect the follower records loss before clearing a pause.
             // Read the pause first so its removal cannot hide the loss.
             var reason = follower?.Pause ?? LatticeStatusReasonEnum.None;
-            var loss = follower?.Loss ?? LatticeStatusReasonEnum.None;
+
+            // None at the first open, which ends when it fails.
+            var loss = following?.Loss ?? LatticeStatusReasonEnum.None;
             var connection = LatticeConnectionStateEnum.NotApplicable;
 
             if (child)
@@ -34,22 +37,24 @@ internal sealed partial class EngineDatabase
                     LatticeDatabaseStateEnum.Created or LatticeDatabaseStateEnum.Closed => LatticeConnectionStateEnum.Inactive,
                     LatticeDatabaseStateEnum.Connecting => LatticeConnectionStateEnum.Connecting,
                     LatticeDatabaseStateEnum.Faulted => LatticeConnectionStateEnum.Disconnected,
+                    LatticeDatabaseStateEnum.Ready when loss != LatticeStatusReasonEnum.None => LatticeConnectionStateEnum.Disconnected,
                     _ => LatticeConnectionStateEnum.Connected,
                 };
-                if (loss != LatticeStatusReasonEnum.None)
+                if (loss != LatticeStatusReasonEnum.None && state is LatticeDatabaseStateEnum.Ready or LatticeDatabaseStateEnum.Connecting)
                 {
-                    connection = LatticeConnectionStateEnum.Disconnected;
                     reason = loss;
                 }
             }
 
             if (state == LatticeDatabaseStateEnum.Faulted)
             {
-                reason = LatticeStatusReasonEnum.Faulted;
+                // A child that did not get the memory for its database can be helped by more of it.
+                reason = loss == LatticeStatusReasonEnum.Memory ? loss : LatticeStatusReasonEnum.Faulted;
             }
 
+            // A Ready instance has parts, unless a child began to load again since the first look.
             var end = _lifecycle.Read();
-            if (state == end.State)
+            if (state == end.State && (parts is not null || !ready))
             {
                 return new LatticeDatabaseStatus(_options.Role, state, DateTimeOffset.UtcNow, position, connection,
                     reason, end.MaintenanceFailure, limit, used, pending, queued, checkpointFailures);

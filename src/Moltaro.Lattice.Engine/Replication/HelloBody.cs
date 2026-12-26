@@ -21,7 +21,7 @@ internal readonly record struct HelloBody(
     long Leadership = 0,
     ulong Sequence = 0)
 {
-    // Whether the sender holds a database. A child that opens holds none: it sends an empty identity, history zero and an
-    // empty fingerprint, since it has no schema before it loads one.
+    // Whether the sender holds a database. A child that asks for a load holds none: it sends an empty identity and history
+    // zero, and at its open an empty fingerprint, since it has no schema before it loads one.
     public bool HoldsDatabase => DatabaseId != Guid.Empty;
 }

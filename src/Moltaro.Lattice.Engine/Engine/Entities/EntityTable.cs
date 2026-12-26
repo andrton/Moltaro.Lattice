@@ -67,15 +67,16 @@ internal sealed class EntityTable
     // Offset 10,000; a larger round holds retired memory longer for nothing shown.
     public const int EntriesPerRound = 256;
 
-    private readonly Arena _arena;
+    // This, the next one and the primary index are null once the load has ended (LetGo).
+    private Arena _arena;
 
-    private readonly RootTable _roots;
+    private RootTable _roots;
 
     private readonly ReadEpochs _epochs;
 
     private readonly PositionClock _clock;
 
-    private readonly PrimaryIndex _index;
+    private PrimaryIndex _index;
 
     // The primary keys of the entity type: their kind, their hash in the index, their equality, the key a
     // root stores and their form in the replication stream. Held by value, so that its fields lie in the
@@ -152,10 +153,15 @@ internal sealed class EntityTable
         throw new UnreachableException($"Index {definition.Name} does not belong to {EntityType.Name}.");
     }
 
-    // Once the load has ended: what an application may still hold of the table lets go of its data
-    // (SecondaryIndex.LetGo). Nothing holds the table itself for longer than one call.
+    // Once the load has ended, when no read is inside and none enters any more: lets go of the data, which a set holds
+    // through this table until it has the next one, and a search that an application has begun for as long as it is kept
+    // (SecondaryIndex.LetGo). What says how the entities are laid out stays.
     public void LetGo()
     {
+        _arena = null!;
+        _roots = null!;
+        _index = null!;
+
         foreach (var index in _indexes)
         {
             index.LetGo();
@@ -409,9 +415,10 @@ internal sealed class EntityTable
     }
 
     // A new enumeration of the entity type under the read limits of the options, standing before its
-    // first step, with the highest number given to a lifetime so far as its mark.
+    // first step, with the highest number given to a lifetime so far as its mark. It begins outside the protection of
+    // reads, so its load can have ended: the first step of the pass is then refused, whatever its mark is.
     public EntityPass StartPass(ReadSettings settings) =>
-        new(EntityType.Name, _epochs, new ReturnedKeys(Keys), settings, _roots.LastNumber);
+        new(EntityType.Name, _epochs, new ReturnedKeys(Keys), settings, _roots?.LastNumber ?? 0);
 
     // Reads the next entity of the enumeration into the copy and stages it in the pass, as
     // docs/design/arena-protocol.md, "An enumeration", says: true when there is one, which the caller

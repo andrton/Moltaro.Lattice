@@ -116,8 +116,10 @@ public sealed class RefusedLoadTests
         Assert.Equal(last.Position, child.GetLocalStatus().Position);
         Assert.Equal(0, Volatile.Read(ref steps));
         await InsertAsync(child, 3).WaitAsync(Bound);
-        await waiting.WaitAsync(Bound);
         Assert.Equal([1, 2, 3], KeysOf(child));
+
+        // The master before wrote nothing after the last one, so no database has this position any more.
+        await ErrorAsync(waiting, LatticeErrorEnum.HistoryMismatch);
     }
 
     // It was opened with that schema and holds a database of its own.
@@ -132,7 +134,10 @@ public sealed class RefusedLoadTests
 
         var written = await InsertAsync(next, 2);
         nodes.Link.LeadTo(next.ListenUri!);
-        await nodes.PassPauseAsync(Longest);
+
+        // The answer that a load is needed is followed by the next attempt at once.
+        var pause = TimeSpan.FromMilliseconds(Longest);
+        await nodes.Delivery.AdvanceOnceArmedAsync(pause, pause);
 
         await ReloadsOf.ExpectAsync(nodes.Child, nodes.Link, written.Position);
         Assert.Equal([2], KeysOf(nodes.Child));

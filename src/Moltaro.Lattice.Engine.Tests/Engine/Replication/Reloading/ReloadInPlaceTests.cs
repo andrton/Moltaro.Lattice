@@ -12,7 +12,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 
 // A child that only a load can bring on loads the database again by itself, as the same instance, and serves what it has
-// until the new load comes (docs/design/milestone-1-engine-contract.md, "Coming back").
+// until the new load comes (docs/design/milestone-1-engine-contract.md, "Coming back" and "Loading again").
 public sealed class ReloadInPlaceTests
 {
     // Its number is what tells the master that no other child took its place.

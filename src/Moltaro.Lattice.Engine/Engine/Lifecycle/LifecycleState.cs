@@ -81,6 +81,15 @@ internal readonly struct LifecycleState
         }
     }
 
+    // The refusal of an operation that needs the database open and none of its data: a child that loads again answers it.
+    public void ThrowIfNotOpen()
+    {
+        if (!IsReloading || HasEnded)
+        {
+            ThrowIfNotReady();
+        }
+    }
+
     // The refusal of an operation that needs the instance Ready, for a decision that returns it: that of an instance that
     // has ended, then Unavailable before Ready. Null for a Ready instance that refuses nothing.
     public Exception? RefusalIfNotReady()

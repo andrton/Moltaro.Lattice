@@ -76,8 +76,9 @@ internal static class ReloadSchema
         return (await batch.CommitAsync().AsTask().WaitAsync(TestWait.Bound)).Position;
     }
 
-    public static Task<LatticeWriteResult> WriteNoteAsync(EngineDatabase node, long id, CancellationToken token = default) =>
-        node.Set<Note>().InsertAsync(new Note { Id = id, Text = "note" }, token).AsTask();
+    // A refusal of the set comes through the task as well.
+    public static async Task<LatticeWriteResult> WriteNoteAsync(EngineDatabase node, long id, CancellationToken token = default) =>
+        await node.Set<Note>().InsertAsync(new Note { Id = id, Text = "note" }, token);
 
     public static Task<long[]> NotesOfAsync(EngineDatabase node) =>
         OwnThread.Run(() => node.Set<Note>().Enumerate().Select(note => note.Id).Order().ToArray()).WaitAsync(TestWait.Bound);

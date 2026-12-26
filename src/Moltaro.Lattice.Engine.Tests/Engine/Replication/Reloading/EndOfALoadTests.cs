@@ -71,7 +71,8 @@ public sealed class EndOfALoadTests
         await nodes.ReloadedAsync();
     }
 
-    // A read by key returns what it had begun to read. One of many steps finds at its next step that its load has ended.
+    // A read by key returns what it had begun to read, and so does an enumeration, which is held in its last step. A search,
+    // held in its first, finds at the next one that its load has ended.
     [Theory]
     [MemberData(nameof(EntryReads.OfKinds), MemberType = typeof(EntryReads))]
     public async Task The_reload_waits_for_a_read_inside_the_old_load_which_returns_nothing_of_the_new_one(string kind)
@@ -97,7 +98,7 @@ public sealed class EndOfALoadTests
 
         inside.Release();
 
-        if (EntryReads.SingleKinds.Contains(kind))
+        if (EntryReads.SingleKinds.Contains(kind) || kind.StartsWith("enumerate", StringComparison.Ordinal))
         {
             EntryReads.ExpectRound(kind, 1, await read.WaitAsync(Bound));
         }

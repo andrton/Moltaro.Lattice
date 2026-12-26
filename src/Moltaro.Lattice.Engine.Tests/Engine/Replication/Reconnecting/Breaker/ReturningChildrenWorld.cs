@@ -190,10 +190,16 @@ internal sealed class ReturningChildrenWorld(Random random) : IAsyncDisposable
         }
     }
 
-    // A wait that is refused at the call is answered for the master the child has now; another copy may hold the write.
+    // A wait that ends at the call is answered for the database the child has now; it can load another copy next.
     private void Await(Child child, Given given)
     {
         var waiting = child.Node.WaitForPositionAsync(given.Position, ReplicationNodes.BeyondTheBound).AsTask();
+        if (waiting.IsCompletedSuccessfully)
+        {
+            Assert.True(Holds(child.Writes, given), $"A child at {child.Node.Position} took {given.Position}, whose write it does not hold, for one it applied.");
+            return;
+        }
+
         if (!waiting.IsFaulted)
         {
             child.Waits.Add(new Wait(given, waiting));

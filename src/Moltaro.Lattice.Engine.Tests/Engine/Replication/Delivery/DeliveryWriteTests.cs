@@ -19,7 +19,7 @@ public sealed class DeliveryWriteTests
             inputs: new EngineTestInputs { DeliveryTime = time });
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!,
-            new EngineTestInputs { AfterMasterLost = lost.SetResult });
+            new EngineTestInputs { AfterMasterLost = () => lost.TrySetResult() });
         using var pause = child.SuspendApplying();
         await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "The master still has a pending send from the load.");
 
@@ -244,7 +244,7 @@ public sealed class DeliveryWriteTests
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
         {
-            AfterMasterLost = lost.SetResult,
+            AfterMasterLost = () => lost.TrySetResult(),
         });
         using var pause = child.SuspendApplying();
         var source = master.Set<PieceSchema.Piece>();

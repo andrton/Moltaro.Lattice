@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery.DeliveryInventory;
@@ -301,8 +302,17 @@ public sealed class DeliverySendTests
         });
         listening = master;
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var slow = await ReplicationNodes.OpenChildAsync(master.ListenUri!,
-            new EngineTestInputs { AfterMasterLost = lost.SetResult });
+
+        // The slow child stays away once its master has given it up: it would load the database again.
+        await using var link = ReturningLink.Start(master.ListenUri!);
+        await using var slow = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
+        {
+            AfterMasterLost = () =>
+            {
+                link.Refusing = true;
+                lost.TrySetResult();
+            },
+        });
         var start = slow.Position;
         var source = master.Set<PieceSchema.Piece>();
         using (held)

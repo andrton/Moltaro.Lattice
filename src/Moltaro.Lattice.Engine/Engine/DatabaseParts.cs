@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Maintenance;
@@ -11,9 +12,9 @@ using Moltaro.Lattice.Storage.Roots;
 namespace Moltaro.Lattice.Engine;
 
 // The data of one load, what writes it and what protects its reads, made together by EngineDatabase.BuildLoad
-// and reached as one object (OpenInstance.Parts): a part added here is let go of with the others, so an instance
-// kept alive after its close holds none of them, nor the managed memory of its root entries, its indexes and its
-// text table. Every reference is fixed once made. What outlives a load is in OpenInstance and EngineDatabase.
+// and reached as one object (OpenInstance.Parts): a part added here is let go of with the others, at the close and when a
+// child loads again, so that an instance holds none of them then, nor the managed memory of the root entries, the indexes
+// and the text table. Every reference is fixed once made. What outlives a load is in OpenInstance and EngineDatabase.
 internal sealed class DatabaseParts
 {
     public required LatticeSchema Schema { get; init; }
@@ -45,4 +46,7 @@ internal sealed class DatabaseParts
 
     // The automatic maintenance of this data: its cursors name places of this arena.
     public required AutomaticMaintenance Maintenance { get; init; }
+
+    // On a child: what places the roots of this load and applies the transactions after them; null on a master.
+    public required ReceivedChanges? Received { get; init; }
 }

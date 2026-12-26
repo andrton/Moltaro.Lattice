@@ -19,7 +19,7 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // instance" gives the precedence each stage decides by. No lock of its own: the queue of a connection is PendingRequests.
 internal sealed class Forwarder
 {
-    private readonly PositionClock _clock;
+    private volatile PositionClock _clock;
     private readonly InstanceLifecycle _lifecycle;
     private readonly MemoryBudget _budget;
 
@@ -58,6 +58,12 @@ internal sealed class Forwarder
     {
         get => Volatile.Read(ref _generation);
         set => Volatile.Write(ref _generation, value);
+    }
+
+    // The clock of the load that this child has or gets, where a write waits for its application (OpenInstance.GoOnWith).
+    public PositionClock Clock
+    {
+        set => _clock = value;
     }
 
     // The child follows its master, and its writes go through the sender of the connection.

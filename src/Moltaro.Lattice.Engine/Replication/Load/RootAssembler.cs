@@ -85,7 +85,7 @@ internal sealed class RootAssembler(long largestRoot, MemoryBudget budget) : IDi
 
             if (length > (ulong)_largestRoot)
             {
-                throw new LatticeException(LatticeErrorEnum.Unavailable, $"The master sends a root of {length} bytes, more than the memory limit of this child, {_largestRoot} bytes, can hold: the child cannot hold the database of its master.");
+                throw BudgetRefusedException.Explained($"The master sends a root of {length} bytes, more than the memory limit of this child, {_largestRoot} bytes, can hold: the child cannot hold the database of its master.");
             }
 
             var available = (ulong)(payload.Length - offset);

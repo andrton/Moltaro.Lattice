@@ -171,20 +171,24 @@ internal sealed class ReceivedChanges
 
         try
         {
-            if (TryPlace(table, lastMutation, memberMark, rest, topsUp: true))
+            if (PlaceAttempt(table, lastMutation, memberMark, rest, topsUp: true) is null)
             {
                 return;
             }
 
             FreeRetiredAndGiveBackReserves();
 
-            if (TryPlace(table, lastMutation, memberMark, rest, topsUp: false))
+            if (PlaceAttempt(table, lastMutation, memberMark, rest, topsUp: false) is not { } limit)
             {
                 return;
             }
 
-            throw new LatticeException(
-                LatticeErrorEnum.Unavailable,
+            if (limit == LatticeLimitEnum.RootSlots)
+            {
+                throw new BudgetRefusedException(limit);
+            }
+
+            throw BudgetRefusedException.Explained(
                 $"The memory limit of this child cannot hold the database of its master: a root of {table.EntityType.Name} of {rest.Remaining} bytes does not fit beside the {received} roots received before it.");
         }
         catch
@@ -294,7 +298,7 @@ internal sealed class ReceivedChanges
                 return null;
             }
 
-            throw new LatticeException(LatticeErrorEnum.Unavailable, $"The memory limit of this child cannot hold the transaction {sequence} of its master.");
+            throw BudgetRefusedException.Explained($"The memory limit of this child cannot hold the transaction {sequence} of its master.");
         }
         catch
         {
@@ -326,6 +330,16 @@ internal sealed class ReceivedChanges
         }
 
         return pressure;
+    }
+
+    // Before Ready, for a frame that the memory did not hold: gives back what the load can do without, before the frame is
+    // tried once more, as before the last attempt of a change.
+    public void MakeRoom()
+    {
+        using (_barrier.Enter())
+        {
+            FreeRetiredAndGiveBackReserves();
+        }
     }
 
     // Takes the lock of the writes: frees what is retired and gives back the reserves, before an attempt
@@ -383,6 +397,20 @@ internal sealed class ReceivedChanges
         finally
         {
             _arena.Budget.Release(estimate);
+        }
+    }
+
+    // One attempt to place a root: null when it is placed or skipped, otherwise the limit that refused it, the arena or
+    // the budget at the growth of an array.
+    private LatticeLimitEnum? PlaceAttempt(EntityTable table, ulong lastMutation, uint memberMark, SequenceReader<byte> rest, bool topsUp)
+    {
+        try
+        {
+            return TryPlace(table, lastMutation, memberMark, rest, topsUp) ? null : LatticeLimitEnum.Memory;
+        }
+        catch (BudgetRefusedException exception) when (!_needsFault)
+        {
+            return exception.Limit;
         }
     }
 

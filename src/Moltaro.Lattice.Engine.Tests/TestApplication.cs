@@ -31,6 +31,9 @@ internal static class TestApplication
         if (Environment.GetEnvironmentVariable(PoolVariable) is { } threads)
         {
             AppContext.SetData("System.Threading.ThreadPool.Blocking.ThreadsToAddWithoutDelay_ProcCountFactor", threads);
+
+            // Otherwise the pool adds none at once while other programs hold most of the memory of the computer.
+            AppContext.SetSwitch("System.Threading.ThreadPool.Blocking.IgnoreMemoryUsage", true);
         }
     }
 

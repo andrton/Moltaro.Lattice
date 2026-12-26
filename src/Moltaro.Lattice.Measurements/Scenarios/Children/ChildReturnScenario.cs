@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine;
+using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Measurements.Fixture;
 using Moltaro.Lattice.Measurements.Scenarios.Data;
 using Moltaro.Lattice.Measurements.Scenarios.Reads;
@@ -26,8 +27,9 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // - 200 losses, each 20 ms after the child had caught up from the one before. For each: the time from the cut
 //   to Connected, the time from the cut until the child has also applied the position the master had
 //   published at the cut, and the transactions the child lacked when it began to follow again, which the
-//   resume had to send. How many losses ended in a resume, and how many in ReloadRequired, after which the
-//   load goes on with a new child.
+//   resume had to send. How many losses ended in a resume, and how many in a load of the whole database, whose
+//   times are given apart: a child that has to load is not back in the time this scenario is about, and its reads
+//   wait meanwhile.
 // A child that is not back within 30 s is reported, and that load ends there.
 //
 // Both sides run in one process on the loopback interface, so a time holds no delay of a network, and a cut is
@@ -90,97 +92,73 @@ internal static class ChildReturnScenario
     {
         var lines = new List<string>();
         var losses = new List<Loss>();
-        var reads = new List<string>();
-        var reloads = 0;
-        var child = new FollowingChild(users);
-        ReaderGroup? readers = null;
+        using var child = new FollowingChild(users);
 
-        try
+        _ = Reads(child, keys, WarmUp);
+        lines.Add($"reads of the child with no loss: {Reads(child, keys, NoLoss)}");
+        using var readers = Readers(child, keys);
+
+        for (var number = 1; number <= Losses; number++)
         {
-            _ = Reads(child, keys, WarmUp);
-            lines.Add($"reads of the child with no loss: {Reads(child, keys, NoLoss)}");
-            readers = Readers(child, keys);
+            Thread.Sleep(BetweenLosses);
 
-            for (var number = 1; number <= Losses; number++)
+            if (Lose(users, child, cut) is not { } loss)
             {
-                Thread.Sleep(BetweenLosses);
-
-                var (loss, reason) = Lose(users, child, cut);
-                if (loss is { } ended)
-                {
-                    losses.Add(ended);
-                }
-                else if (reason == LatticeStatusReasonEnum.ReloadRequired)
-                {
-                    reloads++;
-                    reads.Add(readers.Stop());
-                    child.Dispose();
-                    child = new FollowingChild(users);
-                    readers = Readers(child, keys);
-                }
-                else
-                {
-                    lines.Add($"the child was not back within {Bound.TotalSeconds} s of loss {number}, for {reason}; this load ends here");
-                    break;
-                }
+                lines.Add($"the child was not back within {Bound.TotalSeconds} s of loss {number}, for {child.Database.GetLocalStatus().Reason}; this load ends here");
+                break;
             }
 
-            reads.Add(readers.Stop());
-            lines.Add($"{losses.Count + reloads} losses: {losses.Count} ended in a resume, {reloads} in {LatticeStatusReasonEnum.ReloadRequired}");
-            if (losses.Count > 0)
-            {
-                lines.Add($"from the cut to {LatticeConnectionStateEnum.Connected}: {Distribution(losses.Select(loss => loss.Connected.TotalMilliseconds), "F2", " ms")}");
-                lines.Add($"from the cut until the child had also applied the position published at the cut: {Distribution(losses.Select(loss => loss.CaughtUp.TotalMilliseconds), "F2", " ms")}");
-                lines.Add($"transactions a resume had to send: {Distribution(losses.Select(loss => (double)loss.Lacked), "N0", "")}");
-            }
+            losses.Add(loss);
+        }
 
-            lines.Add($"reads of the child during the losses: {string.Join(" | after a new load: ", reads)}");
-            return lines;
-        }
-        finally
+        var read = readers.Stop();
+        var resumes = losses.Where(loss => !loss.WasLoaded).ToList();
+        var loads = losses.Where(loss => loss.WasLoaded).ToList();
+        lines.Add($"{losses.Count} losses: {resumes.Count} ended in a resume, {loads.Count} in a load of the whole database");
+        if (resumes.Count > 0)
         {
-            readers?.Dispose();
-            child.Dispose();
+            lines.Add($"from the cut to {LatticeConnectionStateEnum.Connected}: {Distribution(resumes.Select(loss => loss.Connected.TotalMilliseconds), "F2", " ms")}");
+            lines.Add($"from the cut until the child had also applied the position published at the cut: {Distribution(resumes.Select(loss => loss.CaughtUp.TotalMilliseconds), "F2", " ms")}");
+            lines.Add($"transactions a resume had to send: {Distribution(resumes.Select(loss => (double)loss.Lacked), "N0", "")}");
         }
+
+        if (loads.Count > 0)
+        {
+            lines.Add($"with a load, from the cut until the child had also applied the position published at the cut: {Distribution(loads.Select(loss => loss.CaughtUp.TotalMilliseconds), "F2", " ms")}");
+        }
+
+        lines.Add($"reads of the child during the losses: {read}");
+        return lines;
     }
 
-    // Cuts the connection and waits until the child has caught up over the next one. No loss when it did not come back:
-    // it needs a new load, or its time is up.
-    private static (Loss? Loss, LatticeStatusReasonEnum Reason) Lose(UserDatabase users, FollowingChild child, Action cut)
+    // Cuts the connection and waits until the child has caught up over the next one; null when its time is up.
+    private static Loss? Lose(UserDatabase users, FollowingChild child, Action cut)
     {
         var follows = child.Follows;
+        var loads = child.Loads;
         var published = users.Position.Sequence;
         var started = Stopwatch.GetTimestamp();
         cut();
 
         TimeSpan? connected = null;
-        var look = TimeSpan.Zero;
-        while (true)
+        while (Stopwatch.GetElapsedTime(started) <= Bound)
         {
-            var elapsed = Stopwatch.GetElapsedTime(started);
-            if (connected is null && child.Follows > follows && child.Database.GetLocalStatus().Connection == LatticeConnectionStateEnum.Connected)
+            // Ready as well: a child that loads is connected before it can say its position.
+            if (connected is null && child.Follows > follows
+                && child.Database.GetLocalStatus() is { State: LatticeDatabaseStateEnum.Ready, Connection: LatticeConnectionStateEnum.Connected })
             {
                 connected = Stopwatch.GetElapsedTime(started);
             }
 
             if (connected is { } back && child.Database.Position.Sequence >= published)
             {
-                return (new Loss(back, Stopwatch.GetElapsedTime(started), child.Lacked), LatticeStatusReasonEnum.None);
-            }
-
-            // Its status is asked for once a millisecond: it says that the child needs a load.
-            if (elapsed > look)
-            {
-                look = elapsed + TimeSpan.FromMilliseconds(1);
-                var reason = child.Database.GetLocalStatus().Reason;
-                if (reason == LatticeStatusReasonEnum.ReloadRequired || elapsed > Bound)
-                {
-                    return (null, reason);
-                }
+                return new Loss(back, Stopwatch.GetElapsedTime(started), child.Lacked, WasLoaded: child.Loads > loads);
             }
 
             Thread.SpinWait(20);
         }
+
+        return null;
     }
 
     private static ReaderGroup Readers(FollowingChild child, long[] keys) => new(child.Database.Set<FixtureUser>(), keys, readers: 1);
@@ -205,14 +183,16 @@ internal static class ChildReturnScenario
         return $"p50 {At(0.50)}, p99 {At(0.99)}, max {At(1)}";
     }
 
-    // One loss that ended in a resume.
-    private readonly record struct Loss(TimeSpan Connected, TimeSpan CaughtUp, long Lacked);
+    // One loss after which the child came back.
+    private readonly record struct Loss(TimeSpan Connected, TimeSpan CaughtUp, long Lacked, bool WasLoaded);
 
-    // A child of the master, open from its making to its Dispose, that counts how often it began to follow and says what
-    // it lacked when it last did.
+    // A child of the master, open from its making to its Dispose, that counts how often it began to follow and how often it
+    // loaded the database again, and says what it lacked when it last began to follow with the database it had.
     private sealed class FollowingChild : IDisposable
     {
         private int _follows;
+
+        private int _loads;
 
         private long _lacked;
 
@@ -230,8 +210,20 @@ internal static class ChildReturnScenario
             {
                 BeforeChildFollowing = () =>
                 {
-                    Volatile.Write(ref _lacked, (long)(users.Position.Sequence - Database!.Position.Sequence));
+                    // None right after a load, before the child is Ready.
+                    if (Database!.GetLocalStatus().Position is { } position)
+                    {
+                        Volatile.Write(ref _lacked, (long)(users.Position.Sequence - position.Sequence));
+                    }
+
                     Interlocked.Increment(ref _follows);
+                },
+                AtReloadStep = step =>
+                {
+                    if (step == ReloadStepEnum.Published)
+                    {
+                        Interlocked.Increment(ref _loads);
+                    }
                 },
             });
             Database.OpenAsync().AsTask().GetAwaiter().GetResult();
@@ -240,6 +232,8 @@ internal static class ChildReturnScenario
         public EngineDatabase Database { get; }
 
         public int Follows => Volatile.Read(ref _follows);
+
+        public int Loads => Volatile.Read(ref _loads);
 
         public long Lacked => Volatile.Read(ref _lacked);
 
