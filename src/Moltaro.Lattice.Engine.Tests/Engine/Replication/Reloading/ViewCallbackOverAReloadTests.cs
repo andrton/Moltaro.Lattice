@@ -26,7 +26,7 @@ public sealed class ViewCallbackOverAReloadTests
         await nodes.LoseTooMuchAsync();
         await WaitsForTheCallbackAsync(nodes);
         var reading = reads.Begin("get by class");
-        await nodes.WaitingAsync([reading], Timeout);
+        await nodes.WaitingAsync([reading]);
         nodes.PassReadTime(Timeout);
         await ErrorAsync(reading, LatticeErrorEnum.Unavailable);
 
@@ -46,8 +46,34 @@ public sealed class ViewCallbackOverAReloadTests
         await nodes.ReloadedAsync();
     }
 
-    // A callback should not ask the database anything. One that does waits for the reload, which waits for it: the time of its
-    // read ends that, and the reload goes on.
+    // The reads are kept from the old data from the moment the reload begins to wait, so the wait takes of their time, and
+    // may leave nothing of it for the load itself.
+    [Fact]
+    public async Task The_wait_of_a_reload_for_a_view_callback_counts_into_the_ReloadReadTimeout()
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var reads = new EntryReads(nodes.Child);
+        using var inside = new HeldEngineCallback();
+        var viewing = reads.BeginView(byName: false, inside.Hold);
+        await inside.ReachedAsync(viewing);
+        using var loading = nodes.HoldAt(ReloadMomentEnum.Loading);
+        await nodes.LoseTooMuchAsync();
+        await WaitsForTheCallbackAsync(nodes);
+
+        nodes.PassReadTime(Timeout);
+        await ReloadingNodes.ExpectRefusedAsync([.. EntryReads.Kinds.Select(reads.Begin)]);
+        inside.Release();
+        Assert.Equal(1, await viewing.WaitAsync(Bound));
+        await nodes.ReachedAsync(ReloadMomentEnum.Loading, loading);
+        await ReloadingNodes.ExpectRefusedAsync([.. EntryReads.Kinds.Select(reads.Begin)]);
+
+        loading.Release();
+        await nodes.ReloadedAsync();
+        await reads.ExpectRoundAsync(2);
+    }
+
+    // A callback should not ask the database anything. One that does waits for the reload, which waits for it: the time of the
+    // reload ends that, and the reload goes on.
     [Fact]
     public async Task A_view_callback_that_reads_during_a_reload_is_refused_when_the_ReloadReadTimeout_is_up_and_the_reload_goes_on()
     {
@@ -64,8 +90,7 @@ public sealed class ViewCallbackOverAReloadTests
         await nodes.LoseTooMuchAsync();
         await WaitsForTheCallbackAsync(nodes);
 
-        inside.Release();
-        await nodes.WaitingAsync([viewing], Timeout);
+        await nodes.WaitingAfterAsync(inside, viewing);
         nodes.PassReadTime(Timeout);
 
         Assert.Equal(1, await viewing.WaitAsync(Bound));
@@ -86,7 +111,7 @@ public sealed class ViewCallbackOverAReloadTests
         await nodes.LoseTooMuchAsync();
         await WaitsForTheCallbackAsync(nodes);
         var reading = reads.Begin("get by class");
-        await nodes.WaitingAsync([reading], Timeout);
+        await nodes.WaitingAsync([reading]);
 
         var closing = nodes.Child.CloseAsync().AsTask();
         await Assert.ThrowsAsync<ObjectDisposedException>(() => reading.WaitAsync(Bound));

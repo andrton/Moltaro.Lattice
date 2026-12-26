@@ -17,8 +17,6 @@ public sealed class RefusedLoadTests
 
     private const int Longest = 5_000;
 
-    private static readonly TimeSpan Timeout = new LatticeDatabaseOptions().ReloadReadTimeout;
-
     // The child meets the other master at once, or only with the connection of its load, after a master that it could have
     // loaded from told it that it needs a load. The reason stays the same at every later answer, also that of a master whose
     // database is another one as well.
@@ -146,7 +144,7 @@ public sealed class RefusedLoadTests
     }
 
     // The connection is lost during the load, and the other master is there when the child comes back. The child has nothing
-    // to serve, and its reads wait and fail as they do during every load.
+    // to serve, and its reads wait as they do during every load.
     [Theory]
     [InlineData("schema", LatticeStatusReasonEnum.SchemaChanged)]
     [InlineData("name", LatticeStatusReasonEnum.MasterRefused)]
@@ -175,31 +173,23 @@ public sealed class RefusedLoadTests
         await ReloadsOf.LoadsAgainAsync(nodes.Link, refusedPass: 2);
         await nodes.PassPauseAsync(Shortest);
 
+        var waiting = new List<Task<PieceSchema.Piece?>>();
         for (var answer = 1; answer <= 3; answer++)
         {
             await nodes.PauseArmedAsync(Longest);
             var status = nodes.Child.GetLocalStatus();
             Assert.Equal((LatticeDatabaseStateEnum.Connecting, LatticeConnectionStateEnum.Connecting, reason), (status.State, status.Connection, status.Reason));
-            var reading = await BeginReadAsync();
-            await nodes.ReadTime.AdvanceOnceArmedAsync(Timeout, Timeout);
-            await ErrorAsync(reading, LatticeErrorEnum.Unavailable);
+            waiting.Add(ReadingThread.Run(() => pieces.Get(2L)));
+            await Eventually.HoldsAsync(() => waiting.All(ReadingThread.IsBlocked), "A read does not wait for the load.");
             await ErrorAsync(InsertAsync(nodes.Child, 1_000), LatticeErrorEnum.Unavailable);
             await nodes.PassPauseAsync(Longest);
         }
 
         await nodes.PauseArmedAsync(Longest);
-        var last = await BeginReadAsync();
         nodes.Link.LeadTo(next.ListenUri!);
         await nodes.PassPauseAsync(Longest);
-        Assert.Equal(2, (await last.WaitAsync(Bound))?.Id);
+        Assert.All(await Task.WhenAll(waiting).WaitAsync(Bound), found => Assert.Equal(2, found?.Id));
         await FollowsAtAsync(nodes.Child, written.Position);
-
-        async Task<Task<PieceSchema.Piece?>> BeginReadAsync()
-        {
-            var reading = OwnThread.Run(() => pieces.Get(2L));
-            await Eventually.HoldsAsync(() => nodes.ReadTime.HasTimerDueIn(Timeout), "The read does not wait for the load.");
-            return reading;
-        }
     }
 
     // The child loses its master and is answered by the first of the two, and by the second from its next attempt on. It

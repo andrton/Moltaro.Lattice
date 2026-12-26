@@ -227,8 +227,8 @@ public sealed class PositionWaitsOverAReloadTests
             () => $"The child, {child.State}, does not go on trying after a load that ended below its position.");
         ExpectNotPublished();
         var waiting = WaitFor(child, had);
-        var reading = OwnThread.Run(() => KeysOf(child));
-        await Eventually.HoldsAsync(() => reads.LiveTimers == 1 || reading.IsCompleted, "The read does not wait for the reload.");
+        var reading = ReadingThread.Run(() => KeysOf(child));
+        await Eventually.HoldsAsync(() => ReadingThread.IsBlocked(reading) || reading.IsCompleted, "The read does not wait for the reload.");
         ExpectNotPublished();
         ExpectGoingOn(waiting, reading);
 

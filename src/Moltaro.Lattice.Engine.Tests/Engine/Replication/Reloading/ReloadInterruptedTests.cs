@@ -13,8 +13,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 // place, or the child itself is closed.
 public sealed class ReloadInterruptedTests
 {
-    private static readonly TimeSpan Timeout = new LatticeDatabaseOptions().ReloadReadTimeout;
-
     // The old load is untouched, and stays so while no master can be reached.
     [Theory]
     [InlineData(ReloadMomentEnum.Asking)]
@@ -52,7 +50,7 @@ public sealed class ReloadInterruptedTests
         var applying = child.WaitForPositionAsync(Ahead(child.Position, 2), ReplicationNodes.BeyondTheBound).AsTask();
         using var held = await nodes.ReloadPartlyUntilAsync((ReloadMomentEnum)moment);
         var reading = new EntryReads(child).Begin("get by class");
-        await nodes.WaitingAsync([reading], Timeout);
+        await nodes.WaitingAsync([reading]);
 
         nodes.Link.Cut(refusing: true);
         held.Release();
@@ -151,7 +149,7 @@ public sealed class ReloadInterruptedTests
         await using var nodes = await ReloadingNodes.OpenAsync();
         using var held = await nodes.ReloadUntilAsync((ReloadMomentEnum)moment);
         var reading = new EntryReads(nodes.Child).Begin("get by class");
-        await nodes.WaitingAsync([reading], Timeout);
+        await nodes.WaitingAsync([reading]);
 
         nodes.Link.Cut(refusing: true);
         held.Release();
@@ -174,7 +172,7 @@ public sealed class ReloadInterruptedTests
         var applying = child.WaitForPositionAsync(Ahead(child.Position, 100), ReplicationNodes.BeyondTheBound).AsTask();
         using var held = await nodes.ReloadPartlyUntilAsync((ReloadMomentEnum)moment);
         var reading = new EntryReads(child).Begin("enumerate by class");
-        await nodes.WaitingAsync([reading], Timeout);
+        await nodes.WaitingAsync([reading]);
         var next = await nodes.OpenMasterAsync(round: 7);
 
         nodes.TakeOver(next, round: 7);
@@ -208,7 +206,7 @@ public sealed class ReloadInterruptedTests
         var reading = new EntryReads(nodes.Child).Begin("get by class");
         if ((ReloadMomentEnum)moment >= ReloadMomentEnum.Marked)
         {
-            await nodes.WaitingAsync([reading], Timeout);
+            await nodes.WaitingAsync([reading]);
         }
         else
         {
@@ -250,7 +248,7 @@ public sealed class ReloadInterruptedTests
         var applying = child.WaitForPositionAsync(Ahead(child.Position, 100), ReplicationNodes.BeyondTheBound).AsTask();
         using var held = await nodes.ReloadUntilAsync((ReloadMomentEnum)moment);
         Task<long[]>[] reading = (ReloadMomentEnum)moment >= ReloadMomentEnum.Marked ? [.. EntryReads.Kinds.Select(reads.Begin)] : [];
-        await nodes.WaitingAsync(reading, Timeout);
+        await nodes.WaitingAsync(reading);
 
         var closing = child.CloseAsync().AsTask();
         foreach (var read in reading)

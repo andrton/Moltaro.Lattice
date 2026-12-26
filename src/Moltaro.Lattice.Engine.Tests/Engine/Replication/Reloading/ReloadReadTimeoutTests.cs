@@ -1,12 +1,12 @@
 using System.Diagnostics;
-using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 
-// How long a read waits while its child loads the database again: once for each call, for the ReloadReadTimeout, on a clock
-// that only the test moves (LatticeDatabaseOptions.ReloadReadTimeout).
+// How long the reads of a child wait while it loads the database again: until the ReloadReadTimeout has passed since the
+// child stopped serving its old data, whenever a read began (LatticeDatabaseOptions.ReloadReadTimeout). Only the test moves
+// that clock.
 public sealed class ReloadReadTimeoutTests
 {
     // The pool adds two threads a second for blocked ones it only notices, so it would need longer than the bound for these.
@@ -14,30 +14,61 @@ public sealed class ReloadReadTimeoutTests
 
     private static readonly TimeSpan Timeout = new LatticeDatabaseOptions().ReloadReadTimeout;
 
-    private static readonly TimeSpan BeforeTheLoss = TimeSpan.FromSeconds(12);
-
+    // Those that began with the reload, and those that began a tick before its time was up.
     [Fact]
-    public async Task Reads_of_every_kind_end_with_Unavailable_when_the_ReloadReadTimeout_is_up_and_not_a_tick_before()
+    public async Task Reads_of_every_kind_wait_until_the_ReloadReadTimeout_is_up_and_not_a_tick_less_and_later_ones_are_refused_at_once()
     {
         await using var nodes = await ReloadingNodes.OpenAsync();
         var reads = new EntryReads(nodes.Child);
         using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
-        var waiting = EntryReads.Kinds.Select(reads.Begin).ToArray();
-        await nodes.WaitingAsync(waiting, Timeout);
-
+        var early = EntryReads.Kinds.Select(reads.Begin).ToArray();
+        await nodes.WaitingAsync(early);
         nodes.PassReadTime(Timeout - Tick);
-        ReloadingNodes.ExpectWaiting(waiting);
+        var late = EntryReads.Kinds.Select(reads.Begin).ToArray();
+        await nodes.WaitingAsync([.. early, .. late]);
+
         nodes.PassReadTime(Tick);
-        foreach (var read in waiting)
+        await ReloadingNodes.ExpectRefusedAsync([.. early, .. late]);
+
+        // At that moment, and long after it.
+        await ReloadingNodes.ExpectRefusedAsync([.. EntryReads.Kinds.Select(reads.Begin)]);
+        nodes.PassReadTime(TimeSpan.FromDays(1));
+        await ReloadingNodes.ExpectRefusedAsync([.. EntryReads.Kinds.Select(reads.Begin)]);
+
+        held.Release();
+        await nodes.ReloadedAsync();
+        await reads.ExpectRoundAsync(2);
+    }
+
+    // Until the first of the new data comes, the child serves what it has, however long that takes.
+    [Fact]
+    public async Task The_time_counts_from_the_moment_the_child_stops_serving_its_old_data()
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var reads = new EntryReads(nodes.Child);
+        using var marked = nodes.HoldAt(ReloadMomentEnum.Marked);
+        using var loading = nodes.HoldAt(ReloadMomentEnum.Loading);
+        using (var accepted = await nodes.ReloadUntilAsync(ReloadMomentEnum.Accepted))
         {
-            await ErrorAsync(read, LatticeErrorEnum.Unavailable);
+            nodes.PassReadTime(Timeout);
+            await reads.ExpectRoundAsync(1);
+            accepted.Release();
         }
 
-        // The reload goes on, and the next read has a wait of its own.
-        var next = reads.Begin("get by class");
-        await nodes.WaitingAsync([next], Timeout);
-        held.Release();
-        EntryReads.ExpectRound("get by class", 2, await next.WaitAsync(Bound));
+        await nodes.ReachedAsync(ReloadMomentEnum.Marked, marked);
+        nodes.PassReadTime(Timeout / 2);
+        marked.Release();
+        await nodes.ReachedAsync(ReloadMomentEnum.Loading, loading);
+
+        // It begins with the half of the time that is left.
+        var read = reads.Begin("get by class");
+        await nodes.WaitingAsync([read]);
+        nodes.PassReadTime((Timeout / 2) - Tick);
+        ReloadingNodes.ExpectWaiting([read]);
+        nodes.PassReadTime(Tick);
+        await ReloadingNodes.ExpectRefusedAsync([read]);
+
+        loading.Release();
         await nodes.ReloadedAsync();
     }
 
@@ -55,12 +86,8 @@ public sealed class ReloadReadTimeoutTests
 
         asking.Release();
         await nodes.ReachedAsync(ReloadMomentEnum.Loading, held);
-        foreach (var kind in EntryReads.Kinds)
-        {
-            await ErrorAsync(reads.Begin(kind), LatticeErrorEnum.Unavailable);
-        }
+        await ReloadingNodes.ExpectRefusedAsync([.. EntryReads.Kinds.Select(reads.Begin)]);
 
-        Assert.Equal(0, nodes.ReadTime.LiveTimers);
         held.Release();
         await nodes.ReloadedAsync();
         await reads.ExpectRoundAsync(2);
@@ -75,45 +102,47 @@ public sealed class ReloadReadTimeoutTests
         using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
 
         var read = reads.Begin("view by class");
-        var least = TimeSpan.FromMilliseconds(1);
-        await nodes.ReadTime.AdvanceOnceArmedAsync(least, least);
-        await ErrorAsync(read, LatticeErrorEnum.Unavailable);
+        await nodes.WaitingAsync([read]);
+        nodes.PassReadTime(TimeSpan.FromMilliseconds(1));
+        await ReloadingNodes.ExpectRefusedAsync([read]);
 
         held.Release();
         await nodes.ReloadedAsync();
     }
 
     [Fact]
-    public async Task The_largest_ReloadReadTimeout_is_waited_for_whole_and_a_reload_that_ends_in_time_wakes_the_read()
+    public async Task The_largest_ReloadReadTimeout_is_waited_for_whole_and_a_reload_that_ends_in_time_wakes_its_reads()
     {
         var day = TimeSpan.FromDays(1);
         await using var nodes = await ReloadingNodes.OpenAsync(new ReloadSetup { ReloadReadTimeout = day });
         var reads = new EntryReads(nodes.Child);
         using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
 
-        var read = reads.Begin("get by name");
-        await nodes.WaitingAsync([read], day);
+        var early = reads.Begin("get by name");
+        await nodes.WaitingAsync([early]);
         nodes.PassReadTime(day - Tick);
-        ReloadingNodes.ExpectWaiting([read]);
+        var late = reads.Begin("get by name");
+        await nodes.WaitingAsync([early, late]);
         held.Release();
-        EntryReads.ExpectRound("get by name", 2, await read.WaitAsync(Bound));
+        EntryReads.ExpectRound("get by name", 2, await early.WaitAsync(Bound));
+        EntryReads.ExpectRound("get by name", 2, await late.WaitAsync(Bound));
         await nodes.ReloadedAsync();
     }
 
     // The read is woken by the first reload and suspended before it can enter the protection of the new load, until the
-    // second reload stands: it waits again, for what is left of its time.
+    // second reload stands: it waits again, for as long as any read of the second.
     [Theory]
     [InlineData("get by class")]
     [InlineData("view by name")]
-    public async Task The_wait_of_a_read_begins_once_and_a_second_reload_does_not_renew_it(string kind)
+    public async Task Each_reload_has_a_time_of_its_own_also_for_a_read_that_waited_for_the_one_before(string kind)
     {
         await using var nodes = await ReloadingNodes.OpenAsync();
         var reads = new EntryReads(nodes.Child);
         using var published = nodes.HoldAt(ReloadMomentEnum.Published);
         using var first = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
         var read = reads.Begin(kind);
-        await nodes.WaitingAsync([read], Timeout);
-        nodes.PassReadTime(BeforeTheLoss);
+        await nodes.WaitingAsync([read]);
+        nodes.PassReadTime(Timeout / 2);
 
         first.Release();
         await nodes.ReachedAsync(ReloadMomentEnum.Published, published);
@@ -126,51 +155,58 @@ public sealed class ReloadReadTimeoutTests
         }
 
         await nodes.ReloadedAsync();
-        await nodes.NoTimersOfReadsAsync();
+        nodes.PassReadTime(Timeout);
         using var second = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
-        suspended.Release();
-        await nodes.WaitingAsync([read], Timeout - BeforeTheLoss);
-        nodes.PassReadTime(Timeout - BeforeTheLoss - Tick);
+        await nodes.WaitingAfterAsync(suspended, read);
+        nodes.PassReadTime(Timeout - Tick);
         ReloadingNodes.ExpectWaiting([read]);
         nodes.PassReadTime(Tick);
-        await ErrorAsync(read, LatticeErrorEnum.Unavailable);
+        await ReloadingNodes.ExpectRefusedAsync([read]);
 
         second.Release();
         await nodes.ReloadedAsync(2);
     }
 
-    // Each load that was under way is lost with its connection, and the next one begins anew. The read ends when its time is
-    // up once, however many of them failed meanwhile.
+    // Each load that was under way is lost with its connection, and the next one begins anew. It is one reload, and its time
+    // is up once, for the reads of every load.
     [Fact]
-    public async Task A_child_that_loses_its_master_again_and_again_while_it_reloads_does_not_renew_the_wait_of_a_read()
+    public async Task A_child_that_loses_its_master_again_and_again_while_it_reloads_does_not_renew_the_time_of_its_reload()
     {
         const int losses = 3;
-        var untilTheLoss = Timeout / (losses + 1);
+        var part = Timeout / (losses + 1);
         await using var nodes = await ReloadingNodes.OpenAsync();
         var reads = new EntryReads(nodes.Child);
         var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
-        var read = reads.Begin("get by class");
-        var left = Timeout;
+        var waiting = new List<Task> { reads.Begin("get by class") };
         for (var loss = 1; loss <= losses; loss++)
         {
-            await nodes.WaitingAsync([read], left);
-            nodes.PassReadTime(untilTheLoss);
-            left -= untilTheLoss;
+            await nodes.WaitingAsync(waiting);
+            nodes.PassReadTime(part);
+            await LoseTheLoadAsync();
+            waiting.Add(reads.Begin("get by class"));
+        }
 
+        await nodes.WaitingAsync(waiting);
+        nodes.PassReadTime(part - Tick);
+        ReloadingNodes.ExpectWaiting(waiting);
+        nodes.PassReadTime(Tick);
+        await ReloadingNodes.ExpectRefusedAsync(waiting);
+
+        // Nor does a loss after it give the reads another time.
+        await LoseTheLoadAsync();
+        await ReloadingNodes.ExpectRefusedAsync([reads.Begin("get by class")]);
+        held.Release();
+        await nodes.ReloadedAsync();
+        await reads.ExpectRoundAsync(2);
+
+        async Task LoseTheLoadAsync()
+        {
             var next = nodes.HoldAt(ReloadMomentEnum.Loading);
             nodes.Link.Cut();
             await nodes.ReachedAsync(ReloadMomentEnum.Loading, next);
             held.Dispose();
             held = next;
         }
-
-        await nodes.WaitingAsync([read], left);
-        nodes.PassReadTime(left - Tick);
-        ReloadingNodes.ExpectWaiting([read]);
-        nodes.PassReadTime(Tick);
-        await ErrorAsync(read, LatticeErrorEnum.Unavailable);
-        held.Release();
-        await nodes.ReloadedAsync();
     }
 
     // The reads that have a time limit begin during the reload, and a day of the clock of that limit passes while they wait.
@@ -186,7 +222,7 @@ public sealed class ReloadReadTimeoutTests
         var reads = new EntryReads(nodes.Child);
         using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
         var waiting = EntryReads.Kinds.Except(EntryReads.SingleKinds).ToDictionary(kind => kind, reads.Begin);
-        await nodes.WaitingAsync(waiting.Values, Timeout);
+        await nodes.WaitingAsync(waiting.Values);
 
         Volatile.Write(ref now, Stopwatch.Frequency * (long)TimeSpan.FromDays(1).TotalSeconds);
         held.Release();
@@ -212,8 +248,8 @@ public sealed class ReloadReadTimeoutTests
         await using var nodes = await ReloadingNodes.OpenAsync();
         var reads = new EntryReads(nodes.Child);
         using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
-        var waiting = Enumerable.Range(0, PoolThreads).Select(_ => Task.Run(() => reads.Read("get by class"))).ToArray();
-        await nodes.WaitingAsync(waiting, Timeout);
+        var waiting = Enumerable.Range(0, PoolThreads).Select(_ => ReadingThread.Run(() => reads.Read("get by class"), TaskCreationOptions.None)).ToArray();
+        await nodes.WaitingAsync(waiting);
 
         held.Release();
         await nodes.ReloadedAsync();

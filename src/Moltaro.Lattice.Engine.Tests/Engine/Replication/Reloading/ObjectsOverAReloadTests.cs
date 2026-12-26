@@ -77,7 +77,6 @@ public sealed class ObjectsOverAReloadTests
             change.Assign("Text", "changed");
             return (new EntryReads(child), prepared, change);
         }).WaitAsync(Bound);
-        Assert.Equal(0, nodes.ReadTime.LiveTimers);
         Assert.False(held.HasContinued);
 
         held.Release();
@@ -100,7 +99,7 @@ public sealed class ObjectsOverAReloadTests
         var reads = new EntryReads(nodes.Child);
         using var held = await nodes.ReloadUntilAsync((ReloadMomentEnum)moment);
         var viewing = reads.Begin("view by class");
-        await nodes.WaitingAsync([viewing], new LatticeDatabaseOptions().ReloadReadTimeout);
+        await nodes.WaitingAsync([viewing]);
 
         held.Release();
         EntryReads.ExpectRound("view by class", 2, await viewing.WaitAsync(Bound));

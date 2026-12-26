@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Child.Following;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
@@ -9,8 +10,6 @@ public sealed class ReadsOverAReloadTests
     private const int Reloads = 8;
 
     private const int Readers = 2;
-
-    private static readonly TimeSpan Timeout = new LatticeDatabaseOptions().ReloadReadTimeout;
 
     [Theory]
     [InlineData(ReloadMomentEnum.Marked)]
@@ -28,7 +27,7 @@ public sealed class ReadsOverAReloadTests
         using var held = await nodes.ReloadUntilAsync((ReloadMomentEnum)moment);
 
         var waiting = EntryReads.Kinds.ToDictionary(kind => kind, reads.Begin);
-        await nodes.WaitingAsync(waiting.Values, Timeout);
+        await nodes.WaitingAsync(waiting.Values);
         held.Release();
 
         foreach (var (kind, read) in waiting)
@@ -59,7 +58,6 @@ public sealed class ReadsOverAReloadTests
         var returned = begun.Current;
         using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Marked);
         await ExpectBothEndedAsync();
-        Assert.Equal(0, nodes.ReadTime.LiveTimers);
 
         held.Release();
         await nodes.ReloadedAsync();
@@ -97,6 +95,7 @@ public sealed class ReadsOverAReloadTests
         await using var nodes = await ReloadingNodes.OpenAsync();
         var reads = new EntryReads(nodes.Child);
         var singles = EntryReads.SingleKinds.ToHashSet();
+        var waited = 0;
         var stop = false;
         var readers = Enumerable.Range(0, Readers).Select(reader => OwnThread.Run(() =>
         {
@@ -105,9 +104,17 @@ public sealed class ReadsOverAReloadTests
             for (var turn = reader * kinds.Length / Readers; !Volatile.Read(ref stop); turn++)
             {
                 var kind = kinds[turn % kinds.Length];
+                var ended = nodes.StepsAt(ReloadStepEnum.Swept);
                 try
                 {
                     var round = EntryReads.OneRound(kind, reads.Read(kind));
+
+                    // No load ends while a read is inside: one over the end of a load and the next Ready has waited between them.
+                    if (nodes.StepsAt(ReloadStepEnum.Published) > ended)
+                    {
+                        Interlocked.Increment(ref waited);
+                    }
+
                     Assert.True(round >= seen, $"The read '{kind}' found the round {round} after a read had found the round {seen}.");
                     seen = round;
                 }
@@ -134,6 +141,6 @@ public sealed class ReadsOverAReloadTests
         }
 
         Assert.All(await Task.WhenAll(readers).WaitAsync(Bound), seen => Assert.InRange(seen, 1, nodes.Round));
-        Assert.True(nodes.ReadTime.ArmCount > 0, "No read began during a reload, so the test did not meet its moment.");
+        Assert.True(waited > 0, "No read waited for a reload, so the test did not meet its moment.");
     }
 }

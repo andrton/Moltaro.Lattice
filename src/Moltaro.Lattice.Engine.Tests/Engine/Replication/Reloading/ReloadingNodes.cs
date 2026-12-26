@@ -47,7 +47,7 @@ internal sealed class ReloadingNodes : ReturningNodes
         _setup = setup;
     }
 
-    // The clock of the reads that wait for a reload.
+    // The clock of ReloadReadTimeout.
     public ControlledTime ReadTime { get; } = new();
 
     // The clock of the waits for a position.
@@ -232,25 +232,43 @@ internal sealed class ReloadingNodes : ReturningNodes
         return (status.State, status.Connection, status.Reason) == (state, connection, reason);
     }
 
-    // The clock of the reads that wait for a reload moves on.
+    // The clock of ReloadReadTimeout moves on.
     public void PassReadTime(TimeSpan time)
     {
         ReadTime.Advance(time);
         ReadTime.DeliverDueTimers();
     }
 
-    // The reads begun during a reload all wait for its end, each by a timer of its own with so much of its time left.
-    public Task WaitingAsync(IReadOnlyCollection<Task> reads, TimeSpan left) => UntilAsync(() =>
+    // The reads begun during a reload all wait for its end.
+    public Task WaitingAsync(IReadOnlyCollection<Task> reads) => UntilAsync(() =>
     {
         ExpectWaiting(reads);
-        return ReadTime.TimersDueIn(left) == reads.Count;
-    }, () => $"{ReadTime.TimersDueIn(left)} of {reads.Count} reads wait for the reload with {left} left, and {ReadTime.LiveTimers} wait at all.");
+        return reads.All(ReadingThread.IsBlocked);
+    }, () => $"{reads.Count(ReadingThread.IsBlocked)} of {reads.Count} reads wait for the reload.");
+
+    // The same for a read that a callback of the test held inside: its thread was blocked there too.
+    public async Task WaitingAfterAsync(HeldEngineCallback hold, Task read)
+    {
+        hold.Release();
+        await Eventually.HoldsAsync(() => hold.HasContinued, "The read did not leave the callback that held it.");
+        await WaitingAsync([read]);
+    }
+
+    // The time of the reload is up. The clock moves no further, so a read that still waited for it would not end. The wait
+    // of the test ends before that of the link that holds the reload, whose failure would hide this one.
+    public static async Task ExpectRefusedAsync(IReadOnlyCollection<Task> reads)
+    {
+        await Task.WhenAny(Task.WhenAll(reads), Task.Delay(Bound / 2));
+        Assert.True(reads.All(read => read.IsCompleted), $"{reads.Count(read => !read.IsCompleted)} of {reads.Count} reads wait for the reload, though its time is up.");
+        foreach (var read in reads)
+        {
+            await ErrorAsync(read, LatticeErrorEnum.Unavailable);
+        }
+    }
 
     // The child waits for nothing. A wait that has just ended may still be about to give its timer back.
     public Task NoTimersAsync() => Eventually.HoldsAsync(() => (ReadTime.LiveTimers, PositionTime.LiveTimers, _setup.Time.LiveTimers) == (0, 0, 0),
-        () => $"The child has {ReadTime.LiveTimers} timers of reads, {PositionTime.LiveTimers} of waits for a position and {_setup.Time.LiveTimers} others.");
-
-    public Task NoTimersOfReadsAsync() => Eventually.HoldsAsync(() => ReadTime.LiveTimers == 0, "A read that no longer waits has not given its timer back.");
+        () => $"The child has {ReadTime.LiveTimers} timers of a reload, {PositionTime.LiveTimers} of waits for a position and {_setup.Time.LiveTimers} others.");
 
     public static void ExpectWaiting(IEnumerable<Task> reads) => Assert.All(reads, read =>
         Assert.False(read.IsCompleted, $"A read did not wait for the reload: it ended {read.Status}, {read.Exception?.InnerException?.Message}"));

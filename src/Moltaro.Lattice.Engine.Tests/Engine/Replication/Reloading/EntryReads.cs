@@ -62,13 +62,13 @@ internal sealed class EntryReads
     public Task<long[]> ReadAsync(string kind) => Begin(kind).WaitAsync(TestWait.Bound);
 
     // The same for a read that may wait: the test awaits it.
-    public Task<long[]> Begin(string kind) => OwnThread.Run(() => Read(kind));
+    public Task<long[]> Begin(string kind) => ReadingThread.Run(() => Read(kind));
 
     // A read of one entry.
-    public Task<long> BeginOne(string kind) => OwnThread.Run(() => ReadOne(kind));
+    public Task<long> BeginOne(string kind) => ReadingThread.Run(() => ReadOne(kind));
 
     // A view of one entry whose callback runs the action before it reads.
-    public Task<long> BeginView(bool byName, Action before) => OwnThread.Run(() =>
+    public Task<long> BeginView(bool byName, Action before) => ReadingThread.Run(() =>
     {
         long round;
         var found = byName
