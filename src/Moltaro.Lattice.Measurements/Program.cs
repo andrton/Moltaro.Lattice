@@ -128,10 +128,16 @@ if (manifest is null)
 
 bool churn = scenario is BudgetChurnScenario.Plan or BudgetChurnScenario.Preflight or BudgetChurnScenario.Control or BudgetChurnScenario.Tight;
 bool timed = scenario is BudgetChurnScenario.Control or BudgetChurnScenario.Tight;
-int arguments = scenario == BudgetChurnScenario.Tight ? 3 : 2;
+int arguments = scenario is BudgetChurnScenario.Tight or ChildReloadScenario.Name ? 3 : 2;
 if (args.Length != arguments)
 {
-    return Refuse($"{Usage}. Tight churn also takes a preset path.");
+    return Refuse($"{Usage}. Tight churn also takes a preset path, and {ChildReloadScenario.Name} the number of users.");
+}
+
+var userCount = 0;
+if (scenario == ChildReloadScenario.Name && !(int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out userCount) && userCount > 0))
+{
+    return Refuse($"{ChildReloadScenario.Name} takes the number of users, a positive whole number.");
 }
 
 if (timed && !MatchesDevelopmentFive(manifestName))
@@ -153,6 +159,7 @@ IReadOnlyList<string>? results = scenario switch
     ChildLoadScenario.Name => ChildLoadScenario.Run(),
     ChildUnderWritesScenario.Name => ChildUnderWritesScenario.Run(),
     ChildReturnScenario.Name => ChildReturnScenario.Run(),
+    ChildReloadScenario.Name => ChildReloadScenario.Run(userCount),
     FollowingChildrenScenario.Name => FollowingChildrenScenario.Run(defaultLimit: false),
     FollowingChildrenScenario.DefaultLimitName => FollowingChildrenScenario.Run(defaultLimit: true),
     LargeWriteChildScenario.Name => LargeWriteChildScenario.Run(),
@@ -192,7 +199,7 @@ IReadOnlyList<string>? results = scenario switch
 
 if (results is null)
 {
-    return Refuse($"There is no scenario {scenario}. Scenarios: {RootBytesScenario.Name}, {ReadByKeyScenario.Name}, {ViewByKeyScenario.Name}, {ReadByTextKeyScenario.Name}, {ReadByKeyThreadsScenario.Name}, {PrimaryIndexScenario.Name}, {EnumerateScenario.Name}, {WriteCallersScenario.Name}, {LargeWritesScenario.Name}, {ChildLoadScenario.Name}, {ChildUnderWritesScenario.Name}, {ChildReturnScenario.Name}, {FollowingChildrenScenario.Name}, {FollowingChildrenScenario.DefaultLimitName}, {LargeWriteChildScenario.Name}, {ReadersBesideChildScenario.Name}, {ClockWaitersScenario.Name}, {ForwardingScenario.Name}, {ForwardingCostsScenario.Name}, {ForwardingHeldScenario.Name}, {QueuedBurstScenario.Name}, {DictionaryReadsScenario.Name}, {DictionaryWritesScenario.Name}, {DictionaryMemoryScenario.Name}, {DictionaryChildScenario.Name}, {IndexSearchScenario.Name}, {IndexWritesScenario.Name}, {IndexReadByKeyScenario.Name}, {IndexBuildScenario.Name}, {IndexLongTextScenario.Name}, {IndexLeavesScenario.Name}, {UniqueWritesScenario.Name}, {BatchWritesScenario.Name}, {ReadsBesideBatchesScenario.Name}, {ReadsUnderLeadershipsScenario.Name}, {FullFormUsersScenario.Name}, {DurableReopenScenario.Name}, {DurableReopenGraphsScenario.Name}, {DurableWriteScenario.Name}, {NestedIndexReadScenario.Name}, {NestedIndexReadScenario.CollectionName}, {MapLookupScenario.Name}, {ChurnScenario.Name}, {ChurnScenario.OffName}, {IdentityReadsScenario.Name}, {BudgetChurnScenario.Plan}, {BudgetChurnScenario.Preflight}, {BudgetChurnScenario.Control}, {BudgetChurnScenario.Tight}.");
+    return Refuse($"There is no scenario {scenario}. Scenarios: {RootBytesScenario.Name}, {ReadByKeyScenario.Name}, {ViewByKeyScenario.Name}, {ReadByTextKeyScenario.Name}, {ReadByKeyThreadsScenario.Name}, {PrimaryIndexScenario.Name}, {EnumerateScenario.Name}, {WriteCallersScenario.Name}, {LargeWritesScenario.Name}, {ChildLoadScenario.Name}, {ChildUnderWritesScenario.Name}, {ChildReturnScenario.Name}, {ChildReloadScenario.Name}, {FollowingChildrenScenario.Name}, {FollowingChildrenScenario.DefaultLimitName}, {LargeWriteChildScenario.Name}, {ReadersBesideChildScenario.Name}, {ClockWaitersScenario.Name}, {ForwardingScenario.Name}, {ForwardingCostsScenario.Name}, {ForwardingHeldScenario.Name}, {QueuedBurstScenario.Name}, {DictionaryReadsScenario.Name}, {DictionaryWritesScenario.Name}, {DictionaryMemoryScenario.Name}, {DictionaryChildScenario.Name}, {IndexSearchScenario.Name}, {IndexWritesScenario.Name}, {IndexReadByKeyScenario.Name}, {IndexBuildScenario.Name}, {IndexLongTextScenario.Name}, {IndexLeavesScenario.Name}, {UniqueWritesScenario.Name}, {BatchWritesScenario.Name}, {ReadsBesideBatchesScenario.Name}, {ReadsUnderLeadershipsScenario.Name}, {FullFormUsersScenario.Name}, {DurableReopenScenario.Name}, {DurableReopenGraphsScenario.Name}, {DurableWriteScenario.Name}, {NestedIndexReadScenario.Name}, {NestedIndexReadScenario.CollectionName}, {MapLookupScenario.Name}, {ChurnScenario.Name}, {ChurnScenario.OffName}, {IdentityReadsScenario.Name}, {BudgetChurnScenario.Plan}, {BudgetChurnScenario.Preflight}, {BudgetChurnScenario.Control}, {BudgetChurnScenario.Tight}.");
 }
 
 var finished = DateTimeOffset.UtcNow;

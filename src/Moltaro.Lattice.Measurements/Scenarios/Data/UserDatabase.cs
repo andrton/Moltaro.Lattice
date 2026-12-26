@@ -30,10 +30,11 @@ internal sealed class UserDatabase : IDisposable
     // The users the writer has replaced, so that the next replace takes the next user.
     private int _replaced;
 
-    private UserDatabase(EngineDatabase database, List<LatticeRecord> users, string fixture, string loaded)
+    private UserDatabase(EngineDatabase database, List<LatticeRecord> users, int count, string fixture, string loaded)
     {
         _database = database;
         _users = users;
+        Count = count;
         Fixture = fixture;
         Loaded = loaded;
         ByName = database.Set("User");
@@ -44,7 +45,7 @@ internal sealed class UserDatabase : IDisposable
 
     public ILatticeSet<FixtureUser> ByClass { get; }
 
-    public int Count => _users.Count;
+    public int Count { get; }
 
     // The line of a report that names the fixture.
     public string Fixture { get; }
@@ -57,9 +58,10 @@ internal sealed class UserDatabase : IDisposable
     // storage when dictionaryRegion is true; without any index of any entity type when withoutIndexes
     // is true, the same users of a type that declares none, only users being written; with the Unique marks of the scalar form when
     // unique is true, so that ByLogin of User is unique; with the inputs of the engine given (exception X3)
-    // or none.
+    // or none; with as many users as count says, the first of the fixture and beyond them copies of them under
+    // the keys that follow, or those of the fixture.
     public static UserDatabase Load(long? readMemoryLimit = null, TimeSpan? readTimeLimit = null, Uri? listenUri = null, bool dictionaryRegion = false, bool withoutIndexes = false, bool unique = false, EngineTestInputs? inputs = null,
-        long? pendingDeliveryByteLimit = null)
+        long? pendingDeliveryByteLimit = null, int? count = null)
     {
         var json = FixtureVariants.WithClass(ReferenceFixture.ScalarSchemaJson(unique), "User", typeof(FixtureUser));
         var scalar = LatticeSchema.Compile(json);
@@ -68,7 +70,8 @@ internal sealed class UserDatabase : IDisposable
             ? LatticeSchema.Compile(withoutIndexes ? FixtureVariants.WithoutIndexes(json) : FixtureVariants.WithDictionaryRegion(json))
             : scalar;
         var copies = dictionaryRegion || withoutIndexes;
-        var users = records.Where(record => record.EntityType.Name == "User").Select(user => copies ? FixtureVariants.CopyInto(schema, user) : user).ToList();
+        var users = records.Where(record => record.EntityType.Name == "User").Take(count ?? int.MaxValue).Select(user => copies ? FixtureVariants.CopyInto(schema, user) : user).ToList();
+        var loaded = count ?? users.Count;
 
         var options = new LatticeDatabaseOptions
         {
@@ -92,20 +95,26 @@ internal sealed class UserDatabase : IDisposable
             byName.InsertAsync(user).AsTask().GetAwaiter().GetResult();
         }
 
+        for (var key = users.Count + 1L; key <= loaded; key++)
+        {
+            byName.InsertAsync(CopyOf(users, key)).AsTask().GetAwaiter().GetResult();
+        }
+
         loading.Stop();
 
         return new UserDatabase(
             database,
             users,
+            loaded,
             $"Fixture: the scalar form {(unique ? "with" : "without")} its Unique marks{(dictionaryRegion ? ", Region in Dictionary storage" : "")}{(withoutIndexes ? ", without any index of any type; only users are written" : "")}, seed {ReferenceFixture.Seed}, {ReadSeries.Number(records.Count)} records, digest {ReferenceFixture.Digest(records)}",
-            $"Database: the engine, MemoryOnly; {ReadSeries.Number(users.Count)} users inserted by name in {ReadSeries.Seconds(loading.Elapsed)} s");
+            $"Database: the engine, MemoryOnly; {ReadSeries.Number(loaded)} users inserted by name in {ReadSeries.Seconds(loading.Elapsed)} s");
     }
 
     // Keys of users drawn from 1 to Count by the generator of the fixture with the seed, the same on
     // every run.
     public long[] Keys(ulong seed, int count)
     {
-        return ReadSeries.Keys(seed, count, _users.Count);
+        return ReadSeries.Keys(seed, count, Count);
     }
 
     // One replace of the next user with the values it has, for a writer on one thread.
@@ -144,9 +153,11 @@ internal sealed class UserDatabase : IDisposable
 
     // A user of the writer with the key, above the fixture's: a copy of a user of the fixture with
     // that key, not inserted yet.
-    public LatticeRecord NewUser(long key)
+    public LatticeRecord NewUser(long key) => CopyOf(_users, key);
+
+    private static LatticeRecord CopyOf(List<LatticeRecord> users, long key)
     {
-        var template = _users[(int)((key - 1) % _users.Count)];
+        var template = users[(int)((key - 1) % users.Count)];
         var user = new LatticeRecord(template.EntityType);
 
         foreach (var field in template.EntityType.Fields)
@@ -170,7 +181,7 @@ internal sealed class UserDatabase : IDisposable
     // held before that key are its old capacity.
     public long FillBelowGrowth(int margin)
     {
-        var next = (long)_users.Count + 1;
+        var next = (long)Count + 1;
         var bytes = _database.Counters.PrimaryIndexBytes;
 
         while (_database.Counters.PrimaryIndexBytes == bytes)
