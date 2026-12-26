@@ -58,6 +58,11 @@ internal static class ConnectionProbe
     public static bool AnyEnded(EngineDatabase master) =>
         Connections(master).Any(connection => (bool)typeof(ChildConnection).GetField("_ended", Private)!.GetValue(connection)!);
 
+    // Whether the close of the master drains the connections of the listener: it tells each to finish
+    // (ChildConnection.Finish) once it has armed the bound of the drain (ChildListener.StopAsync).
+    public static bool Drains(EngineDatabase master) =>
+        Connections(master).All(connection => ((CancellationTokenSource)typeof(ChildConnection).GetField("_finishing", Private)!.GetValue(connection)!).IsCancellationRequested);
+
     // Whether some connection of the listener counts towards the end of its pause: its reading pauses and a send of the
     // master waits for the child (ReadingPause.Grows).
     public static bool AnyPauseGrows(EngineDatabase master) =>

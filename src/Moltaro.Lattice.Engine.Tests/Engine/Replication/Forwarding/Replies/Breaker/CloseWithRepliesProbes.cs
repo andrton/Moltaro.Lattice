@@ -37,15 +37,11 @@ public sealed class CloseWithRepliesProbes
             await nodes.SendWaitsAsync();
         }
 
-        // Real time passes only for the work between two waits on the clocks of the test.
         var close = nodes.Master.CloseAsync().AsTask();
+        await Eventually.HoldsAsync(() => ConnectionProbe.Drains(nodes.Master), "The close did not begin to drain the connection.");
         await Task.WhenAny(close, Task.Delay(TimeSpan.FromMilliseconds(100)));
         Assert.False(close.IsCompleted, "The close ended before the clocks moved, while the master owed the peer what it could not send.");
-        for (var quarter = 0; quarter < 8 && !close.IsCompleted; quarter++)
-        {
-            nodes.Advance(SlowPeerTimeout / 4);
-            await Task.WhenAny(close, Task.Delay(TimeSpan.FromMilliseconds(100)));
-        }
+        nodes.Advance(SlowPeerTimeout);
 
         await close.WaitAsync(TestWait.Bound);
         Assert.Equal(LatticeDatabaseStateEnum.Closed, nodes.Master.State);
