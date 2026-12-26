@@ -241,8 +241,8 @@ internal sealed class EngineTestInputs
     // a test can hold the child there.
     public Action<ReloadStepEnum>? AtReloadStep { get; init; }
 
-    // The clock of the reads that wait for a child to load the database again (LatticeDatabaseOptions.ReloadReadTimeout), each
-    // by a timer of its own, so that a test knows which of them wait and moves their time alone. Null uses system time.
+    // The clock of the time for which the reads of a child wait while it loads the database again
+    // (LatticeDatabaseOptions.ReloadReadTimeout), so that a test moves it alone. Null uses system time.
     public TimeProvider? ReloadReadTime { get; init; }
 
     // For a child, on the thread of the call of a write: invoked when the memory of the child refuses a

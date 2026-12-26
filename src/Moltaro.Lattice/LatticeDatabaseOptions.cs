@@ -497,8 +497,8 @@ public sealed class LatticeDatabaseOptions
     public TimeSpan LongestReconnectPause { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// How long a read on a child waits while the child loads the database again. The default is 30
-    /// seconds. Zero refuses such a read at once. Only a child uses this setting.
+    /// For how long the reads on a child wait when the child loads the database again. The default is
+    /// one second. Zero refuses such a read at once. Only a child uses this setting.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -509,9 +509,11 @@ public sealed class LatticeDatabaseOptions
     /// time has passed first, it fails with <see cref="LatticeErrorEnum.Unavailable"/>.
     /// </para>
     /// <para>
-    /// The time counts once for each call. When the child loses its master during the load and begins
-    /// the load again, a read that waits goes on with what is left of its time. The wait is not part
-    /// of <see cref="ReadTimeLimit"/>. It blocks the thread of the read.
+    /// The time is that of the whole reload, and not of each read. It begins when the child stops
+    /// serving its old data. Once it is up, every read that waits fails, and every read that comes later
+    /// fails at once, until the child serves the new data. When the child loses its master during the
+    /// load and begins the load again, the time goes on. The next reload has a time of its own. The wait
+    /// is not part of <see cref="ReadTimeLimit"/>.
     /// </para>
     /// <para>
     /// Writes and lock requests do not wait: they report <see cref="LatticeErrorEnum.Unavailable"/> at
@@ -520,16 +522,21 @@ public sealed class LatticeDatabaseOptions
     /// was reading has gone. Begin it again.
     /// </para>
     /// <para>
-    /// Keep the value above the time your database takes to load, and below the time the callers of
-    /// your application wait for an answer. Use zero when another node can answer instead, for example
-    /// behind a load balancer: the application learns at once that this node cannot.
+    /// A read that waits blocks its thread. In a web application the waiting reads can soon hold every
+    /// thread, and requests that need no database then get no answer either, a health check among them.
+    /// The value is therefore how long the whole application may stand still. Raise it only when you
+    /// accept that, for a database that takes a little longer to load: a load that is not over by then
+    /// has stopped the application for that time, and its reads fail all the same. Use zero when another
+    /// node can answer instead, for example behind a load balancer: the application learns at once that
+    /// this node cannot. A background worker can wait for the position it needs with
+    /// <see cref="ILatticeDatabase.WaitForPositionAsync"/> before it reads, which holds no thread.
     /// </para>
     /// <para>
     /// <see cref="Validate"/> and opening refuse a negative value and one above one day with
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> on either role.
     /// </para>
     /// </remarks>
-    public TimeSpan ReloadReadTimeout { get; init; } = TimeSpan.FromSeconds(30);
+    public TimeSpan ReloadReadTimeout { get; init; } = TimeSpan.FromSeconds(1);
 
     /// <summary>
     /// How long this instance waits for the next byte from the node at the other end of a

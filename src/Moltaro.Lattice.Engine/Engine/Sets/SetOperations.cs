@@ -121,22 +121,20 @@ internal sealed class SetOperations : IUpdateExecutor
         }
     }
 
-    // A read whose load has ended waits for the next one and reads that, with the time it may wait counted once over all
-    // its waits: another load can end before the read gets to it. The key belongs to the schema, and each table hashes it
-    // anew. Kept out of the read, of which it takes no part in ordinary use.
+    // A read whose load has ended waits for the next one and reads that. Another reload can begin before the read gets to
+    // it, and it then waits for that one. The key belongs to the schema, and each table hashes it anew. Kept out of the read,
+    // of which it takes no part in ordinary use.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private TResult? ReadNextLoad<TLookup, TCopy, TResult>(in TLookup key, TCopy copy, out LatticeRevision revision)
         where TLookup : struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
-        var started = _reloads.Start();
-
         try
         {
             while (true)
             {
-                _reloads.Wait(started);
+                _reloads.Wait();
                 var outcome = Table.TryRead<TLookup, TCopy, TResult>(key, ref copy, out revision);
 
                 if (outcome != ReadOutcomeEnum.LoadEnded)
@@ -191,11 +189,9 @@ internal sealed class SetOperations : IUpdateExecutor
         LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
         where TLookup : struct
     {
-        var started = _reloads.Start();
-
         while (true)
         {
-            _reloads.Wait(started);
+            _reloads.Wait();
             var outcome = Table.TryView(key, state, viewer, out result!);
 
             if (outcome != ReadOutcomeEnum.LoadEnded)

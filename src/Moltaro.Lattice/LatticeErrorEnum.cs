@@ -120,8 +120,8 @@ public enum LatticeErrorEnum
     /// with <see cref="LatticeStatusReasonEnum.SchemaChanged"/>, close the child and open a new one.
     /// </para>
     /// <para>
-    /// A child that was away for too long loads the whole database again by itself. During that load a
-    /// read reports this error once it has waited for
+    /// A child that was away for too long loads the whole database again by itself. Reads report this
+    /// error once that load has taken longer than
     /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>, and a write or a lock request reports it
     /// at once and was not executed. An enumeration or a search that began before the load reports it at
     /// its next step: begin it again. Look at <see cref="ILatticeDatabase.GetLocalStatus"/>: a child that

@@ -27,11 +27,11 @@ namespace Moltaro.Lattice.Access;
 /// </para>
 /// <para>
 /// A child whose master no longer holds the changes it lacks loads the database again by itself, and
-/// this set stays usable. A read that begins during the load waits for its end, for at most
-/// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>, and then fails with
-/// <see cref="LatticeErrorEnum.Unavailable"/>. No read returns data of the time before the load and of
-/// the time after it together. A write during the load is refused at once with the same error and was
-/// not executed.
+/// this set stays usable. A read during the load waits for its end. Once the load has taken longer than
+/// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>, reads fail with
+/// <see cref="LatticeErrorEnum.Unavailable"/> until it is over. No read returns data of the time before
+/// the load and of the time after it together. A write during the load is refused at once with the same
+/// error and was not executed.
 /// </para>
 /// <para>
 /// <b>Writes</b> are executed by the master, which orders conflicting writes. A write
@@ -288,7 +288,7 @@ public interface ILatticeSet<TEntity>
     /// <see cref="LatticeErrorEnum.ReadLimitExceeded"/>: the step would have exceeded a read
     /// limit of the options, which <see cref="LatticeException.Limit"/> names.
     /// <see cref="LatticeErrorEnum.Unavailable"/>: the child has begun to load the database again since
-    /// the enumeration began, or the enumeration began during such a load and waited for its end for
+    /// the enumeration began, or the enumeration began during such a load, which took longer than
     /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
     /// </exception>
     /// <exception cref="ObjectDisposedException">A step came after the database was closed.</exception>

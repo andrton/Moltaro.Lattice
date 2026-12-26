@@ -76,7 +76,7 @@ public interface ILatticeIndex<TEntity>
     /// <see cref="LatticeDatabaseOptions.ReadTimeLimit"/> state. The entities returned before stay
     /// valid; every further step fails with the same error.
     /// <see cref="LatticeErrorEnum.Unavailable"/>: the child has begun to load the database again since
-    /// the enumeration of the matches began, or it began during such a load and waited for its end for
+    /// the enumeration of the matches began, or it began during such a load, which took longer than
     /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
