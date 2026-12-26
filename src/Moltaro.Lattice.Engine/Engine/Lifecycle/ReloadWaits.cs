@@ -1,5 +1,3 @@
-using Moltaro.Lattice.Replication;
-
 namespace Moltaro.Lattice.Engine.Lifecycle;
 
 // How a read waits while a child loads its database again (LatticeDatabaseOptions.ReloadReadTimeout): on the thread of its
@@ -40,39 +38,36 @@ internal sealed class ReloadWaits(InstanceLifecycle lifecycle, TimeSpan timeout,
         }
     }
 
-    private sealed class Reload
+    private sealed class Reload(TimeSpan timeout, TimeProvider time)
     {
-        private readonly TimeSpan _timeout;
+        private readonly long _begun = time.GetTimestamp();
 
-        private readonly TimeProvider _time;
+        private readonly TaskCompletionSource _ended = new();
 
-        private readonly long _begun;
+        public void End() => _ended.TrySetResult();
 
-        // True once the reload has ended, false once its time was up before that.
-        private readonly TaskCompletionSource<bool> _inTime = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        // Wakes the reads that wait. It can come up to a millisecond early, which a read cannot tell.
-        private readonly ITimer _deadline;
-
-        public Reload(TimeSpan timeout, TimeProvider time)
+        // Each read ends its own wait: a timer would come on the thread pool, whose threads the reads can hold, every one of
+        // them. The wait for a task tells the pool that this thread is blocked, so that it adds others where it may.
+        public bool EndsInTime()
         {
-            _timeout = timeout;
-            _time = time;
-            _begun = time.GetTimestamp();
-            _deadline = time.CreateTimer(static inTime => ((TaskCompletionSource<bool>)inTime!).TrySetResult(false), _inTime,
-                PeerDeadline.TimerDelay(timeout), Timeout.InfiniteTimeSpan);
-        }
+            while (true)
+            {
+                // The clock first: a reload that has not ended after this look did not end in time.
+                var left = timeout - time.GetElapsedTime(_begun);
 
-        public void End()
-        {
-            _inTime.TrySetResult(true);
-            _deadline.Dispose();
-        }
+                if (_ended.Task.IsCompleted)
+                {
+                    return true;
+                }
 
-        // Waits, unless the time is up. A read that comes after it looks at the clock: the timer comes on the thread pool, and
-        // reads that wait there keep it from coming. With 2,000 reads queued at once and a time of one second, the last was
-        // refused after 1.4 to 1.9 s without this look and after 1.0 s with it. The wait for a task tells the pool that
-        // this thread is blocked, so that it adds others.
-        public bool EndsInTime() => _time.GetElapsedTime(_begun) < _timeout && _inTime.Task.Result;
+                if (left <= TimeSpan.Zero)
+                {
+                    return false;
+                }
+
+                // Whole milliseconds, rounded up: a wait of none would spin until the time is up.
+                _ended.Task.Wait((int)Math.Ceiling(left.TotalMilliseconds));
+            }
+        }
     }
 }

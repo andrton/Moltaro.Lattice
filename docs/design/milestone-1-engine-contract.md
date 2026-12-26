@@ -1915,7 +1915,12 @@ them are one reload.
 (`Lifecycle.ReloadWaits`). `ReloadReadTimeout` is the time of the reload and not of a read: it counts
 from step 2 to Ready, over the wait for a view callback and over every load that fails. When it is
 up, the reads that wait and those that come later end with `Unavailable`. With a time for each read,
-every new read would take one more thread for as long as the load lasts, whatever the value.
+every new read would take one more thread for as long as the load lasts, whatever the value. Each
+read ends its own wait by the clock. A timer would need a thread of the pool, and the reads can hold
+all of them where the pool has a largest size: nothing would then end them, and the load, which needs
+threads too, would never come. A read whose reload ended in time is answered, however late its thread
+goes on.
+
 
 **A position never goes back within one leadership.** A load that ends below the last position
 shown, in the same history and under the same leadership, is not what it claims to be, and the

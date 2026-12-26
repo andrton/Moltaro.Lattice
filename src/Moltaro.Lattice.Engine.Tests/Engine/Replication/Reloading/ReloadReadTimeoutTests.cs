@@ -40,15 +40,14 @@ public sealed class ReloadReadTimeoutTests
         await reads.ExpectRoundAsync(2);
     }
 
-    // The timer comes on the thread pool, which the reads of an application can keep busy for longer.
     [Fact]
-    public async Task A_read_that_comes_once_the_time_is_up_is_refused_at_once_also_before_the_timer_has_been_delivered()
+    public async Task A_read_that_comes_once_the_time_is_up_is_refused_at_once_also_when_no_read_waited_before_it()
     {
         await using var nodes = await ReloadingNodes.OpenAsync();
         var reads = new EntryReads(nodes.Child);
         using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
 
-        nodes.ReadTime.Advance(Timeout);
+        nodes.PassReadTime(Timeout);
         await ReloadingNodes.ExpectRefusedAsync([.. EntryReads.Kinds.Select(reads.Begin)]);
 
         held.Release();
@@ -143,7 +142,7 @@ public sealed class ReloadReadTimeoutTests
         await reads.ExpectRoundAsync(2);
     }
 
-    // The least a timer counts is a millisecond.
+    // The least a thread waits is a millisecond.
     [Fact]
     public async Task The_smallest_ReloadReadTimeout_ends_a_read_and_not_the_reload()
     {
@@ -332,7 +331,7 @@ public sealed class ReloadReadTimeoutTests
                 $"{waiting.Count(ReadingThread.IsBlocked)} reads hold a thread of the pool, not {largest}.");
             Assert.All(waiting, read => Assert.False(read.IsCompleted));
 
-            nodes.ReadTime.Advance(Timeout);
+            nodes.PassReadTime(Timeout);
             Assert.True(SpinWait.SpinUntil(() => waiting.All(read => read.IsCompleted), Bound / 2),
                 $"{waiting.Count(read => !read.IsCompleted)} of {waiting.Length} reads wait for the reload, though its time is up.");
             return waiting;

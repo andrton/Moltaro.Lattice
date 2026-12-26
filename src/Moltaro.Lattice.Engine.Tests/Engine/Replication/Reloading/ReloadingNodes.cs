@@ -232,12 +232,8 @@ internal sealed class ReloadingNodes : ReturningNodes
         return (status.State, status.Connection, status.Reason) == (state, connection, reason);
     }
 
-    // The clock of ReloadReadTimeout moves on.
-    public void PassReadTime(TimeSpan time)
-    {
-        ReadTime.Advance(time);
-        ReadTime.DeliverDueTimers();
-    }
+    // The clock of ReloadReadTimeout moves on. A read that waits looks at it once the time it saw left has passed.
+    public void PassReadTime(TimeSpan time) => ReadTime.Advance(time);
 
     // The reads begun during a reload all wait for its end.
     public Task WaitingAsync(IReadOnlyCollection<Task> reads) => UntilAsync(() =>
