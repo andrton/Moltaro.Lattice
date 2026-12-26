@@ -155,6 +155,7 @@ internal sealed class Follower
         catch
         {
             _changes.DropMissingUpdates();
+            _budget.KeepIdle(null);
             _assembler.Dispose();
             _changes.ReleaseTransferBacking();
             throw;

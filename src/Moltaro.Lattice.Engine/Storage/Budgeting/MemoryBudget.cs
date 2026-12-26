@@ -8,6 +8,10 @@ namespace Moltaro.Lattice.Storage.Budgeting;
 // memory budget". The charge is one counter changed by compare-and-swap, which close replaces by a closed
 // mark; the lock is taken only by the waiter and by a release that finds its flag set (_waiting). No lock is
 // held across an allocation, I/O or a wait. A structure made alone in a test takes an unlimited budget.
+//
+// Each load of a child has a budget of its own (ForLoad), whose every charge is one of the instance too, so that the end of
+// the load gives back in one step also what no structure of it releases. The limit, the reserve for one delete, the wait
+// for memory and what the child keeps idle are those of the instance.
 internal sealed class MemoryBudget(long limit = long.MaxValue)
 {
     // The header of an array on a 64-bit runtime: the object header, the method table and the
@@ -20,6 +24,9 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     private const long ClosedCharge = long.MinValue;
 
     private readonly Lock _gate = new();
+
+    // Of the budget of a load: the budget of its instance. Null in that one, which a master charges directly.
+    private readonly MemoryBudget? _instance;
 
     private long _limit = limit;
 
@@ -63,7 +70,14 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // (KeepIdle); null elsewhere.
     private Action? _returnIdle;
 
-    public long Limit => Volatile.Read(ref _limit);
+    private MemoryBudget(MemoryBudget instance)
+        : this()
+    {
+        _instance = instance;
+        BeforeArrayRetirement = instance.BeforeArrayRetirement;
+    }
+
+    public long Limit => _instance is { } instance ? instance.Limit : Volatile.Read(ref _limit);
 
     // What is reserved now: native grants with their metadata, held arrays, the headroom and the
     // estimates in flight.
@@ -80,6 +94,9 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
 
     // Sets the limit of an instance once its options are known.
     public void Open(long limit) => Volatile.Write(ref _limit, limit);
+
+    // A budget for one load of a child, ended by its Close.
+    public MemoryBudget ForLoad() => new(this);
 
     public void ResetPeak() => Volatile.Write(ref _peak, Charged);
 
@@ -123,11 +140,18 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // the arrays released after the reads, or of the retirement queue (RetiredQueue).
     public bool TryReserve(long bytes, bool lendsReserve)
     {
+        // The instance decides, and has the bytes again when the load has ended meanwhile.
+        if (_instance is { } instance && !instance.TryReserve(bytes, lendsReserve))
+        {
+            return false;
+        }
+
         var charged = Volatile.Read(ref _charged);
         while (true)
         {
             if (charged == ClosedCharge || (bytes > Volatile.Read(ref _limit) - charged && !(lendsReserve && LendsReserve(bytes, charged))))
             {
+                _instance?.Release(bytes);
                 return false;
             }
 
@@ -174,6 +198,12 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
             }
 
             charged = seen;
+        }
+
+        if (_instance is { } instance)
+        {
+            instance.Release(bytes);
+            return;
         }
 
         NoteFree(bytesReleased: true);
@@ -485,7 +515,7 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     public void EndWait() => Interlocked.Exchange(ref _waiting, 0);
 
     // Called where a native slot or a root slot becomes reusable without a release of bytes.
-    public void NoteReusable() => NoteFree(bytesReleased: false);
+    public void NoteReusable() => (_instance ?? this).NoteFree(bytesReleased: false);
 
     // Counts a free for the waiter, unless none waits, the call comes from its own attempt, or the waiter needs
     // bytes this does not leave room for (BeginRetry).
@@ -510,10 +540,17 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
         }
     }
 
-    // Ends admission, completes the wait and clears the charge: the charge reads 0 from now on.
+    // Ends admission, completes the wait and clears the charge: the charge reads 0 from now on. The budget of a load
+    // gives its charge back to its instance.
     public void Close()
     {
-        Interlocked.Exchange(ref _charged, ClosedCharge);
+        var charged = Interlocked.Exchange(ref _charged, ClosedCharge);
+        if (_instance is { } instance && charged != ClosedCharge)
+        {
+            instance.Release(charged);
+            return;
+        }
+
         lock (_gate)
         {
             _freed?.TrySetResult();

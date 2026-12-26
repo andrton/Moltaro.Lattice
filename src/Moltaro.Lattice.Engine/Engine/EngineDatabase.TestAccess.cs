@@ -64,7 +64,8 @@ internal sealed partial class EngineDatabase
             }
         }
 
-        return new HeldMemory(_budget.Charged, _budget.Peak, _budget.Headroom, parts.Arena.GrantedSegments, parts.Arena.SegmentSize,
+        var ofLoad = parts.Arena.Budget == _budget ? 0 : parts.Arena.Budget.Headroom;
+        return new HeldMemory(_budget.Charged, _budget.Peak, _budget.Headroom + ofLoad, parts.Arena.GrantedSegments, parts.Arena.SegmentSize,
             held, parts.Delivery.CapacityBytes, parts.Delivery.MetadataCapacityBytes);
     });
 

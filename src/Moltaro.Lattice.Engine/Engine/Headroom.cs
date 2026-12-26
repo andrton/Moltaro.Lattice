@@ -125,10 +125,13 @@ internal static class Headroom
         }
     }
 
-    // InstanceBytes and ReadSlotArrayBytes, plus EntityTypeBytes for each entity type, plus IndexBytes for
-    // each entity type and each secondary index. Both roles reserve one delete. A child adds
-    // ChildBytes. A master adds the advisory lock directory and, when listening, ListenerBytes.
-    public static long For(LatticeSchema schema, LatticeDatabaseOptions options)
+    // What a child holds as long as it is open, whichever load it has: ChildBytes and the reserve for one delete. The rest
+    // belongs to its load (OfLoad).
+    public static long OfChild => ChildBytes + ChildDeleteReserveBytes;
+
+    // What the data of an instance needs: InstanceBytes and ReadSlotArrayBytes, plus EntityTypeBytes for each entity type,
+    // plus IndexBytes for each entity type and each secondary index.
+    public static long OfLoad(LatticeSchema schema)
     {
         var types = schema.EntityTypes.Count;
         var indexes = types;
@@ -137,10 +140,17 @@ internal static class Headroom
             indexes += entityType.Indexes.Count;
         }
 
-        var headroom = InstanceBytes + ReadSlotArrayBytes() + types * EntityTypeBytes + indexes * IndexBytes;
+        return InstanceBytes + ReadSlotArrayBytes() + types * EntityTypeBytes + indexes * IndexBytes;
+    }
+
+    // OfLoad, and OfChild on a child. A master adds the advisory lock directory, its reserve for one delete and, when
+    // listening, ListenerBytes.
+    public static long For(LatticeSchema schema, LatticeDatabaseOptions options)
+    {
+        var headroom = OfLoad(schema);
         if (options.Role == LatticeRoleEnum.Child)
         {
-            return headroom + ChildBytes + ChildDeleteReserveBytes;
+            return headroom + OfChild;
         }
 
         headroom += MemoryBudget.ArrayBytes<LockSegment>(AdvisoryLocks.SegmentCount)

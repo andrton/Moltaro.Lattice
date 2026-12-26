@@ -743,7 +743,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                         if (_lifecycle.Read().RetirementUncertain)
                         {
                             // Drop managed arrays, but never follow a suspect cursor into native memory.
-                            _budget.ReleaseAllAfterReads();
+                            parts.Arena.Budget.ReleaseAllAfterReads();
                         }
                         else
                         {
@@ -766,6 +766,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
                     parts.Coordinator.ClearReceipts();
                     parts.Arena.Dispose();
+                    EndBudgetOf(parts.Arena.Budget);
                 }
             }
         }
@@ -1055,7 +1056,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             }
 
             var following = new FollowingLoop(connector, hello, master, end, instance.Forwarder!, _locks, _lifecycle, parts.Clock, changes, _budget,
-                _options, _testInputs);
+                parts.Arena.Budget, _options, _testInputs);
             var catchUp = await following.Current.CatchUpAsync(token).ConfigureAwait(false);
 
             lock (_stateLock)
@@ -1170,6 +1171,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             // Nothing was published; the arena has no segment yet, so this frees nothing that a reader
             // could reach.
             parts.Arena.Dispose();
+            EndBudgetOf(parts.Arena.Budget);
             throw;
         }
     }
@@ -1187,21 +1189,25 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         var seed = _testInputs?.IndexSeed ?? DrawSeed();
         var arenaOptions = _testInputs?.Arena ?? new ArenaOptions { MemoryLimit = _budget.Limit };
 
-        // The small fixed bookkeeping, that of the instance (BuildInstance) included, reserved once, before
-        // anything is made for it, with the bytes of the reserve for one delete: of a master, or of a child for
-        // the single delete it forwards. The leaderships are the one part whose size neither the schema nor the
-        // options say.
-        var deleteReserve = child ? Headroom.ChildDeleteReserveBytes : Headroom.DeleteReserveBytes(schema);
-        _budget.ReserveHeadroom(Headroom.For(schema, _options) + leaderships.Bytes, deleteReserve);
-        var arena = new Arena(arenaOptions, _testInputs?.Allocator ?? new NativeAllocator(), seed, _writes,
-            _testInputs?.MaintenanceTimeProvider, _budget);
+        // A child has a budget for each load, whose end gives all of it back. A master has one load as long as it is open, and
+        // charges the budget of the instance itself.
+        var budget = child ? _budget.ForLoad() : _budget;
+        Arena? arena = null;
 
         try
         {
+            // The small fixed bookkeeping, reserved once, before anything is made for it: on a master that of the instance
+            // too, with its reserve for one delete; on a child that of the load alone (BuildInstance). The leaderships are
+            // the one part whose size neither the schema nor the options say.
+            budget.ReserveHeadroom((child ? Headroom.OfLoad(schema) : Headroom.For(schema, _options)) + leaderships.Bytes,
+                child ? 0 : Headroom.DeleteReserveBytes(schema));
+            arena = new Arena(arenaOptions, _testInputs?.Allocator ?? new NativeAllocator(), seed, _writes,
+                _testInputs?.MaintenanceTimeProvider, budget);
+
             // The journal of a Durable master, the one with a provider, numbers the lifetimes of its roots; a
             // MemoryOnly master and a child count them as they take their entries.
             var roots = new RootTable(
-                _budget, _testInputs?.RootPageLimit, countsLifetimes: _options.PersistenceProvider is null);
+                budget, _testInputs?.RootPageLimit, countsLifetimes: _options.PersistenceProvider is null);
             var epochs = new ReadEpochs(_lifecycle);
             var retired = new RetiredMemory(epochs, arena, roots, _testInputs?.BeforePublishedRetiredTrim)
             {
@@ -1260,16 +1266,32 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch
         {
-            arena.Dispose();
+            arena?.Dispose();
+            EndBudgetOf(budget);
             throw;
+        }
+    }
+
+    // Once nothing charges the budget of a load any more: what no structure of the load gave back itself. The budget of the
+    // instance, which a master charges, ends with the instance (FreeAfterOperationsAsync).
+    private void EndBudgetOf(MemoryBudget load)
+    {
+        if (load != _budget)
+        {
+            load.Close();
         }
     }
 
     // What lives as long as the instance and reaches the parts of its load: the sets, and on a child the
     // forwarder, through which its writes go to its master (Sets.SetOperations) by the sender of its connection
-    // (Child.Following.Follower).
+    // (Child.Following.Follower), with the bookkeeping and the reserve for one delete that stay over its loads.
     private OpenInstance BuildInstance(DatabaseParts parts, bool child)
     {
+        if (child)
+        {
+            _budget.ReserveHeadroom(Headroom.OfChild, Headroom.ChildDeleteReserveBytes);
+        }
+
         var forwarder = child
             ? new Forwarder(parts.Clock, _lifecycle, _options.SynchronizationTimeout, _options.SlowPeerTimeout, _budget, _testInputs)
             : null;

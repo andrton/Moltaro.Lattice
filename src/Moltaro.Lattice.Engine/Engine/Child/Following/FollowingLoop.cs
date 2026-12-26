@@ -29,7 +29,10 @@ internal sealed class FollowingLoop
 
     private readonly ReceivedChanges _changes;
 
+    // Of the instance, for what belongs to a connection, and of the load.
     private readonly MemoryBudget _budget;
+
+    private readonly MemoryBudget _loadBudget;
 
     private readonly LatticeDatabaseOptions _options;
 
@@ -41,7 +44,8 @@ internal sealed class FollowingLoop
 
     // For the child that has loaded over the link, whose Hello is given.
     public FollowingLoop(MasterConnector connector, HelloBody hello, MasterLink link, LoadEndBody end, Forwarder forwarder, AdvisoryLocks locks,
-        InstanceLifecycle lifecycle, PositionClock clock, ReceivedChanges changes, MemoryBudget budget, LatticeDatabaseOptions options, EngineTestInputs? inputs)
+        InstanceLifecycle lifecycle, PositionClock clock, ReceivedChanges changes, MemoryBudget budget, MemoryBudget loadBudget, LatticeDatabaseOptions options,
+        EngineTestInputs? inputs)
     {
         _connector = connector;
         _hello = hello with { DatabaseId = link.Master.DatabaseId, History = link.Master.History, SchemaFingerprint = link.Master.SchemaFingerprint };
@@ -51,6 +55,7 @@ internal sealed class FollowingLoop
         _clock = clock;
         _changes = changes;
         _budget = budget;
+        _loadBudget = loadBudget;
         _options = options;
         _inputs = inputs;
         _current = FollowerOf(link, end);
@@ -150,7 +155,7 @@ internal sealed class FollowingLoop
 
             // Before anything of the new connection is published: the leaderships that wrote what comes over it.
             var leaderships = link.Master.Leaderships;
-            _budget.ChangeHeadroom(leaderships.Bytes - _clock.Leaderships.Bytes);
+            _loadBudget.ChangeHeadroom(leaderships.Bytes - _clock.Leaderships.Bytes);
             _clock.Continue(leaderships);
 
             var follower = FollowerOf(link, answer.End);
