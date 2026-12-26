@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
+using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -77,13 +78,15 @@ public sealed class ChildWritePrecedenceTests
     [Fact]
     public async Task A_write_on_a_child_without_a_master_and_without_memory_for_it_reports_Unavailable()
     {
+        // The relay keeps the address of the child: the port of a closed master can go to any listener, and an attempt
+        // that connects to it holds the buffers of a connection while the test measures.
+        var delivery = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var link = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(
-            ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, SmallMemoryLimit), new EngineTestInputs());
+            ReplicationNodes.ChildOptions(link.Address, ReplicationNodes.BeyondTheBound, SmallMemoryLimit), new EngineTestInputs { DeliveryTime = delivery });
         await LoseMasterAsync(master);
-
-        // The follower may release its frame buffers after the master closes. Let it finish before sizing the array.
-        await child.FollowingTask!.WaitAsync(Bound);
+        await ReplicationNodes.PausesAsync(child, delivery);
         using var full = HeldInventory.LeaveAbout(child, room: 0, out _);
 
         var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
