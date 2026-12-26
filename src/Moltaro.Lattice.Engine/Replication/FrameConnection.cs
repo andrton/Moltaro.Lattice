@@ -341,6 +341,33 @@ internal sealed class FrameConnection : IDisposable
         }
     }
 
+    // After a receive that was cancelled: whether the end of the peer's stream has arrived. What stands before it is
+    // dropped. A peer that has ended sends nothing more, so its end stands right behind the bytes that are here now.
+    public bool PeerHasEnded()
+    {
+        try
+        {
+            var unread = _socket.Available;
+
+            while (unread >= 0 && HoldsUnreceived)
+            {
+                var read = _socket.Receive(_received);
+                if (read == 0)
+                {
+                    return true;
+                }
+
+                unread -= read;
+            }
+        }
+        catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
+        {
+            // The connection was lost, or this side has ended it.
+        }
+
+        return false;
+    }
+
     // Ends the connection by a reset, without the closing handshake of TCP, so that no end of the
     // connection waits on this side of it: what the close of a node does to its connections, so that its
     // port is free as soon as they are gone. Bytes not sent yet are dropped.

@@ -7,6 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 
 // One connection of a child to its master through a ReturningLink. It records every whole frame each side sent, in its
 // order and before any change, and passes it. An end of either side is passed on as it came, in order or as a reset.
+// The end of a side that a send still waits for is passed on once that send has failed, and a cut can come before it.
 internal sealed class LinkPass(ReturningLink link, int number, Socket child, Socket master)
 {
     // Guards the frames, which a test reads from its own thread.

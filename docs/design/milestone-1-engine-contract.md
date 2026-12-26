@@ -1042,8 +1042,10 @@ or the master closes. What it leaves depends on how it ended:
   alone: a send that waits for a child that is behind fails by a reset after an end in order too.
 - A child shuts down only its sending side before it closes the socket, so its end arrives in
   order also while bytes of the master lie unread at the child. The reset the system sends for
-  those bytes follows. Where it overtakes the end, because the master is not reading then or its
-  send fails first, the child leaves a claim that ends within its ordinary limits.
+  those bytes follows and can fail a send of the master before the master has read the end, so a
+  receive that such a failure cancels looks for the end before it gives up. A child that closes
+  while the reading pauses, and on Windows one whose end the master did not wait for when the reset
+  came, leaves a claim that ends within its ordinary limits.
 - Behind a proxy that ends a lost connection in order, a child that lacks a change needs a load.
 
 A master that closes drops all claims with its last connection.

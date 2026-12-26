@@ -859,10 +859,28 @@ internal sealed class ChildConnection
             beforeDecision: _inputs?.BeforeMasterReceiveDecision);
 
         // A child that loads sends nothing until it is Ready, so the wait for its first frame has no timeout.
-        var frame = await _connection.ReceiveAsync(resumes ? reading : null, cancellationToken).ConfigureAwait(false);
+        var waiting = resumes ? reading : null;
 
         while (true)
         {
+            ReceivedFrame frame;
+            try
+            {
+                frame = await _connection.ReceiveAsync(waiting, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // A send that failed first ends this wait, also when the end of the child's stream has arrived by then.
+                if (_connection.PeerHasEnded())
+                {
+                    throw new IOException("The child ended the connection.");
+                }
+
+                throw;
+            }
+
+            waiting = reading;
+
             switch (frame.Kind)
             {
                 case FrameKindEnum.Applied:
@@ -928,7 +946,6 @@ internal sealed class ChildConnection
             }
 
             requests.EndPauseOnceCaughtUp();
-            frame = await _connection.ReceiveAsync(reading, cancellationToken).ConfigureAwait(false);
         }
     }
 
