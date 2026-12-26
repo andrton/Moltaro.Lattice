@@ -50,8 +50,8 @@ public sealed class RepeatedReloadsTests
     public async Task Reloads_leave_no_handles() => await TestApplication.RunAloneAsync(
         $"{typeof(RepeatedReloadsTests).FullName}.{nameof(Reloads_leave_no_handles_in_a_process_where_nothing_else_runs)}", cases: 1, CountingBound);
 
-    // The threads of the process come and go and have handles as well, so the count is compared with one handle for each
-    // reload.
+    // The threads of the process come and go and have handles as well: the count moves by a few without a leak, and by 38 to
+    // 41 with one handle left by each reload. So it is compared with half of them.
     [Fact(Explicit = true)]
     public async Task Reloads_leave_no_handles_in_a_process_where_nothing_else_runs()
     {
@@ -59,7 +59,7 @@ public sealed class RepeatedReloadsTests
         var before = await ReloadAndCountAsync(WarmUp);
         var after = await ReloadAndCountAsync(Counted);
 
-        Assert.True(after - before < Counted, $"The process has {before} handles after {WarmUp} reloads and {after} after {Counted} more.");
+        Assert.True(after - before < Counted / 2, $"The process has {before} handles after {WarmUp} reloads and {after} after {Counted} more.");
 
         async Task<int> ReloadAndCountAsync(int reloads)
         {
