@@ -5,6 +5,7 @@ namespace Moltaro.Lattice.Engine.Sets;
 
 // The enumeration of the entities of one entity type, as ILatticeSet<TEntity>.Enumerate
 // and ILatticeSet.Enumerate return it: lazy, and every enumerator it gives is a pass of its own, which
+// begins with GetEnumerator, in the load the database serves then, and
 // takes its first step at its first MoveNext. A MoveNext is one step (SetOperations.Next): it reads the
 // next entity inside the protection of reads and builds it outside.
 //

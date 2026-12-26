@@ -10,17 +10,18 @@ namespace Moltaro.Lattice.Engine.Sets;
 // holding the key, bound to the fields of the index, once, and where the search stands between two steps
 // (Entities.IndexSearch). A search that returns one entity so allocates this object and the entity. The
 // first enumerator is taken once, by an interlocked exchange, so that an enumerable that several threads
-// share gives each a search of its own; every further GetEnumerator is a new object, a search of its own,
-// which takes its first step at its first MoveNext. A MoveNext is one step (SetOperations.Next): it reads
-// the next entity of the key inside the protection of reads and builds it outside.
+// share gives each a search of its own; every further GetEnumerator is a new object, a search of its own.
+// A search begins with GetEnumerator, in the load the database serves then, and takes its first step at its
+// first MoveNext. A MoveNext is one step (SetOperations.Next): it reads the next entity of the key inside
+// the protection of reads and builds it outside.
 //
 // Written by hand for the reason Enumeration gives: a step that throws leaves the search as it was, and
 // every further MoveNext is a step again, so a search never ends as if it were complete after a failure.
-// After the close every step throws ObjectDisposedException. MoveNext returns false only at the end of
-// the search, and after Dispose. At the end and on Dispose the object lets go of what the search
-// remembered (Entities.WalkProgress), as the search does itself when a read limit fails it and at a step
-// after the close or after the database faulted, so that an application that keeps the enumerable keeps
-// only this object. Between two steps the object holds the search and nothing of the database holds the
+// After the close every step throws ObjectDisposedException, and once the load of the search has ended,
+// Unavailable. MoveNext returns false only at the end of the search, and after Dispose. At the end and on
+// Dispose the object lets go of what the search remembered (Entities.WalkProgress), as the search does itself
+// when a read limit fails it and at a step that is refused, so that an application that keeps the enumerable
+// keeps only this object. Between two steps the object holds the search and nothing of the database holds the
 // object.
 internal sealed class IndexMatches<TCopy, TResult> : IEnumerable<TResult>, IEnumerator<TResult>
     where TCopy : struct, IRootCopy<TResult>
@@ -36,7 +37,8 @@ internal sealed class IndexMatches<TCopy, TResult> : IEnumerable<TResult>, IEnum
 
     private readonly SetOperations _operations;
 
-    private readonly SecondaryIndex _index;
+    // The index of the load the search began in, once it has begun.
+    private SecondaryIndex? _index;
 
     // The key, bound to the fields of the index, the one copy of it the search holds.
     private readonly IndexKey _key;
@@ -47,22 +49,17 @@ internal sealed class IndexMatches<TCopy, TResult> : IEnumerable<TResult>, IEnum
 
     private TResult? _current;
 
+    // Where a table keeps the index.
+    private readonly int _place;
+
     private int _state;
 
-    public IndexMatches(SetOperations operations, SecondaryIndex index, in IndexKey key, TCopy prototype)
+    public IndexMatches(SetOperations operations, int place, in IndexKey key, TCopy prototype)
     {
         _operations = operations;
-        _index = index;
+        _place = place;
         _key = key;
         _prototype = prototype;
-        _search = operations.StartSearch(index, key);
-    }
-
-    // The enumerator of a search of its own, which the constructor of a later one makes ready.
-    private IndexMatches(IndexMatches<TCopy, TResult> matches)
-        : this(matches._operations, matches._index, matches._key, matches._prototype)
-    {
-        _state = Enumerating;
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): what the search remembers between
@@ -73,8 +70,15 @@ internal sealed class IndexMatches<TCopy, TResult> : IEnumerable<TResult>, IEnum
 
     object IEnumerator.Current => Current;
 
-    public IEnumerator<TResult> GetEnumerator() =>
-        Interlocked.CompareExchange(ref _state, Enumerating, Made) == Made ? this : new IndexMatches<TCopy, TResult>(this);
+    public IEnumerator<TResult> GetEnumerator()
+    {
+        var isFirst = Interlocked.CompareExchange(ref _state, Enumerating, Made) == Made;
+        var search = isFirst ? this : new IndexMatches<TCopy, TResult>(_operations, _place, _key, _prototype) { _state = Enumerating };
+
+        search._search = _operations.StartSearch(_place, _key, out search._index);
+
+        return search;
+    }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
@@ -85,7 +89,7 @@ internal sealed class IndexMatches<TCopy, TResult> : IEnumerable<TResult>, IEnum
             return false;
         }
 
-        var result = _operations.Next<TCopy, TResult>(ref _search, _index, _key, _prototype);
+        var result = _operations.Next<TCopy, TResult>(ref _search, _index!, _key, _prototype);
 
         if (result is null)
         {

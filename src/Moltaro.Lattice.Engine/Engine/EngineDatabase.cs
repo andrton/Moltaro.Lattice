@@ -108,6 +108,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     private readonly InstanceLifecycle _lifecycle;
     private readonly AdvisoryLocks _locks;
 
+    // Where the reads of a child wait while it loads again. Nothing waits there on a master.
+    private readonly ReloadWaits _reloads;
+
     // The close, once a call has begun it: completes when the arena has been freed. Set under the lock
     // of the state by the call that sets Closed, and never changed afterwards.
     private TaskCompletionSource? _closed;
@@ -165,6 +168,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         _barrier = new CloseBarrier(this);
         _lifecycle = new InstanceLifecycle(this);
         _locks = new AdvisoryLocks(options, _lifecycle, testInputs?.OperationTime ?? TimeProvider.System);
+        _reloads = new ReloadWaits(_lifecycle, options.ReloadReadTimeout, testInputs?.ReloadReadTime ?? TimeProvider.System);
     }
 
     // Both entry points check the options without touching the store or the network.
@@ -515,6 +519,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         {
             _testInputs?.AfterCloseStatePublication?.Invoke();
             _locks.Stop();
+            _reloads.End();
 
             // Steps 3 to 5 (see above).
             _instance?.Parts.Clock.WakeAll();
@@ -1301,7 +1306,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         foreach (var table in parts.Tables.InSchemaOrder)
         {
-            var forType = new SetOperations(this, table, parts.Coordinator, forwarder, reads);
+            var forType = new SetOperations(this, table, child ? null : parts.Coordinator, forwarder, reads, _reloads);
 
             operations.Add(table.EntityType, forType);
             recordSets.Add(table.EntityType, new RecordSet(forType));
@@ -1329,6 +1334,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     {
         _testInputs?.BeforeFaultNotification?.Invoke();
         _locks.Stop();
+        _reloads.End();
 
         var parts = Part(_instance).Parts;
 

@@ -326,7 +326,8 @@ public sealed class ResumableTextReclamationTests
         {
             Assert.True(parts.Schema.TryGetEntityType("Ranked", out var entityType));
             Assert.True(entityType.TryGetIndex("ByLogin", out var definition));
-            var index = parts.Tables.Stored((uint)entityType.Id).IndexOf(definition);
+            var table = parts.Tables.Stored((uint)entityType.Id);
+            var index = table.Indexes[table.PlaceOf(definition)];
             Assert.Equal(1, index.Tree.Height);
             var packed = index.Tree.Root;
             address = new ArenaAddress((uint)(packed >> 32), unchecked((uint)packed));

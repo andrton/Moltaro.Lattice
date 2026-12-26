@@ -211,7 +211,7 @@ internal sealed partial class EngineDatabase
             var table = parts.Tables.Stored((uint)entityType.Id);
             var nodes = new List<(int Level, List<(object?[] Key, object? Entity)> Items, int RunLength)>();
 
-            var index = table.IndexOf(declaredIndex);
+            var index = table.Indexes[table.PlaceOf(declaredIndex)];
             var values = new object?[entityType.FieldsByOrdinal.Length];
 
             foreach (var (level, entries, runLength) in index.Tree.Nodes())

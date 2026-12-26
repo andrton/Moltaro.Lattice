@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Binding;
 using Moltaro.Lattice.Access.Updates;
@@ -7,6 +8,7 @@ using Moltaro.Lattice.Access.Views;
 using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Indexes;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Schema;
 
@@ -19,32 +21,47 @@ namespace Moltaro.Lattice.Engine.Sets;
 // (Child.Forwarding.Forwarder). That submission is where a master and a child part: the one place a
 // set takes another way on each, while everything else here is the same for both. One of these for each
 // entity type of an open database, shared by its sets.
+//
+// The table is that of the load the database serves. A child that loads again replaces it (Serve), and a read that meets
+// the end of a load waits here for the next one, above the table and holding nothing of it.
 internal sealed class SetOperations : IUpdateExecutor
 {
     private readonly EngineDatabase _database;
-    private readonly WriteCoordinator _writes;
 
-    // The writes of a child, which go to its master; null on a master.
+    // The writes of a master; null on a child, whose writes go to its master through the forwarder; one of the two is set.
+    private readonly WriteCoordinator? _writes;
+
     private readonly Forwarder? _forwarder;
 
     // The read settings shared by the enumerations and searches of this entity type.
     private readonly ReadSettings _reads;
 
+    private readonly ReloadWaits _reloads;
+
+    private EntityTable _table;
+
     // Whether the entity type is stored with a List at any depth, whose bound a write is checked against
     // before it is submitted (RootValues.CheckCollectionBounds).
     private readonly bool _checksCollections;
 
-    public SetOperations(EngineDatabase database, EntityTable table, WriteCoordinator writes, Forwarder? forwarder, ReadSettings reads)
+    public SetOperations(EngineDatabase database, EntityTable table, WriteCoordinator? writes, Forwarder? forwarder, ReadSettings reads, ReloadWaits reloads)
     {
         _database = database;
-        Table = table;
+        _table = table;
         _writes = writes;
         _forwarder = forwarder;
         _reads = reads;
+        _reloads = reloads;
         _checksCollections = table.Layout.Structure.HoldsCollections;
     }
 
-    public EntityTable Table { get; }
+    // The table of the load served last. Between two loads it is that of the load that has ended, which still says how the
+    // entities of the type are laid out and refuses every read.
+    public EntityTable Table => _table;
+
+    // The table of the next load of the same schema, before the lifecycle says that it is served: a read that finds the
+    // instance Ready again finds this table.
+    public void Serve(EntityTable table) => Volatile.Write(ref _table, table);
 
     public LatticeUpdate CreateUpdate<TKey>(TKey key, IReadOnlyList<BoundProperty>? fields = null)
         where TKey : notnull
@@ -60,7 +77,7 @@ internal sealed class SetOperations : IUpdateExecutor
         RootValues.BindUpdate(Table.Layout, update);
         var normalized = KeyArgument.OfNormalized(Table, key);
         return _forwarder is null
-            ? _writes.SubmitUpdateAsync(Table, normalized, update, expected, update.KeyWidths, repeatOf, cancellationToken)
+            ? _writes!.SubmitUpdateAsync(Table, normalized, update, expected, update.KeyWidths, repeatOf, cancellationToken)
             : ForwardAsync(WriteKindEnum.Update, normalized, values: null, update, expected, update.KeyWidths, repeatOf, cancellationToken);
     }
 
@@ -81,14 +98,52 @@ internal sealed class SetOperations : IUpdateExecutor
     }
 
     // Copy inside protection and build outside it only when the entity exists.
-    private static TResult? Read<TLookup, TCopy, TResult>(EntityTable table, in TLookup key, TCopy copy, out LatticeRevision revision)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private TResult? Read<TLookup, TCopy, TResult>(EntityTable table, in TLookup key, TCopy copy, out LatticeRevision revision)
         where TLookup : struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
         try
         {
-            return table.TryRead<TLookup, TCopy, TResult>(key, ref copy, out revision) ? copy.Build() : null;
+            var outcome = table.TryRead<TLookup, TCopy, TResult>(key, ref copy, out revision);
+
+            if (outcome == ReadOutcomeEnum.Found)
+            {
+                return copy.Build();
+            }
+
+            return outcome == ReadOutcomeEnum.NotFound ? null : ReadNextLoad<TLookup, TCopy, TResult>(key, copy, out revision);
+        }
+        finally
+        {
+            copy.Return();
+        }
+    }
+
+    // A read whose load has ended waits for the next one and reads that, with the time it may wait counted once over all
+    // its waits: another load can end before the read gets to it. The key belongs to the schema, and each table hashes it
+    // anew. Kept out of the read, of which it takes no part in ordinary use.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private TResult? ReadNextLoad<TLookup, TCopy, TResult>(in TLookup key, TCopy copy, out LatticeRevision revision)
+        where TLookup : struct
+        where TCopy : struct, IRootCopy<TResult>
+        where TResult : class
+    {
+        var started = _reloads.Start();
+
+        try
+        {
+            while (true)
+            {
+                _reloads.Wait(started);
+                var outcome = Table.TryRead<TLookup, TCopy, TResult>(key, ref copy, out revision);
+
+                if (outcome != ReadOutcomeEnum.LoadEnded)
+                {
+                    return outcome == ReadOutcomeEnum.Found ? copy.Build() : null;
+                }
+            }
         }
         finally
         {
@@ -117,8 +172,37 @@ internal sealed class SetOperations : IUpdateExecutor
         var table = Table;
 
         return table.Keys.KeyKind == KeyKindEnum.Composite
-            ? table.TryView(KeyArgument.Composite(table, key), prepare(this, input), viewer, out result)
-            : table.TryView(KeyArgument.Of(table, key), prepare(this, input), viewer, out result);
+            ? View(table, KeyArgument.Composite(table, key), prepare(this, input), viewer, out result)
+            : View(table, KeyArgument.Of(table, key), prepare(this, input), viewer, out result);
+    }
+
+    private bool View<TLookup, TState, TResult>(EntityTable table, in TLookup key, TState state,
+        LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
+        where TLookup : struct
+    {
+        var outcome = table.TryView(key, state, viewer, out result!);
+
+        return outcome == ReadOutcomeEnum.Found || (outcome == ReadOutcomeEnum.LoadEnded && ViewNextLoad(key, state, viewer, out result));
+    }
+
+    // As ReadNextLoad. The callback has not run.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool ViewNextLoad<TLookup, TState, TResult>(in TLookup key, TState state,
+        LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
+        where TLookup : struct
+    {
+        var started = _reloads.Start();
+
+        while (true)
+        {
+            _reloads.Wait(started);
+            var outcome = Table.TryView(key, state, viewer, out result!);
+
+            if (outcome != ReadOutcomeEnum.LoadEnded)
+            {
+                return outcome == ReadOutcomeEnum.Found;
+            }
+        }
     }
 
     // The lazy enumeration of EntityTable.TryReadNext (Enumeration), a new copy for every item, each
@@ -129,15 +213,33 @@ internal sealed class SetOperations : IUpdateExecutor
         new Enumeration<TCopy, TResult>(this, prototype);
 
     // A new enumeration pass with the database's read limits.
-    public EntityPass StartPass() => Table.StartPass(_reads);
+    public EntityPass StartPass() => TableForManySteps().StartPass(_reads);
 
-    // A forward search for a lazy Find, with the database's read limits.
-    public IndexSearch StartSearch(SecondaryIndex index, in IndexKey key) => new(_reads, index, key);
+    // A forward search for a lazy Find through the index at the place among the declared ones, with the database's read
+    // limits. The search keeps the index it is given here: it ends with the load of that index.
+    public IndexSearch StartSearch(int place, in IndexKey key, out SecondaryIndex index)
+    {
+        index = TableForManySteps().Indexes[place];
 
-    // A search for Find with options, in the chosen direction, skipping Offset matches and applying the
-    // database's read limits.
-    public IndexSearch StartSearch(SecondaryIndex index, in IndexKey key, bool reverse, int offset) =>
-        new(_reads, index, key, reverse, offset);
+        return new IndexSearch(_reads, index, key);
+    }
+
+    // The same for Find with options, in the chosen direction, skipping Offset matches.
+    public IndexSearch StartSearch(int place, in IndexKey key, bool reverse, int offset, out SecondaryIndex index)
+    {
+        index = TableForManySteps().Indexes[place];
+
+        return new IndexSearch(_reads, index, key, reverse, offset);
+    }
+
+    // For a read of many steps, which belongs to one load from its beginning: the table served now, after a wait for it
+    // while the child loads again.
+    private EntityTable TableForManySteps()
+    {
+        _reloads.Wait();
+
+        return Table;
+    }
 
     // The next item of the pass, built from its copy outside the protection of reads and only then
     // committed to the pass, so that an item whose build throws is not taken as returned; null at the
@@ -238,7 +340,7 @@ internal sealed class SetOperations : IUpdateExecutor
     public ValueTask<LatticeWriteResult> WriteAsync(WriteKindEnum kind, EntityKey key, object?[]? values, ExpectedState? expected,
         byte[]? keyWidths, LatticeOperationId repeatOf, CancellationToken cancellationToken) =>
         _forwarder is null
-            ? _writes.SubmitAsync(Table, kind, key, values, expected, keyWidths, repeatOf, cancellationToken)
+            ? _writes!.SubmitAsync(Table, kind, key, values, expected, keyWidths, repeatOf, cancellationToken)
             : ForwardAsync(kind, key, values, update: null, expected, keyWidths, repeatOf, cancellationToken);
 
     private ValueTask<LatticeWriteResult> ForwardAsync(WriteKindEnum kind, EntityKey key, object?[]? values, UpdateInput? update,

@@ -214,7 +214,7 @@ internal sealed class Follower
 
             // The master drops what it holds for a child that ends the connection in order, and keeps it
             // for one that comes back.
-            if (_lifecycle.Read().RefusesReads)
+            if (_lifecycle.Read().HasEnded)
             {
                 _link.Dispose();
             }

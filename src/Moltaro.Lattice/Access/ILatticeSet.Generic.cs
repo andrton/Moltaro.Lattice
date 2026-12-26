@@ -271,8 +271,8 @@ public interface ILatticeSet<TEntity>
     /// Nothing is held between two steps, so an enumeration that is abandoned, disposed or
     /// not, leaves nothing behind and holds back no write. A step after the database was
     /// closed throws <see cref="ObjectDisposedException"/>; an enumeration never goes on over
-    /// a closed database. Nor does it go on on a child that has loaded the database again since its
-    /// first step: every further step throws <see cref="LatticeErrorEnum.Unavailable"/>. The entities
+    /// a closed database. Nor does it go on on a child that has loaded the database again since the
+    /// enumeration began: every further step throws <see cref="LatticeErrorEnum.Unavailable"/>. The entities
     /// returned before stay valid. Enumerate again to read the new data.
     /// </para>
     /// <para>
@@ -288,8 +288,8 @@ public interface ILatticeSet<TEntity>
     /// <see cref="LatticeErrorEnum.ReadLimitExceeded"/>: the step would have exceeded a read
     /// limit of the options, which <see cref="LatticeException.Limit"/> names.
     /// <see cref="LatticeErrorEnum.Unavailable"/>: the child has begun to load the database again since
-    /// the first step, or has not ended it within
-    /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/> of a first step during it.
+    /// the enumeration began, or the enumeration began during such a load and waited for its end for
+    /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
     /// </exception>
     /// <exception cref="ObjectDisposedException">A step came after the database was closed.</exception>
     IEnumerable<TEntity> Enumerate();

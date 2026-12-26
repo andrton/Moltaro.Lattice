@@ -118,7 +118,7 @@ internal sealed class FollowingLoop
     }
 
     // A child that closed or is faulted does not come back.
-    private bool HasEnded => _lifecycle.Read().RefusesReads;
+    private bool HasEnded => _lifecycle.Read().HasEnded;
 
     // Ends at its time, or when the child closes.
     private async Task PauseAsync(TimeSpan pause, CancellationToken closing)

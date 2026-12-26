@@ -1,10 +1,12 @@
+using Moltaro.Lattice.Engine.Protection;
+
 namespace Moltaro.Lattice.Engine.Entities;
 
 // One enumeration of one entity type between two of its steps: where it stands in the table of Version of the
 // primary index, the keys it has returned (ReturnedKeys) and what it has spent of the read limits (ReadLimits);
-// EntityTable.TryReadNext reads it and moves it on. Managed memory of the enumeration alone, it holds nothing of
-// the engine between two steps. A lifetime numbered above Mark was inserted after the pass began and is skipped
-// (docs/design/arena-protocol.md, "An enumeration").
+// EntityTable.TryReadNext reads it and moves it on. Managed memory of the enumeration alone, it holds nothing of the
+// engine between two steps but the protection of its load, by which a step finds that the load has ended. A lifetime
+// numbered above Mark was inserted after the pass began and is skipped (docs/design/arena-protocol.md, "An enumeration").
 internal sealed class EntityPass
 {
     private readonly string _entityName;
@@ -16,13 +18,18 @@ internal sealed class EntityPass
 
     private int _stagedVersion;
 
-    public EntityPass(string entityName, ReturnedKeys returned, ReadSettings settings, long mark)
+    public EntityPass(string entityName, ReadEpochs epochs, ReturnedKeys returned, ReadSettings settings, long mark)
     {
         _entityName = entityName;
+        Epochs = epochs;
         Returned = returned;
         _limits = new ReadLimits(settings);
         Mark = mark;
     }
+
+    // The protection of the load the pass began in, through which each of its rounds enters: it refuses every round once
+    // that load has ended, whichever load the table of the round belongs to.
+    public ReadEpochs Epochs { get; }
 
     public ReturnedKeys Returned { get; }
 

@@ -55,20 +55,25 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // allocated when the database opens, as the separator of a split is in the tree (ReportHeld); the sorted
 // entries of a build are charged for the build alone (SortedEntries). Readers take no lock; only the holder
 // of the lock of the writes calls the members of a write.
+//
+// The end of a load. A search the application keeps refers to its index for as long as it is kept, so the index lets go
+// of its data once its load has ended (LetGo). What a step reads before the protection of reads refuses it stays: the
+// layout and the protection.
 internal sealed class SecondaryIndex
 {
     private readonly RootLayout _roots;
 
-    private readonly Arena _arena;
+    private Arena _arena;
 
-    private readonly IndexOrder _order;
+    private IndexOrder _order;
 
     // The entry a step of a write inserts, removes or rewrites: the publishing thread's alone.
-    private readonly byte[] _entry;
+    private byte[] _entry;
 
-    private SecondaryIndex(LatticeIndex definition, RootLayout roots, Arena arena, IndexLayout layout, IndexOrder order, OrderedTree tree)
+    private SecondaryIndex(LatticeIndex definition, RootLayout roots, Arena arena, ReadEpochs epochs, IndexLayout layout, IndexOrder order, OrderedTree tree)
     {
         Definition = definition;
+        Epochs = epochs;
         _roots = roots;
         _arena = arena;
         _order = order;
@@ -87,8 +92,11 @@ internal sealed class SecondaryIndex
     // How its entries and nodes lie in the arena.
     public IndexLayout Layout { get; }
 
+    // The protection of the reads of its data, through which each round of a search enters.
+    public ReadEpochs Epochs { get; }
+
     // Its tree, which a search descends inside the protection of reads.
-    public OrderedTree Tree { get; }
+    public OrderedTree Tree { get; private set; }
 
     // The order of its entries, by which a walk tells where it ends (IndexWalk).
     public IndexOrder Order => _order;
@@ -111,7 +119,16 @@ internal sealed class SecondaryIndex
         var layout = prepared ?? IndexLayout.Compile(definition, roots);
         var order = new IndexOrder(layout, arena);
 
-        return new SecondaryIndex(definition, roots, arena, layout, order, new OrderedTree(layout, order, arena, retired));
+        return new SecondaryIndex(definition, roots, arena, retired.Epochs, layout, order, new OrderedTree(layout, order, arena, retired));
+    }
+
+    // Once the load has ended: no read is inside, and nothing writes it any more.
+    public void LetGo()
+    {
+        _arena = null!;
+        _order = null!;
+        _entry = null!;
+        Tree = null!;
     }
 
     // For a search inside the protection of reads: whether the root, the current state of the entity an
