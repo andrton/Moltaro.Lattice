@@ -80,7 +80,8 @@ public sealed class CloseDuringTurnWaitTests
             await master.CloseAsync().AsTask().WaitAsync(Bound);
             allocator.ExpectEverythingReturned();
 
-            childTime.Advance(OpenTimeout);
+            // The child has lost its connection and pauses before it tries the address again.
+            await childTime.AdvanceOnceArmedAsync(new LatticeDatabaseOptions().ShortestReconnectPause, OpenTimeout);
             await Eventually.HoldsAsync(() =>
             {
                 childTime.DeliverDueTimers();

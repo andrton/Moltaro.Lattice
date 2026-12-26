@@ -43,10 +43,12 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
             var waits = new ControlledTime();
             await using var link = SeveredLink.Start(master.ListenUri!);
             await using var old = await OpenStandingStillAsync(link.Address, waits);
+            await MasterWaitsAsync(silence, children: 2);
             await using var held = await old.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
 
-            // The master has the confirmation of this change by each child, the last that either owes it.
-            Advance(silence, ChildSilence.Tick);
+            // The master has the confirmation of this change by each child, the last that either owes it: it waited for both
+            // before, and waits at a later time only for one that has sent since.
+            await silence.AdvanceOnceArmedAsync(SilenceTimeout, ChildSilence.Tick, timers: 2);
             await other.Set<PieceSchema.Piece>().UpsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
             await MasterWaitsAsync(silence, children: 2);
             link.SeverToMaster();

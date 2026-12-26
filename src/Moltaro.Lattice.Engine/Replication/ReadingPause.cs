@@ -18,7 +18,7 @@ internal sealed class ReadingPause(TimeProvider time, TimeSpan interval, Action 
     // When the reading began to pause, null while it does not: for the receiver, which alone changes it.
     public long? Since => _since;
 
-    // Under the lock; the tests of the engine read it without.
+    // Under the lock.
     public bool Grows => _since is not null && _sendWaits;
 
     // The receiver: does nothing while the reading pauses already.
