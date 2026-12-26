@@ -190,7 +190,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                 await rollback.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 await PostgreSqlSession.UnlockAsync(connection, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception error) when (error is NpgsqlException or OperationCanceledException)
+            catch (Exception)
             {
                 // The caller gets the failure of the open.
             }
