@@ -15,7 +15,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
 // or applied twice. The master's senders and the children's silence run on clocks of the test.
 public sealed class HeldWriteHeartbeatProbes
 {
-    private static readonly TimeSpan Interval = DefaultTimeout / 3;
+    private static readonly TimeSpan Interval = DefaultInterval;
 
     private static readonly TimeSpan SlowPeerTimeout = TimeSpan.FromSeconds(30);
 
@@ -254,6 +254,9 @@ public sealed class HeldWriteHeartbeatProbes
 
         public EngineDatabase Master { get; private set; } = null!;
 
+        // Behind a link the late child stays without its master.
+        public LoopbackLink Link { get; private init; } = null!;
+
         public EngineDatabase Late { get; private set; } = null!;
 
         public EngineDatabase Idle { get; private set; } = null!;
@@ -272,10 +275,15 @@ public sealed class HeldWriteHeartbeatProbes
                 DeliveryTime = delivery,
                 OperationTime = new ControlledTime(),
             });
-            var nodes = new LateAndIdle(master) { Sending = sending, Delivery = delivery };
+            var nodes = new LateAndIdle(master)
+            {
+                Sending = sending,
+                Delivery = delivery,
+                Link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync),
+            };
             try
             {
-                nodes.Late = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { SilenceTime = new ControlledTime() });
+                nodes.Late = await ReplicationNodes.OpenChildAsync(nodes.Link.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
                 nodes._suspension = nodes.Late.SuspendApplying();
                 await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The late child's connection never went idle.");
                 var arms = sending.ArmCount;
@@ -304,7 +312,7 @@ public sealed class HeldWriteHeartbeatProbes
             var sent = Relay.FromMaster.Count;
             await Eventually.HoldsAsync(() => Sending.ArmedTimers == 2, "The connections did not wait idle while the lock was held.");
             Delivery.Advance(SlowPeerTimeout);
-            Sending.Advance(DefaultTimeout / 3);
+            Sending.Advance(DefaultInterval);
 
             await Task.Run(Sending.DeliverDueTimers).WaitAsync(Bound);
 
@@ -357,6 +365,8 @@ public sealed class HeldWriteHeartbeatProbes
             {
                 await Late.DisposeAsync();
             }
+
+            await Link.DisposeAsync();
 
             await Master.DisposeAsync();
         }

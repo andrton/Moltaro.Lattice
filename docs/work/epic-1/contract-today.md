@@ -116,8 +116,8 @@ waits, within `OpenTimeout`, and listens at every address of its machine that th
 to, all at one port, or its open fails; `ListenUri` reports the host as given. A connection has a
 third of the master's `SlowPeerTimeout` to send its Hello.
 Since [S34](sprints/s34.md), part 1, a master notices a silent child as a child notices its
-master: `PeerSilenceTimeout`, 30 seconds by default, is each node's own wait for the next byte
-of the other, and each asks the other in the handshake for a heartbeat after a third of it
+master: `PeerSilenceTimeout`, by default 30 seconds on a master and 20 on a child, is each node's
+own wait for the next byte of the other, and each asks the other in the handshake for a heartbeat after a third of it
 without a send (protocol version 6). A child that is silent for longer is lost: its connection is
 reset, its waiting lock requests go, and its locks go to the next callers once the writes the
 master accepted from it have settled.
@@ -126,8 +126,10 @@ version 7). A wait for the position of a write that a failover lost fails with `
 and a conditional write that expects a state of that write conflicts. A master whose store lost
 anything it saw confirmed, a commit or a transaction of the base, becomes Faulted, and the next
 open goes on with what the store holds.
-A child that lost its master serves reads at its position and
-refuses writes; it does not connect again until S34. From S14 every declared secondary
+Since part 4A a child that lost its master connects again by itself (protocol version 8). Meanwhile
+it serves reads at its position and refuses writes, and a wait for a position goes on until its own
+deadline. It goes on from its position while the master holds what it lacks, and otherwise reports
+`ReloadRequired`: close it and open it again. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes
 never change and a reader takes no lock; the entries of a write are installed in the hold
 that publishes its root, the upkeep of every index of a type in one place
@@ -205,7 +207,7 @@ Ordinary reads and writes do not consult the lock table.
 
 | Feature | Sprint |
 | --- | --- |
-| Child reconnect and reload | S34 |
+| Reload of a child in place | S34, part 4B |
 | Activation of a restored database | S36 |
 | Schema migration | S37 |
 | Diagnostics | S39 |

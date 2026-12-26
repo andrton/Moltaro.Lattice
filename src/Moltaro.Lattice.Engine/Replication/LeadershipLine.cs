@@ -25,6 +25,9 @@ internal sealed class LeadershipLine
     // The leaderships kept, without 0.
     public ReadOnlySpan<LatticePersistenceLeadership> Kept => _leaderships.AsSpan(1);
 
+    // Whether both lines hold the same leaderships.
+    public bool Matches(LeadershipLine other) => Kept.SequenceEqual(other.Kept);
+
     // The leadership that writes now: the newest.
     public long Current => _leaderships[^1].Number;
 

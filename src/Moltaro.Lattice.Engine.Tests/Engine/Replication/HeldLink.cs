@@ -19,7 +19,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 // - A paced link pauses after every portion, so that a load keeps arriving over a longer time than it
 //   would take at once, while the master goes on writing. How long a part takes then depends on the
 //   machine; a test that needs to know uses a holding link.
-// Cut ends both connections with a reset, as the network does when the process of a peer is gone.
+// Cut ends both connections with a reset, as the network does when the process of a peer is gone. Once the
+// child has ended its connection the link holds nothing more, so that the master can end its own.
 internal sealed class HeldLink : IAsyncDisposable
 {
     // What a link made by Start passes from the master to the child before it holds the rest.
@@ -47,7 +48,7 @@ internal sealed class HeldLink : IAsyncDisposable
     {
         _portion = portion;
         _pause = pause;
-        _link = new LoopbackLink(masterUri, CopyToChildAsync);
+        _link = new LoopbackLink(masterUri, CopyToChildAsync, childEnded: Release);
     }
 
     // The address the child is given.
@@ -76,6 +77,9 @@ internal sealed class HeldLink : IAsyncDisposable
         _released = true;
         _next.Release();
     }
+
+    // Completes once the child has closed and the master has seen it (LoopbackLink.ClosedAsync).
+    public Task ClosedAsync() => _link.ClosedAsync();
 
     // Ends both connections with a reset.
     public void Cut() => _link.Cut();

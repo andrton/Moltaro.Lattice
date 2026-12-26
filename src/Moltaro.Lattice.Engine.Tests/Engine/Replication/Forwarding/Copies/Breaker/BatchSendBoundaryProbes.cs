@@ -143,7 +143,7 @@ public sealed class BatchSendBoundaryProbes
 
         if (end is "reset" or "deadline")
         {
-            await child.FollowingTask!.WaitAsync(Bound);
+            await ReplicationNodes.PausesAsync(child, _time);
         }
 
         if (writing.Status == TaskStatus.RanToCompletion || end is "cancel" or "withdrawal")

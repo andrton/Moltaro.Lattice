@@ -42,7 +42,10 @@ public sealed class LockWriteHandoffTests
                 cutoff.Hold();
             },
         });
-        await using var owner = await OpenChildAsync(master.ListenUri!);
+
+        // Behind a link the owner stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var owner = await OpenChildAsync(link.Address);
         await using var reader = await OpenChildAsync(master.ListenUri!);
         var edit = await owner.Locks.AcquireExclusiveAsync(Team);
         var lost = edit.LockLostToken;

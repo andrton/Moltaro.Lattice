@@ -247,7 +247,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
             await session.SaveBaseAsync(default, new[] { kept }, ProgressReports.Ignored, token);
             await using var observer = await ConnectAsync();
             await using var hold = new NpgsqlCommand($"""
-                CREATE FUNCTION {store}.pause() RETURNS trigger LANGUAGE plpgsql AS $$
+                CREATE FUNCTION {store}.pause() RETURNS trigger LANGUAGE plpgsql SET lock_timeout = 0 AS $$
                 BEGIN
                     PERFORM pg_advisory_xact_lock({gate});
                     RETURN NEW;

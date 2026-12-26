@@ -20,7 +20,8 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
     private readonly HashSet<Task> _uncertain = [];
     private volatile ChildLockConnection? _child;
 
-    public void Attach(ChildLockConnection connection) => _child = connection;
+    // Of a child: the connection its requests go to from now on; null once it has closed.
+    public void Attach(ChildLockConnection? connection) => _child = connection;
 
     private static LockSegment[] CreateSegments()
     {
@@ -89,7 +90,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
             return child is null
                 ? ValueTask.FromException<ILatticeLockHandle?>(new LatticeException(LatticeErrorEnum.Unavailable,
                     "This child has no connection to its master."))
-                : child.AcquireValidatedAsync(name, mode, timeout, tryOnly: true, token);
+                : child.AcquireAsync(name, mode, timeout, token);
         }
 
         var segment = Segment(name);

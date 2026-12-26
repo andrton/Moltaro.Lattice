@@ -81,21 +81,13 @@ public sealed class ForwardingApplicationTests
                 await publication.ReachedAsync();
                 publication.Fail();
             }
-            else if (end == "another write expires")
-            {
-                await parked.Task.WaitAsync(Bound);
-                Assert.Equal(original.Position, child.Position);
-                var later = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8)).AsTask();
-                await Eventually.HoldsAsync(() => relay.ToChild.Any(frame => frame.Kind == FrameKindEnum.WriteReply
-                    && frame.CorrelationId == 2), "The second reply did not reach the suspended follower.");
-                forwarding.Advance(Interval);
-                Assert.Equal(1, forwarding.DeliverDueTimers());
-                await ExpectFailureAsync(later, LatticeErrorEnum.IndeterminateOutcome);
-                await child.FollowingTask!.WaitAsync(Bound);
-                Assert.NotNull(master.Set<PieceSchema.Piece>().Get(2L));
-            }
             else
             {
+                if (end == "another write expires")
+                {
+                    await AnotherWriteExpiresAsync();
+                }
+
                 local.Advance(TimeSpan.FromSeconds(10) - Tick);
                 Assert.Equal(0, local.DeliverDueTimers());
                 Assert.False(writing.IsCompleted);
@@ -108,6 +100,21 @@ public sealed class ForwardingApplicationTests
             Assert.Equal(committed, failure.CommittedPosition);
             Assert.Contains("Do not submit", failure.Message, StringComparison.OrdinalIgnoreCase);
             Assert.Throws<InvalidOperationException>(() => command.Changed);
+        }
+
+        // Its expiry ends the connection, and the wait for the application goes on.
+        async Task AnotherWriteExpiresAsync()
+        {
+            await parked.Task.WaitAsync(Bound);
+            Assert.Equal(original.Position, child.Position);
+            var later = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8)).AsTask();
+            await Eventually.HoldsAsync(() => relay.ToChild.Any(frame => frame.Kind == FrameKindEnum.WriteReply
+                && frame.CorrelationId == 2), "The second reply did not reach the suspended follower.");
+            forwarding.Advance(Interval);
+            Assert.Equal(1, forwarding.DeliverDueTimers());
+            await ExpectFailureAsync(later, LatticeErrorEnum.IndeterminateOutcome);
+            await child.FollowingTask!.WaitAsync(Bound);
+            Assert.NotNull(master.Set<PieceSchema.Piece>().Get(2L));
         }
     }
 }

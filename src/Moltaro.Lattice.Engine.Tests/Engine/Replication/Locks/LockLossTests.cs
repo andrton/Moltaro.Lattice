@@ -242,8 +242,4 @@ public sealed class LockLossTests
         await using var next = await child.Locks.AcquireExclusiveAsync(Team, TimeSpan.Zero).AsTask().WaitAsync(Bound);
         Assert.Null(await master.Locks.TryAcquireSharedAsync(Team));
     }
-
-    // Keep the stream sequence complete while withholding just the lock response.
-    private static WireFrame Heartbeat(WireFrame frame) =>
-        WireFrame.Make(FrameKindEnum.Heartbeat, 0, 0, frame.StreamSequence, []);
 }

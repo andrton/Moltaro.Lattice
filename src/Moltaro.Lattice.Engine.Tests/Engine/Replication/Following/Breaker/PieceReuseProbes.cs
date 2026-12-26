@@ -201,9 +201,11 @@ public sealed class PieceReuseProbes
         await using var link = StoppingLink.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
         var suspended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivery = new ControlledTime();
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
         {
             Allocator = allocator,
+            DeliveryTime = delivery,
             DisableBackgroundMaintenance = true,
             AfterChildApplicationSuspended = () => suspended.TrySetResult(),
         });
@@ -227,7 +229,7 @@ public sealed class PieceReuseProbes
         Watch(buffer.Pieces);
         link.Cut();
 
-        await child.FollowingTask!.WaitAsync(Bound);
+        await ReplicationNodes.PausesAsync(child, delivery);
 
         Assert.Equal(first.Position, child.Position);
         Assert.True(_watched.Count > 4 * FourPieces, $"At the cut the connection held {_watched.Count / 2} pieces.");

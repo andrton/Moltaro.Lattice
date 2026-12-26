@@ -10,7 +10,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 
 // A connection reset before the child has read its master's reply counts as a master not reached: the child
-// connects again within its OpenTimeout and loads (Child.MasterLink). A reset after the reply ends the open
+// connects again within its OpenTimeout and loads (Child.MasterConnector). A reset after the reply ends the open
 // with Unavailable. A test that resets a held load waits until the child is Loading for this reason
 // (Delivery.DeliverySendTests).
 public sealed class ReplyResetTests
@@ -93,7 +93,7 @@ public sealed class ReplyResetTests
         link.Cut();
 
         await Assert.ThrowsAsync<LatticeException>(() => opening.WaitAsync(Bound));
-        Assert.Throws<ObjectDisposedException>(() => connection.ArrivedBytes);
+        Assert.Throws<ObjectDisposedException>(() => connection.HoldsUnreceived);
         Assert.Empty(connection.ReceiveArray);
     }
 

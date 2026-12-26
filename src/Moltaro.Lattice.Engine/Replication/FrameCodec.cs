@@ -141,7 +141,10 @@ internal static class FrameCodec
         BinaryPrimitives.WriteInt32LittleEndian(span[64..], hello.CaseTableVersion);
         BinaryPrimitives.WriteInt32LittleEndian(span[68..], (int)hello.Role);
         BinaryPrimitives.WriteInt32LittleEndian(span[72..], hello.HeartbeatIntervalMilliseconds);
-        NameField.Write(span[76..Protocol.HelloPayloadSize], hello.DatabaseName);
+        hello.Instance.TryWriteBytes(span[76..]);
+        BinaryPrimitives.WriteInt64LittleEndian(span[92..], hello.Leadership);
+        BinaryPrimitives.WriteUInt64LittleEndian(span[100..], hello.Sequence);
+        NameField.Write(span[108..Protocol.HelloPayloadSize], hello.DatabaseName);
 
         var rest = span[Protocol.HelloPayloadSize..];
         foreach (var leadership in leaderships)
@@ -168,7 +171,7 @@ internal static class FrameCodec
 
         body.Slice(0, Protocol.HelloPayloadSize).CopyTo(span);
 
-        var name = NameField.Read(span[76..])
+        var name = NameField.Read(span[108..])
             ?? throw Protocol.Invalid($"The name field of a Hello holds no name of at most {NameField.Size - 1} characters followed by zeros.");
 
         return new HelloBody(
@@ -181,7 +184,10 @@ internal static class FrameCodec
             (LatticeRoleEnum)BinaryPrimitives.ReadInt32LittleEndian(span[68..]),
             BinaryPrimitives.ReadInt32LittleEndian(span[72..]),
             name,
-            ReadLeaderships(body.Slice(Protocol.HelloPayloadSize)));
+            ReadLeaderships(body.Slice(Protocol.HelloPayloadSize)),
+            new Guid(span[76..92]),
+            BinaryPrimitives.ReadInt64LittleEndian(span[92..]),
+            BinaryPrimitives.ReadUInt64LittleEndian(span[100..]));
     }
 
     // Writes the payload of a Refuse: the reason as a UInt16.

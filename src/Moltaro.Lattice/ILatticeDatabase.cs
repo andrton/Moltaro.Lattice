@@ -33,6 +33,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// answer, including a lost reply, leaves the outcome <see cref="LatticeOperationStateEnum.Unknown"/>.
     /// </summary>
     /// <remarks>
+    /// A child that has lost its master answers <see cref="LatticeOperationStateEnum.Unknown"/> at
+    /// once; ask again when it is connected.
     /// A Durable master reports <see cref="LatticeOperationStateEnum.Unknown"/> until the
     /// group of the write commits; it never reports
     /// <see cref="LatticeOperationStateEnum.Pending"/>. For an inactive ID the master consults
@@ -120,6 +122,12 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// nothing is locked. Once the wait has succeeded, the reads that follow on this
     /// instance see that position or a later one. A reload or a change of history between
     /// the wait and a read never gives that read older or unrelated data as current.
+    /// </para>
+    /// <para>
+    /// A child that loses its master connects again by itself, and a wait goes on meanwhile: it
+    /// succeeds when the child is back and reaches the position in time. When the child comes back
+    /// to a master whose store lost the write of the position in a failover, the wait ends in
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/>.
     /// </para>
     /// <para>
     /// A wait in flight when the instance is closed ends in <see cref="LatticeErrorEnum.Unavailable"/>.
@@ -448,8 +456,17 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// native memory has been released. A Durable master releases leadership once with
     /// a fresh <see cref="LatticeDatabaseOptions.OpenTimeout"/> budget. Ending that call can take the
     /// provider longer; its documentation says how long. A caller's cancellation token ends only that
-    /// caller's wait. The synchronous <see cref="IDisposable.Dispose"/> blocks its thread until the
-    /// close has completed.
+    /// caller's wait, with <see cref="OperationCanceledException"/>, and the close goes on. The
+    /// synchronous <see cref="IDisposable.Dispose"/> blocks its thread until the close has completed.
+    /// </para>
+    /// <para>
+    /// If a Durable master cannot release its leadership, because the store ended the session shortly
+    /// before, the connection was lost, or the store did not answer within
+    /// <see cref="LatticeDatabaseOptions.OpenTimeout"/>, the close, a dispose included, throws
+    /// <see cref="LatticeException"/> with <see cref="LatticeErrorEnum.Unavailable"/>. The instance is
+    /// closed all the same, and every confirmed write is in the store. An open that follows reports
+    /// <see cref="LatticeErrorEnum.Unavailable"/> until the store has noticed the end of the session:
+    /// try it again.
     /// </para>
     /// <para>
     /// If automatic maintenance failed unexpectedly, close reports the original

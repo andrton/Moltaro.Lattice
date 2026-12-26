@@ -64,6 +64,9 @@ internal sealed class PendingRequests
 
     public ChildLockConnection Locks { get; }
 
+    // Cancelled when this connection ends, for a call that waits before it is queued.
+    public CancellationToken Disconnected => Locks.Disconnected;
+
     public void Start(CancellationTokenSource ending)
     {
         lock (_lock)
@@ -127,22 +130,18 @@ internal sealed class PendingRequests
 
     public LatticeStatusReasonEnum EndReason => _reported;
 
+    // A loop of the connection failed. From here on the queue admits nothing and the sender takes nothing; End
+    // refuses what is still queued.
     public void RecordLoss(Exception failure)
     {
+        ForwardedCall? failed;
         lock (_lock)
         {
-            RecordEnd(failure is IOException or SocketException ? LatticeStatusReasonEnum.ConnectionLost : LatticeStatusReasonEnum.Unknown);
+            failed = StopTaken(failure is IOException or SocketException ? LatticeStatusReasonEnum.ConnectionLost : LatticeStatusReasonEnum.Unknown);
         }
 
         PublishEnd();
-    }
-
-    private void RecordEnd(LatticeStatusReasonEnum reason)
-    {
-        if (_endReason == LatticeStatusReasonEnum.None)
-        {
-            _endReason = reason;
-        }
+        FailTaken(failed);
     }
 
     // The first cause is frozen under the request lock. Publish it only
@@ -183,7 +182,7 @@ internal sealed class PendingRequests
             lock (_lock)
             {
                 var state = _lifecycle.Read();
-                if (_ended || state.IsLost || state.RefusesReads || token.IsCancellationRequested)
+                if (_ended || state.RefusesReads || token.IsCancellationRequested)
                 {
                     return false;
                 }
@@ -602,7 +601,7 @@ internal sealed class PendingRequests
             }
         }
 
-        RecordEnd(reason);
+        _endReason = reason;
         return failed;
     }
 

@@ -36,8 +36,9 @@ public sealed class LostTransactionProbes
         await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
         await using var link = StoppingLink.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
+        var delivery = new ControlledTime();
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address,
-            new EngineTestInputs { Allocator = allocator, DisableBackgroundMaintenance = true });
+            new EngineTestInputs { Allocator = allocator, DeliveryTime = delivery, DisableBackgroundMaintenance = true });
         var buffer = child.Follower!.Assembler.Large;
         if (keptPieces)
         {
@@ -56,7 +57,7 @@ public sealed class LostTransactionProbes
             $"The child did not put together the {CutAt} frames of the transaction before the stop.");
         Watch(buffer.Pieces);
         link.Cut();
-        await child.FollowingTask!.WaitAsync(Bound);
+        await ReplicationNodes.PausesAsync(child, delivery);
 
         Assert.Equal(applied, child.Position);
         Assert.Null(child.Set<PieceSchema.Piece>().Get(lost.Id));

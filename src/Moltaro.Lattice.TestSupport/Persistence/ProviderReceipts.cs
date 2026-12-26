@@ -5,11 +5,43 @@ using static Moltaro.Lattice.TestSupport.Persistence.ProviderWrites;
 
 namespace Moltaro.Lattice.TestSupport.Persistence;
 
-// The removal of the receipts of retired generations (ILatticePersistenceSession.RemoveReceiptsAsync): the
-// generation given goes with every one below it and never one above it, no more receipts than the limit go in
-// one call, and a session that no longer leads removes nothing. Each scenario starts with a fresh store.
+// The lookup of receipts (ILatticePersistenceSession.FindReceiptsAsync), and the removal of those of retired
+// generations (RemoveReceiptsAsync): the generation given goes with every one below it and never one above it, no more
+// receipts than the limit go in one call, and a session that no longer leads removes nothing. Each scenario starts
+// with a fresh store.
 internal static class ProviderReceipts
 {
+    // More operations than a group of the engine has (CommitGroup.MaxOperations, 32), every third without a receipt.
+    private const int ManyOperations = 100;
+
+    public static async Task LookupAsync(ILatticePersistenceProvider provider)
+    {
+        var admissions = Enumerable.Range(1, ManyOperations).Select(value => ProviderWrites.Admission((byte)value)).ToArray();
+        var stored = admissions.Where((_, place) => place % 3 != 0).ToArray();
+        var (committed, rejected, absent) = (stored[0], stored[1], admissions[0]);
+        await InSessionAsync(provider, async (session, token) =>
+        {
+            Assert.Empty(await session.FindReceiptsAsync(default, token));
+            Assert.Equal([null], await session.FindReceiptsAsync(new[] { committed.OperationId }, token));
+
+            var decisions = stored.Select((admission, place) => place == 0 ? Success(admission) : Rejection(admission)).ToArray();
+            Assert.Equal(1ul, await session.CommitAsync(0, 1, new byte[] { 1 }, decisions, ProgressReports.Ignored, token));
+        }, create: true);
+
+        await InSessionAsync(provider, async (session, token) =>
+        {
+            Assert.Empty(await session.FindReceiptsAsync(default, token));
+            Expect([committed], await LookUpAsync(session, [committed], token), stored);
+            Expect([absent], await LookUpAsync(session, [absent], token), stored);
+            Expect([rejected, committed, absent, committed, absent],
+                await LookUpAsync(session, [rejected, committed, absent, committed, absent], token), stored);
+
+            // In the order asked for, which is not the order of the commit, nor of the text of the IDs.
+            LatticePersistenceAdmission[] many = [.. admissions.Reverse(), .. admissions];
+            Expect(many, await LookUpAsync(session, many, token), stored);
+        });
+    }
+
     public static async Task RemovalAsync(ILatticePersistenceProvider provider)
     {
         var first = Admission(1, generation: 1);
@@ -84,6 +116,29 @@ internal static class ProviderReceipts
 
         await InSessionAsync(provider, async (next, nextToken) =>
             Assert.NotNull(await next.FindReceiptAsync(retired.OperationId, nextToken)));
+    }
+
+    private static ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> LookUpAsync(ILatticePersistenceSession session,
+        LatticePersistenceAdmission[] asked, CancellationToken token) =>
+        session.FindReceiptsAsync(asked.Select(admission => admission.OperationId).ToArray(), token);
+
+    // One element for each operation asked for, in its place: its own receipt, or none when none is stored.
+    private static void Expect(LatticePersistenceAdmission[] asked, IReadOnlyList<LatticePersistenceReceipt?> receipts,
+        LatticePersistenceAdmission[] stored)
+    {
+        Assert.Equal(asked.Length, receipts.Count);
+        for (var place = 0; place < asked.Length; place++)
+        {
+            var expected = Array.FindIndex(stored, admission => admission.OperationId == asked[place].OperationId);
+            if (expected < 0)
+            {
+                Assert.Null(receipts[place]);
+                continue;
+            }
+
+            AssertReceipt(receipts[place], asked[place],
+                expected == 0 ? LatticeOperationStateEnum.Committed : LatticeOperationStateEnum.Rejected, expected == 0 ? 1ul : null, [1]);
+        }
     }
 
     // An admission of an operation of the generation given, with the suffix of its ID. The ID is read from its text

@@ -1,27 +1,27 @@
 namespace Moltaro.Lattice.Replication;
 
-// The pauses between two attempts of a child that failed: 100 ms, doubling after each, at most 5 s. They are the pace
-// of the attempts, not a timeout or a limit: what bounds how long a child goes on trying is said where it tries, as its
-// OpenTimeout where it tries to reach its master (Engine.Child.MasterLink). They are constants in the code: the engine
-// does not reconnect yet, and they become options with reconnection (exception X6).
-//
-// A value, one for each place that retries, used by the one task that retries there.
-internal struct RetryPause
+// The pauses between two attempts of a child that failed: from the shortest, doubling after each, to the longest. They are
+// the pace of the attempts; what bounds how long a child goes on trying is said where it tries. A value, one for each place
+// that retries, used by the one task that retries there.
+internal struct RetryPause(TimeSpan shortest, TimeSpan longest)
 {
-    private static readonly TimeSpan First = TimeSpan.FromMilliseconds(100);
+    private readonly TimeSpan _longest = longest;
 
-    private static readonly TimeSpan Longest = TimeSpan.FromSeconds(5);
+    private TimeSpan _next = shortest;
 
-    // The pause the next failure waits; default before the first.
-    private TimeSpan _next;
+    // For a wait for memory, which ends at the first free: this is only how long it goes on when no free is counted.
+    public static RetryPause ForMemory => new(TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(5));
 
     // The pause after a failure, and the next one doubled up to the longest.
     public TimeSpan Next()
     {
-        var pause = _next == default ? First : _next;
+        var pause = _next;
 
-        _next = pause * 2 < Longest ? pause * 2 : Longest;
+        _next = pause * 2 < _longest ? pause * 2 : _longest;
 
         return pause;
     }
+
+    // An earlier attempt would not help: every pause from now on is the longest.
+    public void Rest() => _next = _longest;
 }

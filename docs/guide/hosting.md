@@ -183,8 +183,10 @@ five seconds by default, although no standby has it. So do not promote a standby
 until it has caught up.
 
 If a failover lost writes all the same, nothing brings them back. Close the master, open it
-again, and replace its children, which still hold the lost writes. A wait for the position of a
-lost write then fails instead of returning other data
+again, and replace the children that report `ReloadRequired`: they still hold the lost writes
+([when a child has to load again](replication.md#when-a-child-has-to-load-again)). A child that
+holds none of them goes on by itself if nobody wrote before it was back. A wait for the position of
+a lost write then fails instead of returning other data
 ([reading your own writes](reading.md#reading-your-own-writes)); positions from before the loss
 stay valid. Read what the database holds now, and decide whether to make the writes again.
 
@@ -280,12 +282,13 @@ faster, reopen the master after each step and compare how long a close takes rig
 
 1. On Linux, run `sysctl net.core.wmem_max` on the master's machine, for a container on its host. Linux
    cuts a buffer that a program asks for to this value and reports nothing. If it is below 524288, often
-   212992, even the default is cut: to about 20 MiB/s at 10 ms, by calculation. Raise it to 4194304,
-   which also prepares step 2.
+   212992, even the default is cut: in our measurement at 10 ms a save then took nearly twice the time.
+   Raise it to 4194304, which also prepares step 2.
 2. If that is not enough, add `Socket Send Buffer Size=4194304`, in bytes, to the connection string. In
    our measurement at 10 ms a save then took a little over half the time. Do this only if both hold:
    - On Linux, `net.core.wmem_max` is at least 4194304. The size applies to the commits too, and one
-     that is cut slows large commits, whose buffer Linux otherwise grows up to 4 MiB by itself.
+     that is cut slows large commits, whose buffer Linux otherwise grows up to 4 MiB by itself: at 10 ms
+     and 212992 a commit of 12 MiB took four times as long.
    - The network has plenty of bandwidth. On a slow one, by calculation below about 14 Mbit/s with the
      default timeouts, a save can fail each time it is tried: no confirmed write is lost, but the journal
      grows. If `CheckpointFailures` in the [local status](replication.md#checking-local-status) goes on
@@ -454,11 +457,13 @@ as a new one does.
 The master also stops reading from a child while it has no memory for a reply that child has
 not taken yet. In any of these pauses it disconnects the child when:
 
-- the child takes its replies too slowly, for about `SlowPeerTimeout` in all;
-- the changes the child has not confirmed pass the master's `PendingDeliveryByteLimit`; or
-- the oldest of those changes becomes `SlowPeerTimeout` old.
+- the child takes its replies too slowly, for about `SlowPeerTimeout` in all; or
+- the changes the child has not confirmed pass the master's `PendingDeliveryByteLimit`. Their age
+  does not count during such a pause.
 
-Open a new child to resume. If this repeats, raise the master's `MemoryLimit`.
+The child connects again by itself, or reports `ReloadRequired` when the master kept too little for
+it ([when a child has to load again](replication.md#when-a-child-has-to-load-again)). If this
+repeats, raise the master's `MemoryLimit`.
 
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).
 
@@ -469,6 +474,10 @@ new reads or writes: a new asynchronous operation reports `ObjectDisposedExcepti
 its task, including operations through sets obtained earlier and commits of prepared updates
 or batches. When `CloseAsync` completes successfully the instance has released its native
 memory.
+
+If `CloseAsync` of a durable master throws `LatticeException` with `Unavailable`, PostgreSQL did not
+confirm that it freed the store, for example because the network was down: nothing is lost and the
+instance is closed, so log the exception and go on.
 
 Closing a MemoryOnly master loses its data and its write outcomes.
 
@@ -540,6 +549,9 @@ close finish, raise the timeout, and the supervisor's grace period with it:
 ```csharp
 builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromMinutes(2));
 ```
+
+A close that throws ([Closing](#closing)) comes out of `app.Run()` too. Catch and log it there if the exit
+code of the process matters.
 
 Without a container, or to choose the moment yourself, create the database first and open it
 later: `LatticeDatabase.Create(options)`, then `await database.OpenAsync()`.

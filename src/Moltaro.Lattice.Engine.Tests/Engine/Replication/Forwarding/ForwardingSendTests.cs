@@ -84,14 +84,13 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
             Assert.False(held.HasContinued);
         }
 
-        await child.FollowingTask!.WaitAsync(Bound);
+        await ReplicationNodes.PausesAsync(child, time);
         if (!seenReply)
         {
             await ExpectFailureAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
         }
 
         Assert.Equal(!shortSend, master.Set<PieceSchema.Piece>().Get(1L) is not null);
-        Assert.Equal(0, time.LiveTimers);
         Assert.DoesNotContain(ExpectAtRest(child, allocator).Arrays, array => array.Owner == "FrameConnection");
 
         async ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken token)
@@ -202,7 +201,8 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
         var expectedFrames = 0;
         ForwardedCall? next = null;
         await using var master = await OpenAsync(4L * Segment, new CountingNativeAllocator(), listen: true);
-        await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(Options(link.Address), new EngineTestInputs
         {
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
@@ -271,12 +271,11 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
             }
         }
 
-        await child.FollowingTask!.WaitAsync(Bound);
+        await ReplicationNodes.PausesAsync(child, time);
         await RefusedAsync(writing, LatticeLimitEnum.Memory);
         Assert.True(expectedFrames > 2);
         Assert.Equal(lateCompletion ? expectedFrames : 2, frames);
         Assert.Empty(master.Set<PieceSchema.Piece>().Enumerate());
-        Assert.Equal(0, time.LiveTimers);
         var settled = ExpectAtRest(child, allocator).Charged;
         output.WriteLine($"Child charge after the sender and follower stopped {settled} bytes.");
         Assert.True(settled < idle);

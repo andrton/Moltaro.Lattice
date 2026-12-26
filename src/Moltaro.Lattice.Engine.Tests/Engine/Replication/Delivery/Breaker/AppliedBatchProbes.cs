@@ -20,6 +20,9 @@ public sealed class AppliedBatchProbes
     // Each event of the master in its order: "ack N" for a sequence given to the tail, "request" for a request frame.
     private readonly List<string> _events = [];
 
+    // The clock of delivery of the master, which OpenMasterAsync gives it.
+    private readonly ControlledTime _delivery = new();
+
     private volatile bool _recording;
 
     [Theory]
@@ -72,7 +75,7 @@ public sealed class AppliedBatchProbes
         await child.Peer.SendBytesAsync(AppliedBytes(child, batch), batch.Length);
 
         await child.Peer.ReceiveUntilTheEndAsync();
-        await LoadedPeer.ExpectNothingRegisteredAsync(master);
+        await LoadedPeer.ExpectNothingRegisteredAsync(master, _delivery);
         Assert.All(Acknowledged(), sequence => Assert.Contains(sequence, batch.Take(place)));
     }
 
@@ -189,6 +192,7 @@ public sealed class AppliedBatchProbes
         {
             BeforeMasterAcknowledgement = sequence => Record($"ack {sequence}"),
             ObserveMasterRequestFrame = _ => Record("request"),
+            DeliveryTime = _delivery,
         });
 
     // A hand-made child that has loaded the master and is its only child; the events are recorded from then on.

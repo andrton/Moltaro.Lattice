@@ -22,8 +22,11 @@ var department = departments.Get(42L)
     ?? throw new InvalidOperationException("Department 42 is missing.");
 
 department.Budget += increase;
-await departments.ReplaceAsync(department, cancellationToken);
+await departments.ReplaceAsync(department, edit.LockLostToken);
 ```
+
+The write takes `LockLostToken`, so it is not sent if the lock has been lost
+([why](#skip-work-if-someone-else-is-busy)).
 
 With both editors using the lock, the second reads the first editor's change.
 The two increases leave 125. Await the write inside the scope.
@@ -68,8 +71,26 @@ if (handle is null)
 
 using var work = CancellationTokenSource.CreateLinkedTokenSource(
     cancellationToken, handle.LockLostToken);
-await RecalculateAsync(42L, work.Token);
+
+var department = departments.Get(42L)
+    ?? throw new InvalidOperationException("Department 42 is missing.");
+
+department.Budget = await CalculateBudgetAsync(42L, work.Token);
+await departments.ReplaceAsync(department, handle.LockLostToken);
 ```
+
+The work takes a token that follows both the caller and the lock. The write takes
+`LockLostToken` itself, not the linked one. The difference matters when the connection to
+the master is lost: the child [connects again by
+itself](replication.md#when-a-child-falls-behind-or-disconnects) and can write again, but the
+lock is gone and another caller may be writing under it. A write that was given
+`LockLostToken` is never sent once the lock is lost. A linked token learns of the loss a
+moment later, and a write given neither token simply runs.
+
+Where a lost update would hurt, let the database check for it too. Declare a
+[version](writes-and-outcomes.md#versions) on the entity type: the replace then fails with
+`RevisionConflict` if the next holder changed the entity. A partial update takes the revision from
+`TryGet` instead: `await update.CommitAsync(revision, handle.LockLostToken)`.
 
 An immediate try returns `null` on contention. To give a competing edit
 200 milliseconds to finish, pass `TimeSpan.FromMilliseconds(200)` between the
@@ -92,7 +113,8 @@ The same choices exist for `TryAcquireSharedAsync`. Cancellation raises
   Cancelling the acquisition token after success leaves the lock held. Always
   dispose the handle. Closing or faulting the master or detecting a lost
   connection signals `LockLostToken`. Stop protected work when signalled.
-  Cancellation cannot undo an operation already sent.
+  Cancellation cannot undo an operation already sent. A child that connects
+  again does not get its locks back.
 - A retry can stop waiting while the original write can still publish. In
   that case, even an unrelated edit can delay release if it used the same
   connection or was also submitted locally on the master.
@@ -118,7 +140,7 @@ lose ownership too. Disposal preserves an exception from your code.
 
 Suppose a child holds `department:42` and its machine loses power. Nothing tells
 the master. Once it has heard nothing from the child for its
-`PeerSilenceTimeout`, 30 seconds by default, it ends the connection of the
+`PeerSilenceTimeout`, 30 seconds by default on a master, it ends the connection of the
 child. The lock goes to the next caller when every write that the master had
 accepted from the child has taken effect or failed for good. That can take
 longer while PostgreSQL is unavailable.
@@ -129,11 +151,11 @@ A child that still runs can lose its lock in the same way:
   blocking calls held every thread of its thread pool for as long. It learns of
   the loss soon after it runs again.
 - **It is cut off from the network.** It goes on running, and learns of the loss
-  only after its own `PeerSilenceTimeout`. With the defaults, that can be up to
-  about 10 seconds after the next caller got the lock, because the master may
-  have heard from the child for the last time 10 seconds before the cut. It can
-  take longer, up to the child's whole timeout, if the network fails in one
-  direction first, if the operating system of the master gives up the
+  only after its own `PeerSilenceTimeout`, 20 seconds by default. That is
+  usually before the next caller gets the lock: the master may have heard from
+  the child for the last time 10 seconds before the cut, and then waits
+  20 seconds more. It can take longer, up to the child's whole timeout, if the
+  network fails in one direction first, if the operating system of the master gives up the
   connection early, or if the master writes a lot right after the cut, stops or
   is replaced. It takes longer still if the child is busy with a large change.
 
@@ -144,16 +166,22 @@ While it holds the lock:
 
 1. Put the writes of one edit into one [batch](writes-and-outcomes.md).
    Otherwise the loss can leave the edit half done.
-2. Pass a token linked to `LockLostToken` to the protected work, as the
-   [example above](#skip-work-if-someone-else-is-busy) does, and stop when it is
-   signalled. The signal can come late, so make an e-mail or a call to another
-   system safe to repeat.
+2. Pass `LockLostToken` to every protected write, and a token linked to it to the
+   rest of the work, as the [example above](#skip-work-if-someone-else-is-busy)
+   does, and stop when it is signalled. The signal can come late, so make an
+   e-mail or a call to another system safe to repeat.
 
-After the loss:
+You notice the loss when `LockLostToken` is signalled: the work or the write then
+usually ends in `OperationCanceledException`, although your caller cancelled
+nothing. After the loss:
 
-1. [Open a new child](replication.md#when-a-child-falls-behind-or-disconnects)
-   and take the exclusive lock again before you write anything. A write without
-   it can overwrite the work of the next holder.
+1. Take the exclusive lock again before you write anything, and read the data
+   again under it. The child
+   [connects again by itself](replication.md#when-a-child-falls-behind-or-disconnects);
+   until then a lock request fails with `Unavailable`. If the child reports
+   `ReloadRequired`, [replace it](replication.md#when-a-child-has-to-load-again)
+   first: it will not connect by itself. A write without the lock
+   can overwrite the work of the next holder.
 2. If a write was in flight,
    [look up its outcome](writes-and-outcomes.md#looking-up-a-write).
    - `Committed`: it was saved. Do not repeat the edit, or the update at the top
@@ -167,7 +195,7 @@ After the loss:
      been saved. Check the data itself before you make the edit again.
 
    `Unknown` can also mean that nobody could answer, because the child was
-   disconnected or PostgreSQL was unavailable. In that case ask again first.
+   disconnected again or PostgreSQL was unavailable. In that case ask again first.
 
 A caller that waits for the lock of a silent child can give up before the lock
 is handed on, because `LockAcquisitionTimeout` is 30 seconds by default too. A
@@ -177,10 +205,11 @@ already get it, do one of these:
 - Let the callers wait longer: raise `LockAcquisitionTimeout` where they run, or
   pass a longer timeout for one request. They then also wait longer for a
   holder that is alive.
-- Shorten `PeerSilenceTimeout`, for example to 10 seconds, on the master **and**
-  on its children. On the master alone, a child that is cut off would go on for
-  longer under a lock that another caller already holds. A healthy child that
-  pauses for more than about 6 seconds can then lose its locks as well. See
+- Shorten `PeerSilenceTimeout`, for example to 9 seconds on the master **and**
+  6 seconds on its children. On the master alone, a child that is cut off would
+  go on for longer under a lock that another caller already holds. A healthy
+  child that pauses for more than about 6 seconds can then lose its locks as
+  well. See
   [how to choose the value](replication.md#when-the-other-end-goes-quiet).
 
 ## Names

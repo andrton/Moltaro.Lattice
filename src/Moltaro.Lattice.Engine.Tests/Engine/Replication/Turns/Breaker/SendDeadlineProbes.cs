@@ -70,7 +70,10 @@ public sealed class SendDeadlineProbes
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var holding = false;
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
-        await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
+
+        // Behind a link the child stays without its master.
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+        await using var child = await ReplicationNodes.OpenChildAsync(Options(link.Address), new EngineTestInputs
         {
             DeliveryTime = time,
             AfterMasterLost = () => lost.TrySetResult(),

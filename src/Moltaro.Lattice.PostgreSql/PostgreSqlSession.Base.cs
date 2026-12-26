@@ -428,7 +428,7 @@ internal sealed partial class PostgreSqlSession
     {
         try
         {
-            var removable = new List<(string Name, ulong? Lower, bool Pending)>();
+            List<(string Name, ulong? Lower, bool Pending)> removable;
             await using (var find = new NpgsqlCommand($"""
                 SELECT c.relname::text, substring(c.relname::text FROM '^journal_([0-9]+)$')::numeric, i.inhdetachpending
                 FROM pg_class c
@@ -445,12 +445,7 @@ internal sealed partial class PostgreSqlSession
                 find.Parameters.AddWithValue((decimal)PartitionSpan);
                 find.Parameters.AddWithValue((decimal)position);
                 find.Parameters.AddWithValue(leadershipNumber);
-                await using var reader = await find.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                {
-                    var attached = !reader.IsDBNull(2);
-                    removable.Add((reader.GetString(0), attached ? (ulong)reader.GetDecimal(1) : null, attached && reader.GetBoolean(2)));
-                }
+                removable = await find.ReadAnswerAsync(ReadRemovableAsync, cancellationToken).ConfigureAwait(false);
             }
 
             foreach (var (name, lower, pending) in removable)
@@ -478,6 +473,18 @@ internal sealed partial class PostgreSqlSession
         {
             // The connection failed or the move was cancelled after its commit: the next use connects again.
             await DropMaintenanceAsync().ConfigureAwait(false);
+        }
+
+        async Task<List<(string Name, ulong? Lower, bool Pending)>> ReadRemovableAsync(NpgsqlDataReader reader)
+        {
+            var tables = new List<(string Name, ulong? Lower, bool Pending)>();
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var attached = !reader.IsDBNull(2);
+                tables.Add((reader.GetString(0), attached ? (ulong)reader.GetDecimal(1) : null, attached && reader.GetBoolean(2)));
+            }
+
+            return tables;
         }
 
         static async Task RunAsync(NpgsqlConnection maintenance, string sql, CancellationToken cancellationToken)
@@ -557,7 +564,7 @@ internal sealed partial class PostgreSqlSession
                 """, opened);
             next.Parameters.AddWithValue(leadershipNumber);
             next.Parameters.AddWithValue(_confirmedBase);
-            if (await next.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not long counted)
+            if (await next.ReadScalarAsync(cancellationToken).ConfigureAwait(false) is not long counted)
             {
                 throw LeadershipLost();
             }

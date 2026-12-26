@@ -143,18 +143,23 @@ public sealed class LostPositionTests
         await using var first = await OpenMasterAsync(store, nonce: 5);
         var lost = await first.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
         await using var master = await OpenMasterAsync(standby, nonce: 6);
-        await using var child = await OpenChildAsync(master);
-        var waiting = duringTheWait ? child.WaitForPositionAsync(lost.Position, ReplicationNodes.BeyondTheBound).AsTask() : null;
+        var waits = new ControlledTime();
+        await using var child = await OpenChildAsync(master, waits);
+        if (!duringTheWait)
+        {
+            await PassAndLoseTheMasterAsync();
+        }
 
-        var passing = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
-        await Eventually.AtAsync(child, passing.Position);
-        await master.DisposeAsync();
-        await Eventually.HoldsAsync(() => child.GetLocalStatus().Connection == LatticeConnectionStateEnum.Disconnected,
-            "The child did not notice that its master closed.");
+        await ExpectDeadlineAsync(child, waits, lost.Position, duringTheWait ? PassAndLoseTheMasterAsync : null);
 
-        var ended = await Assert.ThrowsAsync<LatticeException>(async () =>
-            await (waiting ?? child.WaitForPositionAsync(lost.Position, ReplicationNodes.BeyondTheBound).AsTask()).WaitAsync(Bound));
-        Assert.Equal(LatticeErrorEnum.SynchronizationTimeout, ended.Error);
+        async Task PassAndLoseTheMasterAsync()
+        {
+            var passing = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
+            await Eventually.AtAsync(child, passing.Position);
+            await master.DisposeAsync();
+            await Eventually.HoldsAsync(() => child.GetLocalStatus().Connection == LatticeConnectionStateEnum.Disconnected,
+                "The child did not notice that its master closed.");
+        }
     }
 
     // 1,000 masters wrote before this one, whose own leadership is the last of the 1,000 the line keeps. The write of the

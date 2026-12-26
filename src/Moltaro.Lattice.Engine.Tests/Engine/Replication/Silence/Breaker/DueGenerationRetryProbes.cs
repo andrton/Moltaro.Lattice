@@ -58,8 +58,8 @@ public sealed class DueGenerationRetryProbes
     [Fact]
     public async Task While_a_holder_keeps_the_lock_past_the_due_time_its_senders_wake_once_a_second_and_their_idle_children_receive_every_heartbeat_and_never_reach_their_silence()
     {
-        var interval = DefaultTimeout / 3;
-        await using var nodes = await IdleNodes.OpenAsync(durable: false, children: 2, DefaultTimeout);
+        var interval = TimeSpan.FromSeconds(10);
+        await using var nodes = await IdleNodes.OpenAsync(durable: false, children: 2, 3 * interval);
         for (var beat = 1; beat <= 5; beat++)
         {
             await nodes.StepAsync(interval, wakes: 2);

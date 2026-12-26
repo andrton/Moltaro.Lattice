@@ -219,9 +219,8 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
                     try
                     {
                         var first = decisions.Span[0].Admission.OperationId;
-                        var receipt = await AttemptAsync(token => session.FindReceiptAsync(first, token),
-                            recovery.Deadline).ConfigureAwait(false);
-                        if (receipt is not null)
+                        var receipts = await LookUpAsync(new[] { first }, recovery.Deadline).ConfigureAwait(false);
+                        if (receipts[0] is not null)
                         {
                             _state = state;
                             return expected + Successes(decisions.Span);
@@ -387,29 +386,27 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         return successes;
     }
 
-    // Under the turn, for a status request: one attempt.
-    public async ValueTask<LatticePersistenceReceipt?> FindAsync(LatticeOperationId id)
+    // Under the turn: one attempt to read the receipts of the operations.
+    private async ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> LookUpAsync(ReadOnlyMemory<LatticeOperationId> ids, CancellationToken deadline)
     {
-        ThrowIfEnded();
-        var receipt = await AttemptAsync(token => session.FindReceiptAsync(id, token), CancellationToken.None).ConfigureAwait(false);
-        return Valid(id, receipt);
+        var receipts = await AttemptAsync(token => session.FindReceiptsAsync(ids, token), deadline).ConfigureAwait(false);
+        return receipts.Count == ids.Length ? receipts : throw InvalidReceipt();
     }
 
-    // Under the turn, for a retry or a forwarded write: reads its receipt. A read that lost the store recovers
-    // and reads again, within the recovery the writes of one turn share; a read the store refused is reported
-    // as it is, and the master goes on.
-    private async ValueTask<LatticePersistenceReceipt?> FindRecoveringAsync(LatticeOperationId id, StoreRecovery recovery)
+    // Under the turn: the receipts of the operations, in one query. One that lost the store is made again after a recovery
+    // when a write waits for it, and is the only attempt of a status request alone; one the store refused is reported as it
+    // is, and the master goes on.
+    private async ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> FindAsync(ReadOnlyMemory<LatticeOperationId> ids, bool recovers)
     {
+        using var recovery = new StoreRecovery(recoveryWait, leadershipTime);
         while (true)
         {
             ThrowIfEnded();
             try
             {
-                var receipt = await AttemptAsync(token => session.FindReceiptAsync(id, token), recovery.Deadline)
-                    .ConfigureAwait(false);
-                return Valid(id, receipt);
+                return await LookUpAsync(ids, recovery.Deadline).ConfigureAwait(false);
             }
-            catch (Exception error) when (!Definite(error))
+            catch (Exception error) when (recovers && !Definite(error))
             {
                 // The connection that held the leadership has ended: take it back, then read again.
             }
@@ -418,45 +415,60 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         }
     }
 
-    private LatticePersistenceReceipt? Valid(LatticeOperationId id, LatticePersistenceReceipt? value)
+    private bool IsValid(LatticeOperationId id, LatticePersistenceReceipt receipt)
     {
-        if (value is not { } receipt)
-        {
-            return null;
-        }
-
         var admission = receipt.Admission;
-        if (admission.OperationId != id || admission.Fingerprint.Length != 32 ||
-            admission.AdmittedAt >= admission.ExpiresAt ||
-            receipt.State is not (LatticeOperationStateEnum.Committed or LatticeOperationStateEnum.Rejected) ||
-            receipt.Sequence > parts.Clock.Sequence)
-        {
-            throw new LatticeException(LatticeErrorEnum.Unavailable, "The provider returned an invalid operation receipt.");
-        }
-
-        return receipt;
+        return admission.OperationId == id && admission.Fingerprint.Length == 32 &&
+            admission.AdmittedAt < admission.ExpiresAt &&
+            receipt.State is LatticeOperationStateEnum.Committed or LatticeOperationStateEnum.Rejected &&
+            !(receipt.Sequence > parts.Clock.Sequence);
     }
 
-    // A retry or a forwarded request reads its receipt before preparation. Without
-    // one, the ID must still be admissible at the time this turn observed.
-    public async ValueTask ResolveAsync(List<DurableAttempt> attempts)
+    private static LatticeException InvalidReceipt() =>
+        new(LatticeErrorEnum.Unavailable, "The provider returned an invalid operation receipt.");
+
+    // Under the turn: looks up in one query every operation that waits for it. A retry or a forwarded request reads its
+    // receipt before preparation; without one, the ID must still be admissible at the time this turn observed. A query
+    // that failed ends every write that waited for it, and nothing of them was executed. Throws when an expiry could not
+    // be saved; the status requests are not answered then.
+    public async ValueTask ResolveAsync(List<DurableAttempt> attempts, List<StatusLookup> statuses)
     {
-        using (var recovery = new StoreRecovery(recoveryWait, leadershipTime))
+        var ids = new LatticeOperationId[attempts.Count + statuses.Count];
+        if (ids.Length == 0)
+        {
+            return;
+        }
+
+        for (var place = 0; place < ids.Length; place++)
+        {
+            ids[place] = place < attempts.Count ? attempts[place].Identity.Id : statuses[place - attempts.Count].Id;
+        }
+
+        IReadOnlyList<LatticePersistenceReceipt?> receipts;
+        try
+        {
+            receipts = await FindAsync(ids, recovers: attempts.Count != 0).ConfigureAwait(false);
+        }
+        catch (Exception error)
         {
             foreach (var attempt in attempts)
             {
-                // The write's token ends no read in flight; FinishAdmission looks at it afterwards.
-                var token = attempt.Write.Token;
-                try
-                {
-                    attempt.Receipt = await FindRecoveringAsync(attempt.Identity.Id, recovery).ConfigureAwait(false);
-                }
-                catch (Exception error)
-                {
-                    attempt.Failure = token.IsCancellationRequested
-                        ? new OperationCanceledException(token)
-                        : StorageFailure(error, dispatched: false);
-                }
+                attempt.Failure = LookupFailure(attempt, error);
+            }
+
+            return;
+        }
+
+        for (var place = 0; place < attempts.Count; place++)
+        {
+            var attempt = attempts[place];
+            if (receipts[place] is { } receipt && !IsValid(attempt.Identity.Id, receipt))
+            {
+                attempt.Failure = LookupFailure(attempt, InvalidReceipt());
+            }
+            else
+            {
+                attempt.Receipt = receipts[place];
             }
         }
 
@@ -482,10 +494,34 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             }
         }
 
+        for (var place = attempts.Count; place < ids.Length; place++)
+        {
+            expired |= candidate.Expired(ids[place], receipts[place]);
+        }
+
         if (expired)
         {
             await AdvanceAsync(candidate.Floor).ConfigureAwait(false);
         }
+
+        for (var place = attempts.Count; place < ids.Length; place++)
+        {
+            var status = statuses[place - attempts.Count];
+            if (receipts[place] is not { } receipt || IsValid(status.Id, receipt))
+            {
+                status.Expired = candidate.Expired(status.Id, receipts[place]);
+                status.Receipt = receipts[place];
+            }
+        }
+    }
+
+    // The write's token ended no query in flight; it is looked at here and in WriteCoordinator.FinishAdmission.
+    private static Exception LookupFailure(DurableAttempt attempt, Exception error)
+    {
+        var token = attempt.Write.Token;
+        return token.IsCancellationRequested
+            ? new OperationCanceledException(token)
+            : StorageFailure(error, dispatched: false);
     }
 
     // Before storage dispatch a failure has no effect. Once a mutation was

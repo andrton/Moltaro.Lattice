@@ -36,6 +36,10 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
         ProviderFailures.KindsAsync(database.Provider("failure_kinds"), () => database.EndLeadershipAsync("failure_kinds"));
 
     [PostgreSqlFact]
+    public Task One_lookup_returns_a_receipt_or_null_for_each_operation_in_the_order_asked_also_for_none_for_one_asked_twice_and_for_more_than_a_group_has() =>
+        ProviderReceipts.LookupAsync(database.Provider("receipt_lookup"));
+
+    [PostgreSqlFact]
     public Task Receipts_go_through_the_retired_generation_and_never_above_it_at_most_the_limit_at_a_time() =>
         ProviderReceipts.RemovalAsync(database.Provider("receipt_removal"));
 

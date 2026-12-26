@@ -120,10 +120,8 @@ public sealed class DeliveryWriteTests
             inputs: new EngineTestInputs { DeliveryTime = time, Persistence = storage });
         await using var link = FrameRelay.Start(master.ListenUri!, frame => frame.Kind == FrameKindEnum.Transaction ? [] : [frame]);
         var waitingForApplication = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
-        {
-            PositionWaitTime = new ControlledTime(afterFirstTimer: waitingForApplication.SetResult),
-        });
+        var application = new ControlledTime(afterFirstTimer: waitingForApplication.SetResult);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { PositionWaitTime = application });
 
         try
         {
@@ -149,6 +147,14 @@ public sealed class DeliveryWriteTests
             Assert.True(master.Counters.PendingDeliveryBytes > 0);
             time.Advance(TimeSpan.FromSeconds(4));
             time.DeliverDueTimers();
+            if (replied)
+            {
+                await child.FollowingTask!.WaitAsync(Bound);
+                Assert.False(writing.IsCompleted);
+                application.Advance(Bound);
+                Assert.Equal(1, application.DeliverDueTimers());
+            }
+
             var loss = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
             Assert.DoesNotContain(link.FromMaster, frame => frame.Kind == FrameKindEnum.Closed);
             if (replied)

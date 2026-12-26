@@ -105,7 +105,7 @@ internal static class ForwardEncoding
     }
 
     // The time left of a request from the start of its body, which holds at least its ID and its time left: the
-    // master reads it from what it has received when a piece of the request waits for memory.
+    // master reads it from the first frame.
     public static TimeSpan ReadTimeLeft(ReadOnlySequence<byte> start)
     {
         var reader = new SequenceReader<byte>(start);

@@ -67,7 +67,8 @@ internal sealed class ReceivedChanges
 
     private readonly CloseBarrier _barrier;
 
-    private readonly BlockImport _import;
+    // Checks and places the roots received; null from the end of a connection until the next attempt.
+    private BlockImport? _import;
 
     // The rest of the fault of the instance (EngineDatabase.Fault), after the lock under which the mark was
     // set, when a live transaction diverges or a publication fails.
@@ -157,7 +158,7 @@ internal sealed class ReceivedChanges
         }
 
         _keys?.ReportHeld(held);
-        _import.ReportHeld(held);
+        _import?.ReportHeld(held);
     }
 
     // Places and publishes a root of the load of the entity type of the table, whose last mutation is given and
@@ -541,7 +542,7 @@ internal sealed class ReceivedChanges
     private bool TryPrepareWrite(EntityTable table, ulong lastMutation, uint memberMark, ref SequenceReader<byte> rest, bool validateOnly = false)
     {
         var layout = table.Layout;
-        var received = _import.Check(ref rest, layout);
+        var received = _import!.Check(ref rest, layout);
         var key = KeyOf(table, received);
 
         NameOnce(table, key);
@@ -786,7 +787,7 @@ internal sealed class ReceivedChanges
     }
 
     // Under the lock of the writes, before an attempt takes ownership of any change.
-    // If either allocation fails, the receiver still has no scratch for that attempt.
+    // If an allocation fails, the receiver still has no scratch for that attempt.
     private void PrepareScratch()
     {
         if (_prepared is not null)
@@ -795,6 +796,7 @@ internal sealed class ReceivedChanges
         }
 
         _beforeScratchAllocation?.Invoke();
+        _import ??= new BlockImport(_arena);
         var prepared = new List<PreparedChange>();
         var keys = new TransactionKeys(0, _arena.Budget);
         _prepared = prepared;
@@ -802,13 +804,14 @@ internal sealed class ReceivedChanges
     }
 
     // At the end of the connection to the master: the scratch and the import are let go of, with their
-    // charge.
+    // charge. The first attempt on the next connection makes both anew (PrepareScratch).
     public void ReleaseTransferBacking()
     {
         lock (_writes)
         {
             ReleaseScratch();
-            _import.Dispose();
+            _import?.Dispose();
+            _import = null;
         }
     }
 
@@ -847,7 +850,7 @@ internal sealed class ReceivedChanges
     }
 
     // The key of a checked root, read where the root holds it and hashed under the seed of this instance.
-    private EntityKey KeyOf(EntityTable table, in ReceivedRoot received) => ReceivedKey.Of(table, _import, received);
+    private EntityKey KeyOf(EntityTable table, in ReceivedRoot received) => ReceivedKey.Of(table, _import!, received);
 
     // The effect names its key (docs/design/milestone-1-engine-contract.md, "Applying what a child receives",
     // "Each key once"), whether the rule then prepares or skips its state, so a key named again after a skipped

@@ -41,7 +41,7 @@ internal static class MasterAndChildSample
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.Unavailable)
         {
             Console.WriteLine("Ada's insert did not run. A queue timeout can leave the child connected.");
-            Console.WriteLine("If writes keep failing, dispose of this child and open a new one.");
+            Console.WriteLine("Submit it again once the child is connected. It connects again by itself.");
             return;
         }
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.IndeterminateOutcome)
@@ -93,8 +93,8 @@ internal static class MasterAndChildSample
         }
 
         // Inspecting the child never contacts the master. A connected child can still lag.
-        // After opening, the child allows 30 seconds by default without a byte from its master
-        // (PeerSilenceTimeout). An idle master sends a heartbeat every 10 seconds.
+        // After opening, the child allows 20 seconds by default without a byte from its master
+        // (PeerSilenceTimeout). An idle master sends it a heartbeat after a third of that time.
         var live = child.GetLocalStatus();
         Console.WriteLine($"At {live.ObservedAtUtc:u} the {live.Role} was {live.Connection} at {live.Position}.");
 
@@ -123,8 +123,7 @@ internal static class MasterAndChildSample
 
         Console.WriteLine($"It still has Grace's local record at position {local.Position}. {child.Set<User>().Get(2)}");
         Console.WriteLine("Local reads can be out of date. Wait for the position of a write when a read must include it.");
-        Console.WriteLine("If the master is still available, open a new child to resume replication.");
-        Console.WriteLine("Closing this in-memory master ended its history.");
+        Console.WriteLine("The child keeps trying to reach its master. ReconnectSample shows what happens when one is back.");
 
         try
         {
@@ -161,7 +160,7 @@ internal static class MasterAndChildSample
 
         options.Validate();
         Console.WriteLine("The master allows 48 MiB beyond the largest pending write and one minute to confirm it.");
-        Console.WriteLine("If the child falls behind and disconnects, reopen it to resume replication.");
+        Console.WriteLine("A child that falls further behind is disconnected, and may then need a new load.");
         Console.WriteLine();
     }
 

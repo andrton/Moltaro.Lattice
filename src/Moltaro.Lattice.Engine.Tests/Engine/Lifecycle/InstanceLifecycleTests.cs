@@ -91,22 +91,6 @@ public sealed class InstanceLifecycleTests
     }
 
     [Fact]
-    public void The_loss_of_the_master_is_no_public_state_and_refuses_no_read()
-    {
-        var lifecycle = new InstanceLifecycle(this);
-        lifecycle.Enter(LatticeDatabaseStateEnum.Ready);
-
-        lifecycle.Lose();
-
-        var state = lifecycle.Read();
-
-        Assert.True(state.IsLost);
-        Assert.Equal(LatticeDatabaseStateEnum.Ready, state.State);
-        Assert.False(state.RefusesReads);
-        state.ThrowForRead();
-    }
-
-    [Fact]
     public void A_read_is_refused_with_Unavailable_after_a_fault_and_with_ObjectDisposedException_once_closed()
     {
         var lifecycle = new InstanceLifecycle(this);

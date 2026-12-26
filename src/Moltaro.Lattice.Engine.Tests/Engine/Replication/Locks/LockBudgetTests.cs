@@ -20,6 +20,7 @@ public sealed class LockBudgetTests
     {
         const int Count = 8;
         var allocator = new CountingNativeAllocator();
+        var delivery = new ControlledTime();
         using var held = new HeldEngineCallback();
         await using var master = await OpenMasterAsync(PieceSchema.Schema);
         var alone = master.Budget.Charged;
@@ -27,6 +28,7 @@ public sealed class LockBudgetTests
         await using var child = await OpenChildAsync(relay.Address, new EngineTestInputs
         {
             Allocator = allocator,
+            DeliveryTime = delivery,
             DisableBackgroundMaintenance = true,
             BeforeChildSendAdmission = bytes =>
             {
@@ -71,7 +73,7 @@ public sealed class LockBudgetTests
         }
 
         await DisconnectedAsync(child);
-        await child.FollowingTask!.WaitAsync(Bound);
+        await PausesAsync(child, delivery);
         foreach (var call in calls)
         {
             if (cutBeforeDelivery)

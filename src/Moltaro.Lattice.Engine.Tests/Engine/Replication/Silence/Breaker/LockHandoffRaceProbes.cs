@@ -40,8 +40,9 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
         var kept = 0;
         for (var round = 1; round <= Rounds; round++)
         {
+            var waits = new ControlledTime();
             await using var link = SeveredLink.Start(master.ListenUri!);
-            await using var old = await OpenStandingStillAsync(link.Address);
+            await using var old = await OpenStandingStillAsync(link.Address, waits);
             await using var held = await old.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
 
             // The master has the confirmation of this change by each child, the last that either owes it.
@@ -80,7 +81,7 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
                 await held.DisposeAsync().AsTask().WaitAsync(Bound);
             }
 
-            await ExpectFinalAsync(master, other, await waiting.WaitAsync(Bound), write, round, batch, survived);
+            await ExpectFinalAsync(master, other, await waiting.WaitAsync(Bound), write, waits, round, batch, survived);
             await old.DisposeAsync().AsTask().WaitAsync(Bound);
             await MasterServesAsync(master, children: 1);
         }
@@ -177,7 +178,10 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
         await using var other = await OpenStandingStillAsync(master.ListenUri!);
         for (var round = 1; round <= Rounds; round++)
         {
-            await using var old = await OpenStandingStillAsync(master.ListenUri!);
+            // Behind a link the old holder stays without its master.
+            var waits = new ControlledTime();
+            await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
+            await using var old = await OpenStandingStillAsync(link.Address, waits);
             await using var held = await old.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
             var waiting = await QueueAsync(other, operations);
             Volatile.Write(ref storing, true);
@@ -185,7 +189,7 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
             var write = WriteAsync(old, round, batch);
             var grant = await waiting.WaitAsync(Bound);
             Volatile.Write(ref storing, false);
-            await ExpectFinalAsync(master, other, grant, write, round, batch, survived: false);
+            await ExpectFinalAsync(master, other, grant, write, waits, round, batch, survived: false);
             await DisconnectedAsync(old);
             Assert.True(held.LockLostToken.IsCancellationRequested);
         }
@@ -193,10 +197,11 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
         output.WriteLine($"{Rounds} rounds: the write was registered before the end in {accepted}, and the store refused {refused}.");
     }
 
-    private static Task<EngineDatabase> OpenStandingStillAsync(Uri address) =>
-        ReplicationNodes.OpenChildAsync(ChildOptions(address), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+    private static Task<EngineDatabase> OpenStandingStillAsync(Uri address, ControlledTime? waits = null) =>
+        ReplicationNodes.OpenChildAsync(ChildOptions(address), new EngineTestInputs { ChildSilenceTime = new ControlledTime(), PositionWaitTime = waits });
 
-    private static async Task ExpectFinalAsync(EngineDatabase master, EngineDatabase other, ILatticeLockHandle grant, Task write, int round, bool batch, bool survived)
+    private static async Task ExpectFinalAsync(EngineDatabase master, EngineDatabase other, ILatticeLockHandle grant, Task write, ControlledTime waits,
+        int round, bool batch, bool survived)
     {
         var pieces = other.Set<PieceSchema.Piece>();
         var first = pieces.Get(1000L + round) is not null;
@@ -205,6 +210,11 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
         Assert.Equal(first && batch, second);
         LatticeErrorEnum? error = null;
         LatticePosition? committed = null;
+
+        // A child that knows its write committed waits for the change until the time of the wait is up, over its loss.
+        await Eventually.HoldsAsync(() => write.IsCompleted || waits.ArmedTimers == 1, "The write neither ended nor waits for its change.");
+        waits.Advance(Bound);
+        waits.DeliverDueTimers();
         try
         {
             await write.WaitAsync(Bound);

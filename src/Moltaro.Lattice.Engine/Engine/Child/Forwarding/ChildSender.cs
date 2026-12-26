@@ -23,6 +23,8 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
 
     public bool Ended => pending.Ended;
 
+    public CancellationToken Disconnected => pending.Disconnected;
+
     internal int QueuedCount => pending.QueuedCount;
 
     public bool TryQueue(ForwardedCall call, CancellationToken cancellationToken)

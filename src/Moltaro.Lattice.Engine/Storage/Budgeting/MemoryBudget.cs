@@ -96,9 +96,9 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
     // take the blocks the arena holds for it (Storage.Arena.HoldNodeBlocks).
     public bool TryReserveWithinLimit(long bytes) => TryReserve(bytes, lendsReserve: false);
 
-    // Sets how a child gives back what it keeps idle, once, before the child is Ready. The action takes only a lock
-    // that is held for work in memory, and may be called from any thread.
-    public void KeepIdle(Action returnIdle) => Volatile.Write(ref _returnIdle, returnIdle);
+    // Sets how a child gives back what the connection to its master keeps idle; null when that connection ends. The
+    // action takes only a lock that is held for work in memory, and may be called from any thread.
+    public void KeepIdle(Action? returnIdle) => Volatile.Write(ref _returnIdle, returnIdle);
 
     // TryReserve for a write, a lookup or a lock request of a child, which comes before what the child keeps idle:
     // refused, the child first gives that back (KeepIdle) and the reservation is tried once more. Never called by the
@@ -407,6 +407,22 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
         Reserve(bytes);
         Headroom = bytes;
         _deleteReserve = deleteReserve;
+    }
+
+    // For a child whose master has other leaderships than the headroom was reserved for: reserves what they take more, or
+    // releases what they take less. BudgetRefusedException, with nothing changed, when the budget cannot hold them.
+    public void ChangeHeadroom(long difference)
+    {
+        if (difference > 0)
+        {
+            Reserve(difference);
+        }
+        else if (difference < 0)
+        {
+            Release(-difference);
+        }
+
+        Headroom += difference;
     }
 
     // Opens the reserve for one delete on this thread until CloseReserve (docs/design/write-path.md, "The refusal";

@@ -49,9 +49,6 @@ internal sealed class FrameConnection : IDisposable
 
     private int _end;
 
-    // The bytes of the frames taken so far, in the stream of the peer.
-    public long TakenBytes { get; private set; }
-
     // The frames added and not sent yet. The full buffer holds an Applied and the largest frame
     // (Protocol.AppliedAndMaxFrame), which a child's sender adds before one send, and never grows: a caller
     // that adds several frames asks Fits before each and sends what waits, so a full budget never refuses a
@@ -199,13 +196,9 @@ internal sealed class FrameConnection : IDisposable
         return false;
     }
 
-    // How far the stream of the peer has arrived, in bytes: the frames taken, the bytes received and not taken,
-    // and those the system holds for the next receive, of which Windows may count none though some wait.
-    // ObjectDisposedException once the connection has ended.
-    public long ArrivedBytes => TakenBytes + (_end - _start) + _socket.Available;
-
-    // For the tests of the engine: whether a receive would return at once, as it does while bytes wait.
-    internal bool HoldsUnreceived => _socket.Poll(0, SelectMode.SelectRead);
+    // Whether a receive would return at once, as it does while bytes wait in the system, and at the end of the stream or
+    // a reset. ObjectDisposedException once the connection has ended.
+    public bool HoldsUnreceived => _socket.Poll(0, SelectMode.SelectRead);
 
     // The bytes of the frames added and not sent yet.
     public int PendingBytes => _outgoing.WrittenCount;
@@ -348,6 +341,33 @@ internal sealed class FrameConnection : IDisposable
         }
     }
 
+    // After a receive that was cancelled: whether the end of the peer's stream has arrived. What stands before it is
+    // dropped. A peer that has ended sends nothing more, so its end stands right behind the bytes that are here now.
+    public bool PeerHasEnded()
+    {
+        try
+        {
+            var unread = _socket.Available;
+
+            while (unread >= 0 && HoldsUnreceived)
+            {
+                var read = _socket.Receive(_received);
+                if (read == 0)
+                {
+                    return true;
+                }
+
+                unread -= read;
+            }
+        }
+        catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
+        {
+            // The connection was lost, or this side has ended it.
+        }
+
+        return false;
+    }
+
     // Ends the connection by a reset, without the closing handshake of TCP, so that no end of the
     // connection waits on this side of it: what the close of a node does to its connections, so that its
     // port is free as soon as they are gone. Bytes not sent yet are dropped.
@@ -381,12 +401,13 @@ internal sealed class FrameConnection : IDisposable
         }
     }
 
-    // Ends the connection in order: what was sent arrives, then the end.
+    // Ends the connection in order: what was sent arrives, then the end. Only the sending side is shut down: to
+    // shut down the other one while bytes of the peer lie unread resets the connection, and the peer never reads the end.
     public void Dispose()
     {
         try
         {
-            _socket.Shutdown(SocketShutdown.Both);
+            _socket.Shutdown(SocketShutdown.Send);
         }
         catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
         {
@@ -447,7 +468,6 @@ internal sealed class FrameConnection : IDisposable
         _expected++;
         frame = new ReceivedFrame(header, _received.AsMemory(_start + Protocol.HeaderSize, (int)payload.Length));
         _start += (int)reader.Consumed;
-        TakenBytes += reader.Consumed;
 
         return true;
     }

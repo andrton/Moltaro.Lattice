@@ -15,10 +15,13 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 // attempt publishes its write; between two attempts the thread waits outside every lock of the engine.
 internal static class NothingRegistered
 {
-    public static Task ExpectAsync(EngineDatabase master, long id) =>
-        ExpectAsync(master, async () => await master.Set<PieceSchema.Piece>().UpsertAsync(PieceSchema.Of(id, name: 8)));
+    public static Task ExpectAsync(EngineDatabase master, long id, ControlledTime? delivery = null) =>
+        ExpectAsync(master, async () => await master.Set<PieceSchema.Piece>().UpsertAsync(PieceSchema.Of(id, name: 8)), delivery);
 
-    public static async Task ExpectAsync(EngineDatabase master, Func<Task> write)
+    // For a child whose connection failed the master keeps a claim for its SlowPeerTimeout, 30 s by default. A test that
+    // gave its master a clock of delivery gives it here too: once the master holds nothing but claims, the clock moves on
+    // by that time. It stands still while a child is connected, so it ends no connection.
+    public static async Task ExpectAsync(EngineDatabase master, Func<Task> write, ControlledTime? delivery = null)
     {
         var waited = Stopwatch.StartNew();
 
@@ -33,12 +36,27 @@ internal static class NothingRegistered
                 return;
             }
 
+            if (delivery is not null && HoldsOnlyClaims(master))
+            {
+                delivery.Advance(master.Parts!.Delivery.PeerTimeout);
+                delivery.DeliverDueTimers();
+            }
+
             if (waited.Elapsed > Bound)
             {
                 Assert.Fail($"Within the bound the master still holds {counters.ActiveCaptures} captures and {counters.PendingDeliveryBytes} bytes for delivery: a child that has gone is still registered on it.");
             }
 
             await Task.Delay(1);
+        }
+    }
+
+    private static bool HoldsOnlyClaims(EngineDatabase master)
+    {
+        var delivery = master.Parts!.Delivery;
+        lock (delivery.Writes)
+        {
+            return delivery.ClaimCount == delivery.CursorCount;
         }
     }
 }

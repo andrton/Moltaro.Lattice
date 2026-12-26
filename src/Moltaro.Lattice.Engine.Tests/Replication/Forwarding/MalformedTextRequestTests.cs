@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
@@ -21,7 +22,8 @@ public sealed class MalformedTextRequestTests
     [MemberData(nameof(Damages))]
     public async Task Request_whose_root_carries_a_Dictionary_text_in_another_form_ends_the_connection_and_is_never_executed(string damage)
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(MarkedTextRoot.Schema);
+        var delivery = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(MarkedTextRoot.Schema, new EngineTestInputs { DeliveryTime = delivery });
         var texts = master.Set("Regional");
         await texts.InsertAsync(MarkedTextRoot.RecordOf(texts.EntityType, "code", MarkedTextRoot.RegionFor(damage)));
         Assert.True(texts.TryGet("code", out _, out var revision));
@@ -36,7 +38,7 @@ public sealed class MalformedTextRequestTests
         await child.SendRequestAsync(1, ForwardPayload.Request(ForwardPayload.Upsert, MarkedTextRoot.TypeId, ForwardPayload.KeyOf("code"), root));
 
         Assert.Null(await child.ReceiveReplyOrTheEndAsync(1));
-        await NothingRegistered.ExpectAsync(master, () => UpsertFillerAsync(master));
+        await NothingRegistered.ExpectAsync(master, () => UpsertFillerAsync(master), delivery);
 
         Assert.True(texts.TryGet("code", out var code, out var after));
         Assert.Equal(revision, after);

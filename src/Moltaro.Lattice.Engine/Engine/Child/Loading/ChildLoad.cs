@@ -42,13 +42,15 @@ internal static class ChildLoad
 
     // What the open of a child reports for what ended it: its own token, and a close that came while the open
     // waited, OperationCanceledException — the caller has no instance yet that could be unavailable, and
-    // closing it withdraws the request to open; an address it cannot use, InvalidConfiguration; everything
-    // that ends the open because of the master, Unavailable with the reason in the message. Closing says
-    // whether the close of the instance has begun.
+    // closing it withdraws the request to open, also when the connection broke before the open saw either; an address
+    // it cannot use, InvalidConfiguration; everything that ends the open because of the master, Unavailable with the
+    // reason in the message. Closing says whether the application has begun to close the instance.
     public static Exception OpenFailure(Exception exception, CancellationToken cancellationToken, bool closing, Uri? masterUri, TimeSpan openTimeout) => exception switch
     {
         OperationCanceledException when cancellationToken.IsCancellationRequested => exception,
-        OperationCanceledException or ObjectDisposedException when closing =>
+        IOException or SocketException or ObjectDisposedException when cancellationToken.IsCancellationRequested =>
+            new OperationCanceledException("The open was cancelled.", exception, cancellationToken),
+        OperationCanceledException or IOException or SocketException or ObjectDisposedException when closing =>
             new OperationCanceledException("The instance was closed while it opened.", exception),
         LatticeException { Error: LatticeErrorEnum.Unavailable or LatticeErrorEnum.InvalidConfiguration } => exception,
         BudgetRefusedException => new LatticeException(LatticeErrorEnum.Unavailable,

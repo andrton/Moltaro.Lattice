@@ -141,7 +141,9 @@ public sealed class HeartbeatSendProbes
                 break;
         }
 
+        // The child tries to come back, on a timer of its own, until it closes.
         await BoundedWait.ForAsync(following, "The following of the child");
+        await BoundedWait.ForAsync(child.CloseAsync().AsTask(), "The close of the child");
         Assert.Equal(0, signs.Time.LiveTimers);
         Assert.Equal(0, delivery.LiveTimers);
         await MasterServesAsync(master, children: 0);

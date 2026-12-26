@@ -78,7 +78,8 @@ public sealed class ChildCloseTests
     [Fact]
     public async Task Writes_not_taken_by_the_sender_or_sent_only_in_part_end_in_Unavailable_when_the_child_closes()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        var delivery = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { DeliveryTime = delivery });
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address);
         var pieces = child.Set<PieceSchema.Piece>();
@@ -98,7 +99,7 @@ public sealed class ChildCloseTests
 
         // What the link held of the request reaches the master, and then the end of the connection.
         link.Release();
-        await NothingRegistered.ExpectAsync(master, 100);
+        await NothingRegistered.ExpectAsync(master, 100, delivery);
         Assert.Null(master.Set<PieceSchema.Piece>().Get(1L));
         Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));
     }

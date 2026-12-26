@@ -20,8 +20,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 //   although its connection ended. The persistence step of the master holds it (HeldPersistence) while a
 //   link between the two (LoopbackLink) is cut; released, the master has executed it.
 // - The same, when the connection ends in order without the frame Closed: IndeterminateOutcome too.
-// - The connection ends while a write holds its reply and waits for its application: the call ends at
-//   once in SynchronizationTimeout with the committed position.
+// - The connection ends while a write holds its reply and waits for its application: the call waits on, and
+//   ends at its own time in SynchronizationTimeout with the committed position.
 // - A child without a connection to its master refuses a write with Unavailable: here
 //   one that stopped following because a transaction it received was not valid, which a relay
 //   (FrameRelay) damaged; it ends its connection, and a write through it afterwards changes nothing on the
@@ -31,7 +31,8 @@ public sealed class LostConnectionTests
     [Fact]
     public async Task Connection_that_ends_while_the_child_sends_a_request_gives_Unavailable_and_the_master_executes_nothing()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        var delivery = new ControlledTime();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { DeliveryTime = delivery });
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address);
         await link.HoldOnceAcknowledgedAsync();
@@ -43,7 +44,7 @@ public sealed class LostConnectionTests
         var exception = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
 
         Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
-        await NothingRegistered.ExpectAsync(master, 100);
+        await NothingRegistered.ExpectAsync(master, 100, delivery);
         Assert.Null(master.Set<PieceSchema.Piece>().Get(1L));
         Assert.Equal(LatticeDatabaseStateEnum.Ready, child.State);
     }
@@ -112,14 +113,16 @@ public sealed class LostConnectionTests
         }
     }
 
-    // A write that holds its reply and waits for its application when the connection ends: the position
-    // cannot arrive any more, so the wait ends at once, with SynchronizationTimeout and the position the
-    // master committed the write at, long before the timeout of an hour. A relay holds back the transaction
-    // of the write, so that the child takes the reply and waits; the next transaction of the master then
-    // does not follow the one the child applied last, the child refuses it and ends its connection.
+    // A write that holds its reply and waits for its application when the connection ends: the position can
+    // arrive once the child is back, which the relay does not let it be here, so the wait goes on until its
+    // time is up, with SynchronizationTimeout and the position the master committed the write at. The relay
+    // holds back the transaction of the write, so that the child takes the reply and waits; the next
+    // transaction of the master then does not follow the one the child applied last, the child refuses it and
+    // ends its connection.
     [Fact]
-    public async Task Write_that_has_its_reply_ends_at_once_in_SynchronizationTimeout_with_its_committed_position_when_the_connection_ends()
+    public async Task Write_that_has_its_reply_waits_on_when_the_connection_ends_and_ends_in_SynchronizationTimeout_with_its_committed_position()
     {
+        var waits = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         var dropsTheNextTransaction = false;
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
@@ -132,7 +135,8 @@ public sealed class LostConnectionTests
             Volatile.Write(ref dropsTheNextTransaction, false);
             return [];
         });
-        await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildWaitingBeyondTheBound(relay.Address), new EngineTestInputs());
+        await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildWaitingBeyondTheBound(relay.Address),
+            new EngineTestInputs { PositionWaitTime = waits });
 
         // Named before the write, from what the child has applied: a write is visible to a read on its
         // master before the master's position moves, so a position read after the write may not be its own.
@@ -142,8 +146,13 @@ public sealed class LostConnectionTests
         var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
         await Eventually.HoldsAsync(() => master.Set<PieceSchema.Piece>().Get(1L) is not null, "The master did not execute the write.");
 
+        await Eventually.HoldsAsync(() => waits.ArmedTimers == 1, "The write did not begin its wait for its application.");
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, name: 8));
         await relay.ChildEndedAsync();
+        await child.FollowingTask!.WaitAsync(Bound);
+        Assert.False(writing.IsCompleted);
+        waits.Advance(ReplicationNodes.BeyondTheBound);
+        waits.DeliverDueTimers();
 
         var exception = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
 

@@ -48,10 +48,11 @@ internal static class ConnectionProbe
         return weak;
     }
 
-    // How far the streams of the children have arrived at the master, in bytes, over every connection the listener
-    // runs: what a pause of the reading counts as arrived during it (FrameConnection.ArrivedBytes).
-    public static long Arrived(EngineDatabase master) =>
-        Connections(master).Sum(connection => Frames(connection).ArrivedBytes);
+    // The bytes the master has received and not taken, over every connection the listener runs. While the reading pauses
+    // they only grow, until the room of the buffer is full (FrameConnection.ReceiveAheadAsync).
+    public static long Unread(EngineDatabase master) => Connections(master).Sum(connection => Unread(Frames(connection)));
+
+    public static int Unread(FrameConnection frames) => PlaceOf(frames, "_end") - PlaceOf(frames, "_start");
 
     // Whether some connection of the listener has ended (ChildConnection._ended).
     public static bool AnyEnded(EngineDatabase master) =>
@@ -78,6 +79,9 @@ internal static class ConnectionProbe
 
         Assert.All(weak, reference => Assert.False(reference.IsAlive, $"A {reference.Target?.GetType().Name} of an ended connection is still reachable."));
     }
+
+    private static int PlaceOf(FrameConnection frames, string field) =>
+        (int)typeof(FrameConnection).GetField(field, Private)!.GetValue(frames)!;
 
     public static FrameConnection Frames(ChildConnection connection) =>
         (FrameConnection)typeof(ChildConnection).GetField("_connection", Private)!.GetValue(connection)!;

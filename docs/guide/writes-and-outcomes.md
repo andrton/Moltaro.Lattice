@@ -181,9 +181,9 @@ write refused before it got one: it never executed.
   [repeating the original request](#repeating-the-original-request) shows. If an earlier
   attempt with that ID did run, the repeat returns its outcome instead of running it
   twice. Submit a write without an ID again as a new write. On a child, check
-  `GetLocalStatus().Connection` first: a `Disconnected` child does not reconnect by itself,
-  so open a new child and repeat through it
-  ([master and children](replication.md#when-a-child-falls-behind-or-disconnects)).
+  `GetLocalStatus()` first: a `Disconnected` child connects again by itself, so repeat once it
+  is `Connected`. With the `Reason` `ReloadRequired` or `MasterRefused` it does not come back
+  without you ([master and children](replication.md#when-a-child-falls-behind-or-disconnects)).
 - **`Closed`.** The instance was closed while the write waited. Repeat on an open instance.
 - **Any other state.** The instance is not open yet. Call `OpenAsync`, or await the call
   already made, then repeat.
@@ -288,10 +288,10 @@ only while it waits in the queue.
   executed.
 
 After a confirmed commit the child waits separately for local application, up to
-`SynchronizationTimeout`. If that wait fails, or the child closes, faults or loses its
-connection first, the write ends in `SynchronizationTimeout` with its `CommittedPosition`. Do
-not submit the write again; wait for that position on a node of the same history before a
-dependent read.
+`SynchronizationTimeout`, 10 seconds by default. Losing the master does not end this wait: the
+write succeeds if the child is back in time. If the time runs out, or the child closes or faults
+first, the write ends in `SynchronizationTimeout` with its `CommittedPosition`. Do not submit the
+write again; wait for that position on a node of the same history before a dependent read.
 
 Increase the child's `SlowPeerTimeout` (at most one day) if large batches routinely need more
 time; a stalled write is then detected later. Raise the master's `OperationRetention` with it,

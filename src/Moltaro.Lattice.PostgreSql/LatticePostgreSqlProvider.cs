@@ -1,3 +1,4 @@
+using System.Data;
 using System.Data.Common;
 using System.Text;
 using Npgsql;
@@ -122,9 +123,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         Exception? refusal = null;
         try
         {
-            // On failure dropping this unpooled connection rolls back the transaction
-            // and releases the session lock without another round trip after the deadline. The transaction names
-            // its modes, since it starts before the settings that pin the defaults of a role (SessionSettings).
+            // The transaction names its modes, since it starts before the settings that pin the defaults of a role
+            // (SessionSettings).
             connection = await PostgreSqlSession.ConnectAsync(_connectionString,
                 "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE;", cancellationToken).ConfigureAwait(false);
             var session = await AcquireAsync(connection, initialCatalog, Check, leadershipNonce, cancellationToken).ConfigureAwait(false);
@@ -136,25 +136,11 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         }
         catch (Exception error)
         {
+            // The caller gets why the open failed, also when it is cancelled during the release.
+            var cancelled = cancellationToken.IsCancellationRequested;
             if (connection is not null)
             {
-                try
-                {
-                    // The store of a refused open is free when the open returns, as after a close.
-                    if (ReferenceEquals(error, refusal))
-                    {
-                        await PostgreSqlSession.UnlockAsync(connection, cancellationToken).ConfigureAwait(false);
-                    }
-                }
-                catch (Exception unlocking) when (unlocking is NpgsqlException or OperationCanceledException)
-                {
-                    // Dropping the connection frees the store a moment later. The refusal is what the caller gets,
-                    // even when the open was cancelled meanwhile: the engine decided before the release.
-                }
-                finally
-                {
-                    await connection.DisposeAsync().ConfigureAwait(false);
-                }
+                await ReleaseAsync(connection, cancellationToken).ConfigureAwait(false);
             }
 
             if (error is LatticeException or OperationCanceledException || ReferenceEquals(error, refusal))
@@ -162,7 +148,11 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                 throw;
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancelled)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+
             throw new LatticeException(LatticeErrorEnum.Unavailable,
                 $"Could not open the PostgreSQL store '{_schemaName}'.", error);
         }
@@ -182,6 +172,31 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         }
     }
 
+    // The store of an open that failed is free when the open returns, as after a close, while the connection still answers.
+    // Its transaction ends first: it may hold the row of the leadership. Once the open is cancelled or out of time,
+    // dropping the connection frees the store a moment later.
+    private static async Task ReleaseAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using (connection.ConfigureAwait(false))
+        {
+            if (connection.FullState != ConnectionState.Open)
+            {
+                return;
+            }
+
+            try
+            {
+                await using var rollback = new NpgsqlCommand("ROLLBACK", connection);
+                await rollback.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                await PostgreSqlSession.UnlockAsync(connection, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // The caller gets the failure of the open.
+            }
+        }
+    }
+
     private async Task<PostgreSqlSession> AcquireAsync(NpgsqlConnection connection, ReadOnlyMemory<byte>? initialCatalog,
         Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce, CancellationToken cancellationToken)
     {
@@ -192,7 +207,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             FROM pg_namespace WHERE nspname::text COLLATE "C" = $1
             """, connection);
         acquire.Parameters.AddWithValue(_schemaName);
-        var acquired = await acquire.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        var acquired = await acquire.ReadScalarAsync(cancellationToken).ConfigureAwait(false);
         if (acquired is false)
         {
             throw Occupied();
@@ -221,7 +236,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             throw Occupied();
         }
 
-        if (await acquire.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
+        if (await acquire.ReadScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
         {
             throw Occupied();
         }
@@ -276,7 +291,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         await tables.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await using var install = new NpgsqlCommand($"INSERT INTO {_quotedSchema}.catalog VALUES ($1) RETURNING data", connection);
         install.Parameters.AddWithValue(initialCatalog.Value);
-        var catalog = (byte[])(await install.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+        var catalog = (byte[])(await install.ReadScalarAsync(cancellationToken).ConfigureAwait(false))!;
         var head = new LatticePersistenceHead(0, 0, default, new[] { first });
         return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, first.Number, head, 0, 0, [0]);
     }
@@ -337,7 +352,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             """, connection);
         layout.Parameters.AddWithValue(_schemaName);
         layout.Parameters.AddWithValue((decimal)PostgreSqlSession.PartitionSpan);
-        if (await layout.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
+        if (await layout.ReadScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
         {
             throw Incomplete();
         }
@@ -346,7 +361,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         // its leadership number as they were. The catalog is written only when the store is created, so it is what
         // the open would read after the advance.
         await using var stored = new NpgsqlCommand($"SELECT (SELECT data FROM ONLY {_quotedSchema}.catalog)", connection);
-        if (await stored.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not byte[] catalog)
+        if (await stored.ReadScalarAsync(cancellationToken).ConfigureAwait(false) is not byte[] catalog)
         {
             throw Incomplete();
         }
@@ -367,7 +382,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             SELECT (SELECT number FROM advanced)
             """, connection);
         advance.Parameters.AddWithValue((long)leadershipNonce);
-        if (await advance.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not long number || number >> 32 <= 1)
+        if (await advance.ReadScalarAsync(cancellationToken).ConfigureAwait(false) is not long number || number >> 32 <= 1)
         {
             throw Incomplete();
         }
@@ -401,30 +416,34 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             FROM ONLY {_quotedSchema}.control
             """, connection);
         read.Parameters.AddWithValue(_schemaName);
-        await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.IsDBNull(5) || reader.IsDBNull(6))
-        {
-            throw Incomplete();
-        }
+        return await read.ReadAnswerAsync(ReadSessionAsync, cancellationToken).ConfigureAwait(false);
 
-        var leaderships = reader.GetFieldValue<long[]>(9).Zip(reader.GetFieldValue<decimal[]>(10),
-            (each, start) => new LatticePersistenceLeadership(each, checked((ulong)start))).ToArray();
-        var head = new LatticePersistenceHead(
-            checked((ulong)reader.GetDecimal(0)), reader.GetInt64(1), reader.GetFieldValue<byte[]>(2), leaderships,
-            checked((ulong)reader.GetDecimal(5)), reader.GetFieldValue<byte[]>(6));
-        var partitions = reader.GetFieldValue<decimal[]>(7).Select(lower => checked((ulong)lower)).ToHashSet();
-        var commits = reader.GetInt64(8);
-        var baseTransactions = reader.GetInt64(11);
-        // A store with only rejected operations still depends on the
-        // original admission windows. A zero sequence alone cannot identify a new store.
-        if (head.LastRootId < 0 || reader.GetBoolean(4) || head.BaseSequence > head.Sequence ||
-            (head.AdmissionState.IsEmpty && (head.Sequence != 0 || head.LastRootId != 0 || reader.GetBoolean(3))) ||
-            await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        async Task<PostgreSqlSession> ReadSessionAsync(NpgsqlDataReader reader)
         {
-            throw Incomplete();
-        }
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.IsDBNull(5) || reader.IsDBNull(6))
+            {
+                throw Incomplete();
+            }
 
-        return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, number, head, commits, baseTransactions, partitions);
+            var leaderships = reader.GetFieldValue<long[]>(9).Zip(reader.GetFieldValue<decimal[]>(10),
+                (each, start) => new LatticePersistenceLeadership(each, checked((ulong)start))).ToArray();
+            var head = new LatticePersistenceHead(
+                checked((ulong)reader.GetDecimal(0)), reader.GetInt64(1), reader.GetFieldValue<byte[]>(2), leaderships,
+                checked((ulong)reader.GetDecimal(5)), reader.GetFieldValue<byte[]>(6));
+            var partitions = reader.GetFieldValue<decimal[]>(7).Select(lower => checked((ulong)lower)).ToHashSet();
+            var commits = reader.GetInt64(8);
+            var baseTransactions = reader.GetInt64(11);
+            // A store with only rejected operations still depends on the
+            // original admission windows. A zero sequence alone cannot identify a new store.
+            if (head.LastRootId < 0 || reader.GetBoolean(4) || head.BaseSequence > head.Sequence ||
+                (head.AdmissionState.IsEmpty && (head.Sequence != 0 || head.LastRootId != 0 || reader.GetBoolean(3))) ||
+                await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw Incomplete();
+            }
+
+            return new PostgreSqlSession(connection, _connectionString, _quotedSchema, catalog, number, head, commits, baseTransactions, partitions);
+        }
     }
 
     private LatticeException Occupied() => new(LatticeErrorEnum.Unavailable,

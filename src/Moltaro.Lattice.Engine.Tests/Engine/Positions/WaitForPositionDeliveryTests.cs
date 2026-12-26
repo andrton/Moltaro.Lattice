@@ -12,11 +12,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Positions;
 // Database.WaitForPositionDeliveryTests); these two need the engine:
 // - Unavailable once the database faulted: a fault point of the engine (EngineDatabase.ArmFault,
 //   exception X3) fails the publication of a write, which faults the instance;
-// - SynchronizationTimeout for a position a child has not reached once it has lost its master: a relay
-//   (FrameRelay) drops the transaction of one write, so that the next one does not follow the position of
-//   the child, which then stops following and loses its master (docs/design/milestone-1-engine-contract.md, "Following the master", "Stopping"); the
-//   relay tells when the child has ended its connection, after it marked itself without a master. The
-//   position of that next write is one the child never reaches.
+// - SynchronizationTimeout for a position a child has not reached within the time of the wait, here one
+//   that lost its master: a relay (FrameRelay) drops the transaction of one write, so that the next one
+//   does not follow the position of the child, which then stops following and loses its master
+//   (docs/design/milestone-1-engine-contract.md, "Following the master", "Stopping"). The relay takes one
+//   connection, so the child does not come back and never reaches the position of that next write.
 public sealed class WaitForPositionDeliveryTests
 {
     [Fact]
@@ -56,7 +56,7 @@ public sealed class WaitForPositionDeliveryTests
         var unreached = (await pieces.InsertAsync(PieceSchema.Of(3, name: 10))).Position;
         await relay.ChildEndedAsync();
 
-        var withPosition = child.WaitForPositionAsync(unreached, Bound);
+        var withPosition = child.WaitForPositionAsync(unreached, TimeSpan.FromMilliseconds(50));
 
         await ExpectThroughTheTaskAsync(withPosition, LatticeErrorEnum.SynchronizationTimeout);
     }

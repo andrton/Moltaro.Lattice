@@ -11,8 +11,9 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 public sealed class SilentStoreTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     // The connect timeout of the provider's connections, which bounds the creation of a partition as well, and twice
-    // which the cancel request of Npgsql waits for a server that says nothing.
-    private const int ConnectSeconds = 3;
+    // which the cancel request of Npgsql waits for a server that says nothing: the default of Npgsql, not the minute that
+    // the connection string of the tests gives (PostgreSqlLane).
+    private static readonly int ConnectSeconds = new NpgsqlConnectionStringBuilder().Timeout;
 
     // The sequences of one partition of the journal, 2^18 (docs/design/checkpoint-and-load.md). From the commit that
     // reaches the half of the last partition on, the next one is missing.

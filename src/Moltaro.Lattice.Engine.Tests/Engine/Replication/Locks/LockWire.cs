@@ -41,6 +41,9 @@ internal static class LockWire
     public static bool IsReply(WireFrame frame, LockReplyKindEnum kind) =>
         frame.Kind == Reply && LockCodec.ReadReply(frame.Payload, LeadershipLine.Empty).Kind == kind;
 
+    // A frame that says nothing, in the place of one that a test withholds: the stream stays whole.
+    public static WireFrame Heartbeat(WireFrame frame) => WireFrame.Make(FrameKindEnum.Heartbeat, 0, 0, frame.StreamSequence, []);
+
     // Each acquisition, cancellation and release has exactly one reply.
     public static bool AnsweredEveryRequest(FrameRelay relay) =>
         relay.FromMaster.Count(frame => frame.Kind == Reply) == relay.FromChild.Count(frame => frame.Kind == Request);

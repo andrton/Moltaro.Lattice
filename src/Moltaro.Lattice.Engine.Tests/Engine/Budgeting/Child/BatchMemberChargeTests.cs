@@ -39,11 +39,13 @@ public sealed class BatchMemberChargeTests
         await using var link = HeldChildLink.Start(master.ListenUri!);
         using var held = new HeldEngineCallback();
         var allocator = new CountingNativeAllocator();
+        var delivery = new ControlledTime();
         long body = 0;
         long arrays = 0;
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
         {
             Allocator = allocator,
+            DeliveryTime = delivery,
             DisableBackgroundMaintenance = true,
             BeforeChildWriteAdmission = (_, call) =>
             {
@@ -94,7 +96,7 @@ public sealed class BatchMemberChargeTests
         if (end == "connection")
         {
             await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
-            await child.FollowingTask!.WaitAsync(Bound);
+            await ReplicationNodes.PausesAsync(child, delivery);
             Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));
         }
         else
