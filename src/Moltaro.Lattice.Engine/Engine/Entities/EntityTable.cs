@@ -67,7 +67,7 @@ internal sealed class EntityTable
     // Offset 10,000; a larger round holds retired memory longer for nothing shown.
     public const int EntriesPerRound = 256;
 
-    // This, the next one and the primary index are null once the load has ended (LetGo).
+    // This, the next one, the primary index and the views are null once the load has ended (LetGo).
     private Arena _arena;
 
     private RootTable _roots;
@@ -122,7 +122,7 @@ internal sealed class EntityTable
 
     // What a protected view reads a root through, one for all the tables. A read by key never loads it, so it
     // lies after _indexes.
-    private readonly ResidentViews _views;
+    private ResidentViews _views;
 
     // What the primary index holds, in bytes, and what it is building while it grows. For the publishing
     // thread and the counters.
@@ -161,6 +161,7 @@ internal sealed class EntityTable
         _arena = null!;
         _roots = null!;
         _index = null!;
+        _views = null!;
 
         foreach (var index in _indexes)
         {
