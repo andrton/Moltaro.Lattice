@@ -13,7 +13,8 @@ internal sealed partial class EngineDatabase
             var state = _lifecycle.Read().State;
             var ready = state == LatticeDatabaseStateEnum.Ready;
             var hasBudget = state is not (LatticeDatabaseStateEnum.Created or LatticeDatabaseStateEnum.Closed);
-            var parts = ready ? Volatile.Read(ref _instance)?.Parts : null;
+            var load = Volatile.Read(ref _instance)?.Parts;
+            var parts = ready ? load : null;
             var following = child ? _followingLoop : null;
             var follower = ready ? following?.Current : null;
             var position = parts?.Clock.Position;
@@ -43,6 +44,12 @@ internal sealed partial class EngineDatabase
                 if (loss != LatticeStatusReasonEnum.None && state is LatticeDatabaseStateEnum.Ready or LatticeDatabaseStateEnum.Connecting)
                 {
                     reason = loss;
+                }
+
+                // A view can be inside only in the old load of a child that loads again, which waits for it to leave.
+                if (state == LatticeDatabaseStateEnum.Loading && load is { Epochs.HoldsView: true })
+                {
+                    reason = LatticeStatusReasonEnum.ViewCallback;
                 }
             }
 
