@@ -19,6 +19,7 @@ public sealed class ReloadInterruptedTests
     [Theory]
     [InlineData(ReloadMomentEnum.Asking)]
     [InlineData(ReloadMomentEnum.Answered)]
+    [InlineData(ReloadMomentEnum.Accepted)]
     public async Task A_child_that_loses_the_connection_before_the_first_frame_serves_what_it_has_until_a_later_load_begins(int moment)
     {
         await using var nodes = await ReloadingNodes.OpenAsync();
@@ -191,6 +192,7 @@ public sealed class ReloadInterruptedTests
     [Theory]
     [InlineData(ReloadMomentEnum.Asking)]
     [InlineData(ReloadMomentEnum.Answered)]
+    [InlineData(ReloadMomentEnum.Accepted)]
     [InlineData(ReloadMomentEnum.Marked)]
     [InlineData(ReloadMomentEnum.Swept)]
     [InlineData(ReloadMomentEnum.Freed)]
@@ -207,6 +209,10 @@ public sealed class ReloadInterruptedTests
         if ((ReloadMomentEnum)moment >= ReloadMomentEnum.Marked)
         {
             await nodes.WaitingAsync([reading], Timeout);
+        }
+        else
+        {
+            await reading.WaitAsync(Bound);
         }
 
         nodes.TakeOver(await nodes.OpenMasterAsync(round: 7), round: 7, cut: false);
@@ -226,6 +232,7 @@ public sealed class ReloadInterruptedTests
     [Theory]
     [InlineData(ReloadMomentEnum.Asking)]
     [InlineData(ReloadMomentEnum.Answered)]
+    [InlineData(ReloadMomentEnum.Accepted)]
     [InlineData(ReloadMomentEnum.Marked)]
     [InlineData(ReloadMomentEnum.Swept)]
     [InlineData(ReloadMomentEnum.Freed)]

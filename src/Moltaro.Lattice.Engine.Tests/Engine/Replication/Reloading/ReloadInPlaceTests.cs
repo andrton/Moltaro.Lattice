@@ -140,6 +140,7 @@ public sealed class ReloadInPlaceTests
     [Theory]
     [InlineData(ReloadMomentEnum.Asking)]
     [InlineData(ReloadMomentEnum.Answered)]
+    [InlineData(ReloadMomentEnum.Accepted)]
     public async Task Until_the_first_frame_of_the_new_load_the_child_serves_what_it_has_and_says_that_it_needs_a_load(int moment)
     {
         await using var nodes = await ReloadingNodes.OpenAsync();

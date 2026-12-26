@@ -9,24 +9,27 @@ internal enum ReloadMomentEnum
     // The master has accepted it and begun the load, and the child has not heard it.
     Answered = 2,
 
+    // The answer has gone to the child, and nothing of the load.
+    Accepted = 3,
+
     // The steps of the engine at the end of the old load (ReloadStepEnum).
-    Marked = 3,
+    Marked = 4,
 
-    Swept = 4,
+    Swept = 5,
 
-    Freed = 5,
+    Freed = 6,
 
     // The entities are on their way.
-    Loading = 6,
+    Loading = 7,
 
     // The child has them, and waits for a change made while they were sent.
-    CatchingUp = 7,
+    CatchingUp = 8,
 
     // The steps of the engine at the end of the new load.
-    CaughtUp = 8,
+    CaughtUp = 9,
 
-    Published = 9,
+    Published = 10,
 
     // The reload is over, and the child is Ready.
-    Back = 10,
+    Back = 11,
 }

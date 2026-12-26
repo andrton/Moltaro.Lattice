@@ -396,6 +396,9 @@ internal sealed class ReloadingNodes : ReturningNodes
             case FrameKindEnum.HelloReply:
                 await HoldAsync(ReloadMomentEnum.Answered);
                 break;
+            case FrameKindEnum.Schema:
+                await HoldAsync(ReloadMomentEnum.Accepted);
+                break;
             case FrameKindEnum.Blocks:
                 await HoldAsync(ReloadMomentEnum.Loading);
                 break;
