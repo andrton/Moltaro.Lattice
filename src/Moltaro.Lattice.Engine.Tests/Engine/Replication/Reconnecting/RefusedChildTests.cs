@@ -1,4 +1,5 @@
 using System.Buffers;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -24,6 +25,7 @@ public sealed class RefusedChildTests
     [InlineData("refused role", LatticeStatusReasonEnum.MasterRefused)]
     [InlineData("replied format", LatticeStatusReasonEnum.MasterRefused)]
     [InlineData("refused schema", LatticeStatusReasonEnum.SchemaChanged)]
+    [InlineData("replied schema", LatticeStatusReasonEnum.SchemaChanged)]
     public async Task A_ready_child_that_its_master_does_not_accept_says_why_asks_after_the_longest_pause_and_comes_back_once_it_is_accepted(
         string difference, LatticeStatusReasonEnum reason)
     {
@@ -114,10 +116,12 @@ public sealed class RefusedChildTests
         }
 
         var body = new ArrayBufferWriter<byte>();
-        if (difference == "replied format")
+        if (difference.StartsWith("replied", StringComparison.Ordinal))
         {
             var master = FrameCodec.ReadHelloBody(new ReadOnlySequence<byte>(reply.Payload));
-            FrameCodec.WriteHelloBody(body, master with { WireFormat = master.WireFormat + 1 });
+            FrameCodec.WriteHelloBody(body, difference == "replied format"
+                ? master with { WireFormat = master.WireFormat + 1 }
+                : master with { SchemaFingerprint = ReloadSchema.Schema.Fingerprint });
             return reply.WithPayload(body.WrittenSpan);
         }
 
