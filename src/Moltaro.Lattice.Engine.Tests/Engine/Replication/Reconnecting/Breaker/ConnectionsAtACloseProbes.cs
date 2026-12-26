@@ -20,7 +20,7 @@ public sealed class ConnectionsAtACloseProbes(ITestOutputHelper output)
     // A connection that was not made by then was refused, which the system may try again for seconds.
     private static readonly TimeSpan Refused = TimeSpan.FromMilliseconds(300);
 
-    // With every connection in the reserve the master accepts none after the first, whose peer says nothing: the others wait
+    // With every connection in the reserve the master accepts none after the first, whose peer says no Hello: the others wait
     // in the backlog, and the accept waits for the first one.
     [Theory]
     [InlineData("close", false)]
@@ -89,7 +89,8 @@ public sealed class ConnectionsAtACloseProbes(ITestOutputHelper output)
         Assert.Equal(0, silent);
     }
 
-    // Null when it did not connect, false when it heard nothing.
+    // Null when it did not connect, false when it heard nothing. It says something at once, as a child says its Hello: Linux
+    // can lose a connection between its handshake and a listener that closes, and tells the peer only when it speaks.
     private static async Task<bool?> TellAsync(IPEndPoint address, int spin)
     {
         using var peer = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -107,6 +108,7 @@ public sealed class ConnectionsAtACloseProbes(ITestOutputHelper output)
         try
         {
             using var patience = new CancellationTokenSource(Heard);
+            await peer.SendAsync(new byte[1].AsMemory(), SocketFlags.None, patience.Token);
             await peer.ReceiveAsync(new byte[1].AsMemory(), SocketFlags.None, patience.Token);
             return true;
         }
