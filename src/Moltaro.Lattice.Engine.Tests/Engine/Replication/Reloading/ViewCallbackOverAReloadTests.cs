@@ -46,6 +46,33 @@ public sealed class ViewCallbackOverAReloadTests
         await nodes.ReloadedAsync();
     }
 
+    // A callback should not ask the database anything. One that does waits for the reload, which waits for it: the time of its
+    // read ends that, and the reload goes on.
+    [Fact]
+    public async Task A_view_callback_that_reads_during_a_reload_is_refused_when_the_ReloadReadTimeout_is_up_and_the_reload_goes_on()
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var reads = new EntryReads(nodes.Child);
+        LatticeErrorEnum? refused = null;
+        using var inside = new HeldEngineCallback();
+        var viewing = reads.BeginView(byName: false, () =>
+        {
+            inside.Hold();
+            refused = Assert.Throws<LatticeException>(() => reads.Read("get by class")).Error;
+        });
+        await inside.ReachedAsync(viewing);
+        await nodes.LoseTooMuchAsync();
+        await WaitsForTheCallbackAsync(nodes);
+
+        inside.Release();
+        await nodes.WaitingAsync([viewing], Timeout);
+        nodes.PassReadTime(Timeout);
+
+        Assert.Equal(1, await viewing.WaitAsync(Bound));
+        Assert.Equal(LatticeErrorEnum.Unavailable, refused);
+        await nodes.ReloadedAsync();
+    }
+
     // The close ends the reload and those who wait for it at once, and waits for the callback itself, whose memory it frees.
     [Fact]
     public async Task A_child_closed_while_its_reload_waits_for_a_view_callback_reloads_no_more_and_closes_when_the_callback_returns()

@@ -13,13 +13,15 @@ internal sealed class ReloadSetup
 
     public Func<long>? ReadTimestamps { get; init; }
 
-
     public Action<LatticeOperationId>? OperationSubmitting { get; init; }
 
     public NativeAllocator? Allocator { get; init; }
 
     // The memory of the instance and the size of its segments.
     public ArenaOptions? Arena { get; init; }
+
+    // The pages of the table of the entities the child has, each of RootTable.EntriesPerPage slots.
+    public int? RootPageLimit { get; init; }
 
     // The clock of everything the child waits for but a reload and a position: the pauses between two attempts, the answers
     // and the signs of life of its master.
@@ -31,6 +33,10 @@ internal sealed class ReloadSetup
     public Action? Refused { get; init; }
 
     public Action<ChildSender, ForwardedCall>? BeforeWriteAdmission { get; init; }
+
+    // Called at each load that the master sends after the first one of the child, once the load has begun and before the
+    // child hears of it, in place of the note: what it writes there the child has to catch up with.
+    public Func<EngineDatabase, Task>? DuringEachReload { get; init; }
 
     // The length of the data of an entry.
     public int Data { get; init; } = ReloadSchema.SmallData;

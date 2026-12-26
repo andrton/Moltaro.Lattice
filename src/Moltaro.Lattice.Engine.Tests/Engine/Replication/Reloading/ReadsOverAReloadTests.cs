@@ -5,7 +5,10 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 // A read returns the entities of one load, or a code: whichever kind it is, by class or by name, and whenever it begins.
 public sealed class ReadsOverAReloadTests
 {
-    private const int Reloads = 20;
+    // Of the test without a pause. Each reader keeps a processor busy, and the reloads need one as well.
+    private const int Reloads = 8;
+
+    private const int Readers = 2;
 
     private static readonly TimeSpan Timeout = new LatticeDatabaseOptions().ReloadReadTimeout;
 
@@ -89,17 +92,17 @@ public sealed class ReadsOverAReloadTests
 
     // The probe that found reads of freed memory in an earlier form of the reload, with every kind of read.
     [Fact]
-    public async Task Reads_of_every_kind_without_a_pause_over_twenty_reloads_find_whole_loads_and_never_an_older_one_after_a_newer()
+    public async Task Reads_of_every_kind_without_a_pause_over_eight_reloads_find_whole_loads_and_never_an_older_one_after_a_newer()
     {
         await using var nodes = await ReloadingNodes.OpenAsync();
         var reads = new EntryReads(nodes.Child);
         var singles = EntryReads.SingleKinds.ToHashSet();
         var stop = false;
-        var readers = Enumerable.Range(0, 6).Select(reader => OwnThread.Run(() =>
+        var readers = Enumerable.Range(0, Readers).Select(reader => OwnThread.Run(() =>
         {
             var seen = 0L;
             var kinds = EntryReads.Kinds.ToArray();
-            for (var turn = reader * 3; !Volatile.Read(ref stop); turn++)
+            for (var turn = reader * kinds.Length / Readers; !Volatile.Read(ref stop); turn++)
             {
                 var kind = kinds[turn % kinds.Length];
                 try

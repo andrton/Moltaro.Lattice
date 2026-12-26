@@ -55,6 +55,33 @@ public sealed class RequestsOverAReloadTests
         Assert.Equal(before.Position, status.Result!.Value.Position);
     }
 
+    // A batch is submitted once, whatever becomes of it. The application builds it anew.
+    [Fact]
+    public async Task A_batch_refused_during_a_reload_is_not_submitted_again_and_one_built_anew_commits_after_the_reload()
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var refused = BatchOfTwo();
+        using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
+        await ExpectRefusedAsync(() => refused.CommitAsync().AsTask());
+        held.Release();
+        await nodes.ReloadedAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => refused.CommitAsync().AsTask());
+        await nodes.ExpectNotesAsync(nodes.Master);
+        var written = await BatchOfTwo().CommitAsync().AsTask().WaitAsync(Bound);
+        Assert.Equal(nodes.Master.Position, written.Position);
+        await nodes.ExpectNotesAsync(nodes.Master, 1, 2);
+        await nodes.ExpectNotesAsync(nodes.Child, 1, 2);
+
+        ILatticeWriteBatch BatchOfTwo()
+        {
+            var batch = nodes.Child.CreateWriteBatch();
+            batch.Insert(new Note { Id = 1 });
+            batch.Insert(new Note { Id = 2 });
+            return batch;
+        }
+    }
+
     // The master has committed the write and said so; the change itself comes with the reload.
     [Fact]
     public async Task A_write_that_committed_before_the_loss_ends_with_its_result_once_the_reloaded_child_is_Ready()

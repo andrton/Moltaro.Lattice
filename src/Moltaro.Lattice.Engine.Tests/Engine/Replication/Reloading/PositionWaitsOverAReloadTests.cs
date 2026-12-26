@@ -15,7 +15,10 @@ public sealed class PositionWaitsOverAReloadTests
 {
     private const uint Nonce = 7;
 
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    // Of the waits whose time a test lets pass, and what the first of them has left when the child reloads.
+    private static readonly TimeSpan Patience = TimeSpan.FromHours(1);
+
+    private static readonly TimeSpan Left = TimeSpan.FromMilliseconds(100);
 
     // The masters are MemoryOnly, whose line of leaderships is empty before the reload and after it. One wait names a
     // position the old load had: the child that reloads does not have it yet.
@@ -47,21 +50,41 @@ public sealed class PositionWaitsOverAReloadTests
     {
         await using var nodes = await ReloadingNodes.OpenAsync();
         var missed = Ahead(nodes.Child.Position, 2);
+        var clock = nodes.PositionTime;
         var before = nodes.Child.WaitForPositionAsync(missed, Patience).AsTask();
+        await Eventually.HoldsAsync(() => clock.HasTimerDueIn(Patience), "The first wait armed no timer for its own time.");
+        clock.Advance(Patience - Left);
         using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
         var during = nodes.Child.WaitForPositionAsync(missed, Patience).AsTask();
-        await Eventually.HoldsAsync(() => nodes.PositionTime.TimersDueIn(Patience) == 2, "The waits armed no timers for their own time.");
+        var end = clock.GetUtcNow() + Patience;
+        await Eventually.HoldsAsync(() => (clock.TimersDueIn(Left), clock.TimersDueIn(Patience)) == (1, 1), "The waits armed no timers for the time they have left.");
 
-        nodes.PositionTime.Advance(Patience - Tick);
-        nodes.PositionTime.DeliverDueTimers();
+        Pass(Left - Tick);
         ExpectGoingOn(before, during);
-        nodes.PositionTime.Advance(Tick);
-        nodes.PositionTime.DeliverDueTimers();
+
+        // The reload may have woken the first wait, which read its clock before the clock moved and arms its timer only now, to
+        // fall due later by what it had left. So the clock moves on for a little, and never for a time that begins again.
+        clock.Advance(Tick);
+        await Eventually.HoldsAsync(() =>
+        {
+            Pass(TimeSpan.FromMilliseconds(1));
+            return before.IsCompleted;
+        }, "The first wait goes on when its own time is up.");
         await ErrorAsync(before, LatticeErrorEnum.SynchronizationTimeout);
+
+        Pass(end - Tick - clock.GetUtcNow());
+        ExpectGoingOn(during);
+        Pass(Tick);
         await ErrorAsync(during, LatticeErrorEnum.SynchronizationTimeout);
 
         held.Release();
         await nodes.ReloadedAsync();
+
+        void Pass(TimeSpan later)
+        {
+            clock.Advance(later);
+            clock.DeliverDueTimers();
+        }
     }
 
     // Its first frame tells the child whose history it loads. Until then the wait can still succeed.

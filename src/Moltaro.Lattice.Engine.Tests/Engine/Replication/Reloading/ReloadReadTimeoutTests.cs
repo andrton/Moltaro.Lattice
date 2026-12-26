@@ -126,6 +126,7 @@ public sealed class ReloadReadTimeoutTests
         }
 
         await nodes.ReloadedAsync();
+        await nodes.NoTimersOfReadsAsync();
         using var second = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
         suspended.Release();
         await nodes.WaitingAsync([read], Timeout - BeforeTheLoss);
@@ -153,7 +154,9 @@ public sealed class ReloadReadTimeoutTests
         nodes.Link.Cut();
         await nodes.ReachedAsync(ReloadMomentEnum.Loading, second);
 
+        // The load that failed did not wake the read: it has the one timer it armed when it began to wait.
         await nodes.WaitingAsync([read], Timeout - BeforeTheLoss);
+        Assert.Equal(1, nodes.ReadTime.ArmCount);
         nodes.PassReadTime(Timeout - BeforeTheLoss - Tick);
         ReloadingNodes.ExpectWaiting([read]);
         nodes.PassReadTime(Tick);

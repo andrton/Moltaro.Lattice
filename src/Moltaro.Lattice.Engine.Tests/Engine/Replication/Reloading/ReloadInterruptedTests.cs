@@ -1,5 +1,8 @@
+using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
+using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -62,6 +65,76 @@ public sealed class ReloadInterruptedTests
         nodes.Link.Refusing = false;
         EntryReads.ExpectRound("get by class", 2, await reading.WaitAsync(Bound));
         await applying.WaitAsync(Bound);
+        await nodes.ReloadedAsync();
+        ExpectNothingNamed(nodes);
+    }
+
+    // Told that it needs a load, the child connects for it at once. A load that fails is an attempt that failed like any
+    // other, whether the old data had gone or not.
+    [Theory]
+    [InlineData(FrameKindEnum.HelloReply)]
+    [InlineData(FrameKindEnum.Blocks)]
+    public async Task The_first_connection_for_a_load_comes_at_once_and_after_each_load_that_fails_the_child_pauses_for_longer(ushort lostAt)
+    {
+        await using var nodes = await PausedNodes.OpenAsync(100, 400);
+        await using var next = await OpenMasterAsync();
+        var written = await InsertAsync(next, 2);
+        var failing = true;
+        nodes.Link.FromMaster = (pass, frame) =>
+        {
+            if (pass.Number <= 2 || frame.Kind != (FrameKindEnum)lostAt || !Volatile.Read(ref failing))
+            {
+                return ValueTask.FromResult<WireFrame?>(frame);
+            }
+
+            pass.Cut();
+            return ValueTask.FromResult<WireFrame?>(null);
+        };
+        nodes.Link.LeadTo(next.ListenUri!);
+        nodes.Link.Cut();
+        await ReloadsOf.LoadsAgainAsync(nodes.Link, refusedPass: 2);
+
+        foreach (var pause in new[] { 100, 200, 400, 400 })
+        {
+            await nodes.PassPauseAsync(pause);
+        }
+
+        Volatile.Write(ref failing, false);
+        await nodes.PassPauseAsync(400);
+        await FollowsAtAsync(nodes.Child, written.Position);
+        Assert.Equal([2], KeysOf(nodes.Child));
+    }
+
+    // The read or the callback that the end of the old load waits for keeps that data alive, and the child learns of the loss
+    // once it has left.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_child_that_loses_the_connection_while_the_old_load_waits_for_a_read_loads_from_the_beginning_once_the_read_has_left(bool callback)
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var reads = new EntryReads(nodes.Child);
+        using var inside = new HeldEngineCallback();
+        if (!callback)
+        {
+            nodes.Child.ArmReadSwitch(_ => inside.Hold());
+        }
+
+        var last = callback ? reads.BeginView(byName: false, inside.Hold) : reads.BeginOne("get by class");
+        await inside.ReachedAsync(last);
+        await nodes.LoseTooMuchAsync();
+        await nodes.StepAsync(ReloadStepEnum.Marked);
+
+        nodes.Link.Cut(refusing: true);
+        await nodes.OtherWorkAsync();
+        Assert.Equal([ReloadStepEnum.Marked], nodes.Steps);
+        Assert.False(inside.HasContinued);
+        inside.Release();
+        Assert.Equal(1, await last.WaitAsync(Bound));
+        await nodes.UntilAsync(() => nodes.Says(LatticeDatabaseStateEnum.Connecting, LatticeConnectionStateEnum.Connecting, LatticeStatusReasonEnum.ConnectionLost),
+            () => $"The child that lost its master before its old load had ended is {nodes.Describe()}.");
+
+        nodes.Link.Refusing = false;
         await nodes.ReloadedAsync();
         ExpectNothingNamed(nodes);
     }
@@ -145,8 +218,9 @@ public sealed class ReloadInterruptedTests
         await nodes.ReloadedAsync();
     }
 
-    // The close ends every wait of the reload and of those who wait for it, and gives back the memory of whichever load
-    // there is. The link holds its frame until the child has closed: a close waits for nothing of the master.
+    // The close ends every wait of the reload and of those who wait for it, each as a close ends it at any time, and gives
+    // back the memory of whichever load there is. The link holds its frame until the child has closed: a close waits for
+    // nothing of the master.
     [Theory]
     [InlineData(ReloadMomentEnum.Asking)]
     [InlineData(ReloadMomentEnum.Answered)]
@@ -157,7 +231,7 @@ public sealed class ReloadInterruptedTests
     [InlineData(ReloadMomentEnum.CatchingUp)]
     [InlineData(ReloadMomentEnum.CaughtUp)]
     [InlineData(ReloadMomentEnum.Published)]
-    public async Task A_child_closed_at_any_moment_of_a_reload_ends_every_wait_with_ObjectDisposedException_and_holds_nothing(int moment)
+    public async Task A_child_closed_at_any_moment_of_a_reload_ends_its_reads_with_ObjectDisposedException_and_its_position_waits_with_Unavailable_and_holds_nothing(int moment)
     {
         var memory = new CountingNativeAllocator();
         var setup = new ReloadSetup { Allocator = memory };
@@ -175,7 +249,7 @@ public sealed class ReloadInterruptedTests
             await Assert.ThrowsAsync<ObjectDisposedException>(() => read.WaitAsync(Bound));
         }
 
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => applying.WaitAsync(Bound));
+        await ErrorAsync(applying, LatticeErrorEnum.Unavailable);
         if (IsHeldInTheChild((ReloadMomentEnum)moment))
         {
             Assert.False(closing.IsCompleted, "The close did not wait for the reload, which stands inside the child.");
@@ -185,7 +259,7 @@ public sealed class ReloadInterruptedTests
         await closing.WaitAsync(Bound);
         Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
         memory.ExpectEverythingReturned();
-        Assert.Equal((0, 0, 0), (setup.Time.LiveTimers, nodes.ReadTime.LiveTimers, nodes.PositionTime.LiveTimers));
+        await nodes.NoTimersAsync();
         Assert.Equal(0, child.Budget.Charged);
     }
 

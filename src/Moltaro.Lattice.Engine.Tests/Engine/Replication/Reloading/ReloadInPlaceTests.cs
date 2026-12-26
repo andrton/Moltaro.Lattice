@@ -67,9 +67,45 @@ public sealed class ReloadInPlaceTests
         await ErrorAsync(nodes.Child.WaitForPositionAsync(before, ReplicationNodes.BeyondTheBound).AsTask(), LatticeErrorEnum.HistoryMismatch);
     }
 
-    // The store failed over to a copy that lacks the last change of the first master.
-    [Fact]
-    public async Task A_child_whose_leadership_ended_before_its_position_loads_from_the_next_master_and_its_position_goes_back()
+    // An empty master sends a load of no entity, and a child of one has a load to give up all the same.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task A_child_reloads_into_an_empty_database_and_out_of_one(bool heldOne, bool findsOne)
+    {
+        await using var first = await OpenMasterAsync();
+        await using var next = await OpenMasterAsync();
+        if (heldOne)
+        {
+            await InsertAsync(first, 1);
+        }
+
+        if (findsOne)
+        {
+            await InsertAsync(next, 2);
+        }
+
+        await using var link = ReturningLink.Start(first.ListenUri!);
+        await using var child = await OpenChildAsync(link);
+        Assert.Equal(KeysOf(first), KeysOf(child));
+        link.LeadTo(next.ListenUri!);
+        link.Cut();
+
+        await ReloadsOf.ExpectAsync(child, link, next.Position);
+        Assert.Equal(KeysOf(next), KeysOf(child));
+        var own = await InsertAsync(child, 3).WaitAsync(Bound);
+        Assert.Equal(next.Position, own.Position);
+        Assert.Equal(KeysOf(next), KeysOf(child));
+    }
+
+    // The store failed over to a copy that lacks the last change of the first master. The next master says in its line where
+    // the leadership of the first one ended, also before it has written anything itself: its position then still names that
+    // leadership, at a lower sequence.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_child_whose_leadership_ended_before_its_position_loads_from_the_next_master_and_its_position_goes_back(bool hasWritten)
     {
         var steps = 0;
         var (store, _) = await FailoverNodes.LedByAsync(1);
@@ -83,16 +119,21 @@ public sealed class ReloadInPlaceTests
         await Eventually.AtAsync(child, lost.Position);
 
         await using var next = await FailoverNodes.OpenMasterAsync(standby);
-        var written = await InsertAsync(next, 5);
-        Assert.True(written.Position.Sequence < lost.Position.Sequence);
+        if (hasWritten)
+        {
+            await InsertAsync(next, 5);
+        }
+
+        Assert.Equal(!hasWritten, next.Position.Leadership == lost.Position.Leadership);
+        Assert.True(next.Position.Sequence < lost.Position.Sequence);
         link.LeadTo(next.ListenUri!);
         link.Cut();
 
         await ReloadsOf.ExpectAsync(child, link, next.Position);
-        Assert.Equal([1, 2, 5], KeysOf(child));
+        Assert.Equal(hasWritten ? [1, 2, 5] : [1, 2], KeysOf(child));
         Assert.True(Volatile.Read(ref steps) > 0, "The child came to the position without a reload.");
         FailoverNodes.ExpectRefusedAtOnce(child, lost.Position);
-        FailoverNodes.ExpectApplied(child, written.Position);
+        FailoverNodes.ExpectApplied(child, next.Position);
     }
 
     // Neither the loss nor the refusal nor the connection of the reload takes anything away from a reader.
@@ -190,6 +231,7 @@ public sealed class ReloadInPlaceTests
         var status = await OwnThread.Run(nodes.Child.GetLocalStatus).WaitAsync(Bound);
         Assert.Equal((state, LatticeConnectionStateEnum.Connected, LatticeStatusReasonEnum.None), (status.State, status.Connection, status.Reason));
         Assert.Null(status.Position);
+        await ErrorAsync(OwnThread.Run(() => nodes.Child.Position), LatticeErrorEnum.Unavailable);
         Assert.Equal(state, nodes.Child.State);
         Assert.False(held.HasContinued);
 

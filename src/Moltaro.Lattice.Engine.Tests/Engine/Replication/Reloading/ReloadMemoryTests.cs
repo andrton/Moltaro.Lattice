@@ -2,6 +2,7 @@ using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Storage.Roots;
 using Moltaro.Lattice.TestSupport.Memory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -76,8 +77,7 @@ public sealed class ReloadMemoryTests
         var (limit, load) = await MeasureAsync();
         var memory = new CountingNativeAllocator();
         var refusedAgain = () => { };
-        var setup = Setup(memory, limit, () => refusedAgain());
-        await using var nodes = await ReloadingNodes.OpenAsync(setup);
+        await using var nodes = await OpenAsync(memory, limit, () => refusedAgain());
         var child = nodes.Child;
         var seen = child.Position;
         var reads = new EntryReads(child);
@@ -117,7 +117,7 @@ public sealed class ReloadMemoryTests
 
         async Task ExpectStoppedAsync()
         {
-            await Eventually.HoldsAsync(() => setup.Time.LiveTimers == 0, () => $"The faulted child waits for something: {setup.Time.LiveTimers} timers.");
+            await nodes.NoTimersAsync();
             var status = child.GetLocalStatus();
             Assert.Equal((LatticeDatabaseStateEnum.Faulted, LatticeConnectionStateEnum.Disconnected, LatticeStatusReasonEnum.Memory), (status.State, status.Connection, status.Reason));
             foreach (var kind in EntryReads.Kinds)
@@ -130,6 +130,124 @@ public sealed class ReloadMemoryTests
             await ErrorAsync(child.Locks.AcquireExclusiveAsync(Team).AsTask(), LatticeErrorEnum.Unavailable);
             await ErrorAsync(child.WaitForPositionAsync(seen, ReplicationNodes.BeyondTheBound).AsTask(), LatticeErrorEnum.Unavailable);
             Assert.Equal((0, 0), (nodes.ReadTime.LiveTimers, nodes.PositionTime.LiveTimers));
+        }
+    }
+
+    // The attempts are counted over the whole reload, from the end of the old load until the child is Ready: otherwise a
+    // child whose connection fails now and then would load a database that it cannot hold again and again.
+    [Fact]
+    public async Task A_loss_of_the_connection_between_two_refusals_of_memory_does_not_give_a_reload_more_attempts()
+    {
+        var (limit, load) = await MeasureAsync();
+        await using var nodes = await RefusedAndLostAsync(new CountingNativeAllocator(), limit, load);
+        using var loading = nodes.HoldAt(ReloadMomentEnum.Loading);
+        nodes.Link.Refusing = false;
+        await nodes.ReachedAsync(ReloadMomentEnum.Loading, loading);
+
+        using var taken = Refuse(nodes.Child, new CountingNativeAllocator(), bySystem: false, load);
+        loading.Release();
+
+        await FaultedForMemoryAsync(nodes);
+        Assert.Equal((1, 0), (nodes.StepsAt(ReloadStepEnum.Refused), nodes.StepsAt(ReloadStepEnum.Published)));
+    }
+
+    [Fact]
+    public async Task A_child_closed_between_a_refusal_of_memory_and_the_next_attempt_ends_as_it_does_at_any_other_moment()
+    {
+        var (limit, load) = await MeasureAsync();
+        var memory = new CountingNativeAllocator();
+        await using var nodes = await RefusedAndLostAsync(memory, limit, load);
+        var reading = new EntryReads(nodes.Child).Begin("get by class");
+        await nodes.WaitingAsync([reading], Timeout);
+
+        await nodes.Child.CloseAsync().AsTask().WaitAsync(Bound);
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => reading.WaitAsync(Bound));
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, nodes.Child.State);
+        memory.ExpectEverythingReturned();
+        await nodes.NoTimersAsync();
+        Assert.Equal(0, nodes.Child.Budget.Charged);
+    }
+
+    // The entities fit, and the change that came while they were sent does not: it writes all of them anew, and the child holds
+    // the old ones until it has the new.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_refusal_of_memory_while_the_child_catches_up_is_one_of_its_load(bool again)
+    {
+        var (limit, _) = await MeasureAsync();
+        var isLarge = true;
+        await using var nodes = await ReloadingNodes.OpenAsync(new ReloadSetup
+        {
+            Data = Data,
+            Arena = new ArenaOptions { MemoryLimit = limit, SegmentSize = Segment },
+            DuringEachReload = master => Volatile.Read(ref isLarge) ? ReloadSchema.WriteRoundAsync(master, 2, Data) : Task.CompletedTask,
+            Refused = () => Volatile.Write(ref isLarge, again),
+        });
+
+        await nodes.LoseTooMuchAsync();
+        if (again)
+        {
+            await FaultedForMemoryAsync(nodes);
+        }
+        else
+        {
+            await nodes.ReloadedAsync();
+        }
+
+        Assert.Equal((1, again ? 0 : 1), (nodes.StepsAt(ReloadStepEnum.Refused), nodes.StepsAt(ReloadStepEnum.Published)));
+    }
+
+    // The slots for entities are memory of another kind, and a child without enough of them ends the same way.
+    [Fact]
+    public async Task A_child_whose_master_has_more_entities_than_it_has_slots_for_is_Faulted_for_Memory_after_two_attempts()
+    {
+        const long firstNote = 10_000;
+        await using var nodes = await ReloadingNodes.OpenAsync(new ReloadSetup { RootPageLimit = 1 });
+        await nodes.LoseTooMuchAsync(back: false);
+        var batch = nodes.Master.CreateWriteBatch();
+        for (var note = 0; note < RootTable.EntriesPerPage; note++)
+        {
+            batch.Insert(new ReloadSchema.Note { Id = firstNote + note });
+        }
+
+        await batch.CommitAsync().AsTask().WaitAsync(Bound);
+        nodes.Link.Refusing = false;
+
+        await FaultedForMemoryAsync(nodes);
+        Assert.Equal((1, 0), (nodes.StepsAt(ReloadStepEnum.Refused), nodes.StepsAt(ReloadStepEnum.Published)));
+    }
+
+    private static Task FaultedForMemoryAsync(ReloadingNodes nodes) => nodes.UntilAsync(
+        () => nodes.Says(LatticeDatabaseStateEnum.Faulted, LatticeConnectionStateEnum.Disconnected, LatticeStatusReasonEnum.Memory),
+        () => $"The child is not Faulted for its memory: {nodes.Describe()}.");
+
+    // Its memory has refused a load once, and it lost its master then, which stays away. The memory is free again.
+    private static async Task<ReloadingNodes> RefusedAndLostAsync(CountingNativeAllocator memory, long limit, long load)
+    {
+        IDisposable? taken = null;
+        ReloadingNodes? opened = null;
+        opened = await OpenAsync(memory, limit, refused: () =>
+        {
+            taken!.Dispose();
+            opened!.Link.Cut(refusing: true);
+        });
+
+        try
+        {
+            using var freed = await opened.ReloadUntilAsync(ReloadMomentEnum.Freed);
+            taken = Refuse(opened.Child, memory, bySystem: false, load);
+            freed.Release();
+            await opened.StepAsync(ReloadStepEnum.Refused);
+            await opened.UntilAsync(() => opened.Says(LatticeDatabaseStateEnum.Connecting, LatticeConnectionStateEnum.Connecting, LatticeStatusReasonEnum.ConnectionLost),
+                () => $"The child that lost its master after a refusal of memory is {opened.Describe()}.");
+            return opened;
+        }
+        catch
+        {
+            await opened.DisposeAsync();
+            throw;
         }
     }
 

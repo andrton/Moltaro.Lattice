@@ -1,4 +1,3 @@
-using System.Buffers;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Replication;
@@ -16,8 +15,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 // The child loses too much when its master writes the next round while it is away, which is more than the master keeps for
 // it. While the master sends the load that follows, it writes a note, so that every reload has a change to catch up with.
 //
-// A wait for the reload fails at once when the child does not load again: its first connection after the refusal says that
-// it still holds a database.
+// A wait for the reload fails at once when the child does not load again (ReloadsOf.FailIfItStays).
 internal sealed class ReloadingNodes : ReturningNodes
 {
     // Less than a round, more than a note.
@@ -38,11 +36,7 @@ internal sealed class ReloadingNodes : ReturningNodes
 
     private volatile FrameKindEnum[] _withheld = [];
 
-    private readonly TaskCompletionSource _staysAsItIs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
     private long _notes = FirstNoteOfALoad;
-
-    private int _refused;
 
     private bool _writesDuringTheLoad;
 
@@ -120,7 +114,9 @@ internal sealed class ReloadingNodes : ReturningNodes
     // The child stands at the moment, and says so of itself where its state follows from it.
     public async Task ReachedAsync(ReloadMomentEnum moment, HeldEngineCallback held)
     {
-        await OrFailAsync(held.ReachedAsync());
+        var reached = held.ReachedAsync();
+        await UntilAsync(() => reached.IsCompleted, () => $"The child did not come to the moment {moment}: {Describe()}.");
+        await reached;
         if (moment >= ReloadMomentEnum.Loading)
         {
             await StepAsync(ReloadStepEnum.Freed);
@@ -168,7 +164,7 @@ internal sealed class ReloadingNodes : ReturningNodes
         Link.LeadTo(next.ListenUri!);
         if (cut)
         {
-            Link.Cut();
+            Link.Cut(refusing: true);
         }
     }
 
@@ -225,6 +221,12 @@ internal sealed class ReloadingNodes : ReturningNodes
         return ReadTime.TimersDueIn(left) == reads.Count;
     }, () => $"{ReadTime.TimersDueIn(left)} of {reads.Count} reads wait for the reload with {left} left, and {ReadTime.LiveTimers} wait at all.");
 
+    // The child waits for nothing. A wait that has just ended may still be about to give its timer back.
+    public Task NoTimersAsync() => Eventually.HoldsAsync(() => (ReadTime.LiveTimers, PositionTime.LiveTimers, _setup.Time.LiveTimers) == (0, 0, 0),
+        () => $"The child has {ReadTime.LiveTimers} timers of reads, {PositionTime.LiveTimers} of waits for a position and {_setup.Time.LiveTimers} others.");
+
+    public Task NoTimersOfReadsAsync() => Eventually.HoldsAsync(() => ReadTime.LiveTimers == 0, "A read that no longer waits has not given its timer back.");
+
     public static void ExpectWaiting(IEnumerable<Task> reads) => Assert.All(reads, read =>
         Assert.False(read.IsCompleted, $"A read did not wait for the reload: it ended {read.Status}, {read.Exception?.InnerException?.Message}"));
 
@@ -243,14 +245,12 @@ internal sealed class ReloadingNodes : ReturningNodes
     // The condition holds, or the child showed that it does not load again.
     public Task UntilAsync(Func<bool> condition, Func<string> failure) => Eventually.HoldsAsync(() =>
     {
-        FailIfItStays();
+        ReloadsOf.FailIfItStays(Link);
         return condition();
     }, failure);
 
     // Every Hello the child has sent, one for each connection that reached a master.
-    public HelloBody[] Hellos() => [.. Link.Passes.Where(pass => pass.FromChild.Count > 0).Select(HelloOf)];
-
-    public static HelloBody HelloOf(LinkPass pass) => FrameCodec.ReadHelloBody(new ReadOnlySequence<byte>(pass.FromChild[0].Payload));
+    public HelloBody[] Hellos() => [.. Link.Passes.Where(pass => pass.FromChild.Count > 0).Select(ReloadsOf.HelloOf)];
 
     public string Describe()
     {
@@ -310,6 +310,7 @@ internal sealed class ReloadingNodes : ReturningNodes
         IndexSeed = 1,
         Allocator = setup.Allocator,
         Arena = setup.Arena,
+        RootPageLimit = setup.RootPageLimit,
         DeliveryTime = setup.Time,
         OperationTime = setup.Time,
         SilenceTime = setup.Time,
@@ -344,20 +345,9 @@ internal sealed class ReloadingNodes : ReturningNodes
 
     private async ValueTask<WireFrame?> FromChildAsync(LinkPass pass, WireFrame frame)
     {
-        if (frame.Kind != FrameKindEnum.Hello || pass.Number == 1)
-        {
-            return frame;
-        }
-
-        if (!HelloOf(pass).HoldsDatabase)
+        if (frame.Kind == FrameKindEnum.Hello && pass.Number > 1 && !ReloadsOf.HelloOf(pass).HoldsDatabase)
         {
             await HoldAsync(ReloadMomentEnum.Asking);
-            return frame;
-        }
-
-        if (Volatile.Read(ref _refused) == pass.Number - 1)
-        {
-            _staysAsItIs.TrySetResult();
         }
 
         return frame;
@@ -370,18 +360,7 @@ internal sealed class ReloadingNodes : ReturningNodes
             return Heartbeat(frame);
         }
 
-        if (pass.Number == 1)
-        {
-            return frame;
-        }
-
-        if (frame.Kind == FrameKindEnum.Refuse)
-        {
-            Volatile.Write(ref _refused, pass.Number);
-            return frame;
-        }
-
-        if (HelloOf(pass).HoldsDatabase)
+        if (pass.Number == 1 || ReloadsOf.HelloOf(pass).HoldsDatabase)
         {
             return frame;
         }
@@ -416,7 +395,16 @@ internal sealed class ReloadingNodes : ReturningNodes
     // certain, and the child has to apply it before it is Ready.
     private async ValueTask WriteDuringTheLoadAsync(EngineDatabase? master, ReadOnlyMemory<byte> bytes)
     {
-        if (master is not null && Volatile.Read(ref _writesDuringTheLoad) && BeginsALoad(bytes.Span) && Interlocked.Exchange(ref _writesDuringTheLoad, false))
+        if (master is null || !Volatile.Read(ref _writesDuringTheLoad) || !BeginsALoad(bytes.Span))
+        {
+            return;
+        }
+
+        if (_setup.DuringEachReload is { } write)
+        {
+            await write(master);
+        }
+        else if (Interlocked.Exchange(ref _writesDuringTheLoad, false))
         {
             await ReloadSchema.WriteNoteAsync(master, Interlocked.Increment(ref _notes) - 1);
         }
@@ -426,14 +414,4 @@ internal sealed class ReloadingNodes : ReturningNodes
     private static bool BeginsALoad(ReadOnlySpan<byte> bytes) =>
         WireFrame.TryTake(bytes, out var first) && first.Kind == FrameKindEnum.HelloReply
         && WireFrame.TryTake(bytes[first.Bytes.Length..], out var second) && second.Kind == FrameKindEnum.Schema;
-
-    private async Task OrFailAsync(Task awaited)
-    {
-        await Task.WhenAny(awaited, _staysAsItIs.Task);
-        FailIfItStays();
-        await awaited;
-    }
-
-    private void FailIfItStays() =>
-        Assert.False(_staysAsItIs.Task.IsCompleted, "The child does not load its database again: after its master had told it that it needs a load, it asked once more to go on from its position.");
 }

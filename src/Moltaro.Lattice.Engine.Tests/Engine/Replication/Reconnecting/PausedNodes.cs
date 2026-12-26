@@ -9,6 +9,9 @@ internal sealed class PausedNodes : ReturningNodes
 
     public ControlledTime Delivery { get; } = new();
 
+    // The clock of the reads that wait while the child loads its database again.
+    public ControlledTime ReadTime { get; } = new();
+
     public static Task<PausedNodes> OpenAsync(int shortest, int longest) => OpenAsync(new PausedNodes(), async nodes =>
     {
         nodes.Master = await OpenMasterAsync();
@@ -16,7 +19,7 @@ internal sealed class PausedNodes : ReturningNodes
         nodes.Link = ReturningLink.Start(nodes.Master.ListenUri!);
         nodes.Child = await ReplicationNodes.OpenChildAsync(
             ChildOptions(nodes.Link.Address, TimeSpan.FromMilliseconds(shortest), TimeSpan.FromMilliseconds(longest)),
-            new EngineTestInputs { DeliveryTime = nodes.Delivery });
+            new EngineTestInputs { DeliveryTime = nodes.Delivery, ReloadReadTime = nodes.ReadTime });
     });
 
     public void Pass(TimeSpan time)

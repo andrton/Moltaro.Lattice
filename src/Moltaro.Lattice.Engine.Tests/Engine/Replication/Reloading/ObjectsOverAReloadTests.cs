@@ -89,6 +89,27 @@ public sealed class ObjectsOverAReloadTests
         Assert.Equal("changed", child.Set<Note>().Get(1L)!.Text);
     }
 
+    // A set matches the type of a view with its entity type at the first view of that type, which here waits for the reload.
+    [Theory]
+    [InlineData(ReloadMomentEnum.Marked)]
+    [InlineData(ReloadMomentEnum.Loading)]
+    [InlineData(ReloadMomentEnum.Published)]
+    public async Task A_view_type_that_is_used_for_the_first_time_during_a_reload_shows_the_new_load_and_every_later_one(int moment)
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var reads = new EntryReads(nodes.Child);
+        using var held = await nodes.ReloadUntilAsync((ReloadMomentEnum)moment);
+        var viewing = reads.Begin("view by class");
+        await nodes.WaitingAsync([viewing], new LatticeDatabaseOptions().ReloadReadTimeout);
+
+        held.Release();
+        EntryReads.ExpectRound("view by class", 2, await viewing.WaitAsync(Bound));
+        await nodes.ReloadedAsync();
+        await nodes.LoseTooMuchAsync();
+        await nodes.ReloadedAsync(2);
+        EntryReads.ExpectRound("view by class", 3, await reads.ReadAsync("view by class"));
+    }
+
     // An application may drop an enumerator without a Dispose, or keep it for as long as it runs.
     [Fact]
     public async Task What_an_application_keeps_of_the_time_before_a_reload_keeps_nothing_of_the_old_load_alive()

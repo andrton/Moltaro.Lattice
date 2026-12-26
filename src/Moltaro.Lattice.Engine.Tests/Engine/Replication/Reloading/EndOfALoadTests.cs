@@ -87,6 +87,14 @@ public sealed class EndOfALoadTests
         await nodes.OtherWorkAsync();
         Assert.Equal([ReloadStepEnum.Marked], nodes.Steps);
         Assert.False(inside.HasContinued);
+
+        // Only a callback of the application is a reason that somebody has to look for.
+        if (!EntryReads.IsView(kind))
+        {
+            Assert.True(nodes.Says(LatticeDatabaseStateEnum.Loading, LatticeConnectionStateEnum.Connected, LatticeStatusReasonEnum.None),
+                $"The child whose reload waits for a read is {nodes.Describe()}.");
+        }
+
         inside.Release();
 
         if (EntryReads.SingleKinds.Contains(kind))

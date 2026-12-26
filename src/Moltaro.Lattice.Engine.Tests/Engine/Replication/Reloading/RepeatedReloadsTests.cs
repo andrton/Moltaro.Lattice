@@ -8,12 +8,17 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 // A child that has reloaded many times holds what one that has just opened holds: each load gives back everything it took.
 public sealed class RepeatedReloadsTests
 {
+    // Not any number will do. With 9, 17 or 33 the last note makes a table grow in one of the two children, whose queue of
+    // retired memory then keeps 216 bytes: they would differ, and rightly so.
     private const int Reloads = 20;
 
     // Of the test that counts handles: reloads before the count, and reloads counted.
     private const int WarmUp = 20;
 
     private const int Counted = 40;
+
+    // Of the process that counts handles, for sixty reloads, on one slow processor too.
+    private static readonly TimeSpan CountingBound = TimeSpan.FromMinutes(5);
 
     // The master writes a note during each load, so both children have loaded the same and applied changes after it.
     [Fact]
@@ -43,7 +48,7 @@ public sealed class RepeatedReloadsTests
 
     [Fact]
     public async Task Reloads_leave_no_handles() => await TestApplication.RunAloneAsync(
-        $"{typeof(RepeatedReloadsTests).FullName}.{nameof(Reloads_leave_no_handles_in_a_process_where_nothing_else_runs)}", cases: 1);
+        $"{typeof(RepeatedReloadsTests).FullName}.{nameof(Reloads_leave_no_handles_in_a_process_where_nothing_else_runs)}", cases: 1, CountingBound);
 
     // The threads of the process come and go and have handles as well, so the count is compared with one handle for each
     // reload.

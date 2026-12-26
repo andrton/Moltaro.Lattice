@@ -53,6 +53,8 @@ internal sealed class EntryReads
 
     public static TheoryData<string> OfKinds => [.. Kinds];
 
+    public static bool IsView(string kind) => kind.StartsWith("view", StringComparison.Ordinal);
+
     // How many entries the read finds.
     public static int CountOf(string kind) => SingleKinds.Contains(kind) || kind.StartsWith("find by a unique index", StringComparison.Ordinal) ? 1 : Entries;
 
@@ -61,6 +63,9 @@ internal sealed class EntryReads
 
     // The same for a read that may wait: the test awaits it.
     public Task<long[]> Begin(string kind) => OwnThread.Run(() => Read(kind));
+
+    // A read of one entry.
+    public Task<long> BeginOne(string kind) => OwnThread.Run(() => ReadOne(kind));
 
     // A view of one entry whose callback runs the action before it reads.
     public Task<long> BeginView(bool byName, Action before) => OwnThread.Run(() =>

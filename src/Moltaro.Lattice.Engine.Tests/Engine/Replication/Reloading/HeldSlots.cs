@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Protection;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 
@@ -13,9 +14,10 @@ internal sealed class HeldSlots : IDisposable
     public HeldSlots(EngineDatabase child)
     {
         _epochs = child.Epochs;
+        using var bound = new CancellationTokenSource(Bound);
         for (var slot = 0; slot < _epochs.SlotCount; slot++)
         {
-            _slots.Add(_epochs.EnterForCheckpoint(CancellationToken.None));
+            _slots.Add(_epochs.EnterForCheckpoint(bound.Token));
         }
     }
 

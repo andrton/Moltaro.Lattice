@@ -1,7 +1,9 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -37,6 +39,16 @@ internal static class Returning
     public static Task<EngineDatabase> OpenMasterAsync(EngineTestInputs? inputs = null) =>
         DeliveryMaster.OpenAsync(timeout: ReplicationNodes.BeyondTheBound, inputs: inputs);
 
+    // Another master, which holds nothing and has a history of its own. It serves a database of another name, or one with
+    // another schema, or differs in nothing else.
+    public static Task<EngineDatabase> OpenStrangerAsync(string difference) => ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
+    {
+        DatabaseName = difference == "name" ? "another" : TestOptions.DatabaseName,
+        PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+        Schema = difference == "schema" ? ReloadSchema.Schema : PieceSchema.Schema,
+        ListenUri = MasterAndChild.Loopback,
+    }, new EngineTestInputs());
+
     public static Task<LatticeWriteResult> InsertAsync(EngineDatabase node, long key, CancellationToken token = default) =>
         node.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(key, 8), token).AsTask();
 
@@ -56,6 +68,13 @@ internal static class Returning
         Assert.DoesNotContain(next.FromMaster, frame => frame.Kind is FrameKindEnum.Schema or FrameKindEnum.Blocks);
         return next;
     }
+
+    // The same instance follows its master and is at the position, whichever way it came there.
+    public static Task FollowsAtAsync(EngineDatabase child, LatticePosition position) =>
+        Eventually.HoldsAsync(() => FollowsAt(child, position), () => $"The child does not follow its master at {position}: {Describe(child)}.");
+
+    public static bool FollowsAt(EngineDatabase child, LatticePosition position) =>
+        IsIn(child, LatticeConnectionStateEnum.Connected, LatticeStatusReasonEnum.None) && child.GetLocalStatus().Position == position;
 
     // The child is away for the reason given and says so.
     public static Task AwayAsync(EngineDatabase child, LatticeStatusReasonEnum reason) =>
@@ -103,7 +122,7 @@ internal static class Returning
     // The master learned that its connections ended; it runs so many.
     public static Task MasterServesAsync(EngineDatabase master, int children) => ChildSilence.MasterServesAsync(master, children);
 
-    private static string Describe(EngineDatabase child)
+    public static string Describe(EngineDatabase child)
     {
         var status = child.GetLocalStatus();
         return $"{status.State}, {status.Connection}, {status.Reason}";
