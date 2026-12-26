@@ -9,8 +9,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory;
 
 // The time in which the master itself does not read a connection does not make the oldest change of that child older
 // (docs/design/milestone-1-engine-contract.md, "A pause of the reading"). A healthy child, made by hand, sends two
-// requests and behind them its Applied of a change made just before, while the master has no memory for a piece. Each
-// request pauses the reading for half of the SlowPeerTimeout.
+// requests and behind them its Applied of a change made before, while the master has no memory for a piece. Each request
+// pauses the reading for half of the SlowPeerTimeout. The change is half of it old when the first pause begins, so that a
+// master that counts only one of the two pauses ends the child.
 public sealed class PausesInARowTests
 {
     private static readonly TimeSpan SlowPeerTimeout = new LatticeDatabaseOptions().SlowPeerTimeout;
@@ -34,6 +35,7 @@ public sealed class PausesInARowTests
         await Eventually.HoldsAsync(() => master.Counters.PendingDeliveryBytes == 0, "The master did not read the first Applied.");
         var marked = master.Set("Marked");
         await marked.InsertAsync(MarkedRoot.RecordOf(marked.EntityType, "fresh"));
+        await delivery.AdvanceOnceArmedAsync(SlowPeerTimeout, SlowPeerTimeout / 2);
 
         using (LoadRoom.Leave(master, 0))
         {
