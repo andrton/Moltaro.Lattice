@@ -7,8 +7,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 // A master resets a connection that waits for a turn at its own OpenTimeout, counted on its clock of
 // delivery from the later of the join and the last freed turn, and gives no turn to a waiter whose time is
 // up. The holder is held before its HelloReply (HeldReplies) and the waiters are connections of the test
-// (Peer). The master arms a wait when the connection joins the line, and a test moves the clock only once
-// it has; a restart takes effect before the Waiting frame that announces it is sent.
+// (Peer). The master arms a wait when the connection joins the line, and again after the Waiting frame that
+// announces a restart; a test moves the clock only once it has.
 public sealed class MasterTurnTimeoutTests
 {
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromMinutes(10);
@@ -73,8 +73,7 @@ public sealed class MasterTurnTimeoutTests
         await replies.EnteredAsync(2);
         Assert.Equal(FrameKindEnum.Waiting, Assert.Single(await second.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.Waiting)).Kind);
 
-        time.Advance(OpenTimeout - Tick);
-        time.DeliverDueTimers();
+        await time.AdvanceOnceArmedAsync(OpenTimeout, OpenTimeout - Tick);
         Assert.Equal(1, master.LoadTurns!.Waiting);
 
         time.Advance(Tick);

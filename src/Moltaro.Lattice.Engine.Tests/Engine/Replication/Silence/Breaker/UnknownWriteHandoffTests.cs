@@ -91,7 +91,10 @@ public sealed class UnknownWriteHandoffTests
             if (place == Unregistered)
             {
                 await registration.ReachedAsync(write);
-                Advance(silence, ChildSilence.Tick);
+
+                // The master waits for the other child since its request for the lock: the next wait at a later time shows
+                // that the child has confirmed the change.
+                await silence.AdvanceOnceArmedAsync(SilenceTimeout, ChildSilence.Tick);
                 await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
                 await MasterWaitsAsync(silence);
                 Advance(delivery, new LatticeDatabaseOptions().SlowPeerTimeout);
