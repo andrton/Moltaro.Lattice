@@ -40,6 +40,22 @@ public sealed class ReloadReadTimeoutTests
         await reads.ExpectRoundAsync(2);
     }
 
+    // The timer comes on the thread pool, which the reads of an application can keep busy for longer.
+    [Fact]
+    public async Task A_read_that_comes_once_the_time_is_up_is_refused_at_once_also_before_the_timer_has_been_delivered()
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var reads = new EntryReads(nodes.Child);
+        using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
+
+        nodes.ReadTime.Advance(Timeout);
+        await ReloadingNodes.ExpectRefusedAsync([.. EntryReads.Kinds.Select(reads.Begin)]);
+
+        held.Release();
+        await nodes.ReloadedAsync();
+        await reads.ExpectRoundAsync(2);
+    }
+
     // Until the first of the new data comes, the child serves what it has, however long that takes.
     [Fact]
     public async Task The_time_counts_from_the_moment_the_child_stops_serving_its_old_data()

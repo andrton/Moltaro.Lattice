@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Child.Following;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -170,5 +171,20 @@ public sealed class EndOfALoadTests
             await nodes.ReachedAsync(ReloadMomentEnum.Freed, held);
             return held;
         }
+    }
+
+    // Its arrays, its connection and what was made for them, which only the collector frees.
+    [Fact]
+    public async Task Nothing_managed_of_the_old_load_is_held_while_the_new_one_loads()
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var ended = LoadProbe.WithoutItsTables(nodes.Child);
+        using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
+
+        // Sooner than the hold ends by its own bound.
+        ConnectionProbe.ExpectCollected(ended, Bound / 2);
+
+        held.Release();
+        await nodes.ReloadedAsync();
     }
 }

@@ -89,11 +89,11 @@ internal static class ConnectionProbe
     }
 
     // Every weak reference is dead after a full collection.
-    public static void ExpectCollected(List<WeakReference> weak)
+    public static void ExpectCollected(List<WeakReference> weak, TimeSpan? bound = null)
     {
         Assert.NotEmpty(weak);
 
-        var deadline = DateTime.UtcNow + Bound;
+        var deadline = DateTime.UtcNow + (bound ?? Bound);
 
         while (weak.Any(reference => reference.IsAlive) && DateTime.UtcNow < deadline)
         {
