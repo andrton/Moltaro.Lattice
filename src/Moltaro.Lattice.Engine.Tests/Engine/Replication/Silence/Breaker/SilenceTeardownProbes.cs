@@ -52,11 +52,12 @@ public sealed class SilenceTeardownProbes
                 At(start, random.Next(3_000), () => end is "the child closes" or "both close" ? child.CloseAsync().AsTask() : Cut(end, relay)),
                 At(start, random.Next(3_000), () => end is "the master closes" or "both close" ? master.CloseAsync().AsTask() : Task.CompletedTask)).WaitAsync(Bound);
 
-            // The cut can take the transaction of a write whose reply came: no connection brings it any more, and the write
-            // waits for its position until its SynchronizationTimeout, which is the bound of this test.
+            // The cut, and the deadline that ends the connection of a master about to close, can take the transaction of a
+            // write whose reply came: no connection brings it any more, and the write waits for its position until its
+            // SynchronizationTimeout, which is the bound of this test.
             await Eventually.HoldsAsync(() =>
             {
-                if (end is "the link is cut")
+                if (end is "the link is cut" or "the master closes")
                 {
                     Advance(positions, Bound);
                 }
