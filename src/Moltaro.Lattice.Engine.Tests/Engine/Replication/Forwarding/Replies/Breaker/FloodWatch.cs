@@ -95,7 +95,7 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
         var connection = Connection();
         var pause = connection is null ? null : PauseOf(connection);
         var paused = pause?.Since is not null;
-        var grows = pause?.Grows ?? false;
+        var grows = pause is not null && ConnectionProbe.Grows(pause);
         var pieceWaits = connection is not null && PieceWaits(connection);
         var budgetWaits = nodes.Master.Budget.HasWaiter;
 
@@ -146,7 +146,7 @@ internal sealed class FloodWatch(ReplyNodes nodes, int taken)
         {
             var pause = PauseOf(connection);
             lines.Add($"At the last look it owed {Owed(connection)}; {ConnectionProbe.Frames(connection).PendingBytes} bytes of frames waited to be sent; "
-                + $"the count of the pause was {Seconds(CountOf(pause))} of SlowPeerTimeout, {Seconds(ReplyNodes.SlowPeerTimeout)}, and {(pause.Grows ? "grew" : "did not grow")}; "
+                + $"the count of the pause was {Seconds(CountOf(pause))} of SlowPeerTimeout, {Seconds(ReplyNodes.SlowPeerTimeout)}, and {(ConnectionProbe.Grows(pause) ? "grew" : "did not grow")}; "
                 + $"a piece {(PieceWaits(connection) ? "waited" : "did not wait")} in the line of memory, and the budget charged {budget.Charged} bytes of {budget.Limit}.");
             lines.Add(Stream(connection));
         }
