@@ -61,7 +61,7 @@ internal static class ConnectionProbe
     // Whether some connection of the listener counts towards the end of its pause: its reading pauses and a send of the
     // master waits for the child (ReadingPause.Grows).
     public static bool AnyPauseGrows(EngineDatabase master) =>
-        Connections(master).Any(connection => ((ReadingPause)typeof(ChildConnection).GetField("_pause", Private)!.GetValue(connection)!).Grows);
+        Connections(master).Any(connection => Grows((ReadingPause)typeof(ChildConnection).GetField("_pause", Private)!.GetValue(connection)!));
 
     // Every weak reference is dead after a full collection.
     public static void ExpectCollected(List<WeakReference> weak)
@@ -78,6 +78,15 @@ internal static class ConnectionProbe
         }
 
         Assert.All(weak, reference => Assert.False(reference.IsAlive, $"A {reference.Target?.GetType().Name} of an ended connection is still reachable."));
+    }
+
+    // Under the lock of the pause, which holds it until its timer is armed: a test moves the clock once the count grows.
+    private static bool Grows(ReadingPause pause)
+    {
+        lock ((Lock)typeof(ReadingPause).GetField("_gate", Private)!.GetValue(pause)!)
+        {
+            return pause.Grows;
+        }
     }
 
     private static int PlaceOf(FrameConnection frames, string field) =>
