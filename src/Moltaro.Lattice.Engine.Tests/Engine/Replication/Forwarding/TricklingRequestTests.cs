@@ -82,7 +82,8 @@ public sealed class TricklingRequestTests
         Assert.Null(LoadedPeer.RevisionOfCode(nodes.Master));
     }
 
-    // The master has no memory for the first frame at first and reads nothing meanwhile. The call goes on without it.
+    // The master has no memory for the first frame at first and reads nothing meanwhile. The memory comes before half of the
+    // time is up, at which the master would give the request up. The call goes on without it.
     [Fact]
     public async Task A_pause_of_the_master_for_memory_does_not_move_the_end_of_the_request()
     {
@@ -92,12 +93,12 @@ public sealed class TricklingRequestTests
         {
             await nodes.Child.Peer.SendAsync(frames[0]);
             await Eventually.HoldsAsync(() => nodes.Master.Budget.HasWaiter, "The request does not wait for memory.");
-            nodes.Pass(TimeLeft / 2);
+            nodes.Pass(TimeLeft / 4);
             Assert.Equal(0, nodes.Taken);
         }
 
         await nodes.TakenAsync(1);
-        await nodes.PassAllButATickAsync(TimeLeft / 2);
+        await nodes.PassAllButATickAsync(TimeLeft - (TimeLeft / 4));
         await nodes.SendTakenAsync(frames[1]);
         await nodes.PassTheEndAsync();
 
