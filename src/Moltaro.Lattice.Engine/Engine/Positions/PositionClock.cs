@@ -265,7 +265,7 @@ internal sealed class PositionClock
     }
 
     // One registration for each line of leaderships it is decided with; its budget runs from the call, over all of them.
-    // One method, since each forwarded write waits here: a second asynchronous one adds 160 bytes to a wait of 616.
+    // One method, since a forwarded write waits here for its own position: a second asynchronous one adds 160 bytes to 616.
     private async Task WaitForLaterAsync(LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var started = _time.GetTimestamp();
