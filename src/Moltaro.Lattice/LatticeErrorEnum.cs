@@ -114,9 +114,10 @@ public enum LatticeErrorEnum
     /// </para>
     /// <para>
     /// A child that has lost its master reports every write and lock request so until it is
-    /// connected again. It connects by itself, and goes on serving its reads meanwhile. Only a master
-    /// with another schema needs you (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>): close the
-    /// child and open a new one.
+    /// connected again. It connects by itself, and goes on serving its reads meanwhile. Two reasons of
+    /// <see cref="ILatticeDatabase.GetLocalStatus"/> need you: with
+    /// <see cref="LatticeStatusReasonEnum.MasterRefused"/>, let the child reach the right master, and
+    /// with <see cref="LatticeStatusReasonEnum.SchemaChanged"/>, close the child and open a new one.
     /// </para>
     /// <para>
     /// A child that was away for too long loads the whole database again by itself. During that load a
@@ -163,10 +164,11 @@ public enum LatticeErrorEnum
     /// A child that has lost its master may itself hold the replaced database. Before you drop the
     /// position, look at <see cref="ILatticeDatabase.GetLocalStatus"/>: unless the child is
     /// connected, wait on another node, or until this one is connected again. A child whose master has
-    /// another schema (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>) does not connect again: close
-    /// it, open a new one and wait there. Positions of different histories are never compared. A store
-    /// remembers the last 1,000 times a master opened it and wrote something, the current one among
-    /// them. A master refuses a position from before them as well, though its write was not lost.
+    /// another schema (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>) does not connect again while
+    /// the master has that schema: close the child, open a new one and wait there. Positions of
+    /// different histories are never compared. A store remembers the last 1,000 times a master opened
+    /// it and wrote something, the current one among them. A master refuses a position from before them
+    /// as well, though its write was not lost.
     /// </remarks>
     HistoryMismatch = 12,
 
