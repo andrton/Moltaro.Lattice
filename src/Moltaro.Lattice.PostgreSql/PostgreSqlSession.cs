@@ -666,8 +666,9 @@ internal sealed partial class PostgreSqlSession(
 
             await UnlockAsync(connection, cancellationToken).ConfigureAwait(false);
         }
-        catch (NpgsqlException error)
+        catch (Exception error) when (error is not OperationCanceledException)
         {
+            // Not only an NpgsqlException: a call on a connection that ended since the check above throws InvalidOperationException.
             cancellationToken.ThrowIfCancellationRequested();
             throw new LatticeException(LatticeErrorEnum.Unavailable, "Could not release PostgreSQL leadership.", error);
         }
