@@ -1,13 +1,15 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 
 // Copies of one database with a master each, and children whose link leads them from one of these masters to another, or
 // back, or nowhere for a while. Beside each copy the world keeps the numbers of the writes it holds in their order: those
-// lists, and never a leadership, say whether a child may go on there and whether it holds the write of a position.
+// lists, and never a leadership, say whether a child may go on there or has to load again, and whether it holds the write of
+// a position.
 internal sealed class ReturningChildrenWorld(Random random) : IAsyncDisposable
 {
     private const int MostStores = 4;
@@ -27,7 +29,7 @@ internal sealed class ReturningChildrenWorld(Random random) : IAsyncDisposable
 
     public int Resumed { get; private set; }
 
-    public int Refused { get; private set; }
+    public int Reloaded { get; private set; }
 
     // The waits that began before a loss and ended after it, by how they ended.
     public int WaitsDone { get; private set; }
@@ -228,14 +230,14 @@ internal sealed class ReturningChildrenWorld(Random random) : IAsyncDisposable
         }
 
         var link = ReturningLink.Start(store.Master!.ListenUri!);
-        // A child that was refused asks again after the longest pause. Shorter ones use up the ports of the machine in a long run,
+        // A child without a master asks again after the longest pause. Shorter ones use up the ports of the machine in a long run,
         // for each attempt ends in order and its port rests. The OpenTimeout ends an attempt that a closing master never answers.
         var node = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(link.Address, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(50), openTimeout: TimeSpan.FromSeconds(3)), new EngineTestInputs());
         _children.Add(new Child(node, link) { Source = store, Writes = [.. store.Writes] });
     }
 
-    // The child finds this master next, and goes on there only if it holds what that master holds up to its position. The
-    // master is written to meanwhile at times.
+    // The child finds this master next. It goes on there only if that master holds all the child holds, and loads its database
+    // otherwise. The master is written to meanwhile at times.
     private async Task LeadAsync(Child child, Store store, bool cut)
     {
         // What it had applied at the end of the step before.
@@ -252,25 +254,29 @@ internal sealed class ReturningChildrenWorld(Random random) : IAsyncDisposable
         var written = random.Next(2) == 0;
         var writing = written ? WriteAsync(store) : Task.CompletedTask;
 
-        // A child that the master before refused goes on saying so until this one answers, which it has once another attempt
-        // follows the one that asked it. The first may have been on its way to the master before.
-        await Eventually.HoldsAsync(() => child.Node.GetLocalStatus().Reason == LatticeStatusReasonEnum.ReloadRequired
-                ? child.Link.Passes.Count >= passes + 3
-                : child.Link.Passes.Count > passes && child.Node.GetLocalStatus() is { Connection: LatticeConnectionStateEnum.Connected, Reason: LatticeStatusReasonEnum.None },
-            () => $"The child at {child.Node.Position} did not learn whether it can go on. {Describe(child, passes)}");
+        await Eventually.HoldsAsync(() =>
+        {
+            ReloadsOf.FailIfItStays(child.Link);
+            return child.Link.Passes.Count > passes && child.Node.GetLocalStatus() is
+            {
+                State: LatticeDatabaseStateEnum.Ready,
+                Connection: LatticeConnectionStateEnum.Connected,
+                Reason: LatticeStatusReasonEnum.None,
+            };
+        }, () => $"The child does not follow the master it was led to. {Describe(child, passes)}");
         await writing;
 
-        child.Follows = child.Node.GetLocalStatus().Connection == LatticeConnectionStateEnum.Connected;
+        child.Follows = true;
         child.Source = store;
-        if (child.Follows)
+        if (ReloadsOf.HelloOf(child.Link.Passes[^1]).HoldsDatabase)
         {
             Assert.True(before.SequenceEqual(store.Writes.Take(before.Count)), $"A child at {child.Node.Position} went on at a master that does not hold its writes.");
             Resumed++;
         }
         else
         {
-            Assert.True(written || !level, $"A child at {child.Node.Position} was refused by a master at the same position.");
-            Refused++;
+            Assert.True(written || !level, $"A child at {child.Node.Position} loaded again from a master at the same position.");
+            Reloaded++;
         }
     }
 
@@ -291,7 +297,7 @@ internal sealed class ReturningChildrenWorld(Random random) : IAsyncDisposable
     {
         var status = child.Node.GetLocalStatus();
         var last = child.Link.Passes[^1];
-        return $"It is {status.Connection} for {status.Reason}, after {child.Link.Attempts} attempts and {child.Link.Passes.Count} passes, {passes} of them before; the last pass: " +
+        return $"It is {status.State} and {status.Connection} for {status.Reason}, after {child.Link.Attempts} attempts and {child.Link.Passes.Count} passes, {passes} of them before; the last pass: " +
             $"{string.Join(' ', last.FromChild.Select(frame => frame.Kind))} / {string.Join(' ', last.FromMaster.Select(frame => frame.Kind))}.";
     }
 

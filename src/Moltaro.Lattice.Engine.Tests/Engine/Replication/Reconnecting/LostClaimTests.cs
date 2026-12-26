@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
@@ -222,14 +223,14 @@ public sealed class LostClaimTests
             _delivery.DeliverDueTimers();
         }
 
-        // The child returns: it resumes with exactly the changes it lacks, or needs a load.
+        // The child returns: it resumes with exactly the changes it lacks, or loads the database again.
         public async Task ExpectReturnAsync(bool resumes, int? changes)
         {
             Link.Refusing = false;
             if (!resumes)
             {
-                await ResumeDecisionTests.ExpectNeedsALoadAsync(Child, held: 1);
-                Assert.Equal([1], KeysOf(Child));
+                await ReloadsOf.ExpectAsync(Child, Link, Master.Position);
+                Assert.Equal(KeysOf(Master), KeysOf(Child));
                 return;
             }
 
