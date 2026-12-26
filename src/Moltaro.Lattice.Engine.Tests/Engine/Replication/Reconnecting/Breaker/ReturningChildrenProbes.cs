@@ -10,11 +10,15 @@ public sealed class ReturningChildrenProbes(ITestOutputHelper output)
 
     private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
 
+    // A seed can miss a case when the threads take another turn, so the probe goes on until it has met each, up to here.
+    private const int MostSeeds = 20;
+
     [Fact]
     public async Task A_child_led_to_masters_of_other_copies_goes_on_only_where_its_writes_are_held_and_its_waits_never_lie()
     {
         var (resumed, refused, done, never, atOnce) = (0, 0, 0, 0, 0);
-        for (var seed = FirstSeed; seed < FirstSeed + Runs; seed++)
+        var seed = FirstSeed;
+        for (; seed < FirstSeed + Runs || (!MetEach() && seed < FirstSeed + MostSeeds); seed++)
         {
             await using var world = new ReturningChildrenWorld(new Random(seed));
             try
@@ -37,10 +41,11 @@ public sealed class ReturningChildrenProbes(ITestOutputHelper output)
             atOnce += world.RefusedAtOnce;
         }
 
-        output.WriteLine($"{Runs} seeds: {resumed} returns resumed, {refused} were refused; {done} waits ended well, {never} never will, and {atOnce} were refused at the call.");
+        var met = $"{seed - FirstSeed} seeds: {resumed} returns resumed, {refused} were refused; {done} waits ended well, {never} never will, and {atOnce} were refused at the call.";
+        output.WriteLine(met);
+        Assert.True(MetEach(), $"The probe did not meet each case. {met}");
 
-        // The default seed has each of them; another one alone may miss one.
-        Assert.True(resumed > 0 && refused > 0 && done > 0 && never > 0);
+        bool MetEach() => resumed > 0 && refused > 0 && done > 0 && never > 0;
     }
 
     private static int Number(string name, int otherwise) =>

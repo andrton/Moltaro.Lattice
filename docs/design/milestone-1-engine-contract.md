@@ -1043,10 +1043,14 @@ or the master closes. What it leaves depends on how it ended:
 - A child shuts down only its sending side before it closes the socket, so its end arrives in
   order also while bytes of the master lie unread at the child. The reset the system sends for
   those bytes follows and can fail a send of the master before the master has read the end, so a
-  receive that such a failure cancels looks for the end before it gives up. A child that closes
-  while the reading pauses, and on Windows one whose end the master did not wait for when the reset
-  came, leaves a claim that ends within its ordinary limits.
-- Behind a proxy that ends a lost connection in order, a child that lacks a change needs a load.
+  receive that such a failure cancels looks for the end before it gives up. The end can still be
+  missed: when the child closes while the reading pauses or while it has bytes left to send, and on
+  Windows often while the master is sending to it. The child then leaves a claim, which ends within
+  its ordinary limits.
+- The master infers all this from the connection; the child says no word of its close. A loss that
+  reaches the master as an ordinary end costs the claim, and a child that lacks a change then needs
+  a load: behind a proxy that ends a lost connection in order, or when a socket is destroyed on the
+  Linux host of the master.
 
 A master that closes drops all claims with its last connection.
 
