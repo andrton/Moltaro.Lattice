@@ -334,6 +334,9 @@ internal sealed class RequestReceiver : IDisposable
             await watch.ConfigureAwait(false);
         }
 
+        // A reset the watch met as the wait ended: Linux does not tell the next receive of it.
+        departed.Token.ThrowIfCancellationRequested();
+
         return inTime;
     }
 

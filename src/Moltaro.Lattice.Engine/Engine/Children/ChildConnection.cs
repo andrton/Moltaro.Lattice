@@ -553,13 +553,14 @@ internal sealed class ChildConnection
             // the connection is read from the receiver.
         }
 
-        // Linux tells a process of a reset once: when the send asks first, the receive reads the end of the stream.
-        var wasReset = sending.Exception?.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset };
+        // Linux tells a process of a lost connection once: when the send asks first, the receive reads the end of the stream.
+        // After an end in order the send fails there with Shutdown. Windows tells both of a loss.
+        var wasLost = !OperatingSystem.IsWindows() && sending.Exception?.InnerException is SocketException { SocketErrorCode: not SocketError.Shutdown };
 
         // The connection reports the end of the stream as an IOException (FrameConnection.ReceiveAsync): the
         // child ended its side in order. Every other end of the receiver is a reset, a failure, a frame that
         // is not valid or the cancellation.
-        return !wasReset && receiving.Exception?.InnerException is IOException;
+        return !wasLost && receiving.Exception?.InnerException is IOException;
     }
 
     // Sends the child every transaction of the tail after its start, as they come, and the replies owed to it

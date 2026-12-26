@@ -261,6 +261,14 @@ internal sealed class Peer : IDisposable
         _socket.Dispose();
     }
 
+    // Ends the connection as a child that closes does: the end of its stream arrives in order, also while bytes of the
+    // master lie unread.
+    public void EndInOrder()
+    {
+        _socket.Shutdown(SocketShutdown.Send);
+        _socket.Dispose();
+    }
+
     public void Dispose() => _socket.Dispose();
 
     // Whether the failure is the reset of the master, which Windows reports as an abort to a peer whose own send met it.

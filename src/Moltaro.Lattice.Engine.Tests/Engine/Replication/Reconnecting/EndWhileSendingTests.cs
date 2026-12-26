@@ -5,17 +5,24 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 
-// Linux tells a process of a reset once, through the send or the receive that asks first, and the other one then reads the
-// end of the stream, as from a peer that ended its side in order. A master sends to a child and receives from it at once.
-public sealed class ResetWhileSendingTests
+// What a child leaves whose connection ends while the master sends to it. Linux tells a process of a reset once, through the
+// send or the receive that asks first, and the other one then reads the end of the stream, as from a child that closed.
+// Windows tells a send that waits for a child that is behind of a reset, also after the child ended its side in order.
+public sealed class EndWhileSendingTests
 {
     // Which of the two asks first is a matter of chance: without the rule about one reset in two reads as an end on Linux.
     private const int Children = 60;
 
+    private const int ClosingChildren = 10;
+
+    // More than the buffers between the two hold while the peer reads nothing (Peer).
+    private const int MoreThanTheBuffers = 8 * 1024 * 1024;
+
     [Fact]
     public async Task A_child_whose_connection_is_reset_while_the_master_sends_to_it_keeps_its_claim()
     {
-        await using var master = await OpenMasterAsync();
+        // The writer does not pause: the default limit would end the claims of a machine that stands still for a second.
+        await using var master = await DeliveryMaster.OpenAsync(limit: 1L << 30, timeout: ReplicationNodes.BeyondTheBound);
         await InsertAsync(master, 1);
         var handshake = await Handshake.RecordSettledAsync(master);
         using var stop = new CancellationTokenSource();
@@ -35,6 +42,28 @@ public sealed class ResetWhileSendingTests
 
         await stop.CancelAsync();
         await writing.WaitAsync(Bound);
+    }
+
+    [Fact]
+    public async Task A_child_that_is_behind_and_closes_leaves_no_claim()
+    {
+        await using var master = await OpenMasterAsync();
+        await InsertAsync(master, 1);
+        var handshake = await Handshake.RecordSettledAsync(master);
+
+        for (var child = 1; child <= ClosingChildren; child++)
+        {
+            using var peer = await Peer.ConnectAsync(master.ListenUri!);
+            await peer.SendAsync(handshake.Hello);
+            await peer.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.LoadEnd);
+            await master.Set<PieceSchema.Piece>().UpsertAsync(PieceSchema.Of(1, MoreThanTheBuffers));
+            await peer.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.Transaction);
+
+            peer.EndInOrder();
+
+            await MasterServesAsync(master, 0);
+            Assert.True(await TakeClaimsAsync(master) == 0, $"The master took the close of child {child} for a loss.");
+        }
     }
 
     private static async Task WriteAsync(EngineDatabase master, CancellationToken stop)
