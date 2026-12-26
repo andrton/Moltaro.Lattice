@@ -55,6 +55,57 @@ public sealed class RequestsOverAReloadTests
         Assert.Equal(before.Position, status.Result!.Value.Position);
     }
 
+    // The load that begins is not served yet and can still be lost, so neither its history nor the one the child had decides.
+    [Theory]
+    [InlineData(ReloadMomentEnum.Marked)]
+    [InlineData(ReloadMomentEnum.Freed)]
+    [InlineData(ReloadMomentEnum.Loading)]
+    [InlineData(ReloadMomentEnum.CatchingUp)]
+    [InlineData(ReloadMomentEnum.Published)]
+    public async Task A_status_during_a_reload_from_a_master_of_another_history_is_Unknown_for_the_IDs_of_both(int moment)
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var earlier = await WriteNoteAsync(nodes.Child, 1).WaitAsync(Bound);
+        var next = await nodes.OpenMasterAsync(round: 7);
+        var later = await WriteNoteAsync(next, 2).WaitAsync(Bound);
+        using var held = nodes.HoldAt((ReloadMomentEnum)moment);
+        nodes.TakeOver(next, round: 7);
+        nodes.Link.Refusing = false;
+        await nodes.ReachedAsync((ReloadMomentEnum)moment, held);
+
+        await ExpectStatusAsync(nodes.Child, earlier, LatticeOperationStateEnum.Unknown);
+        await ExpectStatusAsync(nodes.Child, later, LatticeOperationStateEnum.Unknown);
+        Assert.False(held.HasContinued);
+
+        held.Release();
+        await nodes.ReloadedAsync();
+        await ErrorAsync(nodes.Child.GetOperationStatusAsync(earlier.OperationId).AsTask(), LatticeErrorEnum.HistoryMismatch);
+        await ExpectStatusAsync(nodes.Child, later, LatticeOperationStateEnum.Committed);
+    }
+
+    // The child had begun to load the other history when its connection broke, and then finds the master it had.
+    [Fact]
+    public async Task A_status_says_what_became_of_a_write_once_the_child_is_back_with_the_master_it_had_after_a_load_of_another_history_was_lost()
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var first = nodes.Master;
+        var written = await WriteNoteAsync(nodes.Child, 1).WaitAsync(Bound);
+        var next = await nodes.OpenMasterAsync(round: 7);
+        using var held = nodes.HoldAt(ReloadMomentEnum.Loading);
+        nodes.TakeOver(next, round: 7);
+        nodes.Link.Refusing = false;
+        await nodes.ReachedAsync(ReloadMomentEnum.Loading, held);
+
+        nodes.TakeOver(first, round: 1);
+        held.Release();
+        await nodes.UntilAsync(() => nodes.Child.State == LatticeDatabaseStateEnum.Connecting, nodes.Describe);
+        await ExpectStatusAsync(nodes.Child, written, LatticeOperationStateEnum.Unknown);
+
+        nodes.Link.Refusing = false;
+        await nodes.ReloadedAsync();
+        await ExpectStatusAsync(nodes.Child, written, LatticeOperationStateEnum.Committed);
+    }
+
     // A batch is submitted once, whatever becomes of it. The application builds it anew.
     [Fact]
     public async Task A_batch_refused_during_a_reload_is_not_submitted_again_and_one_built_anew_commits_after_the_reload()
@@ -193,6 +244,9 @@ public sealed class RequestsOverAReloadTests
         await using var free = await nodes.Master.Locks.AcquireExclusiveAsync("other").AsTask().WaitAsync(Bound);
         Assert.Null(await nodes.Child.Locks.TryAcquireExclusiveAsync("other").AsTask().WaitAsync(Bound));
     }
+
+    private static async Task ExpectStatusAsync(EngineDatabase node, LatticeWriteResult written, LatticeOperationStateEnum state) =>
+        Assert.Equal(state, (await node.GetOperationStatusAsync(written.OperationId).AsTask().WaitAsync(Bound)).State);
 
     // On a thread of its own: neither the call nor its task may wait.
     private static Task ExpectRefusedAsync(Func<Task> request) =>

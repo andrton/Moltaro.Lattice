@@ -11,6 +11,7 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
 {
     private readonly Lock _gate = new();
     private readonly HashSet<Expiry> _timers = [];
+    private Action? _beforeNextTimestamp;
     private Action? _afterNextTimestamp;
     private Action? _afterFirstTimer = afterFirstTimer;
     private Action? _beforeNextDisposal;
@@ -33,6 +34,9 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
     // Correct the wall clock without changing the elapsed time of pending waits.
     public void AdjustUtc(TimeSpan adjustment) => Interlocked.Add(ref _utcAdjustment, adjustment.Ticks);
 
+    // Called by whoever reads the clock next, before it has the time.
+    public void BeforeNextTimestamp(Action callback) => Interlocked.Exchange(ref _beforeNextTimestamp, callback);
+
     public void OnNextTimestamp(Action callback) => Interlocked.Exchange(ref _afterNextTimestamp, callback);
 
     public void OnNextTimer(Action callback) => Interlocked.Exchange(ref _afterFirstTimer, callback);
@@ -42,6 +46,7 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
 
     public override long GetTimestamp()
     {
+        Interlocked.Exchange(ref _beforeNextTimestamp, null)?.Invoke();
         var timestamp = Volatile.Read(ref _timestamp);
         Interlocked.Increment(ref _lookCount);
         Interlocked.Exchange(ref _afterNextTimestamp, null)?.Invoke();

@@ -56,6 +56,40 @@ public sealed class ReloadReadTimeoutTests
         await reads.ExpectRoundAsync(2);
     }
 
+    // The thread of the read stands at its look at the clock, on either side of it, while the reload ends in time and the
+    // clock then moves past the time of the reload.
+    [Theory]
+    [InlineData("get by class", true)]
+    [InlineData("get by class", false)]
+    [InlineData("find by a range by name", true)]
+    [InlineData("view by class", false)]
+    public async Task A_read_that_came_in_time_is_answered_when_the_reload_ended_in_time_however_late_its_thread_goes_on(string kind, bool beforeTheClock)
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var reads = new EntryReads(nodes.Child);
+        using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
+        using var looking = new HeldEngineCallback();
+        if (beforeTheClock)
+        {
+            nodes.ReadTime.BeforeNextTimestamp(looking.Hold);
+        }
+        else
+        {
+            nodes.ReadTime.OnNextTimestamp(looking.Hold);
+        }
+
+        var read = reads.Begin(kind);
+        await looking.ReachedAsync(read);
+        nodes.PassReadTime(Timeout - Tick);
+        held.Release();
+        await nodes.ReloadedAsync();
+        await reads.ExpectRoundAsync(2);
+
+        nodes.PassReadTime(Timeout);
+        looking.Release();
+        EntryReads.ExpectRound(kind, 2, await read.WaitAsync(Bound));
+    }
+
     // Until the first of the new data comes, the child serves what it has, however long that takes.
     [Fact]
     public async Task The_time_counts_from_the_moment_the_child_stops_serving_its_old_data()
@@ -270,5 +304,43 @@ public sealed class ReloadReadTimeoutTests
         held.Release();
         await nodes.ReloadedAsync();
         Assert.All(await Task.WhenAll(waiting).WaitAsync(Bound), read => Assert.Equal([2], read));
+    }
+
+    // In a process of its own, whose pool the test may take whole.
+    [Fact]
+    public async Task Reads_that_hold_every_thread_of_the_pool_are_refused_in_time_and_let_the_reload_go_on() =>
+        await TestApplication.RunAloneAsync(
+            $"{typeof(ReloadReadTimeoutTests).FullName}.{nameof(Reads_that_hold_every_thread_of_the_pool_are_refused_in_time_and_let_the_reload_go_on_where_nothing_else_runs)}", cases: 1);
+
+    // A container or an application can give the pool a largest size. The reload and every timer need a thread of it, and no
+    // read gives one back before it is refused: the time has to end each read without another thread. The test looks on from a
+    // thread of its own.
+    [Fact(Explicit = true)]
+    public async Task Reads_that_hold_every_thread_of_the_pool_are_refused_in_time_and_let_the_reload_go_on_where_nothing_else_runs()
+    {
+        const int largest = 32;
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var reads = new EntryReads(nodes.Child);
+        using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
+        ThreadPool.GetMaxThreads(out _, out var ports);
+        Assert.True(ThreadPool.SetMinThreads(largest, 1) && ThreadPool.SetMaxThreads(largest, ports));
+
+        var refused = await OwnThread.Run(() =>
+        {
+            var waiting = Enumerable.Range(0, 10 * largest).Select(_ => ReadingThread.Run(() => reads.Read("get by class"), TaskCreationOptions.None)).ToArray();
+            Assert.True(SpinWait.SpinUntil(() => waiting.Count(ReadingThread.IsBlocked) == largest, Bound),
+                $"{waiting.Count(ReadingThread.IsBlocked)} reads hold a thread of the pool, not {largest}.");
+            Assert.All(waiting, read => Assert.False(read.IsCompleted));
+
+            nodes.ReadTime.Advance(Timeout);
+            Assert.True(SpinWait.SpinUntil(() => waiting.All(read => read.IsCompleted), Bound / 2),
+                $"{waiting.Count(read => !read.IsCompleted)} of {waiting.Length} reads wait for the reload, though its time is up.");
+            return waiting;
+        });
+
+        await ReloadingNodes.ExpectRefusedAsync(refused);
+        held.Release();
+        await nodes.ReloadedAsync();
+        await reads.ExpectRoundAsync(2);
     }
 }
