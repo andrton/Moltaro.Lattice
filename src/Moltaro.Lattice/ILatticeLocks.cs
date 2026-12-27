@@ -33,7 +33,8 @@ namespace Moltaro.Lattice;
 /// Cancelling later does not release a grant. A closed instance gives
 /// <see cref="ObjectDisposedException"/>. A lost connection or missing reply gives
 /// <see cref="LatticeException"/> with <see cref="LatticeErrorEnum.Unavailable"/>.
-/// A child that loads the database again gives it at once.
+/// While a child loads the database again, a request gives
+/// <see cref="LatticeErrorEnum.Unavailable"/> at once.
 /// A remote request also gives <see cref="LatticeErrorEnum.Unavailable"/> if it
 /// exceeds the memory budget of the child or the master. A refusal by the child reports
 /// <see cref="LatticeLimitEnum.Memory"/> in <see cref="LatticeException.Limit"/>.

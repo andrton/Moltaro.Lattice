@@ -20,9 +20,9 @@ public enum LatticeDatabaseStateEnum
     Created = 0,
 
     /// <summary>
-    /// A child is establishing the connection to its master: in its open, or because it lost its master
-    /// while it loaded the database again. In the second case <see cref="ILatticeDatabase.GetLocalStatus"/>
-    /// says so if the master refuses the child or has another schema.
+    /// A child is establishing the connection to its master: in its open, or because it lost its master,
+    /// or its load failed, while it loaded the database again. In the second case the reason in
+    /// <see cref="ILatticeDatabase.GetLocalStatus"/> says why it is not back.
     /// </summary>
     Connecting = 1,
 

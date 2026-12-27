@@ -134,17 +134,21 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// Success is a lower bound, not a snapshot: later writes may already be visible, and
     /// nothing is locked. Once the wait has succeeded, the reads that follow on this
     /// instance see that position or a later one, also when a child loads the database again
-    /// in between. Only when the write itself is gone does a later read answer without it, from the
-    /// database as it is now: an in-memory master was opened again, or a failover of the store lost
-    /// the write. A read names no position, so it cannot tell. Another wait for the position can,
-    /// and ends in <see cref="LatticeErrorEnum.HistoryMismatch"/>.
+    /// in between. There is one exception: the write itself is gone, because an in-memory master was
+    /// opened again or a failover of the store lost it. A later read then answers from the database as
+    /// it is now, without that write and without an error, since a read names no position. Wait for the
+    /// position again to find out: that ends in <see cref="LatticeErrorEnum.HistoryMismatch"/>, or after
+    /// a failover possibly in <see cref="LatticeErrorEnum.SynchronizationTimeout"/> (below).
     /// </para>
     /// <para>
     /// A child that loses its master connects again by itself and, when it was away for too long,
     /// loads the database again. A wait goes on meanwhile: it succeeds when the child is ready and
     /// has reached the position in time. When the child comes back to a master of another history, or
     /// to one whose store lost the write of the position in a failover, the wait ends in
-    /// <see cref="LatticeErrorEnum.HistoryMismatch"/>.
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/>. After a failover it ends in
+    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> instead when the store kept nothing of what
+    /// the master of that write wrote: the child then cannot tell a lost write from one it has yet to
+    /// receive. Wait for the position on the master, which answers at once.
     /// </para>
     /// <para>
     /// A wait in flight when the instance is closed ends in <see cref="LatticeErrorEnum.Unavailable"/>.
@@ -203,9 +207,12 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// Once ready, a child under capacity pressure keeps its local reads and applied position.
     /// While its connection remains usable, it resumes applying in order when it can hold
     /// the first blocked change. A child that loses its master comes back by itself, and loads the
-    /// database again when it has to (<see cref="LatticeStatusReasonEnum.ReloadRequired"/>): it is
-    /// not opened again, unless the master has another schema
-    /// (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>).
+    /// database again when it has to (<see cref="LatticeStatusReasonEnum.ReloadRequired"/>). You open a
+    /// new one only when the master has another schema
+    /// (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>), when the options or the version of the
+    /// child have to change (<see cref="LatticeStatusReasonEnum.MasterRefused"/>), or when the child is
+    /// <see cref="LatticeDatabaseStateEnum.Faulted"/>, for example because its memory did not hold the
+    /// database (<see cref="LatticeStatusReasonEnum.Memory"/>).
     /// </para>
     /// <para>
     /// Background maintenance, the listener and replication workers run without the execution

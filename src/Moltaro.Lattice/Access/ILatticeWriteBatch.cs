@@ -373,8 +373,9 @@ public interface ILatticeWriteBatch : IDisposable
     /// <see cref="LatticeException.OperationIndex"/> set. For the batch as a whole:
     /// <see cref="LatticeErrorEnum.WriteRejected"/>,
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>,
-    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/> or
-    /// <see cref="LatticeErrorEnum.Unavailable"/>.
+    /// <see cref="LatticeErrorEnum.SynchronizationTimeout"/>,
+    /// <see cref="LatticeErrorEnum.Unavailable"/> or, through a child only,
+    /// <see cref="LatticeErrorEnum.HistoryMismatch"/>.
     /// </exception>
     ValueTask<LatticeWriteResult> CommitAsync(CancellationToken cancellationToken = default);
 

@@ -14,7 +14,9 @@ public enum LatticeStatusReasonEnum
 
     /// <summary>
     /// A ready child has paused replication until it has enough memory to continue. On a child that
-    /// is <see cref="LatticeDatabaseStateEnum.Faulted"/>: it had to load the database again, and its
+    /// is <see cref="LatticeDatabaseStateEnum.Connecting"/>: it loads the database again, its memory did
+    /// not hold the new data, and it tries once more. On a child that is
+    /// <see cref="LatticeDatabaseStateEnum.Faulted"/>: it had to load the database again, and its
     /// memory did not hold the new data at either of two attempts.
     /// </summary>
     /// <remarks>
@@ -47,6 +49,11 @@ public enum LatticeStatusReasonEnum
     /// and read no byte from its master. The child stays ready for local reads but is disconnected.
     /// It connects again by itself.
     /// </summary>
+    /// <remarks>
+    /// A child that loads the database again, and has let go of its old data, reports it when no byte
+    /// arrived for <see cref="LatticeDatabaseOptions.OpenTimeout"/>. It is then
+    /// <see cref="LatticeDatabaseStateEnum.Connecting"/>, has nothing to serve, and tries again by itself.
+    /// </remarks>
     MasterTimeout = 8,
 
     /// <summary>
@@ -140,7 +147,7 @@ public enum LatticeStatusReasonEnum
     /// <see cref="Exception.InnerException"/> is that failure. A later load that only lost its
     /// connection does not replace it: the exception is that of the last load that failed by itself.
     /// If the reason does not go away, compare the versions of Lattice on the two nodes, and report it
-    /// with that exception.
+    /// to the project with that exception.
     /// </para>
     /// <para>
     /// The reason stays until the child is ready again, also while the next load runs and when an

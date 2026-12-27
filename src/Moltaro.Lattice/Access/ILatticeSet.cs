@@ -13,7 +13,8 @@ namespace Moltaro.Lattice.Access;
 /// declared for it. Owned records and writes follow the same rules as
 /// <see cref="ILatticeSet{TEntity}"/>, including Durable admission, cancellation,
 /// acknowledgment, versions and replay of the retained outcome on an explicit repeat.
-/// Records are owned copies. Every read answers at once from what this node has now; to read
+/// Records are owned copies. Every read answers from what this node has now, and at once, except
+/// while a child loads the database again, as <see cref="ILatticeSet{TEntity}"/> says; to read
 /// what an earlier write left, wait for its position once with
 /// <see cref="ILatticeDatabase.WaitForPositionAsync"/>. A child gives each write
 /// <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/> to obtain a validated reply.

@@ -34,10 +34,11 @@ namespace Moltaro.Lattice.Access;
 /// with the same indexed values come in no particular order among themselves.
 /// </para>
 /// <para>
-/// Both forms answer at once from what this node has. <see cref="Find(IndexKey)"/> produces the
-/// matches as they are enumerated; <see cref="Find(IndexKey, LatticeFindOptions)"/> returns them
-/// together, in either direction and with paging. To search on any node what an earlier write
-/// left, wait for its position once with <see cref="ILatticeDatabase.WaitForPositionAsync"/>.
+/// Both forms answer from what this node has, and at once, except while a child loads the database
+/// again (below). <see cref="Find(IndexKey)"/> produces the matches as they are enumerated;
+/// <see cref="Find(IndexKey, LatticeFindOptions)"/> returns them together, in either direction and
+/// with paging. To search on any node what an earlier write left, wait for its position once with
+/// <see cref="ILatticeDatabase.WaitForPositionAsync"/>.
 /// </para>
 /// <para>
 /// The object is safe to keep and to share between threads. It stays usable when a child loads the
@@ -76,8 +77,8 @@ public interface ILatticeIndex<TEntity>
     /// <see cref="LatticeDatabaseOptions.ReadTimeLimit"/> state. The entities returned before stay
     /// valid; every further step fails with the same error.
     /// <see cref="LatticeErrorEnum.Unavailable"/>: the child has begun to load the database again since
-    /// the enumeration of the matches began, or it began during such a load, which took longer than
-    /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
+    /// the enumeration of the matches began, or the enumeration of the matches began during such a
+    /// load, and the load took longer than <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
     /// The database was closed: thrown by the step of the enumeration that meets the close, and by
@@ -87,8 +88,8 @@ public interface ILatticeIndex<TEntity>
 
     /// <summary>
     /// Finds the entities that match the key in what this node has now, as the options say: in
-    /// the index order or its reverse, all of them or a part. Answers at once, as
-    /// <see cref="Find(IndexKey)"/> does, and returns every match it was asked for.
+    /// the index order or its reverse, all of them or a part. Returns every match it was asked
+    /// for.
     /// </summary>
     /// <param name="key">What to look for.</param>
     /// <param name="options">Direction and paging of the search.</param>
@@ -101,8 +102,9 @@ public interface ILatticeIndex<TEntity>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.ReadLimitExceeded"/>: the search would have exceeded a read
     /// limit of the options, which <see cref="LatticeException.Limit"/> names; it returns nothing.
-    /// <see cref="LatticeErrorEnum.Unavailable"/>: a child began to load the database again during the
-    /// search, or did not end it within <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
+    /// <see cref="LatticeErrorEnum.Unavailable"/>: the child began to load the database again during the
+    /// search, or the search began during such a load, and the load took longer than
+    /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The database was closed.</exception>
     LatticeFindResult<TEntity> Find(IndexKey key, LatticeFindOptions options);
