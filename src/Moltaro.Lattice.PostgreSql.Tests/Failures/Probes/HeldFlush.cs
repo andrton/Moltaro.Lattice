@@ -7,8 +7,8 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
 
 // Holds the server where commits are written to the disk. A backend syncs the log of the server under one lock, and the
 // one of this class is stopped there, by the server itself and by a signal (kill -STOP). Every other commit then waits for
-// that lock, with its record in the log, where it can no longer roll back. It takes a superuser and a server on Linux, and
-// the commits of the other tests on the server wait too.
+// that lock, with its record in the log, where it can no longer roll back. It takes a superuser and a server on Linux. Every
+// other use of the server waits too, so its tests run alone (HeldServerCollection).
 internal sealed class HeldFlush : IAsyncDisposable
 {
     // The server lets the backend go on by itself after this, whatever becomes of the test.

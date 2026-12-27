@@ -12,6 +12,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
 // the disk stays pending until the transaction has committed, and a server that logs the duration of the COMMIT meets it
 // there: it answers "COMMIT" and then the error 57014. The probe holds the server at that moment (HeldFlush) and sends the
 // cancel then.
+[Collection<HeldServerCollection>]
 public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     // The advisory lock that a deferred trigger on the receipts waits for at the COMMIT, held by the probe.
