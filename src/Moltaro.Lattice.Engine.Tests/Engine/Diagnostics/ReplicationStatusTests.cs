@@ -37,7 +37,8 @@ public sealed class ReplicationStatusTests
         await first.WaitForPositionAsync(committed.Position, Bound);
         await Eventually.HoldsAsync(() => relay.FromChild.Count(frame => frame.Kind == FrameKindEnum.Applied) >= 2,
             "The first child did not acknowledge the batch.");
-        Assert.All(relay.FromChild, frame => Assert.True(frame.Kind is FrameKindEnum.Hello or FrameKindEnum.Applied));
+        Assert.Equal([FrameKindEnum.Hello, FrameKindEnum.Heartbeat], relay.FromChild.Take(2).Select(frame => frame.Kind));
+        Assert.All(relay.FromChild.Skip(2), frame => Assert.Equal(FrameKindEnum.Applied, frame.Kind));
         Assert.Equal((long)payload.Length, master.GetLocalStatus().PendingDeliveryBytes);
         holdSecond.Dispose();
         await second.WaitForPositionAsync(committed.Position, Bound);

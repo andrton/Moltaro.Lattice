@@ -114,6 +114,13 @@ internal static class Returning
     {
         await Eventually.HoldsAsync(() => pass.FromChild.Any(frame => frame.Kind == FrameKindEnum.Applied && TransactionPayload.AppliedOf(frame) >= position.Sequence),
             () => $"The child did not acknowledge the change {position.Sequence}.");
+        await AnsweredAsync(child);
+    }
+
+    // The master took in what the child sent before it asked for this lock, and that its load is applied if it has just
+    // opened: a child says so before it asks for anything.
+    public static async Task AnsweredAsync(ILatticeDatabase child)
+    {
         await using var answered = await child.Locks.AcquireExclusiveAsync("answered").AsTask().WaitAsync(Bound);
     }
 

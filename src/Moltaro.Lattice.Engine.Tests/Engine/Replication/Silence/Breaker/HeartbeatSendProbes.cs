@@ -71,6 +71,7 @@ public sealed class HeartbeatSendProbes
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { ChildSilenceTime = silence });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address), Inputs(signs));
+        await Acknowledged.FirstAsync(relay);
         await signs.CountFromTheLastSendAsync();
 
         LockWire.Advance(signs.Time, TimeSpan.FromDays(365));
@@ -87,7 +88,7 @@ public sealed class HeartbeatSendProbes
         Assert.Equal(2, Heartbeats(relay));
     }
 
-    // The socket of the child does not take the heartbeat.
+    // The socket of the child, which is ready, does not take the heartbeat.
     [Theory]
     [InlineData("the child closes")]
     [InlineData("the master closes")]
@@ -98,6 +99,7 @@ public sealed class HeartbeatSendProbes
         var signs = new SignsOfLife();
         var delivery = new ControlledTime();
         using var stalled = new HeldEngineCallback();
+        var ready = false;
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
@@ -115,6 +117,7 @@ public sealed class HeartbeatSendProbes
             BeforeChildSendAdmission = signs.Sending,
             ChildSocketSend = SendAsync,
         });
+        await Acknowledged.FirstAsync(relay);
         await signs.CountFromTheLastSendAsync();
         var following = child.FollowingTask!;
         LockWire.Advance(signs.Time, Interval);
@@ -150,7 +153,9 @@ public sealed class HeartbeatSendProbes
 
         async ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken token)
         {
-            if (LockWire.FirstFrame(bytes).Kind == FrameKindEnum.Heartbeat)
+            var kind = LockWire.FirstFrame(bytes).Kind;
+            ready |= kind == FrameKindEnum.Applied;
+            if (ready && kind == FrameKindEnum.Heartbeat)
             {
                 _ = stalled.HoldAsync();
                 await Task.Delay(Timeout.Infinite, token);

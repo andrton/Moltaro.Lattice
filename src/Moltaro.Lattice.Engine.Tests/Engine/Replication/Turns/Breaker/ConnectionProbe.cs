@@ -55,6 +55,10 @@ internal static class ConnectionProbe
 
     public static int Unread(FrameConnection frames) => PlaceOf(frames, "_end") - PlaceOf(frames, "_start");
 
+    // How many frames the master has taken, over every connection the listener runs.
+    public static ulong Taken(EngineDatabase master) =>
+        Connections(master).Aggregate(0UL, (sum, connection) => sum + (ulong)typeof(FrameConnection).GetField("_expected", Private)!.GetValue(Frames(connection))! - 1);
+
     // Whether some connection of the listener has ended (ChildConnection._ended).
     public static bool AnyEnded(EngineDatabase master) =>
         Connections(master).Any(connection => (bool)typeof(ChildConnection).GetField("_ended", Private)!.GetValue(connection)!);

@@ -22,8 +22,7 @@ public sealed class CloseWithAChildThatStaysTests
         await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema),
             new EngineTestInputs { DeliveryTime = delivery, ChildSilenceTime = silence });
         using var child = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
-        await child.Peer.SendAppliedAsync(master.Position.Sequence);
-        await MasterWaitsAsync(silence);
+        await ConfirmTheirLoadsAsync(master, silence, child);
 
         var closing = master.CloseAsync().AsTask();
         await child.Peer.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.Closed);

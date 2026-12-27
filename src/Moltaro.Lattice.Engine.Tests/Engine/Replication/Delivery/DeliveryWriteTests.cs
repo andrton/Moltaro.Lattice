@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
@@ -23,8 +24,9 @@ public sealed class DeliveryWriteTests
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address,
             new EngineTestInputs { AfterMasterLost = () => lost.TrySetResult() });
+        await Returning.AnsweredAsync(child);
         using var pause = child.SuspendApplying();
-        await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "The master still has a pending send from the load.");
+        await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "The master still has a pending send.");
 
         var point = afterPosition ? PublicationPointEnum.AfterPosition : PublicationPointEnum.BeforePosition;
         master.ArmPublicationSwitch(point, () => time.Advance(timeout));

@@ -131,7 +131,7 @@ public sealed class ChildHeartbeatTests
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { ChildSilenceTime = silence });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address), Inputs(signs));
-        await MasterWaitsAsync(silence);
+        await Acknowledged.FirstAsync(relay);
         var acknowledged = Assert.Single(Acknowledged.By(relay));
         await using var held = await child.Locks.AcquireExclusiveAsync(LockWire.Team).AsTask().WaitAsync(Bound);
         var position = master.Position;

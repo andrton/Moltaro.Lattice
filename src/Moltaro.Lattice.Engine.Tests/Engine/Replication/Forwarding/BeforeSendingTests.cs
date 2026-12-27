@@ -6,7 +6,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
 // What a child refuses before it sends anything to its master: the arguments and the entity, validated in
 // the order a write is validated, its arguments first and then the entity against the schema. A relay
-// (FrameRelay) reads what the child sends: after its Hello only Applied frames, so no request reached the master.
+// (FrameRelay) reads what the child sends: after its Hello only its sign of life at the end of the load and Applied
+// frames, so no request reached the master.
 public sealed class BeforeSendingTests
 {
     [Fact]
@@ -28,6 +29,6 @@ public sealed class BeforeSendingTests
         var frames = relay.FromChild;
 
         Assert.Equal(FrameKindEnum.Hello, frames[0].Kind);
-        Assert.All(frames.Skip(1), frame => Assert.Equal(FrameKindEnum.Applied, frame.Kind));
+        Assert.All(frames.Skip(1), frame => Assert.True(frame.Kind is FrameKindEnum.Heartbeat or FrameKindEnum.Applied, $"The child sent a {frame.Kind}."));
     }
 }

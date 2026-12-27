@@ -10,4 +10,8 @@ internal static class Acknowledged
     public static ulong[] By(FrameRelay relay) =>
         [.. relay.FromChild.Where(frame => frame.Kind == FrameKindEnum.Applied)
             .Select(frame => BinaryPrimitives.ReadUInt64LittleEndian(frame.Payload))];
+
+    // The child has confirmed its load.
+    public static Task FirstAsync(FrameRelay relay) =>
+        Eventually.HoldsAsync(() => By(relay).Length > 0, "The child did not confirm its load.");
 }

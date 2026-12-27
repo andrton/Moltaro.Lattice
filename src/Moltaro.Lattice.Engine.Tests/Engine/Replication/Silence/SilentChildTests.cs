@@ -15,21 +15,17 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 // wait again. What the end of a silent child does to its locks and its writes is in Locks.SilentChildLockTests.
 public sealed class SilentChildTests
 {
-    // A child sends nothing from its Hello until it is ready. The peer has the whole load and sends its first frame late.
+    // A child sends nothing from its Hello until it has the whole load. The peer sends its first frame after that at the
+    // last moment.
     [Fact]
-    public async Task A_child_is_waited_for_from_its_first_frame_after_the_load_and_reset_a_timeout_after_its_last_one()
+    public async Task A_child_is_waited_for_from_the_end_of_its_load_and_reset_a_timeout_after_its_last_frame()
     {
         var silence = new ControlledTime();
-        var sends = new ControlledTime();
-        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { ChildSilenceTime = silence, SilenceTime = sends });
+        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { ChildSilenceTime = silence });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
-        await Eventually.HoldsAsync(() => sends.ArmedTimers == 1, "The master does not wait for something to send to the loaded child.");
-        Assert.Equal(0, silence.ArmedTimers);
-
-        silence.Advance(3 * SilenceTimeout);
-        silence.DeliverDueTimers();
-        await loaded.Peer.SendAppliedAsync(master.Position.Sequence);
         await MasterWaitsAsync(silence);
+        PassAllButATick(silence, SilenceTimeout);
+        await ConfirmTheirLoadsAsync(master, silence, loaded);
 
         PassAllButATick(silence, SilenceTimeout);
         PassTheLastTick(silence);
@@ -45,8 +41,7 @@ public sealed class SilentChildTests
         var silence = new ControlledTime();
         await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { ChildSilenceTime = silence });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
-        await loaded.Peer.SendAppliedAsync(master.Position.Sequence);
-        await MasterWaitsAsync(silence);
+        await ConfirmTheirLoadsAsync(master, silence, loaded);
         var frame = Assert.Single(loaded.RequestFrames(1, loaded.UpsertOfCode())).Bytes;
         int[] cuts = [0, 1, WireFrame.HeaderSize, frame.Length - 1, frame.Length];
 
@@ -120,8 +115,7 @@ public sealed class SilentChildTests
             DisableBackgroundMaintenance = true,
         });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
-        await loaded.Peer.SendAppliedAsync(master.Position.Sequence);
-        await MasterWaitsAsync(silence);
+        await ConfirmTheirLoadsAsync(master, silence, loaded);
 
         using (LoadRoom.Leave(master, 0))
         {
@@ -196,8 +190,7 @@ public sealed class SilentChildTests
         var silence = new ControlledTime();
         await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { ChildSilenceTime = silence });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
-        await loaded.Peer.SendAppliedAsync(master.Position.Sequence);
-        await MasterWaitsAsync(silence);
+        await ConfirmTheirLoadsAsync(master, silence, loaded);
         var body = loaded.UpsertOfCode();
         var request = loaded.RequestFrames(1, body, framePayload: body.Length);
         Assert.Equal(2, request.Count);
