@@ -128,11 +128,11 @@ public sealed class LatticeDatabaseOptions
     /// while it loads, to receive the next byte of the database: the load ends when the child waits
     /// this long and no byte arrives. A load that keeps arriving is not ended by this timeout, however
     /// slowly or long it arrives; the cancellation token of the open call bounds the whole open. The
-    /// master has a limit of its own for a long load, as the remarks say. Time
-    /// the child spends on what it has received is not part of the wait, and a byte has arrived once
-    /// it reaches the child's machine, even when the child is too busy to read it in time. 30 seconds
-    /// by default; finite and positive. A child that waits for a turn to load
-    /// starts this time again each time a turn frees (<see cref="ConcurrentChildLoadLimit"/>).
+    /// master has a limit of its own for a long load, as the remarks say. Time the child spends on
+    /// what it has received is not part of the wait, and a byte has arrived once it reaches the
+    /// child's machine, even when the child is too busy to read it in time. 30 seconds by default;
+    /// finite and positive. A child that waits for a turn to load starts this time again each time a
+    /// turn frees (<see cref="ConcurrentChildLoadLimit"/>).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -371,7 +371,8 @@ public sealed class LatticeDatabaseOptions
     /// a new connection that has not done so within a third of this time, 10 seconds by default.
     /// </para>
     /// <para>
-    /// Allow more time if children regularly need longer to apply a large write. This
+    /// Allow more time if children regularly need longer to apply a large write, or to load the
+    /// database while the application writes: a child confirms no change before it is ready. This
     /// can delay shutdown and keep changes in memory longer. The byte limit in
     /// <see cref="PendingDeliveryByteLimit"/> still applies.
     /// </para>
