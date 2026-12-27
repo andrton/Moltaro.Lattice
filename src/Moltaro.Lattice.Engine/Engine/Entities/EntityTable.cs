@@ -67,14 +67,14 @@ internal sealed class EntityTable
     // Offset 10,000; a larger round holds retired memory longer for nothing shown.
     public const int EntriesPerRound = 256;
 
-    // This, the next one, the primary index and the views are null once the load has ended (LetGo).
+    // This, the next one, the clock, the primary index and the views are null once the load has ended (LetGo).
     private Arena _arena;
 
     private RootTable _roots;
 
     private readonly ReadEpochs _epochs;
 
-    private readonly PositionClock _clock;
+    private PositionClock _clock;
 
     private PrimaryIndex _index;
 
@@ -155,11 +155,13 @@ internal sealed class EntityTable
 
     // Once the load has ended, when no read is inside and none enters any more: lets go of the data, which a set holds
     // through this table until it has the next one, and a search that an application has begun for as long as it is kept
-    // (SecondaryIndex.LetGo). What says how the entities are laid out stays.
+    // (SecondaryIndex.LetGo). The clock goes too, since it leads to that of every load the child tries after this one. What
+    // says how the entities are laid out stays.
     public void LetGo()
     {
         _arena = null!;
         _roots = null!;
+        _clock = null!;
         _index = null!;
         _views = null!;
 
