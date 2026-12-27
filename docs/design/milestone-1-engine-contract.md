@@ -1972,7 +1972,8 @@ replaced by one that says less. `FollowingLoop.Explain` alone changes it:
 
 The status adds one that is not kept: `ViewCallback`, while a view is inside the old load. It comes
 before the others. While the child is `Loading` or `CatchingUp`, the status shows `ReloadFailed` and
-none of the others.
+none of the others. A child without data that waits for its turn to load at the master keeps the
+reason it had until the master accepts it.
 
 **The reads that wait** do so on the threads of their callers and hold nothing of the database
 (`Lifecycle.ReloadWaits`). `ReloadReadTimeout` is the time of the reload and not of a read: it counts
