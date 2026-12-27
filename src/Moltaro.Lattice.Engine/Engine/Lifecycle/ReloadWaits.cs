@@ -19,6 +19,8 @@ internal sealed class ReloadWaits(InstanceLifecycle lifecycle, TimeSpan timeout,
     // ObjectDisposedException after the close.
     public void Wait()
     {
+        Reload? timedOut = null;
+
         while (true)
         {
             // The word first: the reload read after it is the one the word shows, or a later one.
@@ -30,10 +32,18 @@ internal sealed class ReloadWaits(InstanceLifecycle lifecycle, TimeSpan timeout,
                 return;
             }
 
-            if (!_reload!.EndsInTime())
+            var reload = _reload!;
+
+            // Only after another look at the word: the child is Ready before it wakes the reads.
+            if (reload == timedOut)
             {
                 throw new LatticeException(LatticeErrorEnum.Unavailable,
                     $"The child loads its database again from its master, and that has gone on for longer than {nameof(LatticeDatabaseOptions.ReloadReadTimeout)} lets a read wait, {timeout}. Read again once the child is Ready.", loadFailure());
+            }
+
+            if (!reload.EndsInTime())
+            {
+                timedOut = reload;
             }
         }
     }
