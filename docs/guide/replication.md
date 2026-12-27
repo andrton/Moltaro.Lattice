@@ -276,9 +276,14 @@ master tells you which of the two limits it is:
 | It climbs to `PendingDeliveryByteLimit`, falls to zero and climbs again. | `PendingDeliveryByteLimit`. Take twice what your application writes in the time of a load: at 10 MB a second and a load of 5 seconds, 100 MB. The master needs that memory beside its `MemoryLimit`, and only while a child is behind. |
 | It falls to zero well before that limit, about 30 seconds after the load began. | `SlowPeerTimeout`, to more than a load takes, and `OperationRetention` with it. |
 
-A master takes new options only when you open it again. Until then, let the child load when your
-application writes less. You do not have to start it: it tries again by itself, at most 5 seconds
-after each load that ended, and is back with the first one that fits.
+A master takes new options only when you open it again. A durable master keeps its data over that. A
+`MemoryOnly` master loses all of its data, so do not open it again for this alone: set the larger
+limit for its next start. Until then, let the child load while your application writes less, for
+example after a nightly import instead of during it.
+
+A child that has been open tries again by itself, at most 5 seconds after each load that ended, and is
+back with the first one that fits. A child whose first open failed does not try again: open it once
+more when fewer writes come.
 
 ### A child with too little memory
 
@@ -315,8 +320,9 @@ went wrong which is neither the network nor the memory. Such a child has nothing
 wait and then fail as during a load. It tries again by itself, at most 5 seconds after each failure,
 and once a load succeeds, everything is as before.
 
-If the reason stays, find the cause. The error of a read has what ended the last load as its
-`InnerException`:
+If the reason stays, find the cause. The error of a read has it as its `InnerException`: what ended
+the last load that failed in this way. A later load that was only lost with its connection does not
+replace it.
 
 ```csharp
 try

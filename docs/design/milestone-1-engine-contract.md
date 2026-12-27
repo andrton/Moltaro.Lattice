@@ -1910,7 +1910,23 @@ the instance (`OpenInstance`): the sets, the locks, the forwarder, the lock of t
 budget the load charges and [the seed of the hashes](arena-protocol.md#the-comparison-of-a-key).
 A set holds the table of its load and is given that of the next one. An index handle looks its
 index up when a search begins. So whatever an application holds stays usable, and no read costs
-more for it.
+more for it. What is computed from the data of one load does not enter the next:
+
+| Kept over a reload | After it | Why |
+| --- | --- | --- |
+| A set, an index handle, the locks object, the schema | The same object, with the new data | It belongs to the instance |
+| A search or an enumeration that has not begun | Runs in the new load | It takes the table when it begins |
+| One that has begun | `Unavailable` at its next step | Its place is in the old load |
+| The key of a read that waits | Finds its entity | Its hash is made with the seed of the instance, not of a load |
+| A write batch, an update, a record | Is written as one made after the reload | It holds values; its keys are made when it is submitted |
+| A revision, a version | Matches the state it was read from, and no other | It names the history, the sequence and the leadership ([write path](write-path.md#what-the-executor-does)) |
+| A position | Is reached, or ends its wait with `HistoryMismatch` | It names the history and the leadership, which the new load brings with it |
+| An operation ID | Finds its write; in another history the write ends with `HistoryMismatch` and is not executed | It names the history |
+| A lock | Is lost | It ended with its connection, before the reload |
+
+A load that has ended keeps nothing alive but what an application holds of it, and its tables let go
+of the data (`EntityTable.LetGo`). They let go of its clock too: each clock leads to the next one, so
+one that stays would keep that of every load a child tries.
 
 **The order.**
 
@@ -1939,11 +1955,22 @@ them are one reload.
 **A failure of its own.** The connection, the memory and the answer of a master explain most
 failures. What none of them explains is `ReloadFailed`: a frame that is not valid, a load that
 ends below the last position shown, an exception of the child itself. Such a failure comes back
-with every load, so nothing else would tell of it. The reason stays while the next loads run, when an
-attempt reaches nobody and when a load is lost with its connection, until a load succeeds or a
-refusal or the memory explains more. The exception is kept for as long (`FollowingLoop.LoadFailure`)
-and goes with the `Unavailable` of each read that is refused. The child goes on trying and is not
-`Faulted`: the next master may send a load that it can take.
+with every load, so nothing else would tell of it. The exception is kept for as long as the reason
+(`FollowingLoop.LoadFailure`) and goes with the `Unavailable` of each read that is refused. The child
+goes on trying and is not `Faulted`: the next master may send a load that it can take.
+
+**Why it is not back.** A child without data has one reason at a time, and an exact one is not
+replaced by one that says less. `FollowingLoop.Explain` alone changes it:
+
+| Reason | Comes with | Stays over | Goes with |
+| --- | --- | --- | --- |
+| `ConnectionLost`, `MasterTimeout`, `MasterClosed`, `Unknown` | The end of an attempt or of a load, when none of the reasons below stands | Nothing | Every later reason, or the next load |
+| `MasterRefused`, `SchemaChanged` | The answer of a master | Attempts that reach nobody | The answer of a master that accepts the child or refuses it for another reason |
+| `ReloadFailed` | A load that failed by itself, with its exception | The next loads, loads lost with their connection, attempts that reach nobody | A refusal, a load refused memory, Ready. A later failure of its own replaces the exception |
+| `Memory` | A load refused memory | Nothing, but for a child that is `Faulted` by it | Every later reason, or the next load |
+
+The status adds one that is not kept: `ViewCallback`, while a view is inside the old load. It comes
+before the others. Of those, a child that is `Loading` or `CatchingUp` shows `ReloadFailed` alone.
 
 **The reads that wait** do so on the threads of their callers and hold nothing of the database
 (`Lifecycle.ReloadWaits`). `ReloadReadTimeout` is the time of the reload and not of a read: it counts
@@ -1978,8 +2005,7 @@ system refuses ends its load at once and counts the same. A connection lost in b
 begin the count anew.
 
 **The status** during all this is `Loading`, then `CatchingUp`, with the connection
-`Connected`. While a view callback keeps step 3 waiting, the reason is `ViewCallback`, and after
-a load that failed by itself it is `ReloadFailed`.
+`Connected`, and `Connecting` between two attempts.
 
 **A close** ends the attempt wherever it stands and then frees the load the instance has, if
 any. A view callback keeps the close waiting as at any other time.
