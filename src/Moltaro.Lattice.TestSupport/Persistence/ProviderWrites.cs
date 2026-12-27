@@ -278,7 +278,9 @@ internal static class ProviderWrites
         }
         finally
         {
-            await session.CloseAsync(limit.Token);
+            // A time of its own: a close refused because that of the action is up would hide what the action failed of.
+            using var closing = new CancellationTokenSource(TestWait.Bound);
+            await session.CloseAsync(closing.Token);
         }
     }
 
