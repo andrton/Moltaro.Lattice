@@ -5,7 +5,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 
-// Nothing keeps a load alive that has ended.
+// Nothing keeps a load alive that has ended, or the failure that ended it.
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class ReleasedLoadsTests
 {
@@ -38,6 +38,23 @@ public sealed class ReleasedLoadsTests
         ConnectionProbe.ExpectCollected(load);
         GC.KeepAlive(kept);
     }
+
+    // It comes from the middle of the load, and what it refers to is not known here.
+    [Fact]
+    public async Task What_ended_a_load_that_failed_is_not_held_once_the_child_is_Ready()
+    {
+        await using var loads = await FailingLoads.OpenAsync(LoadFailureEnum.DefectOfTheChild);
+        var failure = await WeakRefusalAsync(loads);
+
+        loads.Mend();
+        await loads.Nodes.ReloadedAsync();
+
+        ConnectionProbe.ExpectCollected([failure]);
+    }
+
+    // No strong reference leaves the method.
+    private static async Task<WeakReference> WeakRefusalAsync(FailingLoads loads) =>
+        new(Assert.IsType<InvalidOperationException>(await loads.RefusalAsync()));
 
     // Every object an application can hold, the enumerators each after its first step.
     [MethodImpl(MethodImplOptions.NoInlining)]

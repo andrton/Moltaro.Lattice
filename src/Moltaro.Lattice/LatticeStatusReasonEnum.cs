@@ -124,4 +124,27 @@ public enum LatticeStatusReasonEnum
     /// </para>
     /// </remarks>
     SchemaChanged = 12,
+
+    /// <summary>
+    /// The child has to load the database again, and its last load failed although the master had
+    /// answered and the load had begun. The cause is neither the connection nor the memory nor a
+    /// refusal of the master: what arrived was not valid, or the child itself failed. The child has
+    /// nothing to serve and tries again by itself, at most
+    /// <see cref="LatticeDatabaseOptions.LongestReconnectPause"/> after each failure.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// To see the cause, read an entity. The read ends with
+    /// <see cref="LatticeErrorEnum.Unavailable"/> once
+    /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/> has passed, and its
+    /// <see cref="Exception.InnerException"/> is what ended the last load. If the reason does not go
+    /// away, compare the versions of Lattice on the two nodes, and report it with that exception.
+    /// </para>
+    /// <para>
+    /// The reason stays until the child is ready again, also while the next load runs and when an
+    /// attempt reaches nobody, unless a more exact one takes its place: <see cref="MasterRefused"/>,
+    /// <see cref="SchemaChanged"/> or <see cref="Memory"/>.
+    /// </para>
+    /// </remarks>
+    ReloadFailed = 13,
 }
