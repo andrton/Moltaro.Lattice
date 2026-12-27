@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Lanes;
+
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 
 // Probes against "a child resumes exactly when the tail holds the change after its position, is sent every change after it
@@ -6,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 public sealed class RandomTailProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Seeds = int.TryParse(Environment.GetEnvironmentVariable("LATTICE_BREAKER_SEEDS"), out var given) ? given : 300;
+    private static readonly int Seeds = LongRun.Number("LATTICE_BREAKER_SEEDS", 300);
 
     [Fact]
     public void A_tail_with_lost_children_holds_for_each_what_it_lacks_within_the_limits_and_nothing_else()

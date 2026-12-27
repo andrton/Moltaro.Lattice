@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Child.Following;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.Breaker;
@@ -11,11 +12,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.Breaker;
 public sealed class ReloadsUnderWritesProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Runs = Number("LATTICE_BREAKER_RUNS", 1);
+    private static readonly int Runs = LongRun.Number("LATTICE_BREAKER_RUNS", 1);
 
-    private static readonly int Seconds = Number("LATTICE_BREAKER_SECONDS", 2);
+    private static readonly int Seconds = LongRun.Number("LATTICE_BREAKER_SECONDS", 2);
 
-    private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     public static TheoryData<int> Seeds => [.. Enumerable.Range(FirstSeed, Runs)];
 
@@ -32,7 +33,7 @@ public sealed class ReloadsUnderWritesProbes(ITestOutputHelper output)
 
     private async Task RunAsync(int seed, bool damages, bool memoryFails)
     {
-        var steps = new int[7];
+        var steps = new int[(int)ReloadStepEnum.Refused + 1];
         var memories = new List<FailingMemory>();
         await using var world = new WritesOverLosses(seed, keptForAChild: 1)
         {
@@ -84,7 +85,4 @@ public sealed class ReloadsUnderWritesProbes(ITestOutputHelper output)
 
         Assert.All(memories, memory => Assert.Equal(0, memory.Outstanding));
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 }

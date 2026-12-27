@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Storage.Budgeting;
+using Moltaro.Lattice.TestSupport.Lanes;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
@@ -11,9 +12,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 public sealed class ConnectionsAtACloseProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Rounds = Number("LATTICE_BREAKER_ROUNDS", 6);
+    private static readonly int Rounds = LongRun.Number("LATTICE_BREAKER_ROUNDS", 6);
 
-    private static readonly int Seed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int Seed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     private static readonly TimeSpan Heard = TimeSpan.FromSeconds(3);
 
@@ -121,7 +122,4 @@ public sealed class ConnectionsAtACloseProbes(ITestOutputHelper output)
             return true;
         }
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 }

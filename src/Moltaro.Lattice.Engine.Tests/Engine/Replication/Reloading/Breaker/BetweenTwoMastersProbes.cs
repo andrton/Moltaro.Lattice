@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Positions;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -16,11 +17,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.Breaker;
 public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Runs = Number("LATTICE_BREAKER_RUNS", 1);
+    private static readonly int Runs = LongRun.Number("LATTICE_BREAKER_RUNS", 1);
 
-    private static readonly int Seconds = Number("LATTICE_BREAKER_SECONDS", 2);
+    private static readonly int Seconds = LongRun.Number("LATTICE_BREAKER_SECONDS", 2);
 
-    private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     private const int SmallData = 32;
 
@@ -362,9 +363,6 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
             _served.Add((_child.Clock!.History, Stopwatch.GetTimestamp()));
         }
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 
     // What the caller of a write knows in the end: the position at which it ran, that it did not run, or neither.
     private sealed record Told(long Note, LatticeOperationId? Id, LatticePosition? Position)

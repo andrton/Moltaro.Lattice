@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
 
@@ -15,9 +16,9 @@ public sealed class AttemptLadderProbes(ITestOutputHelper output)
     private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     // Raised by hand for a long run.
-    private static readonly int Runs = Number("LATTICE_BREAKER_RUNS", 1);
+    private static readonly int Runs = LongRun.Number("LATTICE_BREAKER_RUNS", 1);
 
-    private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     [Fact]
     public async Task A_child_lost_at_any_byte_after_it_was_accepted_makes_one_attempt_for_each_pause_of_its_ladder()
@@ -122,7 +123,4 @@ public sealed class AttemptLadderProbes(ITestOutputHelper output)
             time.DeliverDueTimers();
         }
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 }

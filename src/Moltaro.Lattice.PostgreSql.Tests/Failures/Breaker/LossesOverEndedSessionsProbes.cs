@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
@@ -8,11 +9,11 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
 public sealed class LossesOverEndedSessionsProbes(PostgreSqlDatabase database, ITestOutputHelper output) : IClassFixture<PostgreSqlDatabase>
 {
     // Raised by hand for a long run.
-    private static readonly int Runs = Number("LATTICE_BREAKER_RUNS", 1);
+    private static readonly int Runs = LongRun.Number("LATTICE_BREAKER_RUNS", 1);
 
-    private static readonly int Seconds = Number("LATTICE_BREAKER_SECONDS", 3);
+    private static readonly int Seconds = LongRun.Number("LATTICE_BREAKER_SECONDS", 3);
 
-    private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     public static TheoryData<int> Seeds => [.. Enumerable.Range(FirstSeed, Runs)];
 
@@ -56,7 +57,4 @@ public sealed class LossesOverEndedSessionsProbes(PostgreSqlDatabase database, I
 
         return ended;
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 }

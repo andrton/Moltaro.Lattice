@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Lanes;
+
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 
 // Probes against "a child goes on only at a master that holds everything it holds and loads again at every other one, and a
@@ -6,9 +8,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 public sealed class ReturningChildrenProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Runs = Number("LATTICE_BREAKER_RUNS", 1);
+    private static readonly int Runs = LongRun.Number("LATTICE_BREAKER_RUNS", 1);
 
-    private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     // A seed can miss a case when the threads take another turn, so the probe goes on until it has met each, up to here.
     private const int MostSeeds = 20;
@@ -47,7 +49,4 @@ public sealed class ReturningChildrenProbes(ITestOutputHelper output)
 
         bool MetEach() => resumed > 0 && reloaded > 0 && done > 0 && never > 0;
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 }

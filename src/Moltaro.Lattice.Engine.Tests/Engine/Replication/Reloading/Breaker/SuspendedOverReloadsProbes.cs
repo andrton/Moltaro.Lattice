@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -14,11 +15,11 @@ public sealed class SuspendedOverReloadsProbes(ITestOutputHelper output)
     private const long FirstNote = 1_000_000;
 
     // Raised by hand for a long run.
-    private static readonly int Runs = Number("LATTICE_BREAKER_RUNS", 8);
+    private static readonly int Runs = LongRun.Number("LATTICE_BREAKER_RUNS", 8);
 
-    private static readonly int Reloads = Number("LATTICE_BREAKER_RELOADS", 3);
+    private static readonly int Reloads = LongRun.Number("LATTICE_BREAKER_RELOADS", 3);
 
-    private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     private static readonly ReloadMomentEnum[] Moments =
     [
@@ -186,9 +187,6 @@ public sealed class SuspendedOverReloadsProbes(ITestOutputHelper output)
 
         return $"{writes.Count(write => write.Task.IsCompletedSuccessfully)} of {writes.Count} writes ran";
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 
     private sealed record LateWrite(long Note, HeldEngineCallback Held, Task<LatticeWriteResult> Task);
 }

@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -14,11 +15,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.Breaker;
 public sealed class BetweenCopiesProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Runs = Number("LATTICE_BREAKER_RUNS", 4);
+    private static readonly int Runs = LongRun.Number("LATTICE_BREAKER_RUNS", 4);
 
-    private static readonly int Moves = Number("LATTICE_BREAKER_MOVES", 12);
+    private static readonly int Moves = LongRun.Number("LATTICE_BREAKER_MOVES", 12);
 
-    private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     private const int MostCopies = 4;
 
@@ -242,9 +243,6 @@ public sealed class BetweenCopiesProbes(ITestOutputHelper output)
             Interlocked.Exchange(ref _hold, null)?.Hold();
         }
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 
     // A copy of the database, the numbers of the writes it holds, and its master.
     private sealed class Copy(ControlledProvider provider, HashSet<int> writes)

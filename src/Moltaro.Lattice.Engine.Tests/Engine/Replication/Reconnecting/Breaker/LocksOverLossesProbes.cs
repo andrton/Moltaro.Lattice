@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Moltaro.Lattice.Engine.Child.Following;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -12,11 +13,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 public sealed class LocksOverLossesProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Runs = Number("LATTICE_BREAKER_RUNS", 2);
+    private static readonly int Runs = LongRun.Number("LATTICE_BREAKER_RUNS", 2);
 
-    private static readonly int Seconds = Number("LATTICE_BREAKER_SECONDS", 2);
+    private static readonly int Seconds = LongRun.Number("LATTICE_BREAKER_SECONDS", 2);
 
-    private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     private const int Children = 3;
 
@@ -203,7 +204,4 @@ public sealed class LocksOverLossesProbes(ITestOutputHelper output)
             // It did not run.
         }
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 }

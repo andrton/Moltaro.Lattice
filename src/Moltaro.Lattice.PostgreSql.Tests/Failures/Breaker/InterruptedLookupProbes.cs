@@ -1,4 +1,5 @@
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Persistence;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
@@ -9,9 +10,9 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
 public sealed class InterruptedLookupProbes(PostgreSqlDatabase database, ITestOutputHelper output) : IClassFixture<PostgreSqlDatabase>
 {
     // Raised by hand for a long run.
-    private static readonly int Rounds = Number("LATTICE_BREAKER_ROUNDS", 60);
+    private static readonly int Rounds = LongRun.Number("LATTICE_BREAKER_ROUNDS", 60);
 
-    private static readonly int Seed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int Seed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     // A round took 10 ms on a quiet computer and 62 ms on a busy one.
     private static readonly TimeSpan RunBound = (2 * TestWait.Bound) + (Rounds * TimeSpan.FromMilliseconds(200));
@@ -106,7 +107,4 @@ public sealed class InterruptedLookupProbes(PostgreSqlDatabase database, ITestOu
             Assert.True(found[place] is not { } receipt || receipt.Outcome.Span.SequenceEqual(_known[asked[place]].Fingerprint.Span[..1]), $"Seed {Seed}, round {round}: a foreign outcome at {place}.");
         }
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 }

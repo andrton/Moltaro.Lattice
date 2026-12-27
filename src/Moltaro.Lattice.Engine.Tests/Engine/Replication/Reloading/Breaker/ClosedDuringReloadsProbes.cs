@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -12,9 +13,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.Breaker;
 public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Rounds = Number("LATTICE_BREAKER_ROUNDS", 15);
+    private static readonly int Rounds = LongRun.Number("LATTICE_BREAKER_ROUNDS", 15);
 
-    private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     // Less than two rounds, so that a child that was away for two of them loads again.
     private const long KeptForAChild = 256 * 1024;
@@ -160,7 +161,4 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
     private static void Add(SortedDictionary<string, int> counts, string name) => counts[name] = counts.GetValueOrDefault(name) + 1;
 
     private static string Told(SortedDictionary<string, int> counts) => string.Join(", ", counts.Select(count => $"{count.Value} {count.Key}"));
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 }

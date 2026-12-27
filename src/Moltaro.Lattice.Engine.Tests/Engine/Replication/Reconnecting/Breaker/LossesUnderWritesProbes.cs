@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
@@ -10,11 +11,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 public sealed class LossesUnderWritesProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Runs = Number("LATTICE_BREAKER_RUNS", 1);
+    private static readonly int Runs = LongRun.Number("LATTICE_BREAKER_RUNS", 1);
 
-    private static readonly int Seconds = Number("LATTICE_BREAKER_SECONDS", 2);
+    private static readonly int Seconds = LongRun.Number("LATTICE_BREAKER_SECONDS", 2);
 
-    private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     public static TheoryData<int> Seeds => [.. Enumerable.Range(FirstSeed, Runs)];
 
@@ -82,7 +83,4 @@ public sealed class LossesUnderWritesProbes(ITestOutputHelper output)
             throw new LatticeException(LatticeErrorEnum.Unavailable, refusal);
         }
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 }

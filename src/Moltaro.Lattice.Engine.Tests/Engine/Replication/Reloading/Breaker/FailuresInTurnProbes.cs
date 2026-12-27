@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Lanes;
+
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.Breaker;
 
 // Probes against "whatever ends its loads, and in whatever order, a child says why it is not back, refuses or holds its reads
@@ -6,11 +8,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.Breaker;
 public sealed class FailuresInTurnProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Runs = Number("LATTICE_BREAKER_RUNS", 8);
+    private static readonly int Runs = LongRun.Number("LATTICE_BREAKER_RUNS", 8);
 
-    private static readonly int Failures = Number("LATTICE_BREAKER_FAILURES", 4);
+    private static readonly int Failures = LongRun.Number("LATTICE_BREAKER_FAILURES", 4);
 
-    private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     public static TheoryData<int> Seeds => [.. Enumerable.Range(FirstSeed, Runs)];
 
@@ -62,7 +64,4 @@ public sealed class FailuresInTurnProbes(ITestOutputHelper output)
 
         await world.EndAsync(byOther: false);
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 }

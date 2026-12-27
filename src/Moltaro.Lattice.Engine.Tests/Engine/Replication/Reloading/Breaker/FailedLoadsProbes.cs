@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -12,9 +13,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.Breaker;
 public sealed class FailedLoadsProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Loads = Number("LATTICE_BREAKER_LOADS", 80);
+    private static readonly int Loads = LongRun.Number("LATTICE_BREAKER_LOADS", 80);
 
-    private static readonly int Seed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int Seed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     private const int WarmUp = 30;
 
@@ -74,6 +75,7 @@ public sealed class FailedLoadsProbes(ITestOutputHelper output)
             for (var (waited, turn) = (Stopwatch.StartNew(), 0); memory.Failures < until; await Task.Delay(2), turn++)
             {
                 Assert.True(waited.Elapsed < Bound + TimeSpan.FromMilliseconds(100 * loads), $"{memory.Failures} loads failed, not {until}: {Returning.Describe(child)}.");
+
                 // A child that lost nothing needs no load. Every write leaves the receipt of its operation at the master.
                 if (child.State == LatticeDatabaseStateEnum.Ready)
                 {
@@ -140,9 +142,6 @@ public sealed class FailedLoadsProbes(ITestOutputHelper output)
         _ = master.TryRunMaintenanceStep(parts => kept = parts.Delivery.CursorCount + parts.Delivery.ClaimCount);
         return kept;
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 
     // What can be reached from both nodes and from what the application keeps, while the child tries and once it is Ready, and
     // what the process has.

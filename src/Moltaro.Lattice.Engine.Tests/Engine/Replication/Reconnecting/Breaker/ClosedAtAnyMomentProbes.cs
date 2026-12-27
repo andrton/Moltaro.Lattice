@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -11,9 +12,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 public sealed class ClosedAtAnyMomentProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Rounds = Number("LATTICE_BREAKER_ROUNDS", 12);
+    private static readonly int Rounds = LongRun.Number("LATTICE_BREAKER_ROUNDS", 12);
 
-    private static readonly int FirstSeed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     private static readonly TimeSpan PeerTimeout = TimeSpan.FromSeconds(3);
 
@@ -101,7 +102,4 @@ public sealed class ClosedAtAnyMomentProbes(ITestOutputHelper output)
         _ = master.TryRunMaintenanceStep(parts => claims = (parts.Delivery.CursorCount, parts.Delivery.PendingBytes));
         return claims;
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 }

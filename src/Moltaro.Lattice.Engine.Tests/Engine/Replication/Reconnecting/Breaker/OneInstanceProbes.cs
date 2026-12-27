@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport.Lanes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
@@ -12,11 +13,11 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 public sealed class OneInstanceProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Instances = Number("LATTICE_BREAKER_INSTANCES", 12);
+    private static readonly int Instances = LongRun.Number("LATTICE_BREAKER_INSTANCES", 12);
 
-    private static readonly int Returns = Number("LATTICE_BREAKER_ROUNDS", 40);
+    private static readonly int Returns = LongRun.Number("LATTICE_BREAKER_ROUNDS", 40);
 
-    private static readonly int Seed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int Seed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     [Fact]
     public async Task An_instance_that_comes_back_in_any_way_is_never_refused_stands_over_one_connection_and_leaves_one_claim()
@@ -72,9 +73,6 @@ public sealed class OneInstanceProbes(ITestOutputHelper output)
             "The places of the children could not be counted.");
         return kept;
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 
     // A child: its number, the connection it follows, and what it has applied, which never goes back.
     private sealed class Instance(EngineDatabase master, Handshake handshake, Random random)
