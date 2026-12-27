@@ -1124,7 +1124,7 @@ replacement is introduced. The master and other replicas continue independently.
 
 **Amended on 25 December 2026, when the reload was built.** What was open below is now decided:
 
-- The wait is bounded by time alone: `ReloadReadTimeout`, one second unless the application says
+- The wait is bounded by time alone: `ReloadReadTimeout`, two seconds unless the application says
   otherwise. Zero refuses a read at once, which suits a node behind a load balancer. There is
   no count of waiting reads and no memory budget for them. A read is synchronous and waits on the
   thread of its caller, so the engine keeps no queue of requests, and what waits is the
@@ -1139,8 +1139,13 @@ replacement is introduced. The master and other replicas continue independently.
   seconds. A web application with the default thread pool was run against that. Every new read took a
   thread and began a wait of its own, so the pool stayed full until the load ended, whether that time
   was 30 seconds, one second or 250 milliseconds: requests that need no database waited for seconds,
-  and some got no connection. With a time of zero those requests were served as always. One second is
-  the default until the time of a reload is measured.
+  and some got no connection. With a time of zero those requests were served as always.
+
+  *Amended on 27 December 2026.* The default is two seconds. Until then it was one, because the time of a
+  reload had not been measured. Two seconds is the longer of the two values tried with which requests
+  that need no database were back at their usual times within a second after the time was up, and none
+  was left without a connection. A reload of the reference dataset takes 0.6 seconds on 16 cores without
+  a network between the nodes. Two seconds leave room for a smaller server and a real network.
 - An enumeration or a search that began before the reload is not moved to the new data. Its next step
   fails with `Unavailable`.
 - Reads that are inside when the reload begins finish first, as step 3 says. An application's view

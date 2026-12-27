@@ -507,7 +507,7 @@ public sealed class LatticeDatabaseOptions
 
     /// <summary>
     /// For how long a child that loads the database again lets its reads wait, counted once for the
-    /// whole load and not for each read. The default is one second. Zero refuses such a read at once.
+    /// whole load and not for each read. The default is two seconds. Zero refuses such a read at once.
     /// Only a child uses this setting.
     /// </summary>
     /// <remarks>
@@ -534,20 +534,24 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// A read that waits blocks its thread. In a web application the waiting reads can soon hold every
     /// thread, and requests that need no database then get no answer either, a health check among them.
-    /// The value is therefore how long the whole application may stand still. Raise it only if your
-    /// database usually needs a little longer than this to load, and you accept that the application
-    /// stands still for that time. If the load takes longer still, the application has stood still for
-    /// nothing: its reads fail all the same. Use zero when another node can answer instead, for example
-    /// behind a load balancer: the application learns at once that this node cannot. A background worker
-    /// can wait for the position it needs with <see cref="ILatticeDatabase.WaitForPositionAsync"/> before
-    /// it reads, which holds no thread.
+    /// The value is therefore how long the whole application may stand still. With the default, a health
+    /// check that gives up after one second can miss once, so it should not act on a single miss. If you
+    /// cannot accept this, set a smaller value or zero.
+    /// </para>
+    /// <para>
+    /// Raise the value only if your database usually needs a little longer than this to load, and you
+    /// accept that the application stands still for that time. If the load takes longer still, the
+    /// application has stood still for nothing: its reads fail all the same. Use zero when another node
+    /// can answer instead, for example behind a load balancer: the application learns at once that this
+    /// node cannot. A background worker can wait for the position it needs with
+    /// <see cref="ILatticeDatabase.WaitForPositionAsync"/> before it reads, which holds no thread.
     /// </para>
     /// <para>
     /// <see cref="Validate"/> and opening refuse a negative value and one above one day with
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> on either role.
     /// </para>
     /// </remarks>
-    public TimeSpan ReloadReadTimeout { get; init; } = TimeSpan.FromSeconds(1);
+    public TimeSpan ReloadReadTimeout { get; init; } = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// How long this instance waits for the next byte from the node at the other end of a

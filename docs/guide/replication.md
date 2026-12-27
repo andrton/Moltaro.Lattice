@@ -204,7 +204,7 @@ database:
 | | Its old data, until the new data begins to arrive | The load |
 | --- | --- | --- |
 | Status | `Ready`, `Disconnected`, reason `ReloadRequired` | `Loading`, then `CatchingUp` |
-| A read | It answers at once. What it returns is stale. | It waits and answers from the new data. Once the load has taken one second (`ReloadReadTimeout`), reads fail with `Unavailable` at once until it is over. |
+| A read | It answers at once. What it returns is stale. | It waits and answers from the new data. Once the load has taken two seconds (`ReloadReadTimeout`), reads fail with `Unavailable` at once until it is over. |
 | An enumeration or a search already under way | It goes on. | Its next step fails with `Unavailable`. Begin it again. |
 | `WaitForPositionAsync` | It keeps waiting. A position from a database the child has not loaded yet fails at once with `HistoryMismatch`: wait again once the child is `Ready` and `Connected`, or on another node. | It keeps waiting, and succeeds once the child is `Ready` with that position. If the new data does not hold that write, it fails with `HistoryMismatch`, or after a failover possibly with `SynchronizationTimeout` ([reading your own writes](reading.md#reading-your-own-writes)). |
 | A write, or a lock | It fails with `Unavailable` at once. Nothing was executed. | The same. |
@@ -220,10 +220,14 @@ that loses its master and loads from the next one.
 
 **How long your application can stand still.** A read that waits holds its thread. In a web application
 each new request that reads takes another thread, until none is left for anything else. For the time of
-`ReloadReadTimeout` the whole application can stand still, its health check included. A longer value
-lengthens exactly that. The time is one for the whole load, and not for each read, so when it is up,
-the application answers again: requests that need no database as always, and reads with an error that
-you can turn into "try again in a moment".
+`ReloadReadTimeout`, two seconds by default, the whole application can stand still, its health check
+included. A longer value lengthens exactly that. The time is one for the whole load, and not for each
+read, so when it is up, the application answers again: requests that need no database as always, and
+reads with an error that you can turn into "try again in a moment".
+
+With the default, a health check that gives up after one second can miss once. Let it act only on
+several misses in a row. If you cannot accept that the application stands still for so long, set a
+smaller value, or zero, with which reads fail at once while the child loads.
 
 A load that ends within that time is only a short pause for your callers. How long yours takes depends
 on the size of the database and on the network between the nodes.
@@ -236,6 +240,9 @@ nodes, so without a network between them:
 | 10,000 | 3 MB | 0.03 seconds |
 | 121,000 | 32 MB | 0.6 seconds |
 | 1,000,000 | 263 MB | 5.5 seconds |
+
+Interpolated from this table, and not measured: with such entities a load of up to about 360,000 fits
+into the default of two seconds, and one of about 180,000 into one second.
 
 The first open of a child takes about as long. Most of the time passes after the data has arrived,
 while the child builds its indexes: more indexes or a slower processor lengthen it.

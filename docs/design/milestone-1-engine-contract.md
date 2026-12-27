@@ -856,7 +856,7 @@ release test.
 A full reload replaces the data of a child in the same instance, with one arena: the child
 leaves Ready, its reads end, the old arena goes, and only then the new one takes memory
 ([loading again](#loading-again)). A read that begins meanwhile waits on the thread of its
-caller until the reload has taken `ReloadReadTimeout`, one second by default. A child process that restarts
+caller until the reload has taken `ReloadReadTimeout`, two seconds by default. A child process that restarts
 always starts empty. A master that no longer holds what the child lacks, or has another
 history, requires a full reload; an ordinary restart of a durable master preserves the
 history, but not the changes it kept in memory for its children. Keeping those over a restart
@@ -2364,7 +2364,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Internal group | Up to 32 operations / 8 MiB; 1 ms collection delay for a durable commit only, not built before S27; never split a WriteBatch |
 | Queued write input | No limit of its own, by the owner's decision of 15 November 2026: neither on the number of requests nor on their bytes. A write waits for its turn, what waits is counted in the instance budget, and a write is refused only when the budget cannot hold it |
 | Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`), which a send begun within it may outlast / 5 s without progress per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait |
-| Position wait (`SynchronizationTimeout`) / wait of a read for a reload (`ReloadReadTimeout`) | 10 s / 1 s over the whole reload, configurable, zero for the second refuses reads during a reload at once; cancellation allowed for position waits |
+| Position wait (`SynchronizationTimeout`) / wait of a read for a reload (`ReloadReadTimeout`) | 10 s / 2 s over the whole reload, configurable, zero for the second refuses reads during a reload at once; cancellation allowed for position waits |
 | Scan/query temporary memory and execution | No limit by default, by the owner's decision of 15 November 2026. An application may set a limit on the memory an enumeration remembers and on the engine time of a read, for the database (`ReadMemoryLimit`, `ReadTimeLimit`); only time inside the engine counts, not the time a caller spends between two items. That memory is not counted in the instance budget |
 | Child open | 30 s to reach the master and between two parts of the load, configurable; then the open fails with Unavailable |
 | Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable (`LeadershipCheckInterval`). A store remembers the last 1,000 leaderships that wrote something, the current one among them |

@@ -439,9 +439,9 @@ public sealed class LatticeDatabaseOptionsTests
     [InlineData(LatticeRoleEnum.Master, true)]
     [InlineData(LatticeRoleEnum.Master, false)]
     [InlineData(LatticeRoleEnum.Child, false)]
-    public void A_reload_makes_reads_wait_for_one_second_by_default_and_zero_through_one_day_are_valid_on_both_roles(LatticeRoleEnum role, bool listening)
+    public void A_reload_makes_reads_wait_for_two_seconds_by_default_and_zero_through_one_day_are_valid_on_both_roles(LatticeRoleEnum role, bool listening)
     {
-        Assert.Equal(TimeSpan.FromSeconds(1), new LatticeDatabaseOptions().ReloadReadTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(2), new LatticeDatabaseOptions().ReloadReadTimeout);
         var tick = TimeSpan.FromTicks(1);
         var day = TimeSpan.FromDays(1);
 
