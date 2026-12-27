@@ -27,6 +27,7 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // It reports:
 // - first opens of a child, the line the loads are read against;
 // - 20 loads of one child, with the parts of their time, and what the child holds before the first, after one and after all;
+//   the first load of a child is not one of them, as the first open is not: it took two to three times as long;
 // - the same loads with 64 threads that read by key without a pause and wait during a load, and their longest read, beside
 //   the longest one while nothing is loaded: with more threads than processors a read also waits for its processor;
 // - the same loads with one thread that is nearly always inside a callback of TryView, for which a load has to wait;
@@ -100,8 +101,9 @@ internal static class ChildReloadScenario
     {
         using var child = new ReloadingChild(users.ListenUri!);
         var before = HeldBy(child);
-        var loads = new List<Load> { LoadAgain(users, child) };
+        _ = LoadAgain(users, child);
         var afterOne = HeldBy(child);
+        var loads = new List<Load>();
 
         while (loads.Count < Loads)
         {
@@ -127,6 +129,7 @@ internal static class ChildReloadScenario
         var loads = new List<Load>();
         var longest = new List<TimeSpan>();
         var longestWithoutALoad = new List<TimeSpan>();
+        _ = LoadAgain(users, child);
         Thread.Sleep(Rest);
 
         while (loads.Count < Loads)
@@ -169,6 +172,7 @@ internal static class ChildReloadScenario
             Name = "Viewer",
         };
         viewer.Start();
+        _ = LoadAgain(users, child);
         var loads = new List<Load>();
 
         while (loads.Count < Loads)
@@ -193,6 +197,7 @@ internal static class ChildReloadScenario
                 children.Add(new ReloadingChild(users.ListenUri!));
             }
 
+            _ = LoadAgain(users, children);
             var first = new List<TimeSpan>();
             var last = new List<TimeSpan>();
 
@@ -262,7 +267,7 @@ internal static class ChildReloadScenario
     [
         $"{what}, {loads.Count} loads, from the loss until Ready and current again: {Distribution(loads.Select(load => load.Whole))}",
         $"  until it stops serving the old data: {Distribution(loads.Select(load => load.StillServing))}",
-        $"  then until the last read of the old data has left: {Distribution(loads.Select(load => load.Leaving))}",
+        $"  then until its maintenance has stopped, up to 16 ms, and the last read of the old data has left: {Distribution(loads.Select(load => load.Leaving))}",
         $"  then until the memory of the old data is given back: {Distribution(loads.Select(load => load.Freeing))}",
         $"  then until the new data is loaded: {Distribution(loads.Select(load => load.Loading))}",
         $"  then until Ready: {Distribution(loads.Select(load => load.Serving))}",
@@ -293,8 +298,8 @@ internal static class ChildReloadScenario
     {
         var isEqual = before == afterOne && before == afterAll;
 
-        return $"  {what}: {ReadSeries.Number(before)} before the first load, {ReadSeries.Number(afterOne)} after 1, {ReadSeries.Number(afterAll)} after {Loads}; " +
-            (isEqual ? "equal" : $"NOT equal, by {ReadSeries.Number(afterOne - before)} after 1 and {ReadSeries.Number(afterAll - before)} after {Loads}");
+        return $"  {what}: {ReadSeries.Number(before)} before the first load, {ReadSeries.Number(afterOne)} after it, {ReadSeries.Number(afterAll)} after {Loads} more; " +
+            (isEqual ? "equal" : $"NOT equal, by {ReadSeries.Number(afterOne - before)} after the first and {ReadSeries.Number(afterAll - before)} after the last");
     }
 
     private readonly record struct Held(long Budget, long Live, long Segments);
