@@ -163,6 +163,13 @@ rows need you:
 | The master moved to another address | It keeps trying the old one. Open a new child with the new `MasterUri`. |
 | Its address now leads to a database of another name | It reports `MasterRefused`. [Correct it](#when-the-master-refuses-the-child). |
 
+When you restart the master of a busy database, expect all its children to load at the same time.
+None of them can answer until its load is over, but the master answers as soon as it is open. Ten
+children that loaded at once were all back after 0.8 seconds with 121,000 entities, and after 7.4
+seconds with 1,000,000 ([how this was measured](#when-a-child-loads-again)). Add the time until a
+child finds the master again, at most 5 seconds after it is open. So restart the master when few
+requests come, or let your load balancer send them to the master meanwhile.
+
 Until the child is back, or begins to load, it is `Ready` and `Disconnected`:
 
 | What you call on a disconnected child | What happens |
@@ -221,7 +228,17 @@ you can turn into "try again in a moment".
 A load that ends within that time is only a short pause for your callers. How long yours takes depends
 on the size of the database and on the network between the nodes.
 
-<!-- The time of a reload by the size of the database comes here, a small table from the scenario child-reload. -->
+Measured with small entities, users with three indexes, on a machine with 16 cores that ran both
+nodes, so without a network between them:
+
+| Entities | Their memory in the child | Time without data |
+| --- | --- | --- |
+| 10,000 | 3 MB | 0.03 seconds |
+| 121,000 | 32 MB | 0.6 seconds |
+| 1,000,000 | 263 MB | 5.5 seconds |
+
+The first open of a child takes about as long. Most of the time passes after the data has arrived,
+while the child builds its indexes: more indexes or a slower processor lengthen it.
 
 Raise the value only when your database takes a little longer to load than the default, and your
 callers would rather wait than get an error. Before you read in a background worker, let it wait with
@@ -258,7 +275,16 @@ longer than `SlowPeerTimeout`, the master gives the child up, and the load begin
 your application writes as much as before, the next load ends in the same way. Such a child does not
 catch up. It falls further and further behind its master.
 
-<!-- The pace of writes at which a child still comes back, by the size of the database, comes here, a small table from the scenario child-reload-pressure. -->
+With the default limits and the users of the table above, whose changes take about 180 bytes each:
+
+| Entities | Measured: the child is back after one load at | Measured: it does not come back at | Computed, not measured: a load just fits at |
+| --- | --- | --- | --- |
+| 121,000 | 100,000 changes a second, the most that was tried | | about 330,000 changes a second |
+| 1,000,000 | 10,000 changes a second | 50,000 changes a second | about 34,000 changes a second |
+
+With `PendingDeliveryByteLimit` raised to 185 MiB, the child with 1,000,000 users was back after one
+load at 100,000 changes a second too. Larger changes, a slower processor and the network between your
+nodes lower these numbers.
 
 You see it in the status of the child, which goes round in a circle: `Loading`, `CatchingUp`, then
 `Connecting` with the reason `ConnectionLost`, although the network is fine. In between it can be
