@@ -26,8 +26,8 @@ internal sealed class FailingLoads : IAsyncDisposable
     // Called with every frame of a load that the link has passed or spoiled.
     public Action? Passing { get; set; }
 
-    // The child has loaded once, needs a load again and has had the first one fail.
-    public static async Task<FailingLoads> OpenAsync(LoadFailureEnum failure)
+    // The child has loaded once and follows its master. Nothing fails yet.
+    public static async Task<FailingLoads> OpenAsync()
     {
         var note = 0L;
         var memory = new DefectiveAllocator();
@@ -36,11 +36,17 @@ internal sealed class FailingLoads : IAsyncDisposable
             Allocator = memory,
             DuringEachReload = master => ReloadSchema.WriteNoteAsync(master, Interlocked.Increment(ref note)),
         });
-        var loads = new FailingLoads(nodes, memory);
+        return new FailingLoads(nodes, memory);
+    }
+
+    // The child has loaded once, needs a load again and has had the first one fail.
+    public static async Task<FailingLoads> OpenAsync(LoadFailureEnum failure)
+    {
+        var loads = await OpenAsync();
         try
         {
             loads.Fail(failure);
-            await nodes.LoseTooMuchAsync();
+            await loads.Nodes.LoseTooMuchAsync();
             await loads.FailedAsync();
             return loads;
         }

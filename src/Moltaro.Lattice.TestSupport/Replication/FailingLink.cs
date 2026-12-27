@@ -26,6 +26,8 @@ internal sealed class FailingLink : IAsyncDisposable
 
     private readonly TimeSpan _longest;
 
+    private readonly bool _damages;
+
     private Uri _master;
 
     private volatile bool _failing;
@@ -34,11 +36,12 @@ internal sealed class FailingLink : IAsyncDisposable
 
     private int _connections;
 
-    private FailingLink(Uri master, int seed, TimeSpan longest)
+    private FailingLink(Uri master, int seed, TimeSpan longest, bool damages)
     {
         _master = master;
         _random = new Random(seed);
         _longest = longest;
+        _damages = damages;
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
         Address = new Uri($"lattice://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}");
@@ -68,7 +71,9 @@ internal sealed class FailingLink : IAsyncDisposable
     // The connections accepted.
     public int Connections => Volatile.Read(ref _connections);
 
-    public static FailingLink Start(Uri master, int seed, TimeSpan? longest = null) => new(master, seed, longest ?? TimeSpan.FromMilliseconds(120));
+    // With damages, the failure of some connections is one wrong byte, and the connection ends once its time is up.
+    public static FailingLink Start(Uri master, int seed, TimeSpan? longest = null, bool damages = false) =>
+        new(master, seed, longest ?? TimeSpan.FromMilliseconds(120), damages);
 
     // The connections accepted from now on go to this master.
     public void LeadTo(Uri master) => Volatile.Write(ref _master, master);
@@ -149,7 +154,7 @@ internal sealed class FailingLink : IAsyncDisposable
             _ => _random.Next(2) == 0,
         };
         return new Failure(kind, countsToMaster, bytes, TimeSpan.FromMilliseconds(_random.Next(1, (int)_longest.TotalMilliseconds)),
-            TimeSpan.FromMilliseconds(_random.Next(0, 30)));
+            TimeSpan.FromMilliseconds(_random.Next(0, 30)), _damages && _random.Next(2) == 0);
     }
 
     private async Task RunAsync(Socket child, Failure? failure, CancellationToken cut)
@@ -181,7 +186,7 @@ internal sealed class FailingLink : IAsyncDisposable
 
             var countsToMaster = failure?.CountsToMaster ?? true;
             var (from, to) = countsToMaster ? (child, master) : (master, child);
-            var first = CopyAsync(from, to, failure?.Bytes ?? long.MaxValue, counted.Token);
+            var first = CopyAsync(from, to, failure?.Bytes ?? long.MaxValue, counted.Token, failure?.Damages ?? false);
             var second = CopyAsync(to, from, long.MaxValue, over.Token);
             var endedInOrder = await await Task.WhenAny(first, second);
             if (endedInOrder)
@@ -234,7 +239,7 @@ internal sealed class FailingLink : IAsyncDisposable
 
     // Copies until so many bytes have passed or the token ends it: false then, and true once the sender has ended its
     // side in order, which is passed on.
-    private static async Task<bool> CopyAsync(Socket from, Socket to, long most, CancellationToken over)
+    private static async Task<bool> CopyAsync(Socket from, Socket to, long most, CancellationToken over, bool damages = false)
     {
         var buffer = new byte[16 * 1024];
         try
@@ -246,6 +251,14 @@ internal sealed class FailingLink : IAsyncDisposable
                 {
                     to.Shutdown(SocketShutdown.Send);
                     return true;
+                }
+
+                if (damages && read == most)
+                {
+                    // Bytes come after the wrong one, so that the receiver has the whole frame and finds it.
+                    buffer[read - 1] ^= 1;
+                    damages = false;
+                    most = long.MaxValue;
                 }
 
                 for (var sent = 0; sent < read;)
@@ -264,5 +277,5 @@ internal sealed class FailingLink : IAsyncDisposable
         return false;
     }
 
-    private sealed record Failure(FailureEnum Kind, bool CountsToMaster, long Bytes, TimeSpan Time, TimeSpan Silence);
+    private sealed record Failure(FailureEnum Kind, bool CountsToMaster, long Bytes, TimeSpan Time, TimeSpan Silence, bool Damages);
 }

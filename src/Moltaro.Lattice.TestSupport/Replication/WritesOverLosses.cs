@@ -11,8 +11,9 @@ namespace Moltaro.Lattice.TestSupport.Replication;
 
 // A master and children that lose it again and again at any byte, while every node writes. Each write appends its own
 // number to an item, so that the lists of the items say which writes ran, in which order and how often. A store makes the
-// master durable; at the end it is opened again and asked for every operation.
-internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? store = null) : IAsyncDisposable
+// master durable; at the end it is opened again and asked for every operation. The bytes that the master keeps for a lost
+// child, few enough, make nearly every loss end in a load.
+internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? store = null, long? keptForAChild = null) : IAsyncDisposable
 {
     private const int Children = 3;
 
@@ -50,6 +51,16 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
 
     public int Unknown => _unknown;
 
+    public IReadOnlyList<ILatticeDatabase> Nodes => _children;
+
+    // Opens the child of the number given instead of LatticeDatabase.Create, for a test that gives it more than options.
+    public Func<int, LatticeDatabaseOptions, ILatticeDatabase>? CreateChild { get; init; }
+
+    // Whether a connection that fails can also bring its side one wrong byte.
+    public bool Damages { get; init; }
+
+    public static IReadOnlyList<string> Keys => [.. Enumerable.Range(0, Items).Select(KeyOf)];
+
     // A durable master where a store is given.
     public async Task StartAsync()
     {
@@ -63,9 +74,9 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
 
         for (var child = 0; child < Children; child++)
         {
-            var link = FailingLink.Start(_master.ListenUri!, unchecked((seed * 397) + child));
+            var link = FailingLink.Start(_master.ListenUri!, unchecked((seed * 397) + child), damages: Damages);
             _links.Add(link);
-            _children.Add(await OpenAsync(new LatticeDatabaseOptions
+            var options = new LatticeDatabaseOptions
             {
                 DatabaseName = TestOptions.DatabaseName,
                 Role = LatticeRoleEnum.Child,
@@ -76,7 +87,9 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
                 SynchronizationTimeout = Bound,
                 ShortestReconnectPause = TimeSpan.FromMilliseconds(1),
                 LongestReconnectPause = TimeSpan.FromMilliseconds(8),
-            }));
+                ReloadReadTimeout = TimeSpan.FromHours(1),
+            };
+            _children.Add(await OpenAsync(CreateChild?.Invoke(child, options) ?? LatticeDatabase.Create(options)));
         }
     }
 
@@ -337,18 +350,18 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         }
     }
 
-    private Task<ILatticeDatabase> OpenMasterAsync() => OpenAsync(new LatticeDatabaseOptions
+    private Task<ILatticeDatabase> OpenMasterAsync() => OpenAsync(LatticeDatabase.Create(new LatticeDatabaseOptions
     {
         DatabaseName = TestOptions.DatabaseName,
         PersistenceMode = store is null ? LatticePersistenceModeEnum.MemoryOnly : LatticePersistenceModeEnum.Durable,
         PersistenceProvider = store,
         Schema = UpdateSchema.Schema,
         ListenUri = MasterAndChild.Loopback,
-    });
+        PendingDeliveryByteLimit = keptForAChild,
+    }));
 
-    private static async Task<ILatticeDatabase> OpenAsync(LatticeDatabaseOptions options)
+    private static async Task<ILatticeDatabase> OpenAsync(ILatticeDatabase node)
     {
-        var node = LatticeDatabase.Create(options);
         await ListenFailure.ExplainAsync(node.OpenAsync().AsTask().WaitAsync(Bound));
         return node;
     }
