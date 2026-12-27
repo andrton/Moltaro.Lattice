@@ -22,11 +22,15 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // - for each pace, 5 reloads. The child loses its claim as after a burst: its application stands still while 16 callers write
 //   without a pause, until the master has given it up. From then on the writers have the pace of the line, and the time counts
 //   until the child is Ready and connected. Then whether it stays so for 5 s. A child whose claim ends late in its load has
-//   everything up to LoadEnd: it is Ready for a moment, without a master, and loads again. That does not count as back;
+//   everything up to LoadEnd: it is Ready for a moment, without a master, and loads again. That does not count as back, and
+//   the time without data counts from the last time the child let go of its data;
+// - the changes a second that the writers reached until the child was back, for each reload too, and apart from them those of
+//   the 5 s after it: a load slows the writers down, and it has to hold against what they reach during it;
 // - the pace at which a load of this size just fits, from the time of a reload without a writer: the limit, divided by that
 //   time and by the bytes of a change;
 // - for each pace, 3 first opens. A load that is lost ends the open and the instance, and the scenario opens another at once.
-//   The time counts until a child is Ready and connected; one that was Ready without a claim goes on by itself;
+//   The time counts until a child is Ready and connected, and so does the pace; one that was Ready without a claim goes on by
+//   itself;
 // - the reloads and the opens at the highest pace once more, with a master whose PendingDeliveryByteLimit is raised to twice
 //   what is written at that pace during a reload without a writer, and at least to twice the default. Twice, because the
 //   writes make a load slower.
@@ -145,13 +149,13 @@ internal static class ChildReloadPressureScenario
         var limit = users.Database.Parts!.Delivery.ByteLimit;
         var lines = new List<string>
         {
-            $"Reloads, {Pace(rate, tries.Average(reload => reload.Pace), bytes)}, limit {InMiB(limit)}: back in {back.Count} of {tries.Count}, still connected {Staying.TotalSeconds} s later in {back.Count(reload => reload.Stayed)}",
+            $"Reloads, {Pace(rate, tries, bytes)}, limit {InMiB(limit)}: back in {back.Count} of {tries.Count}, still connected {Staying.TotalSeconds} s later in {back.Count(reload => reload.Stayed)}",
         };
 
         if (back.Count > 0)
         {
-            lines.Add($"  until Ready and connected: {ChildReloadScenario.Distribution(back.Select(reload => reload.Back!.Value))}; loads begun {string.Join(", ", back.Select(reload => reload.LoadsBegun))}");
-            lines.Add($"  without data: {ChildReloadScenario.Distribution(back.Select(reload => reload.WithoutData))}; of it from LoadEnd to Ready: {ChildReloadScenario.Distribution(back.Select(reload => reload.AfterLoadEnd))}");
+            lines.Add($"  until Ready and connected: {ChildReloadScenario.Distribution(back.Select(reload => reload.Back!.Value))}; loads begun {string.Join(", ", back.Select(reload => reload.LoadsBegun))}{PaceOfEach(rate, back)}");
+            lines.Add($"  without data, from the last time the child let go of its data: {ChildReloadScenario.Distribution(back.Select(reload => reload.WithoutData))}; of it from LoadEnd to Ready: {ChildReloadScenario.Distribution(back.Select(reload => reload.AfterLoadEnd))}");
         }
 
         lines.AddRange(tries.Where(reload => reload.Back is null).Select(reload => $"  not back within {Bound.TotalSeconds} s, {reload.LoadsBegun} loads begun, {reload.LoadsEnded} of them ended Ready without a claim"));
@@ -159,7 +163,6 @@ internal static class ChildReloadPressureScenario
 
         return (tries, lines);
     }
-
 
     private static ReloadTry Reload(UserDatabase users, ReloadingChild child, int? rate)
     {
@@ -172,13 +175,15 @@ internal static class ChildReloadPressureScenario
         {
             var started = Stopwatch.GetTimestamp();
             var back = LookUntil(watch, lost, Bound, () => watch.IsConnected && child.Loads > loads && IsFollowing(child.Database));
+            var paceUntilBack = PaceSince(started, writers, before: 0);
+            var (looked, written) = (Stopwatch.GetTimestamp(), writers?.Changes ?? 0);
             var begun = watch.LoadsBegun;
             var ended = child.Loads - loads;
             var (withoutData, afterLoadEnd) = back is null ? default : (child.WithoutData, child.Database.CatchUp!.Value.Duration);
             var stayed = back is not null && Stays(watch);
-            var written = (writers?.Changes ?? 0) / Stopwatch.GetElapsedTime(started).TotalSeconds;
+            double? paceAfter = back is null ? null : PaceSince(looked, writers, written);
 
-            result = new ReloadTry(back, withoutData, afterLoadEnd, begun, ended, stayed, written, watch);
+            result = new ReloadTry(back, withoutData, afterLoadEnd, begun, ended, stayed, paceUntilBack, paceAfter, watch);
         }
 
         // Without a writer the child comes back, and a connection that has served it for a while begins its pauses again.
@@ -242,7 +247,7 @@ internal static class ChildReloadPressureScenario
         var limit = users.Database.Parts!.Delivery.ByteLimit;
         var lines = new List<string>
         {
-            $"First opens, {Pace(rate)}, limit {InMiB(limit)}: Ready and connected in {ready.Count} of {tries.Count}, still connected {Staying.TotalSeconds} s later in {ready.Count(open => open.Stayed)}",
+            $"First opens, {Pace(rate)}{Reached(rate, tries.Average(open => open.Pace))}, limit {InMiB(limit)}: Ready and connected in {ready.Count} of {tries.Count}, still connected {Staying.TotalSeconds} s later in {ready.Count(open => open.Stayed)}",
         };
 
         if (ready.Count > 0)
@@ -260,11 +265,12 @@ internal static class ChildReloadPressureScenario
     {
         try
         {
-            using var writers = rate is { } pace ? new UserWriters(users, pace) : null;
+            using var writers = rate is { } changes ? new UserWriters(users, changes) : null;
             Thread.Sleep(StepWindow.WarmUp);
 
             var watch = new DeliveryWatch(users.Database);
             var started = Stopwatch.GetTimestamp();
+            var before = writers?.Changes ?? 0;
             using var deadline = new CancellationTokenSource(Bound);
 
             for (var opens = 1; ; opens++)
@@ -276,14 +282,15 @@ internal static class ChildReloadPressureScenario
                 if (open.IsCompletedSuccessfully)
                 {
                     var ready = LookUntil(watch, started, Bound, () => watch.IsConnected && IsFollowing(child));
+                    var pace = PaceSince(started, writers, before);
                     var begun = watch.LoadsBegun;
 
-                    return new OpenTry(ready, opens, begun, Stayed: ready is not null && Stays(watch), watch);
+                    return new OpenTry(ready, opens, begun, Stayed: ready is not null && Stays(watch), pace, watch);
                 }
 
                 if (deadline.IsCancellationRequested)
                 {
-                    return new OpenTry(null, opens, watch.LoadsBegun, Stayed: false, watch);
+                    return new OpenTry(null, opens, watch.LoadsBegun, Stayed: false, PaceSince(started, writers, before), watch);
                 }
 
                 if (open.Exception?.InnerException is not LatticeException { Error: LatticeErrorEnum.Unavailable })
@@ -320,6 +327,10 @@ internal static class ChildReloadPressureScenario
         }
     }
 
+    // The changes a second from the time given, when the writers had made the number given.
+    private static double PaceSince(long started, UserWriters? writers, long before) =>
+        ((writers?.Changes ?? 0) - before) / Stopwatch.GetElapsedTime(started).TotalSeconds;
+
     // What one change adds to the history that the master keeps for a child that confirms nothing.
     private static double BytesOfAChange(UserDatabase users, ReloadingChild child)
     {
@@ -345,17 +356,35 @@ internal static class ChildReloadPressureScenario
         $"loads lost to the byte limit {watches.Sum(watch => watch.LostToTheByteLimit)}, to the timeout {watches.Sum(watch => watch.LostToTheTimeout)}, otherwise {watches.Sum(watch => watch.LostOtherwise)}; " +
         $"peaks of the master: pending {InMiB(watches.Max(watch => watch.PeakPending))}, its buffers {InMiB(watches.Max(watch => watch.PeakBuffers))}, memory budget {InMiB(watches.Max(watch => watch.PeakCharged))}";
 
-    private static string Pace(int? rate, double reached, double bytes) => rate is null
-        ? Pace(rate)
-        : $"{Pace(rate)} ({ReadSeries.Number((long)reached)} reached, {InMiB((long)(reached * bytes))} of history a second)";
+    // The means of the reloads.
+    private static string Pace(int? rate, List<ReloadTry> tries, double bytes)
+    {
+        if (rate is null)
+        {
+            return Pace(rate);
+        }
+
+        var reached = tries.Average(reload => reload.PaceUntilBack);
+        var after = tries.Average(reload => reload.PaceAfter) is { } pace ? $"; {ReadSeries.Number((long)pace)} after it" : "";
+
+        return $"{Pace(rate)}{Reached(rate, reached)}, {InMiB((long)(reached * bytes))} of history a second{after}";
+    }
+
+    private static string Reached(int? rate, double reached) =>
+        rate is null ? "" : $", {ReadSeries.Number((long)reached)} reached until the child was there";
+
+    private static string PaceOfEach(int? rate, List<ReloadTry> back) =>
+        rate is null ? "" : $"; changes a second until then {string.Join("; ", back.Select(reload => ReadSeries.Number((long)reload.PaceUntilBack)))}";
 
     private static string Pace(int? rate) => rate is { } pace ? $"{ReadSeries.Number(pace)} changes a second" : "no writer";
 
     private static string InMiB(long bytes) => ((double)bytes / MiB).ToString("N1", CultureInfo.InvariantCulture) + " MiB";
 
     // The time until the child was Ready and connected, null when it was not within the bound, and the loads by then: those
-    // begun, and those after which the child was Ready.
-    private readonly record struct ReloadTry(TimeSpan? Back, TimeSpan WithoutData, TimeSpan AfterLoadEnd, int LoadsBegun, int LoadsEnded, bool Stayed, double Pace, DeliveryWatch Watch);
+    // begun, and those after which the child was Ready. The paces are the changes a second until then, or within the bound,
+    // and while the child was looked at after it.
+    private readonly record struct ReloadTry(
+        TimeSpan? Back, TimeSpan WithoutData, TimeSpan AfterLoadEnd, int LoadsBegun, int LoadsEnded, bool Stayed, double PaceUntilBack, double? PaceAfter, DeliveryWatch Watch);
 
-    private readonly record struct OpenTry(TimeSpan? Ready, int Opens, int LoadsBegun, bool Stayed, DeliveryWatch Watch);
+    private readonly record struct OpenTry(TimeSpan? Ready, int Opens, int LoadsBegun, bool Stayed, double Pace, DeliveryWatch Watch);
 }
