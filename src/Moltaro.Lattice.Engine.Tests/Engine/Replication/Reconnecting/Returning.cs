@@ -130,7 +130,7 @@ internal static class Returning
         return $"{status.State}, {status.Connection}, {status.Reason}";
     }
 
-    private static bool IsIn(EngineDatabase child, LatticeConnectionStateEnum connection, LatticeStatusReasonEnum reason)
+    public static bool IsIn(EngineDatabase child, LatticeConnectionStateEnum connection, LatticeStatusReasonEnum reason)
     {
         var status = child.GetLocalStatus();
         return status.State == LatticeDatabaseStateEnum.Ready && status.Connection == connection && status.Reason == reason;

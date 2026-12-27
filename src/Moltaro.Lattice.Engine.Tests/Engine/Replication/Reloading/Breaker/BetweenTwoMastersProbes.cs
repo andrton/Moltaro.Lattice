@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -43,6 +44,11 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
 
     private int _locks;
 
+    private int _askedAgain;
+
+    // The writes that ran, and that the child could not confirm.
+    private readonly ConcurrentQueue<long> _unconfirmed = [];
+
     private volatile bool _running = true;
 
     public static TheoryData<int> Seeds => [.. Enumerable.Range(FirstSeed, Runs)];
@@ -86,7 +92,7 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
         finally
         {
             _running = false;
-            output.WriteLine($"seed {seed}: {link.Connections} connections, {_served.Count - 1} reloads; {_told.Count(told => told.Position is not null)} writes ran, {_told.Count(told => told.IsUnknown)} are unknown and {_told.Count} in all; {_waits} waits succeeded, {_locks} locks were held, {_reads} reads.");
+            output.WriteLine($"seed {seed}: {link.Connections} connections, {_served.Count - 1} reloads; {_told.Count(told => told.Position is not null)} writes ran, {_unconfirmed.Count} of them unconfirmed, {_told.Count(told => told.IsUnknown)} are unknown and {_told.Count} in all; {_waits} waits succeeded, {_locks} locks were held, {_reads} reads, {_askedAgain} outcomes were asked for again.");
         }
 
         await child.CloseAsync().AsTask().WaitAsync(Bound);
@@ -100,6 +106,7 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
         for (var at = 0; at < 2; at++)
         {
             var master = _masters[at];
+            var connections = link.Connections;
             link.LeadTo(master.ListenUri!);
             link.Fail();
             link.Mend();
@@ -113,7 +120,8 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
                     $"The write {told.Note} is {(isThere ? "" : "not ")}there on the master {at}, and its caller was told {told.Position?.ToString() ?? "that it did not run"}.");
                 if (told.Position is { } position && position.History == master.Position.History)
                 {
-                    ExpectStatus(told, await _child.GetOperationStatusAsync(told.Id!.Value).AsTask().WaitAsync(Bound), mayBeUnknown: false);
+                    (var status, connections) = await AskAsync(link, told.Id!.Value, connections);
+                    ExpectStatus(told, status, mayBeUnknown: false);
                 }
             }
 
@@ -122,6 +130,27 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
 
         var both = (await ReloadSchema.NotesOfAsync(_masters[0])).Intersect(await ReloadSchema.NotesOfAsync(_masters[1])).ToList();
         Assert.True(both.Count == 0, $"The writes {string.Join(", ", both)} ran on both masters.");
+    }
+
+    // The outcome from a child that is with its master, and the connections made before it was asked. It is unknown only when a
+    // connection ended since the last answer, and the child then makes another one.
+    private async Task<(LatticeOperationStatus Status, int Connections)> AskAsync(FailingLink link, LatticeOperationId id, int connections)
+    {
+        while (true)
+        {
+            var before = link.Connections;
+            var status = await _child.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound);
+            if (status.State != LatticeOperationStateEnum.Unknown)
+            {
+                return (status, before);
+            }
+
+            _askedAgain++;
+            await Eventually.HoldsAsync(() => link.Connections > connections,
+                () => $"The outcome of {id} is unknown, and no connection has ended: {Returning.Describe(_child)}.");
+            await Eventually.HoldsAsync(() => Returning.IsIn(_child, LatticeConnectionStateEnum.Connected, LatticeStatusReasonEnum.None),
+                () => $"The child does not follow its master again: {Returning.Describe(_child)}.");
+        }
     }
 
     // The address leads to either master, and the connection the child has fails. The next ones may as well.
@@ -168,6 +197,14 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
                 {
                     id ??= exception.OperationId;
                 }
+                catch (LatticeException exception) when (exception.CommittedPosition is { } committed)
+                {
+                    // It ran, and the child went to the other master before it had applied it.
+                    Assert.True(id is null || id == exception.OperationId, $"A repeat of {id} was answered for {exception.OperationId}.");
+                    (id, position) = (exception.OperationId, committed);
+                    _unconfirmed.Enqueue(note.Id);
+                    break;
+                }
                 catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.Unavailable || exception.Error == LatticeErrorEnum.HistoryMismatch)
                 {
                     // A first attempt did not run, and a repeat says nothing about the one before.
@@ -192,7 +229,7 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
                 continue;
             }
 
-            var from = Environment.TickCount64;
+            var from = Stopwatch.GetTimestamp();
             try
             {
                 if (random.Next(2) == 0)
@@ -322,7 +359,7 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
     {
         lock (_served)
         {
-            _served.Add((_child.Clock!.History, Environment.TickCount64));
+            _served.Add((_child.Clock!.History, Stopwatch.GetTimestamp()));
         }
     }
 
