@@ -24,8 +24,9 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 //   until the child is Ready and connected. Then whether it stays so for 5 s. A child whose claim ends late in its load has
 //   everything up to LoadEnd: it is Ready for a moment, without a master, and loads again. That does not count as back, and
 //   the time without data counts from the last time the child let go of its data;
-// - the changes a second that the writers reached until the child was back, for each reload too, and apart from them those of
-//   the 5 s after it: a load slows the writers down, and it has to hold against what they reach during it;
+// - the changes a second that the writers reached while the child was not back, over the time that the line gives for it or
+//   over the 60 s of a try that ended without it, for each reload too. Apart from them those of the 5 s after it: a load slows
+//   the writers down, and it has to hold against what they reach during it;
 // - the pace at which a load of this size just fits, from the time of a reload without a writer: the limit, divided by that
 //   time and by the bytes of a change;
 // - for each pace, 3 first opens. A load that is lost ends the open and the instance, and the scenario opens another at once.
@@ -158,7 +159,7 @@ internal static class ChildReloadPressureScenario
             lines.Add($"  without data, from the last time the child let go of its data: {ChildReloadScenario.Distribution(back.Select(reload => reload.WithoutData))}; of it from LoadEnd to Ready: {ChildReloadScenario.Distribution(back.Select(reload => reload.AfterLoadEnd))}");
         }
 
-        lines.AddRange(tries.Where(reload => reload.Back is null).Select(reload => $"  not back within {Bound.TotalSeconds} s, {reload.LoadsBegun} loads begun, {reload.LoadsEnded} of them ended Ready without a claim"));
+        lines.AddRange(tries.Where(reload => reload.Back is null).Select(reload => $"  not back within {Bound.TotalSeconds} s, {reload.LoadsBegun} loads begun, {reload.LoadsEnded} of them ended Ready without a claim{PaceWithin(rate, reload.PaceUntilBack)}"));
         lines.Add($"  {Held([.. tries.Select(reload => reload.Watch)])}");
 
         return (tries, lines);
@@ -173,9 +174,8 @@ internal static class ChildReloadPressureScenario
 
         using (var writers = rate is { } pace ? new UserWriters(users, pace) : null)
         {
-            var started = Stopwatch.GetTimestamp();
             var back = LookUntil(watch, lost, Bound, () => watch.IsConnected && child.Loads > loads && IsFollowing(child.Database));
-            var paceUntilBack = PaceSince(started, writers, before: 0);
+            var paceUntilBack = PaceSince(lost, writers, before: 0);
             var (looked, written) = (Stopwatch.GetTimestamp(), writers?.Changes ?? 0);
             var begun = watch.LoadsBegun;
             var ended = child.Loads - loads;
@@ -255,7 +255,7 @@ internal static class ChildReloadPressureScenario
             lines.Add($"  until Ready and connected: {ChildReloadScenario.Distribution(ready.Select(open => open.Ready!.Value))}; opens {string.Join(", ", ready.Select(open => open.Opens))}; loads begun {string.Join(", ", ready.Select(open => open.LoadsBegun))}");
         }
 
-        lines.AddRange(tries.Where(open => open.Ready is null).Select(open => $"  not Ready and connected within {Bound.TotalSeconds} s, {open.Opens} opens, {open.LoadsBegun} loads begun"));
+        lines.AddRange(tries.Where(open => open.Ready is null).Select(open => $"  not Ready and connected within {Bound.TotalSeconds} s, {open.Opens} opens, {open.LoadsBegun} loads begun{PaceWithin(rate, open.Pace)}"));
         lines.Add($"  {Held([.. tries.Select(open => open.Watch)])}");
 
         return lines;
@@ -327,7 +327,8 @@ internal static class ChildReloadPressureScenario
         }
     }
 
-    // The changes a second from the time given, when the writers had made the number given.
+    // The changes a second from the time given, when the writers had made the number given or did not exist yet. The number is
+    // read inside the time at both ends, so a thread that is held between two reads never makes the pace too high.
     private static double PaceSince(long started, UserWriters? writers, long before) =>
         ((writers?.Changes ?? 0) - before) / Stopwatch.GetElapsedTime(started).TotalSeconds;
 
@@ -371,10 +372,13 @@ internal static class ChildReloadPressureScenario
     }
 
     private static string Reached(int? rate, double reached) =>
-        rate is null ? "" : $", {ReadSeries.Number((long)reached)} reached until the child was there";
+        rate is null ? "" : $", {ReadSeries.Number((long)reached)} reached while the child was not there";
 
     private static string PaceOfEach(int? rate, List<ReloadTry> back) =>
         rate is null ? "" : $"; changes a second until then {string.Join("; ", back.Select(reload => ReadSeries.Number((long)reload.PaceUntilBack)))}";
+
+    private static string PaceWithin(int? rate, double pace) =>
+        rate is null ? "" : $", {ReadSeries.Number((long)pace)} changes a second in that time";
 
     private static string Pace(int? rate) => rate is { } pace ? $"{ReadSeries.Number(pace)} changes a second" : "no writer";
 
