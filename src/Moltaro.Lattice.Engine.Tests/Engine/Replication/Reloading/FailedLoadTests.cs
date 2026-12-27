@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 
@@ -87,6 +88,35 @@ public sealed class FailedLoadTests
         await loads.FailedAsync();
         loads.Mend();
         await loads.Nodes.ReloadedAsync();
+    }
+
+    // The master it can load from has accepted it and sends nothing yet, and the connection is then lost.
+    [Theory]
+    [InlineData("schema", LatticeStatusReasonEnum.SchemaChanged)]
+    [InlineData("name", LatticeStatusReasonEnum.MasterRefused)]
+    public async Task The_refusal_of_a_master_ends_once_a_master_accepts_the_child_also_when_that_connection_is_lost_before_the_load(string difference, LatticeStatusReasonEnum reason)
+    {
+        await using var loads = await FailingLoads.OpenAsync(LoadFailureEnum.DefectOfTheChild);
+        var nodes = loads.Nodes;
+        await using var stranger = await Returning.OpenStrangerAsync(difference, PieceSchema.Schema);
+        nodes.Link.LeadTo(stranger.ListenUri!);
+        await loads.SaysAsync(reason);
+        loads.Mend();
+
+        using var accepted = nodes.HoldAt(ReloadMomentEnum.Accepted);
+        nodes.Link.LeadTo(nodes.Master.ListenUri!);
+        await nodes.ReachedAsync(ReloadMomentEnum.Accepted, accepted);
+
+        // This ends before the wait of the link, whose failure would hide it.
+        var saysNothing = loads.SaysAsync(LatticeStatusReasonEnum.None);
+        await Task.WhenAny(saysNothing, Task.Delay(Bound / 2));
+        Assert.True(saysNothing.IsCompletedSuccessfully, $"The child that a master has accepted is {nodes.Describe()}.");
+
+        nodes.Link.Cut(refusing: true);
+        accepted.Release();
+        await loads.SaysAsync(LatticeStatusReasonEnum.ConnectionLost);
+        nodes.Link.Refusing = false;
+        await nodes.ReloadedAsync();
     }
 
     [Fact]
