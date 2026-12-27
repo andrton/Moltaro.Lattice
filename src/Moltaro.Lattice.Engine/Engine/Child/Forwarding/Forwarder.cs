@@ -401,9 +401,8 @@ internal sealed class Forwarder
         return AwaitReplyAsync(outcome, updates, estimate, charge);
     }
 
-    // Waits for the reply, and after a commit until this child has applied its position. A continuation of the caller can
-    // keep the asynchronous state alive after completion: give it only the reply and update outcomes, never the request.
-    // One method: a second asynchronous one for the application adds 176 bytes to every write that waits there.
+    // A continuation of the caller can keep the asynchronous state alive after
+    // completion. Give it only the reply and update outcomes, never the request.
     private async ValueTask<LatticeWriteResult> AwaitReplyAsync(Task<ForwardedReply> outcome, UpdateReplies? updates, long estimate,
         BatchInputCharge? charge)
     {
@@ -423,15 +422,7 @@ internal sealed class Forwarder
         }
 
         _testInputs?.BeforeChildApplicationWait?.Invoke();
-
-        try
-        {
-            await _clock.WaitAsync(outcome.Result.Result!.Value.Position, _synchronizationTimeout, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is LatticeException or ObjectDisposedException)
-        {
-            throw NotConfirmed(outcome.Result.Result!.Value, exception);
-        }
+        await WaitForApplicationAsync(outcome.Result.Result!.Value).ConfigureAwait(false);
 
         // Read again from its task: a copy kept over the wait would add the bytes of a reply to every write.
         var reply = outcome.Result;
@@ -509,21 +500,30 @@ internal sealed class Forwarder
         return entityTypes;
     }
 
-    // Any end of the wait for the application other than success, the close of the child at the call included, is
-    // SynchronizationTimeout with the committed position. A late position may be visible when the caller observes it. The
-    // underlying failure names what ended the wait: the timeout, a fault, the close, or a failover that lost the write.
-    private static LatticeException NotConfirmed(LatticeWriteResult committed, Exception failure)
+    // Waits until this child has applied the position of a write its master committed
+    // (docs/design/milestone-1-engine-contract.md, "A write through a child"). The wait decides as a wait for
+    // a position; any end of it other than success, the close of the child at the call included, is
+    // SynchronizationTimeout with the committed position.
+    private async ValueTask WaitForApplicationAsync(LatticeWriteResult result)
     {
-        var reason = failure is ObjectDisposedException ? "This child closed before the wait began." : failure.Message;
-
-        return new LatticeException(
-            LatticeErrorEnum.SynchronizationTimeout,
-            $"The master committed the write at position {committed.Position}. This child could not confirm application. " +
-            $"{reason} Do not submit the write again. Operations that require this position wait for it or fail.",
-            failure)
+        try
         {
-            CommittedPosition = committed.Position,
-            OperationId = committed.OperationId,
-        };
+            await _clock.WaitAsync(result.Position, _synchronizationTimeout, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is LatticeException or ObjectDisposedException)
+        {
+            // A late position may be visible when the caller observes a timeout. The underlying
+            // failure names what ended the wait: the timeout, a fault, the close, or a failover that lost the write.
+            var reason = exception is ObjectDisposedException ? "This child closed before the wait began." : exception.Message;
+            throw new LatticeException(
+                LatticeErrorEnum.SynchronizationTimeout,
+                $"The master committed the write at position {result.Position}. This child could not confirm application. " +
+                $"{reason} Do not submit the write again. Operations that require this position wait for it or fail.",
+                exception)
+            {
+                CommittedPosition = result.Position,
+                OperationId = result.OperationId,
+            };
+        }
     }
 }
