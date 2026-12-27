@@ -78,8 +78,10 @@ public sealed class LocksOverLossesProbes(ITestOutputHelper output)
                     }));
             }
 
+            // A child that has to load again after every loss stands for a moment only. Behind several holders on the master it
+            // would hardly ever get the lock, and so lose none.
             _running = true;
-            var holders = nodes.SelectMany((node, place) => Enumerable.Range(0, 3).Select(holder =>
+            var holders = nodes.SelectMany((node, place) => Enumerable.Range(0, reloads && place == 0 ? 1 : 3).Select(holder =>
                 Task.Run(() => HoldAsync(node, new Random(HashCode.Combine(seed, place, holder)))))).ToList();
             links.ForEach(link => link.Fail());
             await Task.WhenAny(Task.WhenAll(holders), Task.Delay(TimeSpan.FromSeconds(Seconds)));
