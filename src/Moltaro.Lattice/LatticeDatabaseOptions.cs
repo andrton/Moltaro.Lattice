@@ -555,6 +555,11 @@ public sealed class LatticeDatabaseOptions
     /// <see cref="ILatticeDatabase.WaitForPositionAsync"/> before it reads, which holds no thread.
     /// </para>
     /// <para>
+    /// Keep the value well below both timeouts of the master, its <see cref="PeerSilenceTimeout"/> and its
+    /// <see cref="SlowPeerTimeout"/>: reads that hold every thread hold back the load and its heartbeats too,
+    /// and the master can then give the child up, so that it loads again and again.
+    /// </para>
+    /// <para>
     /// <see cref="Validate"/> and opening refuse a negative value and one above one day with
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> on either role.
     /// </para>

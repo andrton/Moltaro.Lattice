@@ -247,7 +247,9 @@ Most of the time passes after the data has arrived, while the child builds its i
 or a slower processor lengthen it.
 
 Raise the value only when your database takes a little longer to load than the default, and your
-callers would rather wait than get an error. Before you read in a background worker, let it wait with
+callers would rather wait than get an error. Keep it well below the `PeerSilenceTimeout` and the
+`SlowPeerTimeout` of the master, 30 seconds each: the load needs threads too, and a child whose reads hold
+all of them for that long is taken for lost and has to load again. Before you read in a background worker, let it wait with
 `WaitForPositionAsync` for the position it needs: this holds no thread, and you can give it as long as
 the load may take. A worker that depends on no write checks that `database.State` is `Ready` before it
 reads.
