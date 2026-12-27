@@ -854,7 +854,8 @@ pages of 4,096 root entries and the 1 MiB cap of an entity are starting values i
 milestone contract and "not accepted defaults" in their decision records. *The milestone
 contract prevails as a baseline to measure.* They are verified where their mechanism is
 delivered: the root-entry pages in S04, the entity cap in S05 and S09, the reload wait in S34. A value that fails its check is changed on the evidence and reported; no guarantee
-changes with it. The cap of an entity was removed by the owner's decision O19 of 15
+changes with it. Since 26 December 2026 the reload wait is one time for the whole reload,
+one second until S34 has measured it. The cap of an entity was removed by the owner's decision O19 of 15
 November 2026: an entity has no limit of its own.
 
 ## Choices made in the contracts of S02 to S12

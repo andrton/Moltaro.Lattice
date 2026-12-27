@@ -338,7 +338,7 @@ before readiness, without physical index images. The later
 reads during lag/disconnection and explicit master-progress checks. Q08.1.3 now
 accepts [bounded resume or full reload](#q08.1.3-how-does-a-replica-recover-after-falling-behind);
 single-arena reload with bounded read waiting is also accepted below; numerical
-budgets remain open; MemoryOnly children fully reload after process restart.
+budgets remain open, except [that wait](#readiness-waiting-deadlines-and-failures); MemoryOnly children fully reload after process restart.
 The `MemoryOnly` engine delivers live changes over TCP. See the
 [implementation status](../../README.md#status) for current limits.
 
@@ -381,7 +381,7 @@ Use bounded send/receive work and preserve mutation boundaries. Q08.1.3 accepts
 bounded retained-tail replay or full reload; a lagging child cannot force unlimited
 RAM queues or retained history. Full reload uses one arena with bounded readiness
 waiting for reads. MemoryOnly children fully reload after process restart. Exact
-budgets remain Q08.1.3/Q14 work. The stream can use a persistent direct connection
+budgets, except [that wait](#readiness-waiting-deadlines-and-failures), remain Q08.1.3/Q14 work. The stream can use a persistent direct connection
 without an external broker. Exact socket protocol, framing and batching remain open.
 
 Advantages: fits a full local replica, avoids a per-change invalidate/fetch exchange,
@@ -438,14 +438,14 @@ It supports full local replicas and background convergence without turning a nor
 read into a refresh operation. It does not promise zero lag or lower bandwidth in
 every workload. Q08.1.2 settles local reads/status, and Q08.1.3 settles bounded
 reconnect replay or full reload, with one arena and bounded read waiting. Numerical
-budgets stay open; child restart uses full loading with MemoryOnly.
+budgets stay open, except [that wait](#readiness-waiting-deadlines-and-failures); child restart uses full loading with MemoryOnly.
 
 This is an architectural comparison, not a new benchmark. The following payload
 contract selects the logical transfer unit. Compression, batching, schema/dictionary
 encoding and transport details remain engineering work. Q08.1.2 supplies the separate
 read/progress contract. Q08.1.3 accepts bounded replay or full reload using one arena
 and bounded read waiting. Child restart is MemoryOnly/full load; numerical limits
-remain open.
+remain open, except [that wait](#readiness-waiting-deadlines-and-failures).
 
 ### Live payload contract — accepted for v1
 
@@ -751,7 +751,7 @@ but ordinary engine reads do not silently gain a freshness guarantee. Local read
 and replication connectivity are separate concepts; Kubernetes probe policy is a
 later hosting decision. Q08.1.3 now accepts bounded retained-tail replay or full reload;
 single-arena replacement permits bounded read waiting. MemoryOnly children fully
-load again after process restart; numerical limits remain unresolved. This option does not
+load again after process restart; numerical limits remain unresolved, except [that wait](#readiness-waiting-deadlines-and-failures). This option does not
 make invalid or partially reloaded state readable, add failover, or retain unbounded
 history for offline readers.
 
@@ -897,7 +897,7 @@ from measurements, not assigned defaults by this decision.
 
 Single-arena reload with bounded read waiting is accepted below. See [question register](../design/questions.md#current-discussion).
 MemoryOnly children fully load after process restart, as accepted below. Numerical
-history/wait budgets keep Q08.1.3 partially open. This is an accepted recovery design, not an implemented protocol.
+history budgets keep Q08.1.3 partially open; the wait is [decided](#readiness-waiting-deadlines-and-failures). The protocol is built, see the [implementation status](../../README.md#status).
 
 ### Reconnect boundaries and remaining scope
 
@@ -911,7 +911,7 @@ and catch-up included. No automatic writer failover is implied.
 This decision selects bounded incremental resume or full reload. The later accepted
 reload policy below uses one arena and bounded read waiting, without a second full
 arena. MemoryOnly children fully reload after their process restarts. Numerical
-history/wait budgets remain Q08.1.3/Q14 work; protocol/scheduling details are E07 work.
+history budgets remain Q08.1.3/Q14 work, the wait is [decided](#readiness-waiting-deadlines-and-failures); protocol/scheduling details are E07 work.
 
 ### Reconnect option A: bounded resume history, then full reload — accepted
 
@@ -1084,7 +1084,8 @@ A read arriving during
 full reload can wait for readiness for a bounded time, then execute normally if ready.
 **Thirty seconds is an illustrative configurable wait**, not an accepted default,
 a measured reload duration or a guarantee that reload finishes within that time.
-Numerical budgets remain to be measured.
+Numerical budgets remain to be measured. *Since 25 December 2026 the wait is
+[decided](#readiness-waiting-deadlines-and-failures).*
 
 The second-arena approach is explicitly excluded, not a selectable reload mode or a
 fallback. Waiting consumes bounded request state; it does not retain an old full arena.
@@ -1207,6 +1208,7 @@ index preparation, catch-up and post-readiness admission separately. Verify safe
 reclamation with active readers, no late execution after timeout/cancellation, failure
 not reported as empty data, and successful reads after readiness. These are future
 focused checks; no runtime implementation or new benchmark is supplied here.
+*Since 25 December 2026 the reload is built.*
 
 ### MemoryOnly children and process restart
 
@@ -1216,8 +1218,8 @@ master remains in PostgreSQL. A surviving child can keep reading through a conne
 outage; a restarted empty child cannot serve data until full initialization completes.
 
 V1 has no child-owned persistent data/schema/index image or recovery spool. This
-settles the child restart-storage part of Q08.1.3. Numerical history/wait budgets remain
-open for measurements; protocol/scheduling details remain E07 work within these contracts.
+settles the child restart-storage part of Q08.1.3. Numerical history budgets remain
+open for measurements, the wait is [decided](#readiness-waiting-deadlines-and-failures); protocol/scheduling details remain E07 work within these contracts.
 See [question register](../design/questions.md#current-discussion).
 
 #### Restart boundaries

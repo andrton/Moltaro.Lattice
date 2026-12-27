@@ -71,7 +71,7 @@ several current copies alone do not supply a durable recovery source.
 Replication still needs ordered changes, a coherent initial base and bounded
 catch-up retention. With no disk storage, those buffers/images live in RAM;
 Q08.1.3 accepts bounded retained-tail replay or full reload with one arena and bounded
-readiness waiting. Numerical history/wait limits remain Q08.1.3/Q14 work. Replica
+readiness waiting. Numerical history limits remain Q08.1.3/Q14 work, the wait is [decided](replication-and-hosting.md#readiness-waiting-deadlines-and-failures). Replica
 startup must not create hidden spool files to implement the diskless mode.
 
 If a memory-only master loses its state and starts a new database history, children
@@ -79,7 +79,7 @@ must recognize that change rather than apply the new history to an old base.
 Q08.1.2 permits intact local reads during lag/disconnection and reports incompatible
 history in progress checks. Q08.1.3 requires full reload when history is incompatible;
 replacement uses one arena and bounded read waiting. V1 children have no local
-persistent restart image. Numerical budgets remain Q08.1.3 work. Q15 assigns master lifetime to the environment;
+persistent restart image. Numerical budgets, except [that wait](replication-and-hosting.md#readiness-waiting-deadlines-and-failures), remain Q08.1.3 work. Q15 assigns master lifetime to the environment;
 the concrete history identifier/handshake remains engineering work. A
 surviving child is not automatically promoted and does not silently restore the
 master; neither behavior is introduced by this decision.

@@ -68,7 +68,8 @@ Durable by default or explicit MemoryOnly, selected when opening a local instanc
 and fixed for its lifetime in v1. MemoryOnly omits engine-managed persistence,
 including schema/index files and disk WAL/checkpoints, while retaining the same
 arena and record semantics. Allocator reclamation and bounded replication/query
-memory remain necessary. Detailed restart/reconnect policy remains open;
+memory remain necessary. What a child does after a loss is
+[decided and built](../decisions/replication-and-hosting.md#q08.1.3-how-does-a-replica-recover-after-falling-behind);
 [Q09.1](../decisions/write-acknowledgment.md#q09.1-when-does-a-durable-write-succeed)
 now requires reliable storage acknowledgment before Durable write success.
 
