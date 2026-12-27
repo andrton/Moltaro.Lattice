@@ -21,11 +21,12 @@ public sealed class RepeatedReloadsTests
     // Of the process that counts handles, for sixty reloads, on one slow processor too.
     private static readonly TimeSpan CountingBound = TimeSpan.FromMinutes(5);
 
-    // The master writes a note during each load, so both children have loaded the same and applied changes after it.
+    // The master writes a note during each load, so both children have loaded the same and applied changes after it. They
+    // have one seed: under two of them, one child can need more overflow buckets for the same hashes than the other.
     [Fact]
     public async Task After_twenty_reloads_a_child_holds_exactly_what_a_child_that_has_just_opened_holds_and_nothing_of_its_earlier_loads()
     {
-        var setup = new ReloadSetup { Allocator = new CountingNativeAllocator() };
+        var setup = new ReloadSetup { Allocator = new CountingNativeAllocator(), IndexSeed = IndexSeeds.Fixed };
         await using var nodes = await ReloadingNodes.OpenAsync(setup);
         var ended = new List<WeakReference>();
         for (var reload = 1; reload <= Reloads; reload++)
@@ -35,7 +36,7 @@ public sealed class RepeatedReloadsTests
             await nodes.ReloadedAsync(reload);
         }
 
-        var freshSetup = new ReloadSetup { Allocator = new CountingNativeAllocator() };
+        var freshSetup = new ReloadSetup { Allocator = new CountingNativeAllocator(), IndexSeed = IndexSeeds.Fixed };
         await using var fresh = await nodes.OpenFreshAsync(freshSetup);
         await Eventually.AtAsync(fresh, nodes.Master.Position);
         await nodes.FollowsAsync();

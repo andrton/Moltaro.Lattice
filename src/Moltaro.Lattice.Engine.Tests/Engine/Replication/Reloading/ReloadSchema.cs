@@ -18,7 +18,12 @@ internal static class ReloadSchema
 
     private const int TextLength = 300;
 
-    public static LatticeSchema Schema { get; } = LatticeSchema.Compile($$"""
+    public static LatticeSchema Schema { get; } = Compile("");
+
+    // The same with the entity types given, whose IDs begin at 3.
+    public static LatticeSchema With(string entityTypes) => Compile(", " + entityTypes);
+
+    private static LatticeSchema Compile(string others) => LatticeSchema.Compile($$"""
         {
           "EntityTypes": [
             {
@@ -44,7 +49,7 @@ internal static class ReloadSchema
                 { "Id": 2, "Name": "Text", "Type": "String" }
               ],
               "PrimaryKey": [1]
-            }
+            }{{others}}
           ]
         }
         """);

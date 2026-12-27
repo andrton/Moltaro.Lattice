@@ -92,11 +92,11 @@ internal sealed class ReloadingNodes : ReturningNodes
         {
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            Schema = ReloadSchema.Schema,
+            Schema = _setup.Schema,
             ListenUri = MasterAndChild.Loopback,
             PendingDeliveryByteLimit = KeptForAChild,
             SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
-        }, new EngineTestInputs { BeforeMasterSend = (bytes, _) => WriteDuringTheLoadAsync(master, bytes) });
+        }, new EngineTestInputs { OperationTime = _setup.MasterTime, BeforeMasterSend = (bytes, _) => WriteDuringTheLoadAsync(master, bytes) });
         await ReloadSchema.WriteRoundAsync(master, round, _setup.Data);
         return master;
     }
@@ -349,7 +349,7 @@ internal sealed class ReloadingNodes : ReturningNodes
         PositionWaitTime = PositionTime,
         AtReloadStep = AtStep,
         ReadTimestamps = setup.ReadTimestamps,
-        IndexSeed = 1,
+        IndexSeed = setup.IndexSeed,
         Allocator = setup.Allocator,
         Arena = setup.Arena,
         RootPageLimit = setup.RootPageLimit,

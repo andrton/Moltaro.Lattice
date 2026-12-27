@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
+using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.ReloadSchema;
@@ -217,6 +218,24 @@ public sealed class RequestsOverAReloadTests
         Assert.Equal(own.Position, nodes.Master.Position);
         await nodes.ExpectNotesAsync(nodes.Master, 2);
         Assert.Single(nodes.Link.Passes[^1].FromChild, frame => frame.Kind == FrameKindEnum.WriteRequest);
+    }
+
+    // The master takes no new write any more under an ID of the generation the child knew before the reload.
+    [Fact]
+    public async Task Writes_after_a_reload_are_taken_though_the_generation_of_the_IDs_given_before_it_has_closed()
+    {
+        var time = new ControlledTime();
+        await using var nodes = await ReloadingNodes.OpenAsync(new ReloadSetup { MasterTime = time });
+        var before = await WriteNoteAsync(nodes.Child, 1).WaitAsync(Bound);
+
+        await nodes.LoseTooMuchAsync(back: false);
+        time.Advance(3 * WriteCoordinator.GenerationDuration);
+        nodes.Link.Refusing = false;
+        await nodes.ReloadedAsync();
+
+        var after = await WriteNoteAsync(nodes.Child, 2).WaitAsync(Bound);
+        Assert.True(after.OperationId.Generation > before.OperationId.Generation);
+        await nodes.ExpectNotesAsync(nodes.Child, 1, 2);
     }
 
     // The child held one lock and waited for another when it lost its master. Neither comes back: it asks for both again, and

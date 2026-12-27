@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Child.Forwarding;
+using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
 
@@ -7,6 +8,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 // What a test gives the child of ReloadingNodes beside the defaults of those nodes.
 internal sealed class ReloadSetup
 {
+    // It has the entity types of the rounds and the notes.
+    public LatticeSchema Schema { get; init; } = ReloadSchema.Schema;
+
     public TimeSpan? ReloadReadTimeout { get; init; }
 
     public TimeSpan? ReadTimeLimit { get; init; }
@@ -26,6 +30,12 @@ internal sealed class ReloadSetup
     // The clock of everything the child waits for but a reload and a position: the pauses between two attempts, the answers
     // and the signs of life of its master.
     public CountedTime Time { get; } = new();
+
+    // Null: the child draws its own, as every instance does (EngineTestInputs.IndexSeed).
+    public ulong? IndexSeed { get; init; }
+
+    // The clock by which the master counts the generations of the operation IDs it accepts.
+    public TimeProvider? MasterTime { get; init; }
 
     public Action? BeforeMaintenanceWrites { get; init; }
 
