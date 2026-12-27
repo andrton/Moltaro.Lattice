@@ -683,6 +683,22 @@ covers the load, the stream, forwarded writes, lookups and locks. Each connectio
 that comes back to a master of another name says `MasterRefused` in its state and tries again,
 also when it asks for a load.
 
+**The order of the checks** (`Replication/HelloCheck.cs`): the first that fails gives the reason,
+so what no load mends comes before what a load mends.
+
+1. The formats: the wire format, the layout format with its byte order, and the version of the
+   case table. They are compared for equality and nothing is converted. Two nodes whose case tables
+   differ would hold different keys equal, and two whose layouts differ would read each other's
+   roots wrongly.
+2. The name of the database, so that a child of another one learns that, whatever it holds.
+3. The role.
+4. The schema, of a child that has one. It names it also when it asks for a load, because it keeps
+   its schema for as long as it is open.
+5. The database and its history, of a child that comes back.
+
+Whether the master can go on from the position of the child is decided after these, under the
+lock of the writes (`Children.Capture.Resume`).
+
 **Advisory lock frames.** A ready child sends LockRequest (16). The master
 returns LockReply (17). Each uses one frame, zero flags and zero header
 correlation ID. The payload starts with one kind byte and an unsigned
@@ -2093,7 +2109,10 @@ reads beside a writer measured slower with the word in a small object of its own
 reason not established.
 - The phase moves under the lock of the state of the database, as the open goes and, on a child
   that [loads again](#loading-again), once more from `Loading` to `Ready`. `Reloading` is set in
-  the change that leaves `Ready` and cleared in the one that comes back to it.
+  the change that leaves `Ready` and cleared in the one that comes back to it. A child is
+  `Connecting` while it has nothing to serve and no connection, the pauses between its attempts
+  included, `Loading` from the accepted handshake until the last root is placed, and `CatchingUp`
+  until it has applied the transactions up to R.
 - `Closed` is set by the close, under the lock of the state, before anything else of the
   close.
 - The writes lock orders a fault against the next write or child application.

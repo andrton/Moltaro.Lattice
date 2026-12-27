@@ -396,12 +396,10 @@ internal sealed partial class EngineDatabase
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next read, or step of a pass, that finds every
-    // slot of the protection held runs the action, once, on its own thread. It has taken the table of its set by then and is not
-    // inside the protection yet, where no other switch can hold it. A test that wants a read there takes every slot itself
-    // (Epochs), waits inside the action, with a bounded wait, and gives the slots back meanwhile. Only a read that finds every slot
-    // held loads the field. It can be armed before the instance is Ready.
+    // slot of the protection held runs the action, once, on its own thread, with the table of its set taken and the protection
+    // not entered yet. A test takes every slot itself (Epochs) and gives them back while it waits inside the action, with a
+    // bounded wait.
     public void ArmSlotSwitch(Action action) => Epochs.ArmSlotSwitch(action);
-
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next growth of the
     // primary index of the entity type runs the action, once, on the thread of the write that grows it and

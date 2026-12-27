@@ -3,19 +3,11 @@ using Moltaro.Lattice.Engine.Entities;
 
 namespace Moltaro.Lattice.Engine.Sets;
 
-// The enumeration of the entities of one entity type, as ILatticeSet<TEntity>.Enumerate
-// and ILatticeSet.Enumerate return it: lazy, and every enumerator it gives is a pass of its own, which
-// begins with GetEnumerator, in the load the database serves then, and
-// takes its first step at its first MoveNext. A MoveNext is one step (SetOperations.Next): it reads the
-// next entity inside the protection of reads and builds it outside.
+// The enumeration of the entities of one entity type. Every enumerator is a pass of its own, which begins with
+// GetEnumerator, in the load the database serves then, and each MoveNext is one step of it (SetOperations.Next).
 //
-// Written by hand rather than as an iterator of C#, because an iterator ends after the first exception
-// it meets, and its next MoveNext returns false as if the enumeration had ended. Here a step that throws
-// leaves the pass as it was, and every further MoveNext is a step again: after the close it throws
-// ObjectDisposedException as the first did, and after the code of the application failed to build an
-// entity, the step reads that entity again. So an enumeration never ends as if it were complete after
-// a failure. MoveNext returns false only at the end of the pass, and after Dispose, which lets the
-// pass go.
+// Written by hand, because an iterator of C# ends after the first exception it meets and then returns false, as if the
+// enumeration were complete. Here a step that throws leaves the pass as it was, and the next MoveNext takes it again.
 internal sealed class Enumeration<TCopy, TResult> : IEnumerable<TResult>
     where TCopy : struct, IRootCopy<TResult>
     where TResult : class

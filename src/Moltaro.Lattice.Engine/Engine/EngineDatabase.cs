@@ -98,16 +98,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // instance, which uses what each null member of EngineTestInputs stands for.
     private readonly EngineTestInputs? _testInputs;
 
-    // The lifecycle: the phase and the end marks. A master is Created, Loading during OpenAsync, Ready. A
-    // child goes Connecting, Loading, CatchingUp, Ready (docs/decisions/replication-and-hosting.md, option
-    // A): it is Connecting while it has no connection to its master, the pauses between its attempts
-    // included, Loading from the accepted handshake until the last root of its load is placed, and
-    // CatchingUp from then until it has applied the transactions up to its readiness position R. When it loads
-    // again it goes through these anew, from Loading on, and its reads wait meanwhile (LoadAgainAsync). Before
-    // the first Ready every operation is Unavailable, after a close it is ObjectDisposedException, and once the
-    // instance is Faulted (Fault) every operation, reads included, is Unavailable. The phase changes, and
-    // Closed is set, under the lock of the state; Faulted is set under the lock of the writes. Read without a
-    // lock.
+    // The phase and the marks (docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance"). Read without a
+    // lock. The phase changes, and Closed is set, under the lock of the state; Faulted is set under the lock of the writes.
     private readonly InstanceLifecycle _lifecycle;
     private readonly AdvisoryLocks _locks;
 
@@ -447,18 +439,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
     }
 
-    // Lets no operation start any more, ends the waits for a position, lets every write admitted before it
-    // reach its outcome, and frees the arena once nothing can reach it any more; then it lets go of the
-    // parts of the database and of its network, so that an instance kept alive after its close holds none of
-    // them. The close is one operation: the first call, of this or of DisposeAsync, begins it and keeps its
-    // task, and every later call waits for that same task, so no call completes before the arena is freed,
-    // whichever call it is; the synchronous Dispose blocks its thread until then. The cancellation token ends
-    // only the wait of its call. The close covers the network: on a master it stops the listener once the
-    // admitted writes have ended, each with its reply recorded when a child forwarded it
-    // (Children.ChildListener says how its connections end); on a child it ends the open in progress and the
-    // following of its master, waits for their tasks, and closes the connection to the master without
-    // waiting for the master: its writes in flight end as the forwarding says (Child.Forwarding.Forwarder). A
-    // suspension of the application held at the close does not keep it from completing.
+    // The close is one operation: the first call, of this or of DisposeAsync, begins it, and every later one waits for the
+    // same task, so no call completes before the arena is freed. The token ends only the wait of its call. How the network
+    // ends is said in Children.ChildListener and Child.Forwarding.Forwarder. A suspension of the application held at the
+    // close does not keep it from completing.
     //
     // The steps, in the order of the code, here and in FreeAfterOperationsAsync:
     // 1. Under the lock of the state, make the close task and set Closed in the lifecycle. From then on
@@ -1018,14 +1002,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
     }
 
-    // Connects to the master at MasterUri (Child.MasterConnector), receives the schema, builds the parts of
-    // an empty database with the history of its master, so that the revision of a loaded entity is its
-    // revision on the master, places every root it receives under its own lock of the writes
-    // (Child.Loading.ChildLoad, RootPlacement), applies the transactions of (S, R] by the same rule
-    // (Child.Loading.ReceivedChanges, Child.Following.Follower), and becomes Ready at R. It then follows
-    // its master, and comes back to it after every loss (Child.Following.FollowingLoop), with a new load
-    // when it needs one (LoadAgainAsync), until it closes or is faulted. The task ends when the open has
-    // ended, whatever ended it, and only then: the close waits for it (_loaded).
+    // Connects to the master (Child.MasterConnector), loads its database (LoadAsync) and is Ready. From then on the child
+    // follows its master and comes back to it after every loss (Child.Following.FollowingLoop), until it closes or is faulted.
+    // The task ends when the open has ended, whatever ended it, and only then: the close waits for it (_loaded).
     private async Task LoadFromMasterAsync(CancellationToken cancellationToken)
     {
         try

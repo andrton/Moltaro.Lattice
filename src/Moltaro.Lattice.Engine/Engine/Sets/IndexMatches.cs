@@ -5,24 +5,12 @@ using Moltaro.Lattice.Engine.Indexes;
 
 namespace Moltaro.Lattice.Engine.Sets;
 
-// The entities a search through an index finds, as ILatticeIndex<TEntity>.Find returns
-// them: lazy, and one object that is both the enumerable and the enumerator its first GetEnumerator gives,
-// holding the key, bound to the fields of the index, once, and where the search stands between two steps
-// (Entities.IndexSearch). A search that returns one entity so allocates this object and the entity. The
-// first enumerator is taken once, by an interlocked exchange, so that an enumerable that several threads
-// share gives each a search of its own; every further GetEnumerator is a new object, a search of its own.
-// A search begins with GetEnumerator, in the load the database serves then, and takes its first step at its
-// first MoveNext. A MoveNext is one step (SetOperations.Next): it reads the next entity of the key inside
-// the protection of reads and builds it outside.
+// The entities a search through an index finds, written by hand for the reason Enumeration gives. One object is the
+// enumerable and its first enumerator, so that a search that returns one entity allocates this object and the entity.
+// Every further GetEnumerator is a search of its own, which begins in the load the database serves then.
 //
-// Written by hand for the reason Enumeration gives: a step that throws leaves the search as it was, and
-// every further MoveNext is a step again, so a search never ends as if it were complete after a failure.
-// After the close every step throws ObjectDisposedException, and once the load of the search has ended,
-// Unavailable. MoveNext returns false only at the end of the search, and after Dispose. At the end and on
-// Dispose the object lets go of what the search remembered (Entities.WalkProgress), as the search does itself
-// when a read limit fails it and at a step that is refused, so that an application that keeps the enumerable
-// keeps only this object. Between two steps the object holds the search and nothing of the database holds the
-// object.
+// At its end, on Dispose and at a step that is refused, the search lets go of what it remembered (Entities.WalkProgress):
+// an application that keeps the enumerable keeps only this object.
 internal sealed class IndexMatches<TCopy, TResult> : IEnumerable<TResult>, IEnumerator<TResult>
     where TCopy : struct, IRootCopy<TResult>
     where TResult : class
