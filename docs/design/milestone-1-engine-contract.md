@@ -1460,6 +1460,13 @@ The sender cannot prolong retention by sending more bytes. Interrupt
 evicted connections after releasing the writes lock. No write waits for
 a peer. Such a child comes back by [loading again](#loading-again).
 
+A child that loads confirms nothing before it is Ready. Everything published since its start
+position S therefore counts against both limits for the whole load, which ends with the build of
+its indexes, and a load that takes longer than SlowPeerTimeout while the application writes is
+given up although it goes on. The child could confirm the changes it has applied before it builds
+its indexes, which would leave only that build under the limits. That is a possible later step
+and is not built.
+
 **The claims of lost children.** A child whose connection ended otherwise than in order may
 come back ([a connection on the master](#a-connection-on-the-master)). Its cursor stays in
 the group without a block and without a connection to interrupt, at the last change the child

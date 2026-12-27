@@ -76,9 +76,15 @@ A child keeps trying to reach its master for `OpenTimeout`, 30 seconds by defaul
 be started first. If it reaches nothing or receives nothing in that time, opening fails with
 `Unavailable`. A load that keeps arriving is not ended by the timeout, however slowly it
 arrives: the timeout counts only while the child waits for the next byte, and every byte
-starts it again. If the child cannot hold the initial state, or the master drops it
+starts it again. The master has a limit of its own, though: if a load takes longer than its
+`SlowPeerTimeout`, also 30 seconds, and your application writes meanwhile, the master ends the
+load. For a database that takes so long to load, raise `SlowPeerTimeout` on the master, and
+`OperationRetention` with it ([delivery settings](#delivery-settings-on-the-master)).
+
+If the child cannot hold the initial state, or the master drops it
 for falling behind during the load, opening fails with `Unavailable`; try again after the
-burst of writes.
+burst of writes. If it fails again and again,
+[give the load more room](#when-a-load-begins-again-and-again).
 
 A child requires `MemoryOnly`. When an open child is short of memory or root slots, it pauses
 at the next change, serves local reads at the position it has applied, and resumes in order
@@ -140,7 +146,7 @@ Suppose the network between the nodes fails for a few seconds. The child connect
 and goes on from the last change it has applied. It loads nothing, and you do nothing. It tries at
 once, then after pauses that grow from 100 milliseconds to 5 seconds, for as long as it is open.
 After a longer outage or a restart of the master it
-[loads the whole database again](#when-a-child-loads-again), by itself too. Only the last four
+[loads the whole database again](#when-a-child-loads-again), by itself too. Only the last five
 rows need you:
 
 | What happened | What the child does |
@@ -149,6 +155,7 @@ rows need you:
 | The network was gone for a minute, or an hour | It goes on if nothing was written meanwhile. Otherwise it loads again. |
 | A durable master was restarted | It goes on if it has every change and nobody writes before it is back. Otherwise it loads again. On a busy database, expect that. |
 | A `MemoryOnly` master was restarted | It loads the new database, which is empty at first: the restart lost the old data. |
+| It has to load again, and more is written during a load than the master keeps for it | It begins the load again and again. [Give it more room](#when-a-load-begins-again-and-again). |
 | Its loads fail one after the other, though the master answers | It reports `ReloadFailed` and goes on trying. [Find the cause](#when-each-load-fails). |
 | The master was opened with a new schema | It reports `SchemaChanged`. [Open a new child](#when-the-master-has-another-schema). |
 | The master moved to another address | It keeps trying the old one. Open a new child with the new `MasterUri`. |
@@ -248,6 +255,31 @@ A child loads again when:
 - the child connects through a proxy that closes the connection normally when the child is cut off.
   The master then takes the child for closed and keeps nothing for it.
 
+### When a load begins again and again
+
+Your application goes on writing while a child loads, and the master keeps each change for the child
+until the load is over. When that is more than `PendingDeliveryByteLimit`, or when the load takes
+longer than `SlowPeerTimeout`, the master gives the child up, and the load begins from the start. If
+your application writes as much as before, the next load ends in the same way. Such a child does not
+catch up. It falls further and further behind its master.
+
+<!-- The pace of writes at which a child still comes back, by the size of the database, comes here, a small table from the scenario child-reload-pressure. -->
+
+You see it in the status of the child, which goes round in a circle: `Loading`, `CatchingUp`, then
+`Connecting` with the reason `ConnectionLost`, although the network is fine. In between it can be
+`Ready` for a moment, with data that is already some seconds old. A child that opens for the first
+time fails its open with `Unavailable` instead. The status of the master tells you which of the two
+limits it is:
+
+| `PendingDeliveryBytes` on the master | What to raise on the master |
+| --- | --- |
+| It climbs to `PendingDeliveryByteLimit`, falls to zero and climbs again. | `PendingDeliveryByteLimit`. Take twice what your application writes in the time of a load: at 10 MB a second and a load of 5 seconds, 100 MB. The master needs that memory beside its `MemoryLimit`, and only while a child is behind. |
+| It falls to zero well before that limit, about 30 seconds after the load began. | `SlowPeerTimeout`, to more than a load takes, and `OperationRetention` with it. |
+
+A master takes new options only when you open it again. Until then, let the child load when your
+application writes less. You do not have to start it: it tries again by itself, at most 5 seconds
+after each load that ended, and is back with the first one that fits.
+
 ### A child with too little memory
 
 A load needs as much memory as the open of a child. If the database has grown since, it may no
@@ -340,8 +372,9 @@ when children that start together fail to open.
 - `SlowPeerTimeout`, 30 seconds by default, is how long a child has to confirm each change
   from its publication, even while loading or disconnected. It also limits a stalled send, and gives all
   connections together that long to finish when the master closes. A new connection has a third
-  of it to introduce itself. Increase `SlowPeerTimeout` for a long load under writes if the
-  extra retention and longer shutdown are acceptable. Raise it, and `PendingDeliveryByteLimit`
+  of it to introduce itself. A load that takes longer than this while your application writes is
+  ended, because a child confirms nothing before it is `Ready`: raise it above the time of your
+  longest load, if the extra retention and longer shutdown are acceptable. Raise it, and `PendingDeliveryByteLimit`
   with it, if your network fails for longer than 30 seconds and the children should go on without a
   new load. The master then holds more memory for a child that is away. Raise
   `OperationRetention` with `SlowPeerTimeout`, so
@@ -400,7 +433,7 @@ new object: check on demand or on a timer, not in a busy loop.
 | `ReloadRequired` | The child cannot go on from where it was, and its reads are stale. It [loads again by itself](#when-a-child-loads-again). If this lasts, other children load before it: see `ConcurrentChildLoadLimit` in the [delivery settings](#delivery-settings-on-the-master). |
 | `Loading` or `CatchingUp` on a child that was `Ready` | It [loads again](#when-a-child-loads-again). Reads wait for a second and then fail until it is `Ready`. |
 | `Loading` with `ViewCallback` | The load waits for a `TryView` callback of your application. If this stays, look for a callback that waits, does I/O or calls the database. |
-| `Connecting` on a child that was `Ready` | It lost its master during the load and tries again. It has nothing to serve until then, so reads wait or fail as during the load. |
+| `Connecting` on a child that was `Ready` | It lost its master during the load and tries again. It has nothing to serve until then, so reads wait or fail as during the load. If it comes to `Loading` and falls back to `Connecting` again and again, [the load needs more room](#when-a-load-begins-again-and-again). |
 | `Faulted` with `Memory` | The child has [too little memory](#a-child-with-too-little-memory) for the database. |
 | `Faulted` | The instance cannot serve further data operations. Resolve outstanding write outcomes and close it. |
 

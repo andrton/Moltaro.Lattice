@@ -127,7 +127,8 @@ public sealed class LatticeDatabaseOptions
     /// A child has this long while opening to reach the master and be accepted by it, and afterwards,
     /// while it loads, to receive the next byte of the database: the load ends when the child waits
     /// this long and no byte arrives. A load that keeps arriving is not ended by this timeout, however
-    /// slowly or long it arrives; the cancellation token of the open call bounds the whole open. Time
+    /// slowly or long it arrives; the cancellation token of the open call bounds the whole open. The
+    /// master has a limit of its own for a long load, as the remarks say. Time
     /// the child spends on what it has received is not part of the wait, and a byte has arrived once
     /// it reaches the child's machine, even when the child is too busy to read it in time. 30 seconds
     /// by default; finite and positive. A child that waits for a turn to load
@@ -151,6 +152,12 @@ public sealed class LatticeDatabaseOptions
     /// On a child, raise it for a slow or distant network, or when children that start together
     /// wait longer than this for a turn to load. A child whose master is gone then takes as long to
     /// fail its open.
+    /// </para>
+    /// <para>
+    /// If a load takes longer than the <see cref="SlowPeerTimeout"/> of the master while the application
+    /// writes, the master ends it, because the child confirms no change before it is ready. Raise
+    /// <see cref="SlowPeerTimeout"/> on the master for such a database, and
+    /// <see cref="OperationRetention"/> with it.
     /// </para>
     /// <para>
     /// Ending a call to the store of a Durable master can take the provider longer than this time; its
