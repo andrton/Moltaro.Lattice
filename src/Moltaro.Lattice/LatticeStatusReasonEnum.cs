@@ -121,7 +121,8 @@ public enum LatticeStatusReasonEnum
     /// <para>
     /// The child asks again every <see cref="LatticeDatabaseOptions.LongestReconnectPause"/>. Once a
     /// master has the schema of the child again, as after a deployment that was rolled back, the child
-    /// goes on by itself. Until a master answers, the reason stays, also when an attempt reaches nobody.
+    /// comes back by itself, and loads the database of that master if it has to. Until a master answers,
+    /// the reason stays, also when an attempt reaches nobody.
     /// </para>
     /// <para>
     /// A child that loads the database again has let go of its old data. If it meets another schema then,
