@@ -24,7 +24,9 @@ public sealed class FailuresInTurnProbes(ITestOutputHelper output)
         {
             for (var failure = 1 + random.Next(Failures); failure > 0 && !world.IsFaulted; failure--)
             {
-                await world.FailAsync(FailuresInTurn.Kinds[random.Next(FailuresInTurn.Kinds.Count)], byOther: random.Next(3) == 0);
+                // Its memory more often than the others, because two of those end the child.
+                var kind = random.Next(5) == 0 ? "memory" : FailuresInTurn.Kinds[random.Next(FailuresInTurn.Kinds.Count)];
+                await world.FailAsync(kind, byOther: random.Next(3) == 0);
             }
 
             if (random.Next(5) == 0)

@@ -60,8 +60,9 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         var begins = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var link = FailingLink.Start(master.ListenUri!, seed, TimeSpan.FromMilliseconds(30), damages: true);
 
-        // Not disposed when the round fails: that would wait for the close that hangs.
-        var child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(link.Address, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(6)), new EngineTestInputs
+        // Not disposed when the round fails: that would wait for the close that hangs. Its reads wait for a load beyond every bound.
+        var options = Returning.ChildOptions(link.Address, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(6), reloadRead: TimeSpan.FromDays(1));
+        var child = await ReplicationNodes.OpenChildAsync(options, new EngineTestInputs
         {
             Allocator = memory,
             AtReloadStep = step =>

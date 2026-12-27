@@ -16,7 +16,8 @@ internal static class Returning
     // Its pauses are short, so that a child on the clock of the machine soon tries again. Its SlowPeerTimeout lies beyond
     // the bound: a request that ends within the bound did not end because its time was up.
     public static LatticeDatabaseOptions ChildOptions(Uri address, TimeSpan? shortest = null, TimeSpan? longest = null,
-        TimeSpan? openTimeout = null, TimeSpan? synchronization = null, Action<LatticeOperationId>? submitting = null, long? memoryLimit = null) => new()
+        TimeSpan? openTimeout = null, TimeSpan? synchronization = null, Action<LatticeOperationId>? submitting = null, long? memoryLimit = null,
+        TimeSpan? reloadRead = null) => new()
         {
             DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
@@ -29,6 +30,7 @@ internal static class Returning
             LongestReconnectPause = longest ?? TimeSpan.FromMilliseconds(50),
             OperationSubmitting = submitting,
             MemoryLimit = memoryLimit,
+            ReloadReadTimeout = reloadRead ?? new LatticeDatabaseOptions().ReloadReadTimeout,
         };
 
     public static Task<EngineDatabase> OpenChildAsync(ReturningLink link, EngineTestInputs? inputs = null, TimeSpan? synchronization = null,
