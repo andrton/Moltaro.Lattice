@@ -5,8 +5,8 @@ using Moltaro.Lattice.TestSupport.Replication;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.Breaker;
 
 // A child with little memory. Its master holds the first round of small entries, keeps next to nothing for it and gives it
-// up soon when it stands still. A child that waits for memory does not read, so its next sign of life, which the timeout of its
-// master sets, tells it of that.
+// up for that alone, however long it stands still: a full child stays as it is until the test goes on. A child that waits for
+// memory does not read, so its next sign of life, which the PeerSilenceTimeout of its master sets, tells it that it is lost.
 internal sealed class OutgrownNodes : ReturningNodes
 {
     public static Task<OutgrownNodes> OpenAsync(ArenaOptions memory) => OpenAsync(new OutgrownNodes(), async nodes =>
@@ -18,7 +18,7 @@ internal sealed class OutgrownNodes : ReturningNodes
             Schema = ReloadSchema.Schema,
             ListenUri = MasterAndChild.Loopback,
             PendingDeliveryByteLimit = 64 * 1024,
-            SlowPeerTimeout = TimeSpan.FromSeconds(1),
+            SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
             PeerSilenceTimeout = TimeSpan.FromSeconds(3),
         }, new EngineTestInputs());
         await ReloadSchema.WriteRoundAsync(nodes.Master, 1);

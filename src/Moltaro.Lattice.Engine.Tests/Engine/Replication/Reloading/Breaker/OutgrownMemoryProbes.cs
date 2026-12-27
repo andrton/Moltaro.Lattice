@@ -49,18 +49,23 @@ public sealed class OutgrownMemoryProbes
     }
 
     // Changes of a quarter of a segment, until the first of them waits for memory, and some more that follow it. The master
-    // then gives the child up, or the child loses it at once.
+    // then gives the child up, or the child loses it at once. Until then each comes once the child has confirmed the one
+    // before it: its master would give up a child that is only slow, and its database would still fit.
     private static async Task FillAsync(ReturningNodes nodes, bool lose)
     {
         var next = ReloadSchema.Entries;
         await Eventually.HoldsAsync(() =>
         {
-            if (nodes.Child.GetLocalStatus() is { Reason: LatticeStatusReasonEnum.Memory } or { State: not LatticeDatabaseStateEnum.Ready })
+            if (nodes.Child.GetLocalStatus().Reason == LatticeStatusReasonEnum.Memory)
             {
                 return true;
             }
 
-            nodes.Master.Set<ReloadSchema.Entry>().InsertAsync(ReloadSchema.EntryOf(++next, 1, Segment / 4)).AsTask().GetAwaiter().GetResult();
+            if (nodes.Master.Counters.PendingDeliveryBytes == 0)
+            {
+                nodes.Master.Set<ReloadSchema.Entry>().InsertAsync(ReloadSchema.EntryOf(++next, 1, Segment / 4)).AsTask().GetAwaiter().GetResult();
+            }
+
             return false;
         }, () => $"The memory of the child is not full: {Returning.Describe(nodes.Child)}.");
         if (lose)
