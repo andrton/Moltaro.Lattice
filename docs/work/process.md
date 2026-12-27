@@ -644,6 +644,9 @@ replaces a check.
   distinguishing observation and stopping rule. Compare affected operations
   with the exact parent and gauge. For cumulative drift keep one comparable
   reference per workload across comparable sprints. A new workload starts a new series.
+  A part of a sprint that enlarges a value which travels on hot paths measures every path the
+  value travels on. The last part of a sprint compares every measured path, not only the reads,
+  with the parent of the whole sprint: a growth that one part missed is in the baseline of the next.
   Use the existing rotation and evidence rules. After one confirmation,
   isolate the component with a profile, JIT listing or controlled input and
   try at most two discriminating variants. Include the price of keeping the
