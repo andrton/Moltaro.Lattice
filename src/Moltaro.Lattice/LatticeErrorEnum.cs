@@ -131,7 +131,7 @@ public enum LatticeErrorEnum
     /// <see cref="ILatticeDatabase.GetLocalStatus"/> shows. It is
     /// <see cref="LatticeDatabaseStateEnum.Faulted"/>: close it and open a new one. Its reason is
     /// <see cref="LatticeStatusReasonEnum.MasterRefused"/> or
-    /// <see cref="LatticeStatusReasonEnum.SchemaChanged"/>: do as said there. The reason
+    /// <see cref="LatticeStatusReasonEnum.SchemaChanged"/>: do as the text of that reason says. The reason
     /// <see cref="LatticeStatusReasonEnum.ViewCallback"/> does not go away: a view callback of the
     /// application does not return. Or the reason <see cref="LatticeStatusReasonEnum.ReloadFailed"/> does
     /// not go away: the <see cref="Exception.InnerException"/> of a read that reports this error is then

@@ -153,7 +153,7 @@ rows need you:
 | --- | --- |
 | The network was gone for less than about 30 seconds | It goes on, unless more was written than `PendingDeliveryByteLimit` allows. |
 | The network was gone for a minute, or an hour | It goes on if nothing was written meanwhile. Otherwise it loads again. |
-| A durable master was restarted | It goes on if it has every change and nobody writes before it is back. Otherwise it loads again. On a busy database, expect that. |
+| A durable master was restarted | It goes on if it has every change and nobody writes before it is back. Otherwise it loads again. [On a busy database, expect that](#when-a-child-loads-again) of all children at once. |
 | A `MemoryOnly` master was restarted | It loads the new database, which is empty at first: the restart lost the old data. |
 | PostgreSQL failed over and lost writes the child holds | It loads again. |
 | A proxy between the nodes closed the connection normally | It loads again if anything was written meanwhile: the master takes the child for closed and keeps nothing for it. |
@@ -162,13 +162,6 @@ rows need you:
 | The master was opened with a new schema | It reports `SchemaChanged`. [Open a new child](#when-the-master-has-another-schema). |
 | The master moved to another address | It keeps trying the old one. Open a new child with the new `MasterUri`. |
 | Its address now leads to a database of another name | It reports `MasterRefused`. [Correct it](#when-the-master-refuses-the-child). |
-
-When you restart the master of a busy database, expect all its children to load at the same time.
-None of them can answer until its load is over, but the master answers as soon as it is open. Ten
-children that loaded at once were all back after 0.8 seconds with 121,000 entities, and after 7.4
-seconds with 1,000,000 ([how this was measured](#when-a-child-loads-again)). Add the time until a
-child finds the master again, at most 5 seconds after it is open. So restart the master when few
-requests come, or let your load balancer send them to the master meanwhile.
 
 Until the child is back, or begins to load, it is `Ready` and `Disconnected`:
 
@@ -232,20 +225,24 @@ smaller value, or zero, with which reads fail at once while the child loads.
 A load that ends within that time is only a short pause for your callers. How long yours takes depends
 on the size of the database and on the network between the nodes.
 
-Measured with small entities, users with three indexes, on a machine with 16 cores that ran both
+Measured with small entities (users, each in three indexes) on a machine with 16 cores that ran both
 nodes, so without a network between them:
 
-| Entities | Their memory in the child | Time without data |
-| --- | --- | --- |
-| 10,000 | 3 MB | 0.03 seconds |
-| 121,000 | 32 MB | 0.6 seconds |
-| 1,000,000 | 263 MB | 5.5 seconds |
+| Entities | Their memory in the child | It loads again: time without data | It opens in a new process |
+| --- | --- | --- | --- |
+| 10,000 | 3 MB | 0.03 to 0.25 seconds | 0.4 seconds |
+| 121,000 | 32 MB | 0.6 seconds | 2 seconds |
+| 1,000,000 | 263 MB | 5.5 seconds | 7 seconds |
+
+A child with 4 processors took as long as one with 16, at both larger sizes. The first open of a
+process takes longer because .NET still compiles and optimizes the code of the load while it runs. So
+if your child opens in less than two seconds, a later load normally fits into the default.
 
 Interpolated from this table, and not measured: with such entities a load of up to about 360,000 fits
 into the default of two seconds, and one of about 180,000 into one second.
 
-The first open of a child takes about as long. Most of the time passes after the data has arrived,
-while the child builds its indexes: more indexes or a slower processor lengthen it.
+Most of the time passes after the data has arrived, while the child builds its indexes: more indexes
+or a slower processor lengthen it.
 
 Raise the value only when your database takes a little longer to load than the default, and your
 callers would rather wait than get an error. Before you read in a background worker, let it wait with
@@ -268,6 +265,14 @@ and can go to another node, and the health check always gets its answer. Use thi
 the node out of the load balancer. A check that restarts the process would end the load, and it would
 begin again from the start.
 
+**When you restart the master of a busy database,** expect all its children to load at the same time.
+Each finds the master at most 5 seconds after it is open. Until then it answers reads from its old
+data, and during its load it cannot answer. The master answers as soon as it is open. In the
+measurement above, ten children that loaded at once were all back after 0.8 seconds with 121,000
+entities, and after 7.4 seconds with 1,000,000. Between machines, add the time to send the whole
+database once to each child. So restart the master when few requests come, or let your load balancer
+send them to the master meanwhile.
+
 **Do not call the database in a view callback.** The load waits until every `TryView` callback on
 the child has returned, because the callback reads the old data. The status then says `ViewCallback`,
 and there is no time limit. The time of `ReloadReadTimeout` runs meanwhile, so a callback that takes
@@ -282,22 +287,11 @@ longer than `SlowPeerTimeout`, the master gives the child up, and the load begin
 your application writes as much as before, the next load ends in the same way. Such a child does not
 catch up. It falls further and further behind its master.
 
-With the default limits and the users of the table above, whose changes take about 180 bytes each:
-
-| Entities | Measured: the child is back after one load at | Measured: it does not come back at | Computed, not measured: a load just fits at |
-| --- | --- | --- | --- |
-| 121,000 | 100,000 changes a second, the most that was tried | | about 330,000 changes a second |
-| 1,000,000 | 10,000 changes a second | 50,000 changes a second | about 34,000 changes a second |
-
-With `PendingDeliveryByteLimit` raised to 185 MiB, the child with 1,000,000 users was back after one
-load at 100,000 changes a second too. Larger changes, a slower processor and the network between your
-nodes lower these numbers.
-
 You see it in the status of the child, which goes round in a circle: `Loading`, `CatchingUp`, then
 `Connecting` with the reason `ConnectionLost`, although the network is fine. In between it can be
 `Ready` for a moment, with data that is already some seconds old. A child that opens for the first
-time meets the same limits: its open fails with `Unavailable`, or it succeeds and the child then goes
-round in the same way. The status of the master tells you which of the two limits it is:
+time meets the same limits, and its load takes longer in a new process: its open fails with
+`Unavailable`, or it succeeds and the child then goes round in the same way. The status of the master tells you which of the two limits it is:
 
 | `PendingDeliveryBytes` on the master | What to raise on the master |
 | --- | --- |
@@ -305,6 +299,19 @@ round in the same way. The status of the master tells you which of the two limit
 | It falls to nearly zero well before that limit, about 30 seconds after the load began. | `SlowPeerTimeout`, to more than a load takes, and `OperationRetention` with it. |
 
 How fast `PendingDeliveryBytes` climbs during a load is how much your application writes.
+
+With a `PendingDeliveryByteLimit` of 32 MiB, which is the default from a `MemoryLimit` of 160 MiB on,
+and the users of the [table above](#when-a-child-loads-again), whose changes take about 180 bytes each:
+
+| Entities | Measured: the child is back after one load at | Measured: it does not come back at | Computed, not measured: a load just fits at |
+| --- | --- | --- | --- |
+| 121,000 | 100,000 changes a second, the most that was tried | not reached | about 330,000 changes a second |
+| 1,000,000 | 10,000 changes a second | 50,000 changes a second | about 34,000 changes a second |
+
+The computed numbers are an upper bound, because writes make a load slower. Plan for half of them at
+most. Larger changes, a slower processor and the network between your nodes lower all of them. With the
+limit raised to 185 MiB, twice what was written during a load, the child with 1,000,000 users was back
+after one load at 100,000 changes a second too.
 
 A master takes new options only when you open it again. A durable master keeps its data over that, but
 on a busy database all its children then load again. A `MemoryOnly` master loses all of its data, so do
@@ -470,7 +477,7 @@ new object: check on demand or on a timer, not in a busy loop.
 | `SchemaChanged` | The master has another schema. [Open a new child](#when-the-master-has-another-schema). |
 | `ReloadFailed` | The child has to load again, and each load fails after it has begun. It has nothing to serve and goes on trying. [Find the cause](#when-the-reason-is-reloadfailed). |
 | `ReloadRequired` | The child cannot go on from where it was, and its reads are stale. It [loads again by itself](#when-a-child-loads-again). If this lasts, other children load before it (`ConcurrentChildLoadLimit` in the [delivery settings](#delivery-settings-on-the-master)), the master has no memory free for the load, or the master is gone again. |
-| `Loading` or `CatchingUp` on a child that was `Ready` | It [loads again](#when-a-child-loads-again). Reads wait during the first second of the load, by default, and then fail until it is `Ready`. |
+| `Loading` or `CatchingUp` on a child that was `Ready` | It [loads again](#when-a-child-loads-again). Reads wait during the first two seconds of the load, by default, and then fail until it is `Ready`. |
 | `Loading` with `ViewCallback` | The load waits for a `TryView` callback of your application. If this stays, look for a callback that waits, does I/O or calls the database. |
 | `Connecting` on a child that was `Ready` | Its load ended before it was complete, and it tries again. The reason says why. It has nothing to serve until then, so reads wait or fail as during the load. If it comes to `Loading` and falls back again and again with `ConnectionLost`, [the load needs more room](#when-a-load-cannot-keep-up-with-your-writes). |
 | `Faulted` with `Memory` | The child has [too little memory](#a-child-with-too-little-memory) for the database. |

@@ -1142,10 +1142,11 @@ replacement is introduced. The master and other replicas continue independently.
   and some got no connection. With a time of zero those requests were served as always.
 
   *Amended on 27 December 2026.* The default is two seconds. Until then it was one, because the time of a
-  reload had not been measured. Two seconds is the longer of the two values tried with which requests
-  that need no database were back at their usual times within a second after the time was up, and none
-  was left without a connection. A reload of the reference dataset takes 0.6 seconds on 16 cores without
-  a network between the nodes. Two seconds leave room for a smaller server and a real network.
+  reload had not been measured. With one second and with two, each counted once for the whole
+  reload, requests that need no database were back at their usual times within a second after the time
+  was up, and none was left without a connection. Two seconds is the longer of these. A reload of the
+  reference dataset takes 0.6 seconds without a network between the nodes, in a child with 4 processors
+  as in one with 16, and also as the first one of its process. Two seconds leave room for a slower server and a real network.
 - An enumeration or a search that began before the reload is not moved to the new data. Its next step
   fails with `Unavailable`.
 - Reads that are inside when the reload begins finish first, as step 3 says. An application's view

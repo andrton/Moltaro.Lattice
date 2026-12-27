@@ -1466,9 +1466,11 @@ position S therefore counts against both limits for the whole load, which ends w
 its indexes, and a load that takes longer than SlowPeerTimeout while the application writes is
 given up although it goes on. The child could confirm the changes it has applied before it builds
 its indexes, which would leave only that build under the limits. That is a possible later step
-and is not built. If a larger database needs a faster child, look at the build of the indexes first:
-about four fifths of a load passed between the end of the data and Ready, 0.43 of 0.56 s with 121,000
-entities and 4.3 of 5.4 s with 1,000,000 on a machine with 16 cores.
+and is not built.
+
+To make a load shorter, look at the build of the indexes first: about four fifths of a load passed
+between the end of the data and Ready, 0.43 of 0.56 s with 121,000 entities and 4.3 of 5.4 s with
+1,000,000, on a machine with 16 cores.
 
 **The claims of lost children.** A child whose connection ended otherwise than in order may
 come back ([a connection on the master](#a-connection-on-the-master)). Its cursor stays in
