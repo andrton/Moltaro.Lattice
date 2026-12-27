@@ -137,8 +137,10 @@ public enum LatticeStatusReasonEnum
     /// To see the cause, read an entity. The read ends with
     /// <see cref="LatticeErrorEnum.Unavailable"/> once
     /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/> has passed, and its
-    /// <see cref="Exception.InnerException"/> is that failure. If the reason does not go away, compare
-    /// the versions of Lattice on the two nodes, and report it with that exception.
+    /// <see cref="Exception.InnerException"/> is that failure. A later load that only lost its
+    /// connection does not replace it: the exception is that of the last load that failed by itself.
+    /// If the reason does not go away, compare the versions of Lattice on the two nodes, and report it
+    /// with that exception.
     /// </para>
     /// <para>
     /// The reason stays until the child is ready again, also while the next load runs and when an
