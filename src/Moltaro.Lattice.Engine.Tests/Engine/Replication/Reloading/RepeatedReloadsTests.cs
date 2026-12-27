@@ -6,6 +6,7 @@ using Moltaro.Lattice.Engine.Tests.Storage;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 
 // A child that has reloaded many times holds what one that has just opened holds: each load gives back everything it took.
+[Collection<ForcedGarbageCollectionCollection>]
 public sealed class RepeatedReloadsTests
 {
     // Not any number will do. With 9, 17 or 33 the last note makes a table grow in one of the two children, whose queue of
