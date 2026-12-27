@@ -303,7 +303,9 @@ buffers of its handshake; each turn that frees for another tells it to wait on, 
 memory of the load and, when the budget cannot hold it, waits for memory to be released
 within the same `OpenTimeout`.
 A new child receives the whole database, builds local indexes and catches up through a
-fixed published position before opening reads. The stream carries the effective fields
+fixed published position before opening reads. That may take as long as it needs while the
+application writes: until the child is ready, the master bounds what it keeps for it by bytes
+alone, and the child itself by its signs of life. The stream carries the effective fields
 and collection edits of a partial update and identifies the root version they extend.
 Capture and complete writes send whole roots. If the child cannot hold the initial
 state, opening fails with `Unavailable`. A ready child with insufficient capacity
@@ -326,7 +328,8 @@ little memory for the database stops after a second attempt and is `Faulted` wit
 `Memory`. See [coming back](milestone-1-engine-contract.md#coming-back) and
 [loading again](milestone-1-engine-contract.md#loading-again).
 
-Once a child is open, each node waits up to its own `PeerSilenceTimeout` for
+Once a child is open, and a master already from the end of the data a child loads,
+each node waits up to its own `PeerSilenceTimeout` for
 the next byte from the other. The default is 30 seconds on a master and
 20 seconds on a child. A node with nothing to send gives a heartbeat after a
 third of the time the other waits. A heartbeat says nothing about freshness
@@ -381,7 +384,8 @@ application. For each child, including one loading, `PendingDeliveryByteLimit`
 bounds the encoded bytes beyond its one largest unconfirmed transaction.
 `SlowPeerTimeout` limits the age of the oldest such transaction, a stalled
 send and the time all connections get to finish together during shutdown.
-The time in which the master does not read a child is left out of that age.
+The age counts from the moment a loading child is ready, and the time in which
+the master does not read a child is left out of it.
 A child that crosses a bound loses its claim, connected or not. See
 [delivery and release](milestone-1-engine-contract.md#the-tail-of-the-children).
 An empty restarted child cannot serve data offline.

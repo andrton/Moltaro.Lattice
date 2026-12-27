@@ -72,7 +72,10 @@ its generation after its admission. A write through a child is admitted
 within its deadline while the child's `SlowPeerTimeout`, the master's and
 two generations together stay within the master's `OperationRetention`;
 a write that reaches the master after the window of its generation is
-refused as expired and never executed. A window change closes earlier
+refused as expired and never executed. A child that loads takes the
+generation of its LoadEnd and learns of later ones once it follows, so
+after a build of its indexes of about the window its first writes are
+refused in that way until it has caught up. A window change closes earlier
 generations for new work; each generation keeps the window it began
 with. Keep evidence through generation
 close and settlement even for a shorter retention window. Use a

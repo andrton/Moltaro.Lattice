@@ -894,6 +894,8 @@ tail is retained and compatible. Otherwise require full reload of the affected
 database. History and per-child work are bounded; a slow or disconnected
 child cannot pin replication history indefinitely. Numerical limits will be selected
 from measurements, not assigned defaults by this decision.
+*Since 27 December 2026 the age of a change does not bound a child that loads*; see
+[pending delivery in memory](#pending-delivery-in-memory).
 
 Single-arena reload with bounded read waiting is accepted below. See [question register](../design/questions.md#current-discussion).
 MemoryOnly children fully load after process restart, as accepted below. Numerical
@@ -1001,6 +1003,14 @@ or disconnected recipient may retain pending changes only within those limits; w
 its claim is revoked, it requires full reload and no longer blocks reclamation for
 other recipients. Limits are ceilings, not reasons to keep acknowledged changes.
 Initialization retention is also bounded. Numerical limits remain to be measured.
+
+**Amended on 27 December 2026.** A child that loads and lives is bounded by the bytes and by its
+silence, not by the age of a change. That holds for the first load and for every later one, until the
+child is Ready; from then on every change it has not confirmed counts by age again. Until this date the
+age limit held during a load too. A child can confirm nothing before it is Ready, so each load that took
+longer than the limit while the application wrote was ended, however healthy the child was. A master can
+now hold changes for a loading child without a limit in time, but never more than the byte limit, and a
+child that has died or stands still is still given up in a bounded time.
 
 ### Persistence journal and replication history are different obligations
 
