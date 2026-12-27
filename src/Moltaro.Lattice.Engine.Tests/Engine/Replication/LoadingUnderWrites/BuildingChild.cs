@@ -165,10 +165,11 @@ internal sealed class BuildingChild : IAsyncDisposable
     }
 
     // The child follows, and its master gives it up for a change it does not confirm. It needs a load, since the master has
-    // made another change by the time it can come back.
+    // made another change by the time the link lets it come back.
     public async Task LoseTooMuchAsync()
     {
         await Returning.AcknowledgedAsync(Child, Link.Passes[0], Master.Position);
+        Link.Refusing = true;
         using (Child.SuspendApplying())
         {
             await WriteAsync();
@@ -176,6 +177,8 @@ internal sealed class BuildingChild : IAsyncDisposable
             await Eventually.HoldsAsync(() => Cursors == 0, "The master did not give up a child that follows and confirms nothing.");
             await WriteAsync();
         }
+
+        Link.Refusing = false;
     }
 
     public async ValueTask DisposeAsync()
