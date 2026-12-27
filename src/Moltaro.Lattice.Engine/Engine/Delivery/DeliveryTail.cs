@@ -248,6 +248,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
 
         var now = Time.GetTimestamp();
         EndPause(cursor, now);
+        EndLoading(cursor, now);
         Detach(cursor);
         RemoveClaim(ClaimOf(instance));
         cursor.Reset = null;
@@ -344,13 +345,27 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
             return false;
         }
 
-        if (cursor.Acknowledged != applied)
+        // The first Applied after a load may name the position at which it began.
+        if (EndLoading(cursor, now) || cursor.Acknowledged != applied)
         {
             cursor.Acknowledged = applied;
             Release();
             Schedule();
         }
 
+        return true;
+    }
+
+    // Under Writes: from now on the age of a change counts against a child that loaded; false for any other.
+    private static bool EndLoading(DeliveryCursor cursor, long now)
+    {
+        if (!cursor.Loading)
+        {
+            return false;
+        }
+
+        cursor.Loading = false;
+        cursor.CountsFrom = now;
         return true;
     }
 
@@ -400,10 +415,10 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
 
     // Under Writes: from when the age counts that ends the cursor: that of the oldest change its child has not confirmed,
     // or, once a child without a connection has confirmed all, that of its loss. Null for any other child that has confirmed
-    // all, and while the master does not read it.
+    // all, for one that loads, and while the master does not read it.
     private long? AgeCountsFrom(DeliveryCursor cursor)
     {
-        if (cursor.UnreadSince is not null)
+        if (cursor.Loading || cursor.UnreadSince is not null)
         {
             return null;
         }
@@ -618,7 +633,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
 
     // Under Writes: from when the age counts that ends a cursor first; null while none counts. No change is older than the
     // head, and no child was lost before the changes it had confirmed, so the ages of the others are looked up only when
-    // the child that lacks the head was not read.
+    // the child that lacks the head loads or was not read.
     private long? FirstAge()
     {
         if (_history is { PendingBytes: > 0 } pending)

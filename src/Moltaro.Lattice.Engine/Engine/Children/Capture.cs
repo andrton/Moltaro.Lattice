@@ -81,8 +81,10 @@ internal sealed class Capture
         }
 
         var captureStart = _clock.Sequence;
+        var cursor = Tail.Subscribe(captureStart, reset);
+        cursor.Loading = true;
 
-        return new CaptureStart(captureStart, _roots.SlotExtent, [.. _tables.InSchemaOrder.Select(table => (long)table.Count)], Tail.Subscribe(captureStart, reset));
+        return new CaptureStart(captureStart, _roots.SlotExtent, [.. _tables.InSchemaOrder.Select(table => (long)table.Count)], cursor);
     }
 
     // Under the lock of the writes, registers a child that comes back with what it has applied, and returns its cursor and

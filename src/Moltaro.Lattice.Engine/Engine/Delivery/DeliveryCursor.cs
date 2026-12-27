@@ -26,6 +26,10 @@ internal sealed class DeliveryCursor(DeliveryBlock start, int offset, ulong posi
 
     public bool Capturing { get; set; } = true;
 
+    // The child was given the whole database and has not said yet that it is Ready with it. No age counts against it, since
+    // it can confirm nothing.
+    public bool Loading { get; set; }
+
     // Since when the master does not read what the child sends, null while it does.
     public long? UnreadSince { get; set; }
 
