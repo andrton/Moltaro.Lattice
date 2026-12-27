@@ -220,6 +220,26 @@ public sealed class RequestsOverAReloadTests
         Assert.Single(nodes.Link.Passes[^1].FromChild, frame => frame.Kind == FrameKindEnum.WriteRequest);
     }
 
+    // Its call stands in OperationSubmitting, with an ID of the history the child had, until the child has reloaded.
+    [Fact]
+    public async Task A_write_that_got_its_ID_before_a_reload_from_a_master_of_another_history_is_refused_and_not_executed()
+    {
+        using var submitting = new HeldEngineCallback();
+        await using var nodes = await ReloadingNodes.OpenAsync(new ReloadSetup { OperationSubmitting = _ => submitting.Hold() });
+        var begun = Task.Run(() => WriteNoteAsync(nodes.Child, 1));
+        await submitting.ReachedAsync(begun);
+        var next = await nodes.OpenMasterAsync(round: 7);
+
+        nodes.TakeOver(next, round: 7);
+        nodes.Link.Refusing = false;
+        await nodes.ReloadedAsync();
+        Assert.False(submitting.HasContinued);
+        submitting.Release();
+
+        await ErrorAsync(begun, LatticeErrorEnum.HistoryMismatch);
+        await nodes.ExpectNotesAsync(next);
+    }
+
     // The master takes no new write any more under an ID of the generation the child knew before the reload.
     [Fact]
     public async Task Writes_after_a_reload_are_taken_though_the_generation_of_the_IDs_given_before_it_has_closed()
