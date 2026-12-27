@@ -276,7 +276,7 @@ internal sealed class ChildConnection
 
             var readiness = await LoadAsync(start, finishing).ConfigureAwait(false);
 
-            inOrder = await StreamAsync(start.Cursor, readiness, resumes: false).ConfigureAwait(false);
+            inOrder = await StreamAsync(start.Cursor, readiness).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -339,7 +339,7 @@ internal sealed class ChildConnection
         AddLoadEnd(peer.Sequence, readiness, roots: 0);
         await _connection.SendAsync(finishing).ConfigureAwait(false);
 
-        return await StreamAsync(cursor, peer.Sequence, resumes: true).ConfigureAwait(false);
+        return await StreamAsync(cursor, peer.Sequence).ConfigureAwait(false);
     }
 
     // The first frame of the peer. A child sends its Hello as soon as it has connected, so a third of the
@@ -525,13 +525,19 @@ internal sealed class ChildConnection
 
     // The stream, until the connection ends: true when the child ended it in order. No Applied is below the sequence the
     // child has applied at the start, R after a load.
-    private async Task<bool> StreamAsync(DeliveryCursor cursor, ulong applied, bool resumes)
+    private async Task<bool> StreamAsync(DeliveryCursor cursor, ulong applied)
     {
+        // A child that builds its indexes reads nothing, so a send may stand still until it has said that it is Ready.
+        if (cursor.Loading)
+        {
+            _connection.SuspendSendDeadline();
+        }
+
         // Ending stops both tasks. The wait of the sender for more ends with it and with the close of the
         // master (_finishing), which does not stop the sender: it then finishes what it owes the child.
         using var waitEnds = CancellationTokenSource.CreateLinkedTokenSource(_ending.Token, _finishing.Token);
         var sending = DeliverAsync(cursor, waitEnds.Token, _ending.Token);
-        var receiving = ReceiveAsync(cursor, applied, resumes, _ending.Token);
+        var receiving = ReceiveAsync(cursor, applied, _ending.Token);
         var first = await Task.WhenAny(sending, receiving).ConfigureAwait(false);
 
         // The sender of a closing master sends Closed, ends its side in order and leaves the receiver to
@@ -848,25 +854,24 @@ internal sealed class ChildConnection
     // does a child that sends no byte for the timeout, or whose request is not whole when the time of its call is up
     // (docs/design/milestone-1-engine-contract.md, "A connection on the master", "Acknowledgements", "Waiting"). A piece
     // of a request the budget cannot hold stops the reading (RequestReceiver.AcceptAsync).
-    private async Task ReceiveAsync(DeliveryCursor cursor, ulong applied, bool resumes, CancellationToken cancellationToken)
+    private async Task ReceiveAsync(DeliveryCursor cursor, ulong applied, CancellationToken cancellationToken)
     {
         var requests = _requests!;
 
         // Whether the child acknowledged a sequence, the one in applied, that the tail does not have yet.
         var unacknowledged = false;
 
+        // A child that loads gives its first sign of life once it has read LoadEnd. What the sockets still hold of its load
+        // then, up to some MiB, has to reach it within the timeout.
         await using var reading = new ReadProgress(_inputs?.ChildSilenceTime ?? TimeProvider.System, _silenceTimeout, cancellationToken,
             beforeDecision: _inputs?.BeforeMasterReceiveDecision);
-
-        // A child that loads sends nothing until it is Ready, so the wait for its first frame has no timeout.
-        var waiting = resumes ? reading : null;
 
         while (true)
         {
             ReceivedFrame frame;
             try
             {
-                frame = await _connection.ReceiveAsync(waiting, cancellationToken).ConfigureAwait(false);
+                frame = await _connection.ReceiveAsync(reading, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -878,8 +883,6 @@ internal sealed class ChildConnection
 
                 throw;
             }
-
-            waiting = reading;
 
             switch (frame.Kind)
             {
@@ -978,10 +981,16 @@ internal sealed class ChildConnection
         }
 
         unacknowledged = false;
+        var loaded = cursor.Loading;
         _beforeAcknowledgement?.Invoke(applied);
         if (!_capture.Acknowledge(cursor, applied))
         {
             throw NotApplied(applied);
+        }
+
+        if (loaded)
+        {
+            _connection.ResumeSendDeadline();
         }
     }
 
