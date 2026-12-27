@@ -264,12 +264,14 @@ internal static class ChildUnderWritesScenario
         return readers.Stop();
     }
 
-    private static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
+    // The default options of a child, but for the time of its open where one is given; for child-reload-pressure as well.
+    internal static LatticeDatabaseOptions ChildOptions(Uri masterUri, TimeSpan? openTimeout = null) => new()
     {
         DatabaseName = TestOptions.DatabaseName,
         Role = LatticeRoleEnum.Child,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         MasterUri = masterUri,
+        OpenTimeout = openTimeout ?? new LatticeDatabaseOptions().OpenTimeout,
     };
 
     private static string PerSecond(long count, double seconds) => ReadSeries.Number((long)Math.Round(count / seconds));

@@ -122,22 +122,24 @@ internal sealed class UserDatabase : IDisposable
 
     // The same replace, submitted for a writer that does not wait for it before the next; the next user is
     // taken before the call returns.
-    public Task ReplaceNextAsync() => ByName.ReplaceAsync(_users[_replaced++ % _users.Count]).AsTask();
-
-    // One write batch that replaces the next two users with the values they have, submitted as the replace
-    // above is; the two users are taken before the call returns.
-    public async Task ReplaceNextTwoAsync()
-    {
-        using var batch = _database.CreateWriteBatch();
-
-        batch.Replace(_users[_replaced++ % _users.Count]);
-        batch.Replace(_users[_replaced++ % _users.Count]);
-        await batch.CommitAsync().ConfigureAwait(false);
-    }
+    public Task ReplaceNextAsync() => ReplaceAsync(_replaced++);
 
     // One replace of the user at the place, taken modulo the users, with the values it has, for writers
     // on several threads that each replace users of their own.
-    public void Replace(int place) => ByName.ReplaceAsync(_users[place % _users.Count]).AsTask().GetAwaiter().GetResult();
+    public void Replace(int place) => ReplaceAsync(place).GetAwaiter().GetResult();
+
+    // The same replace, submitted.
+    public Task ReplaceAsync(int place) => ByName.ReplaceAsync(_users[place % _users.Count]).AsTask();
+
+    // One write batch that replaces the users at the two places, submitted as the replace above is.
+    public async Task ReplaceTwoAsync(int first, int second)
+    {
+        using var batch = _database.CreateWriteBatch();
+
+        batch.Replace(_users[first % _users.Count]);
+        batch.Replace(_users[second % _users.Count]);
+        await batch.CommitAsync().ConfigureAwait(false);
+    }
 
     // The counters of the engine, for a scenario that reports what the write coordinator formed.
     public EngineCounters Counters => _database.Counters;

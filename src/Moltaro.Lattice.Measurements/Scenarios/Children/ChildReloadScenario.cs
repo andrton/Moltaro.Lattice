@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using Moltaro.Lattice.Engine;
-using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Measurements.Scenarios.Data;
 using Moltaro.Lattice.Measurements.Scenarios.Reads;
 using Moltaro.Lattice.Measurements.Scenarios.Timing;
@@ -86,7 +84,7 @@ internal static class ChildReloadScenario
 
         for (var open = 0; open <= Loads; open++)
         {
-            using var child = new ReloadingChild(users.ListenUri!);
+            using var child = new ReloadingChild(ChildOptions(users.ListenUri!));
 
             if (open > 0)
             {
@@ -99,11 +97,11 @@ internal static class ChildReloadScenario
 
     private static List<string> OneChild(UserDatabase users)
     {
-        using var child = new ReloadingChild(users.ListenUri!);
+        using var child = new ReloadingChild(ChildOptions(users.ListenUri!));
         var before = HeldBy(child);
         _ = LoadAgain(users, child);
         var afterOne = HeldBy(child);
-        var loads = new List<Load>();
+        var loads = new List<ReloadTimes>();
 
         while (loads.Count < Loads)
         {
@@ -124,9 +122,9 @@ internal static class ChildReloadScenario
 
     private static List<string> OneChildWithReaders(UserDatabase users)
     {
-        using var child = new ReloadingChild(users.ListenUri!);
+        using var child = new ReloadingChild(ChildOptions(users.ListenUri!));
         using var readers = new WaitingReaders(child.Database, users.Keys(ReadByKeyScenario.KeySeed, ReadSeries.Reads), Readers);
-        var loads = new List<Load>();
+        var loads = new List<ReloadTimes>();
         var longest = new List<TimeSpan>();
         var longestWithoutALoad = new List<TimeSpan>();
         _ = LoadAgain(users, child);
@@ -152,7 +150,7 @@ internal static class ChildReloadScenario
 
     private static List<string> OneChildWithACallback(UserDatabase users)
     {
-        using var child = new ReloadingChild(users.ListenUri!);
+        using var child = new ReloadingChild(ChildOptions(users.ListenUri!));
         var isStopping = false;
         var viewer = new Thread(() =>
         {
@@ -173,7 +171,7 @@ internal static class ChildReloadScenario
         };
         viewer.Start();
         _ = LoadAgain(users, child);
-        var loads = new List<Load>();
+        var loads = new List<ReloadTimes>();
 
         while (loads.Count < Loads)
         {
@@ -194,7 +192,7 @@ internal static class ChildReloadScenario
         {
             while (children.Count < ChildrenAtOnce)
             {
-                children.Add(new ReloadingChild(users.ListenUri!));
+                children.Add(new ReloadingChild(ChildOptions(users.ListenUri!)));
             }
 
             _ = LoadAgain(users, children);
@@ -222,10 +220,22 @@ internal static class ChildReloadScenario
         }
     }
 
-    private static Load LoadAgain(UserDatabase users, ReloadingChild child) => LoadAgain(users, [child])[0];
+    private static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
+    {
+        DatabaseName = TestOptions.DatabaseName,
+        Role = LatticeRoleEnum.Child,
+        PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+        MasterUri = masterUri,
+        OpenTimeout = Bound,
+        ReloadReadTimeout = Bound,
+        ShortestReconnectPause = TimeSpan.FromMilliseconds(1),
+        LongestReconnectPause = TimeSpan.FromMilliseconds(1),
+    };
+
+    private static ReloadTimes LoadAgain(UserDatabase users, ReloadingChild child) => LoadAgain(users, [child])[0];
 
     // Makes every child load the database again and waits until all of them are back.
-    private static List<Load> LoadAgain(UserDatabase users, IReadOnlyList<ReloadingChild> children)
+    private static List<ReloadTimes> LoadAgain(UserDatabase users, IReadOnlyList<ReloadingChild> children)
     {
         var begun = Stopwatch.GetTimestamp();
 
@@ -263,7 +273,7 @@ internal static class ChildReloadScenario
         }
     }
 
-    private static List<string> Describe(string what, List<Load> loads) =>
+    private static List<string> Describe(string what, List<ReloadTimes> loads) =>
     [
         $"{what}, {loads.Count} loads, from the loss until Ready and current again: {Distribution(loads.Select(load => load.Whole))}",
         $"  until it stops serving the old data: {Distribution(loads.Select(load => load.StillServing))}",
@@ -274,8 +284,8 @@ internal static class ChildReloadScenario
         $"  reads wait, from the old data to Ready: {Distribution(loads.Select(load => load.Whole - load.StillServing))}",
     ];
 
-    // The nearest ranks of the times, and their mean.
-    private static string Distribution(IEnumerable<TimeSpan> times)
+    // The nearest ranks of the times, and their mean; for child-reload-pressure as well.
+    internal static string Distribution(IEnumerable<TimeSpan> times)
     {
         var sorted = times.Order().ToArray();
         var median = sorted[(int)Math.Ceiling(0.5 * sorted.Length) - 1];
@@ -303,68 +313,4 @@ internal static class ChildReloadScenario
     }
 
     private readonly record struct Held(long Budget, long Live, long Segments);
-
-    // The parts of one load, one after the other.
-    private readonly record struct Load(TimeSpan StillServing, TimeSpan Leaving, TimeSpan Freeing, TimeSpan Loading, TimeSpan Serving)
-    {
-        public TimeSpan Whole => StillServing + Leaving + Freeing + Loading + Serving;
-    }
-
-    // A child of the master, open from its making to its Dispose, that notes when it reaches each step of a load.
-    private sealed class ReloadingChild : IDisposable
-    {
-        private readonly long[] _reached = new long[(int)ReloadStepEnum.Refused + 1];
-
-        private int _loads;
-
-        public ReloadingChild(Uri masterUri)
-        {
-            Database = EngineDatabase.Create(new LatticeDatabaseOptions
-            {
-                DatabaseName = TestOptions.DatabaseName,
-                Role = LatticeRoleEnum.Child,
-                PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-                MasterUri = masterUri,
-                OpenTimeout = Bound,
-                ReloadReadTimeout = Bound,
-                ShortestReconnectPause = TimeSpan.FromMilliseconds(1),
-                LongestReconnectPause = TimeSpan.FromMilliseconds(1),
-            }, new EngineTestInputs { AtReloadStep = Note });
-            var started = Stopwatch.GetTimestamp();
-            Database.OpenAsync().AsTask().GetAwaiter().GetResult();
-            FirstOpen = Stopwatch.GetElapsedTime(started);
-        }
-
-        public EngineDatabase Database { get; }
-
-        public TimeSpan FirstOpen { get; }
-
-        // The loads after the one of the open.
-        public int Loads => Volatile.Read(ref _loads);
-
-        public bool IsCurrent(ulong published) =>
-            Database.GetLocalStatus() is { State: LatticeDatabaseStateEnum.Ready, Position: { } position } && position.Sequence >= published;
-
-        // Of a child that is back from it.
-        public Load LastLoad(long lost, long ready) => new(
-            Stopwatch.GetElapsedTime(lost, At(ReloadStepEnum.Marked)),
-            Stopwatch.GetElapsedTime(At(ReloadStepEnum.Marked), At(ReloadStepEnum.Swept)),
-            Stopwatch.GetElapsedTime(At(ReloadStepEnum.Swept), At(ReloadStepEnum.Freed)),
-            Stopwatch.GetElapsedTime(At(ReloadStepEnum.Freed), At(ReloadStepEnum.CaughtUp)),
-            Stopwatch.GetElapsedTime(At(ReloadStepEnum.CaughtUp), ready));
-
-        public void Dispose() => Database.Dispose();
-
-        private long At(ReloadStepEnum step) => Volatile.Read(ref _reached[(int)step]);
-
-        private void Note(ReloadStepEnum step)
-        {
-            Volatile.Write(ref _reached[(int)step], Stopwatch.GetTimestamp());
-
-            if (step == ReloadStepEnum.Published)
-            {
-                Interlocked.Increment(ref _loads);
-            }
-        }
-    }
 }
