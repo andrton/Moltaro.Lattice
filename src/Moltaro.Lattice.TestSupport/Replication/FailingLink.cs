@@ -93,6 +93,7 @@ internal sealed class FailingLink : IAsyncDisposable
         await _ended.CancelAsync();
         _listener.Stop();
         await _accepting.WaitAsync(Bound);
+        await _current.CancelAsync();
         Socket[] sockets;
         Task[] runs;
         lock (_lock)
@@ -124,11 +125,12 @@ internal sealed class FailingLink : IAsyncDisposable
             }
 
             Interlocked.Increment(ref _connections);
-            var current = CancellationTokenSource.CreateLinkedTokenSource(_ended.Token);
+            var current = new CancellationTokenSource();
             _current = current;
             var failure = _failing ? Next() : null;
             lock (_lock)
             {
+                _runs.RemoveAll(run => run.IsCompletedSuccessfully);
                 _runs.Add(Task.Run(() => RunAsync(child, failure, current.Token)));
             }
         }

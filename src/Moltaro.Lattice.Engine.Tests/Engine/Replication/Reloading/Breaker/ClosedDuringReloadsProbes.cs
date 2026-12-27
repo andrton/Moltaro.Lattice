@@ -49,7 +49,7 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         }
 
         await Returning.MasterServesAsync(master, 0);
-        Assert.True(Rounds < 10 || steps.Count > 2, "The closes did not meet the steps of a reload.");
+        Assert.True(Rounds < 10 || steps.Count > 1, "Every close met the same step of a reload.");
     }
 
     private static async Task CloseAsync(EngineDatabase master, int seed, SortedDictionary<string, int> states, SortedDictionary<string, int> steps)

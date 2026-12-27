@@ -29,7 +29,7 @@ public sealed class FailuresInTurnProbes(ITestOutputHelper output)
                 await world.FailAsync(kind, byOther: random.Next(3) == 0);
             }
 
-            if (random.Next(5) == 0)
+            if (random.Next(5) == 0 && !world.IsFaulted)
             {
                 await world.CloseAsync();
             }

@@ -123,9 +123,9 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         await WriteLastAsync();
         foreach (var child in _children)
         {
-            await Eventually.AtAsync(child, _master.Position);
-            await Eventually.HoldsAsync(() => child.GetLocalStatus() is { Connection: LatticeConnectionStateEnum.Connected, Reason: LatticeStatusReasonEnum.None },
-                () => $"A child is {child.GetLocalStatus().Connection} for {child.GetLocalStatus().Reason}. {Describe()}");
+            // It can load the database again until now, and has no position meanwhile.
+            await Eventually.HoldsAsync(() => child.GetLocalStatus() is { Connection: LatticeConnectionStateEnum.Connected, Reason: LatticeStatusReasonEnum.None } status && status.Position == _master.Position,
+                () => $"A child is {child.GetLocalStatus().Connection} for {child.GetLocalStatus().Reason} at {child.GetLocalStatus().Position}, and its master at {_master.Position}. {Describe()}");
         }
 
         var refused = _refused.ToHashSet();

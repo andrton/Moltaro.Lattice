@@ -351,6 +351,7 @@ internal sealed class FailuresInTurn : IAsyncDisposable
     private async Task FaultAsync()
     {
         _refusals++;
+        BeginLoad();
         _asking.Release();
         await Nodes.UntilAsync(() => Nodes.Says(LatticeDatabaseStateEnum.Faulted, LatticeConnectionStateEnum.Disconnected, LatticeStatusReasonEnum.Memory),
             () => $"The child is not Faulted for its memory: {Describe()}.");

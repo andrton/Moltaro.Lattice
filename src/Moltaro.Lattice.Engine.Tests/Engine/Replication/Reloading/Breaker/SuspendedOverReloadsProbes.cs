@@ -36,6 +36,7 @@ public sealed class SuspendedOverReloadsProbes(ITestOutputHelper output)
         var memory = new CountingNativeAllocator();
         var stops = new WritesThatStop();
         var writes = new List<LateWrite>();
+        var submitted = new List<LateWrite>();
         var log = new List<string>();
         await using var nodes = await ReloadingNodes.OpenAsync(new ReloadSetup
         {
@@ -94,11 +95,15 @@ public sealed class SuspendedOverReloadsProbes(ITestOutputHelper output)
                 await nodes.ReloadedAsync(reload);
                 await GoOnAsync($"{reload}: back", nodes.Round, isLoading: false);
 
-                // They end before the next ones stop, which would meet them where they are to stop alone.
+                // They end before the next ones stop, which would meet them where they are to stop alone, and the change of a
+                // write passes before the link holds one for the next reload.
                 foreach (var group in late.Where(group => group.IsReleased))
                 {
                     await group.ExpectAsync(nodes.Round);
                 }
+
+                await Task.WhenAny(Task.WhenAll(submitted.Select(write => write.Task)), Task.Delay(Bound));
+                await nodes.FollowsAsync();
             }
 
             foreach (var group in late)
@@ -129,9 +134,10 @@ public sealed class SuspendedOverReloadsProbes(ITestOutputHelper output)
         {
             var released = late.Where(group => !group.IsReleased && random.Next(3) == 0).ToList();
             released.ForEach(group => group.Release(earliest));
-            var submitted = writes.Where(write => !write.Held.HasContinued && random.Next(3) == 0).ToList();
-            submitted.ForEach(write => write.Held.Release());
-            log.Add($"{moment} {released.Sum(group => group.Count)} reads, {submitted.Count} writes");
+            var going = writes.Where(write => !submitted.Contains(write) && random.Next(3) == 0).ToList();
+            going.ForEach(write => write.Held.Release());
+            submitted.AddRange(going);
+            log.Add($"{moment} {released.Sum(group => group.Count)} reads, {going.Count} writes");
             foreach (var (kind, round, steps) in begun.Where(read => isLoading && random.Next(3) == 0))
             {
                 await EntryReads.ExpectEndedAsync($"{kind}, begun in round {round}", steps);
