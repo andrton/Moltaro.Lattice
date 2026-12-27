@@ -289,6 +289,9 @@ only while it waits in the queue.
   against fifteen by default. Raise `OperationRetention` with either timeout. Beyond it, a
   write that reaches the master late can be refused with `OperationExpired`; it was never
   executed.
+- A child whose database is so large that it builds its indexes for more than about 12 minutes
+  can meet the same refusal right after it is `Ready`, until it has caught up with its master. The
+  write was not executed: submit it again as a new one.
 
 After a confirmed commit the child waits separately for local application, up to
 `SynchronizationTimeout`, 10 seconds by default. Losing the master does not end this wait: the

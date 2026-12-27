@@ -76,13 +76,10 @@ A child keeps trying to reach its master for `OpenTimeout`, 30 seconds by defaul
 be started first. If it reaches nothing or receives nothing in that time, opening fails with
 `Unavailable`. A load that keeps arriving is not ended by the timeout, however slowly it
 arrives: the timeout counts only while the child waits for the next byte, and every byte
-starts it again. The master has a limit of its own, though: if a load takes longer than its
-`SlowPeerTimeout`, also 30 seconds, and your application writes meanwhile, the master ends the
-load. For a database that takes so long to load, raise `SlowPeerTimeout` on the master, and
-`OperationRetention` with it ([delivery settings](#delivery-settings-on-the-master)).
+starts it again. Your application can go on writing all the while, however long the load takes.
 
-If the child cannot hold the initial state, or the master drops it
-for falling behind during the load, opening fails with `Unavailable`; try again after the
+If the child cannot hold the initial state, or your application writes more during the load than
+the master keeps for the child, opening fails with `Unavailable`; try again after the
 burst of writes. If it fails again and again,
 [give the load more room](#when-a-load-cannot-keep-up-with-your-writes).
 
@@ -117,6 +114,7 @@ and [connects again by itself](#when-a-child-falls-behind-or-disconnects).
 | It is cut off from the network, but still runs | Each end notices by itself, after its own `PeerSilenceTimeout`. Until then the child believes that it is connected. |
 | Its process was frozen, in a debugger or a suspended virtual machine | A pause of less than two thirds of the master's timeout, 20 seconds by default, usually changes nothing. After a longer one the child can find itself disconnected. |
 | It runs, but blocking calls, such as `Task.Wait`, hold every thread of its thread pool | It sends no heartbeats until a thread is free, so the same holds as for a frozen process. |
+| It loads the database, or builds its indexes at the end of the load | It takes the data and then sends heartbeats, so it may take as long as it needs. |
 | It is busy with a large change, or waits for memory | It still sends heartbeats, so it is not silent. But the master disconnects it if it has not applied a change within the master's `SlowPeerTimeout`. |
 
 The default suits most applications. If you change it, change it on the node that waits:
@@ -135,6 +133,10 @@ The default suits most applications. If you change it, change it on the node tha
   master when a child has not confirmed a change, on a child when a write through it has no
   answer. [Delivery settings](#delivery-settings-on-the-master) says what else it changes. The
   locks of a child that really died are then held for longer.
+
+  Lengthen it on the master too if children load over a very slow path, below about 1 Mbit/s. When the
+  master has sent the last of the data, up to several MB can still be on their way. They have to reach
+  the child within this time, since it sends its first heartbeat after them.
 
 The values need not be equal. Each node tells the other how often it wants a heartbeat, a third
 of its own timeout. Values from three milliseconds to one day are accepted; others give
@@ -282,23 +284,29 @@ for the callback, until that time is up and ends the read.
 ### When a load cannot keep up with your writes
 
 Your application goes on writing while a child loads, and the master keeps each change for the child
-until the load is over. When that is more than `PendingDeliveryByteLimit`, or when the load takes
-longer than `SlowPeerTimeout`, the master gives the child up, and the load begins from the start. If
-your application writes as much as before, the next load ends in the same way. Such a child does not
-catch up. It falls further and further behind its master.
+until the load is over. The load may take as long as it needs. But when the changes are more than
+`PendingDeliveryByteLimit`, 32 MiB by default, the master gives the child up, and the load begins from
+the start. If your application writes as much as before, the next load ends in the same way. Such a
+child does not catch up. It falls further and further behind its master.
 
 You see it in the status of the child, which goes round in a circle: `Loading`, `CatchingUp`, then
 `Connecting` with the reason `ConnectionLost`, although the network is fine. In between it can be
 `Ready` for a moment, with data that is already some seconds old. A child that opens for the first
-time meets the same limits, and its load takes longer in a new process: its open fails with
-`Unavailable`, or it succeeds and the child then goes round in the same way. The status of the master tells you which of the two limits it is:
+time meets the same limit, and its load takes longer in a new process: its open fails with
+`Unavailable`, or it succeeds and the child then goes round in the same way. The status of the master
+shows it too: `PendingDeliveryBytes` climbs to `PendingDeliveryByteLimit`, falls to nearly zero and
+climbs again. How fast it climbs during a load is how much your application writes.
 
-| `PendingDeliveryBytes` on the master | What to raise on the master |
-| --- | --- |
-| It climbs to `PendingDeliveryByteLimit`, falls to nearly zero and climbs again. | `PendingDeliveryByteLimit`. Take twice what your application writes in the time of a load: at 10 MB a second and a load of 5 seconds, 100 MB. The master needs that memory beside its `MemoryLimit`, and only while a child is behind. |
-| It falls to nearly zero well before that limit, about 30 seconds after the load began. | `SlowPeerTimeout`, to more than a load takes, and `OperationRetention` with it. |
+Raise `PendingDeliveryByteLimit` on the master. Take twice what your application writes in the time of
+a load: at 10 MB a second and a load of 5 seconds, 100 MB. The master needs that memory beside its
+`MemoryLimit`, and only while a child is behind.
 
-How fast `PendingDeliveryBytes` climbs during a load is how much your application writes.
+If you raise it far, check your network too. Once the child is `Ready`, it has the `SlowPeerTimeout` of
+the master, 30 seconds, to receive and apply everything the master has kept for it: 100 MB need about 30
+Mbit/s, 1 GB about 300. A child that does not manage that is disconnected although
+`PendingDeliveryBytes` stayed below the limit, and may have to load again. If your network carries
+less, raise `SlowPeerTimeout` as well, and
+[`OperationRetention` with it](#delivery-settings-on-the-master).
 
 With a `PendingDeliveryByteLimit` of 32 MiB, which is the default from a `MemoryLimit` of 160 MiB on,
 and the users of the [table above](#when-a-child-loads-again), whose changes take about 180 bytes each:
@@ -405,25 +413,24 @@ accepted, the shortest not above the longest; others give `InvalidConfiguration`
 
 ### Delivery settings on the master
 
-Start with the defaults. Change them only when a normal burst or a long initial load
-disconnects a child you want to keep, when your network fails for longer than 30 seconds, or
-when children that start together fail to open.
+Start with the defaults. Change them only when a normal burst of writes, or what your application
+writes during a load, disconnects a child you want to keep, when your network fails for longer than
+30 seconds, or when children that start together fail to open.
 
 - `PendingDeliveryByteLimit` is how much change history each child may have outstanding,
   plus its single largest change. It defaults to the smaller of 32 MiB and one fifth of the
   memory budget. A larger value gives children more room during bursts, and lets the master
   hold more memory outside `MemoryLimit`; the history is shared by all children.
 - `SlowPeerTimeout`, 30 seconds by default, is how long a child has to confirm each change
-  from its publication, even while loading or disconnected. It also limits a stalled send, and gives all
+  from its publication, even while disconnected. For a child that loads the time begins once it is
+  `Ready`. It also limits a stalled send, and gives all
   connections together that long to finish when the master closes. A new connection has a third
   of it to introduce itself.
 
-  Raise it in two cases. The first is a long load: a child confirms nothing before it is `Ready`, so
-  the master ends a load that takes longer than this while your application writes. Raise it above the
-  time of your longest load. The second is a network that fails for longer than 30 seconds, when the
-  children should go on without a new load. Raise `PendingDeliveryByteLimit` with it then.
+  Raise it when your network fails for longer than 30 seconds and the children should go on without a
+  new load. Raise `PendingDeliveryByteLimit` with it then.
 
-  A higher value has its price. The master holds more memory for a child that loads or is away, and
+  A higher value has its price. The master holds more memory for a child that is behind or away, and
   closing the master can take longer. `OperationRetention` has to grow with it, so that a write through
   a child still reaches the master within the window of its ID; otherwise such a write can be refused
   with `OperationExpired` ([writes through a child](writes-and-outcomes.md#writes-through-a-child)).
