@@ -176,6 +176,7 @@ public sealed class LoadDeadlineTests
         ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
         {
             SilenceTime = new ControlledTime(),
+            ChildSilenceTime = new ControlledTime(),
             DeliveryTime = new ControlledTime(),
             BeforeMasterSend = beforeSend,
         });
