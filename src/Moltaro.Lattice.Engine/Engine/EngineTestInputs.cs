@@ -31,7 +31,7 @@ internal sealed class EngineTestInputs
 
     // The seed with which the primary indexes and the text table compute every hash, so that a test can
     // build keys that share one hash under one seed and show them spread under another, and give a child
-    // another seed than its master. Null: the instance draws its own when it opens.
+    // another seed than its master. Null: the instance draws its own.
     public ulong? IndexSeed { get; init; }
 
     // The persistence step of the commit stage, so that a test can hold a commit until it releases it

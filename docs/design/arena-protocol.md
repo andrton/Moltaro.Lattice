@@ -738,12 +738,14 @@ consulted, and nothing of the casing of the runtime is called.
 
 The hash of a key in the primary index is the engine's own, seeded with the seed of the
 instance, so that the index depends on nothing a process sets and nobody who does not know
-the seed can choose keys that share a hash: Marvin32, the hash of text of the .NET runtime,
-over the UTF-16 code units of the text, and for a comparison without case over the code units
-the case rule maps the text to, the mapping every hash without case follows. It is a hash of
-code units, so a text hashes the same in a UTF-8 and in a UTF-16 database. The engine
-computes it from the text a caller gives, when it makes the key, before the read enters the
-protection of reads, and the index keeps it in its entry, so no stored text is ever hashed.
+the seed can choose keys that share a hash. The instance draws it once: every load of a child
+has it, because a read that waits for the next load takes its key there with the hash it has.
+The hash of a text is Marvin32, that of the .NET runtime, over the UTF-16 code units of the
+text, and for a comparison without case over the code units the case rule maps the text to,
+the mapping every hash without case follows. It is a hash of code units, so a text hashes the
+same in a UTF-8 and in a UTF-16 database. The engine computes it from the text a caller gives,
+when it makes the key, before the read enters the protection of reads, and the index keeps it
+in its entry, so no stored text is ever hashed.
 
 A comparison allocates nothing, whatever the length of the text and wherever it lies: its
 buffers are pieces of 512 bytes of its stack, those of the mapping only for a comparison

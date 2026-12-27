@@ -153,12 +153,19 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // close clears it.
     private readonly MemoryBudget _budget;
 
+    // The seed of the hashes of the primary indexes, the text table and the collections, from the random source of the system,
+    // so that nobody who does not know it can choose keys or texts that share a hash. Never stored, sent or shown: two
+    // instances with the same data may enumerate it in another order. One for every load of a child: a read that waits for the
+    // next load goes on with the hash of its key (Entities.EntityKey).
+    private readonly ulong _seed;
+
     // An instance for the options, which Check has accepted, without opening it: LatticeDatabase.Create, and
     // the Create of the tests with their inputs.
     internal EngineDatabase(LatticeDatabaseOptions options, EngineTestInputs? testInputs)
     {
         _options = options;
         _testInputs = testInputs;
+        _seed = testInputs?.IndexSeed ?? DrawSeed();
         _budget = new MemoryBudget { BeforeArrayRetirement = testInputs?.BeforeArrayRetirement };
         _barrier = new CloseBarrier(this);
         _lifecycle = new InstanceLifecycle(this);
@@ -1189,12 +1196,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // (Child.Loading.ReceivedChanges).
     private DatabaseParts BuildLoad(LatticeSchema schema, PositionClock clock, bool child, DatabaseLayout? prepared)
     {
-        // The seed of the hashes of the primary indexes and of the text table, drawn at every open from the
-        // random source of the system unless a test fixed it, so that nobody who does not know it can choose
-        // keys or texts that share a hash. It is never stored, sent or shown: a child and a reopened database
-        // draw their own, and the order of an enumeration, which follows the hashes, may differ between two
-        // instances that hold the same data.
-        var seed = _testInputs?.IndexSeed ?? DrawSeed();
         var arenaOptions = _testInputs?.Arena ?? new ArenaOptions { MemoryLimit = _budget.Limit };
 
         // A child has a budget for each load, whose end gives all of it back. A master has one load as long as it is open, and
@@ -1209,7 +1210,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             // the one part whose size neither the schema nor the options say.
             budget.ReserveHeadroom((child ? Headroom.OfLoad(schema) : Headroom.For(schema, _options)) + clock.Leaderships.Bytes,
                 child ? 0 : Headroom.DeleteReserveBytes(schema));
-            arena = new Arena(arenaOptions, _testInputs?.Allocator ?? new NativeAllocator(), seed, _writes,
+            arena = new Arena(arenaOptions, _testInputs?.Allocator ?? new NativeAllocator(), _seed, _writes,
                 _testInputs?.MaintenanceTimeProvider, budget);
 
             // The journal of a Durable master, the one with a provider, numbers the lifetimes of its roots; a
@@ -1228,7 +1229,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 : new DeliveryTail();
             var views = new ResidentViews(arena, schema.StringEncoding);
             var tables = new EntityTables([.. schema.EntityTypes.Select(entityType =>
-                EntityTable.Open(entityType, schema, arena, roots, epochs, retired, clock, views, seed, prepared))]);
+                EntityTable.Open(entityType, schema, arena, roots, epochs, retired, clock, views, _seed, prepared))]);
             var changes = new ChangePublisher(arena, roots, retired, clock, tables);
 
             if (!child)

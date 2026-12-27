@@ -122,8 +122,8 @@ internal sealed class SetOperations : IUpdateExecutor
     }
 
     // A read whose load has ended waits for the next one and reads that. Another reload can begin before the read gets to
-    // it, and it then waits for that one. The key belongs to the schema, and each table hashes it anew. Kept out of the read,
-    // of which it takes no part in ordinary use.
+    // it, and it then waits for that one. The key and its hash hold for every load: all of them have the schema and the seed
+    // of the instance. Kept out of the read, of which it takes no part in ordinary use.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private TResult? ReadNextLoad<TLookup, TCopy, TResult>(in TLookup key, TCopy copy, out LatticeRevision revision)
         where TLookup : struct

@@ -437,9 +437,9 @@ internal readonly struct PrimaryKeys
         return Math.Max(2, _stringEncoding == LatticeStringEncodingEnum.Utf16 ? bytes / 2 : bytes);
     }
 
-    // The hash of a key in the index, under the seed the instance drew when it opened, so that nobody who
-    // does not know the seed can choose keys that share a hash and lengthen one chain of the index, and the
-    // index depends on nothing a process sets. For a String, the seeded hash of the comparison its field
+    // The hash of a key in the index, under the seed of the instance, so that nobody who does not know it
+    // can choose keys that share a hash and lengthen one chain of the index, and the index depends on
+    // nothing a process sets. For a String, the seeded hash of the comparison its field
     // declares (ValueComparer.TextHash), computed with the key. For an integer, held as a long,
     // and for a Guid, all its bits mixed by the finalizer of MurmurHash3 (ValueComparer), the seed mixed in by an
     // exclusive or before the finalizer, into the integer and into the second half of the Guid:

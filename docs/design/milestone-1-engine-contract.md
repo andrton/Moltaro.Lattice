@@ -1905,10 +1905,11 @@ the task of its following, over a connection on which it said that it holds noth
 **Two lifetimes.** What an instance is made of falls into two parts. The data of one load is
 one object (`DatabaseParts`): the arena, the roots, the tables with their indexes, the
 protection of reads, the retired memory, the clock and a budget of its own. The rest belongs to
-the instance (`OpenInstance`): the sets, the locks, the forwarder, the lock of the writes and
-the budget the load charges. A set holds the table of its load and is given that of the next
-one. An index handle looks its index up when a search begins. So whatever an application holds
-stays usable, and no read costs more for it.
+the instance (`OpenInstance`): the sets, the locks, the forwarder, the lock of the writes, the
+budget the load charges and [the seed of the hashes](arena-protocol.md#the-comparison-of-a-key).
+A set holds the table of its load and is given that of the next one. An index handle looks its
+index up when a search begins. So whatever an application holds stays usable, and no read costs
+more for it.
 
 **The order.**
 
