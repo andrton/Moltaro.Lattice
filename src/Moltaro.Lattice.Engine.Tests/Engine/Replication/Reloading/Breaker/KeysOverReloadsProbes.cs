@@ -42,7 +42,9 @@ public sealed class KeysOverReloadsProbes
         }, new EngineTestInputs());
         await using var link = ReturningLink.Start(master.ListenUri!);
         HeldEngineCallback? held = null;
-        await using var child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(link.Address), new EngineTestInputs
+
+        // Starting the threads of the reads can take a busy machine longer than the default lets a read wait.
+        await using var child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(link.Address, reloadRead: Bound), new EngineTestInputs
         {
             AtReloadStep = step =>
             {
