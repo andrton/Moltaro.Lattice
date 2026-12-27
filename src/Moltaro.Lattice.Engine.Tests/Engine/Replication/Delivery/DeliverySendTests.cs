@@ -92,8 +92,11 @@ public sealed class DeliverySendTests
         var pieces = master.Set<PieceSchema.Piece>();
         await pieces.InsertAsync(PieceSchema.Of(1, 8));
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // The relay passes one connection, so the child stays away once its master has given it up.
+        await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(
-            ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound, 32L * Block),
+            ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.BeyondTheBound, 32L * Block),
             new EngineTestInputs { ObserveChildPressure = _ => paused.TrySetResult(), DisableBackgroundMaintenance = true });
         var position = child.Position;
         using var pressure = HeldInventory.LeaveAbout(child, 0, out _);
