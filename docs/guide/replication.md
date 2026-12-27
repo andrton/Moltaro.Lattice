@@ -268,8 +268,8 @@ catch up. It falls further and further behind its master.
 You see it in the status of the child, which goes round in a circle: `Loading`, `CatchingUp`, then
 `Connecting` with the reason `ConnectionLost`, although the network is fine. In between it can be
 `Ready` for a moment, with data that is already some seconds old. A child that opens for the first
-time fails its open with `Unavailable` instead. The status of the master tells you which of the two
-limits it is:
+time goes round in the same way, or its open already fails with `Unavailable`. The status of the
+master tells you which of the two limits it is:
 
 | `PendingDeliveryBytes` on the master | What to raise on the master |
 | --- | --- |
