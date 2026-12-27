@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Replication;
@@ -35,8 +36,12 @@ internal sealed class BlockingChild : IDisposable
     // The payload of the next frame of the kind, until the next receive; the frames before it are dropped.
     public ReadOnlySpan<byte> Receive(FrameKindEnum kind)
     {
+        // The timeout of the socket begins again with each heartbeat of a master that never answers.
+        var began = Stopwatch.GetTimestamp();
+
         while (true)
         {
+            Assert.True(Stopwatch.GetElapsedTime(began) < Bound, "The master did not send the frame the test waits for.");
             Fill(WireFrame.HeaderSize);
             var frame = WireFrame.HeaderSize + BinaryPrimitives.ReadInt32LittleEndian(_received.AsSpan(_start + 12));
             Fill(frame);

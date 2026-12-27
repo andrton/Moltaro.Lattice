@@ -111,7 +111,9 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
         const string Store = "master_large";
         await using var gate = await GateAsync();
         var watched = new WatchedProvider(database.Provider(Store), Transfer.LargeGroupBytes);
-        await using (var master = await LatticeDatabase.OpenAsync(Blobs.Options(watched)))
+
+        // An attempt whose time is up during the hold would end before the cancel.
+        await using (var master = await LatticeDatabase.OpenAsync(Blobs.Options(watched, attempt: TestWait.Bound)))
         {
             var blobs = master.Set("Blob");
             await blobs.InsertAsync(Blobs.Blob(blobs, 1, 1));

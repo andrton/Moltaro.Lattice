@@ -25,7 +25,7 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 // It reports:
 // - first opens of a child, the line the loads are read against;
 // - 20 loads of one child, with the parts of their time, and what the child holds before the first, after one and after all;
-//   the first load and the first open are not counted: in a new process that open took 2.0 s against 0.55, that load 0.59;
+//   the first load and the first open are not counted: in a new process the open took 2.0 s and the load 0.59, later ones 0.55;
 // - the same loads with 64 threads that read by key without a pause and wait during a load, and their longest read, beside
 //   the longest one while nothing is loaded: with more threads than processors a read also waits for its processor;
 // - the same loads with one thread that is nearly always inside a callback of TryView, for which a load has to wait;

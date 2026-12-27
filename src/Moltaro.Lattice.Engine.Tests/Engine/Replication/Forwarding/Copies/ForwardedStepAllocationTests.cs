@@ -4,14 +4,11 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Child;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Child.Forwarding;
-using Moltaro.Lattice.Engine.Children;
-using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting.Constants;
 using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle;
-using Moltaro.Lattice.Engine.Tests.Engine.Locks;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Loading;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage.Values;
@@ -28,8 +25,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies;
 
 // What the steps of a forwarded write allocate beside its data. At many callers the slowest writes are those that meet a
 // garbage collection, so a hundred bytes more for each write show there. A whole write scatters by more than that, as its
-// loops wait more or less often, so each step is counted on the thread of the test: the median of its runs, since a run
-// can meet the work of another thread.
+// loops wait more or less often. So the steps of the child are counted on the thread of the test, by the median of their
+// runs, and the master by what every other thread allocates, by the lower quarter of its windows.
 [Collection<ManagedAllocationCollection>]
 public sealed class ForwardedStepAllocationTests
 {
@@ -42,13 +39,10 @@ public sealed class ForwardedStepAllocationTests
     // 1,912 bytes, the call and its wait together, also on a loaded machine.
     private const long MostBytesOfWaitingCall = 1_940;
 
-    // 1,408 bytes: the states of the catch-up, of the receive of a transaction and of that of a frame.
+    // 1,408 bytes, with the state of the catch-up, which no forwarded write takes.
     private const long MostBytesOfWaitForTransaction = 1_460;
 
-    // 504 bytes. The request itself lies in the receive buffer.
-    private const long MostBytesOfRequest = 560;
-
-    // 1,364 bytes, and fewer where a loop of the master finds its next work without a wait.
+    // 1,353 to 1,368 bytes, the most on a loaded machine.
     private const long MostBytesOfMaster = 1_440;
 
     private const int Runs = 1_001;
@@ -121,6 +115,8 @@ public sealed class ForwardedStepAllocationTests
         AssertAtMost(MostBytesOfWaitingCall, Median(figures), "A forwarded write that waits for its application");
     }
 
+    // It holds the states of a receive, of a transaction and of its frame, which a child makes for each wait of its stream.
+    // The catch-up of a load is the way to them on the thread of the test.
     [Fact(Skip = Optimized, SkipType = typeof(WriteUnitBaseTests), SkipUnless = nameof(WriteUnitBaseTests.Optimized))]
     public async Task A_child_that_begins_to_wait_for_a_transaction_allocates_at_most_1460_bytes()
     {
@@ -162,45 +158,6 @@ public sealed class ForwardedStepAllocationTests
         AssertAtMost(MostBytesOfWaitForTransaction, Median(figures), "A child that begins to wait for a transaction");
     }
 
-    [Fact(Skip = Optimized, SkipType = typeof(WriteUnitBaseTests), SkipUnless = nameof(WriteUnitBaseTests.Optimized))]
-    public async Task A_master_executes_a_forwarded_write_and_records_its_reply_with_at_most_560_bytes()
-    {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
-        var stored = master.Set("Piece");
-        await stored.InsertAsync(PieceSchema.RecordOf(stored.EntityType, 1, 8, data: 0));
-
-        var parts = master.Parts!;
-        var writes = new ForwardedWrites(parts.Coordinator, ReadyLifecycle.Of(this), parts.Tables, parts.Arena,
-            (Moltaro.Lattice.Engine.Locks.AdvisoryLocks)master.Locks, parts.Clock);
-        var replies = new RecordedReplies(parts.Delivery, master.Budget);
-        var locks = LockPeer.Connect(master);
-
-        // No request waits, so nothing touches the line of memory or the link.
-        using var pause = new ReadingPause(TimeProvider.System, Bound, () => Assert.Fail("The reading paused."));
-        using var receiver = new RequestReceiver(writes, new BlockImport(parts.Arena, descriptors: parts.Tables.MostDescriptors), replies, null!, null!,
-            pause, Bound, locks, () => { }, inputs: null);
-
-        var figures = new long[Runs];
-        for (var write = 0; write < Runs; write++)
-        {
-            var frame = RequestOf(master, correlationId: (ulong)write + 1);
-
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            var accepting = receiver.AcceptAsync(frame, null!, CancellationToken.None, CancellationToken.None);
-            figures[write] = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            await accepting;
-            await Eventually.HoldsAsync(() => replies.HasReplies, "The master recorded no reply.");
-            Assert.True(replies.TryTake(out var reply));
-            Assert.Null(reply.Refusal);
-            Assert.True(reply.Result.Changed);
-            replies.Release(reply);
-        }
-
-        locks.End();
-        AssertAtMost(MostBytesOfRequest, Median(figures), "A master that executes a forwarded write");
-    }
-
     // The child is the thread of the test, which allocates nothing here, so the rest of the process is the master: it
     // receives the request with the acknowledgement of the write before, writes, replies and sends the transaction.
     [Fact(Skip = Optimized, SkipType = typeof(WriteUnitBaseTests), SkipUnless = nameof(WriteUnitBaseTests.Optimized))]
@@ -231,21 +188,17 @@ public sealed class ForwardedStepAllocationTests
             figures[window] = (AllocatedByOthers() - before) / WritesOfWindow;
         }
 
-        // The least of the windows: on a busy computer the loops of the master wait more often, which costs up to 170 bytes.
-        AssertAtMost(MostBytesOfMaster, figures.Min(), "The side of a master of a forwarded write");
+        // The lower quarter: on a busy computer the loops of the master wait more often in some windows, which costs up to 170
+        // bytes, and now and then less often in one.
+        AssertAtMost(MostBytesOfMaster, figures.Order().ElementAt(Windows / 4), "The side of a master of a forwarded write");
     }
 
     private static long AllocatedByOthers() => GC.GetTotalAllocatedBytes(precise: true) - GC.GetAllocatedBytesForCurrentThread();
 
     // An Applied and the next request in one send, as a child sends them that has more to forward. The Hello was the first
     // frame of the stream.
-    private static byte[] AcknowledgedRequest(EngineDatabase master, ulong applied, ulong write)
-    {
-        var request = RequestOf(master, write);
-        var frame = WireFrame.Make(FrameKindEnum.WriteRequest, Protocol.EndsABody, write, streamSequence: (2 * write) + 1, request.Payload.Span);
-
-        return [.. Peer.AppliedFrame(applied, streamSequence: 2 * write).Bytes, .. frame.Bytes];
-    }
+    private static byte[] AcknowledgedRequest(EngineDatabase master, ulong applied, ulong write) =>
+        [.. Peer.AppliedFrame(applied, streamSequence: 2 * write).Bytes, .. RequestOf(master, write, streamSequence: (2 * write) + 1).Bytes];
 
     private static long Median(long[] figures) => figures.Order().ElementAt(figures.Length / 2);
 
@@ -279,7 +232,7 @@ public sealed class ForwardedStepAllocationTests
     }
 
     // The one frame of a request as a child sends it: a replace that changes the piece.
-    private static ReceivedFrame RequestOf(EngineDatabase master, ulong correlationId)
+    private static WireFrame RequestOf(EngineDatabase master, ulong correlationId, ulong streamSequence)
     {
         var id = new LatticeOperationId(master.Parts!.Clock.History, master.Parts.Coordinator.Generation, Guid.NewGuid());
         var request = new OutgoingMessage();
@@ -290,7 +243,6 @@ public sealed class ForwardedStepAllocationTests
 
         var payload = new byte[request.FrameLength(0)];
         request.CopyFrame(0, payload);
-        var header = new FrameHeader { Kind = FrameKindEnum.WriteRequest, Flags = Protocol.EndsABody, CorrelationId = correlationId };
-        return new ReceivedFrame(header, payload);
+        return WireFrame.Make(FrameKindEnum.WriteRequest, Protocol.EndsABody, correlationId, streamSequence, payload);
     }
 }
