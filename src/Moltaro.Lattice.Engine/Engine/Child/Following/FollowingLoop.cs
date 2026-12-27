@@ -304,11 +304,20 @@ internal sealed class FollowingLoop
         _database.Connect();
     }
 
-    // The one place that says why the child is not back.
+    // The one place that says why the child is not back. Whenever the reason is ReloadFailed its failure is there: it comes
+    // before the reason and goes after it.
     private void Explain(LatticeStatusReasonEnum cause, Exception? failure = null)
     {
-        _cause = cause;
-        _loadFailure = cause == LatticeStatusReasonEnum.ReloadFailed ? failure : null;
+        if (cause == LatticeStatusReasonEnum.ReloadFailed)
+        {
+            _loadFailure = failure;
+            _cause = cause;
+        }
+        else
+        {
+            _cause = cause;
+            _loadFailure = null;
+        }
     }
 
     // ReloadFailed is what none of the others explains. A frame that is not valid is a LatticeException with another code,
