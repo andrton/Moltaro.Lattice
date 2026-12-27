@@ -87,7 +87,9 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
         Exception? next;
         LatticeDatabaseStateEnum state;
         var watched = new WatchedProvider(database.Provider(Store), 0);
-        await using (var master = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, Store, provider: watched)))
+
+        // An attempt whose time is up while the probe holds the server would end before the cancel.
+        await using (var master = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, Store, attempt: TestWait.Bound, provider: watched)))
         {
             var items = master.Set("Item");
             told = await CancelledAsync(gate, Store, "commit", null, () => items.InsertAsync(Item(items, 2, 2)).AsTask());
@@ -142,8 +144,11 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
         CancellationTokenSource? attempt, Func<Task> call)
     {
         var (table, rows) = StoreChange.RowsOf(change);
+
+        // The wait is free of the lock timeout of the connection for the base, which would roll the change back after a
+        // second: to hold the server can take longer.
         await ExecuteAsync(gate, $"""
-            CREATE FUNCTION {store}.wait_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+            CREATE FUNCTION {store}.wait_at_commit() RETURNS trigger LANGUAGE plpgsql SET lock_timeout = 0 AS $$
             BEGIN PERFORM pg_advisory_xact_lock_shared({Gate}); RETURN NEW; END $$;
             CREATE CONSTRAINT TRIGGER wait_at_commit AFTER {rows} ON {store}.{table}
                 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {store}.wait_at_commit();
