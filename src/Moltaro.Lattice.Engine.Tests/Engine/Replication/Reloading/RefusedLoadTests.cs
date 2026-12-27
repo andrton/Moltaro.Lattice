@@ -180,7 +180,7 @@ public sealed class RefusedLoadTests
             var status = nodes.Child.GetLocalStatus();
             Assert.Equal((LatticeDatabaseStateEnum.Connecting, LatticeConnectionStateEnum.Connecting, reason), (status.State, status.Connection, status.Reason));
             waiting.Add(ReadingThread.Run(() => pieces.Get(2L)));
-            await Eventually.HoldsAsync(() => waiting.All(ReadingThread.IsBlocked), "A read does not wait for the load.");
+            await ReadingThread.WaitingAsync(waiting);
             await ErrorAsync(InsertAsync(nodes.Child, 1_000), LatticeErrorEnum.Unavailable);
             await nodes.PassPauseAsync(Longest);
         }

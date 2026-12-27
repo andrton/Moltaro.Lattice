@@ -48,7 +48,7 @@ internal sealed class ReloadingNodes : ReturningNodes
     }
 
     // The clock of ReloadReadTimeout.
-    public ControlledTime ReadTime { get; } = new();
+    public ControlledTime ReadTime { get; } = new() { BeforeEachTimestamp = ReadingThread.CountLook };
 
     // The clock of the waits for a position.
     public ControlledTime PositionTime { get; } = new();
@@ -236,11 +236,7 @@ internal sealed class ReloadingNodes : ReturningNodes
     public void PassReadTime(TimeSpan time) => ReadTime.Advance(time);
 
     // The reads begun during a reload all wait for its end.
-    public Task WaitingAsync(IReadOnlyCollection<Task> reads) => UntilAsync(() =>
-    {
-        ExpectWaiting(reads);
-        return reads.All(ReadingThread.IsBlocked);
-    }, () => $"{reads.Count(ReadingThread.IsBlocked)} of {reads.Count} reads wait for the reload.");
+    public Task WaitingAsync(IReadOnlyCollection<Task> reads) => ReadingThread.WaitingAsync(reads, () => ReloadsOf.FailIfItStays(Link));
 
     // The same for a read that a callback of the test held inside: its thread was blocked there too.
     public async Task WaitingAfterAsync(HeldEngineCallback hold, Task read)
@@ -265,9 +261,6 @@ internal sealed class ReloadingNodes : ReturningNodes
     // The child waits for nothing. A wait that has just ended may still be about to give its timer back.
     public Task NoTimersAsync() => Eventually.HoldsAsync(() => (ReadTime.LiveTimers, PositionTime.LiveTimers, _setup.Time.LiveTimers) == (0, 0, 0),
         () => $"The child has {ReadTime.LiveTimers} timers of a reload, {PositionTime.LiveTimers} of waits for a position and {_setup.Time.LiveTimers} others.");
-
-    public static void ExpectWaiting(IEnumerable<Task> reads) => Assert.All(reads, read =>
-        Assert.False(read.IsCompleted, $"A read did not wait for the reload: it ended {read.Status}, {read.Exception?.InnerException?.Message}"));
 
     // Time for a reload that does not wait where it has to: another child loads the whole database.
     public async Task OtherWorkAsync()

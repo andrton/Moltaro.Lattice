@@ -70,8 +70,7 @@ public sealed class KeysOverReloadsProbes
             link.Refusing = false;
             await freed.ReachedAsync();
             var reads = Enumerable.Range(0, Entities).Select(entity => ReadingThread.Run(() => Read(set, type, entity, reload))).ToList();
-            await Eventually.HoldsAsync(() => reads.All(ReadingThread.IsBlocked) || reads.Any(read => read.IsCompleted), "The reads do not wait for the reload.");
-            Assert.DoesNotContain(reads, read => read.IsCompleted);
+            await ReadingThread.WaitingAsync(reads);
             freed.Release();
 
             var missed = (await Task.WhenAll(reads).WaitAsync(Bound)).Where(found => found.Length > 0).ToList();

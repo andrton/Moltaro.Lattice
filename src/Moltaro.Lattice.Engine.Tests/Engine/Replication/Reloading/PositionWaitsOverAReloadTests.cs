@@ -228,7 +228,7 @@ public sealed class PositionWaitsOverAReloadTests
         ExpectNotPublished();
         var waiting = WaitFor(child, had);
         var reading = ReadingThread.Run(() => KeysOf(child));
-        await Eventually.HoldsAsync(() => ReadingThread.IsBlocked(reading) || reading.IsCompleted, "The read does not wait for the reload.");
+        await ReadingThread.WaitingAsync([reading]);
         ExpectNotPublished();
         ExpectGoingOn(waiting, reading);
 

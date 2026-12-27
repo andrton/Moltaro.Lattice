@@ -57,7 +57,7 @@ public sealed class ReloadInterruptedTests
         await nodes.UntilAsync(() => nodes.Says(LatticeDatabaseStateEnum.Connecting, LatticeConnectionStateEnum.Connecting, LatticeStatusReasonEnum.ConnectionLost),
             () => $"The child that lost its master during the load is {nodes.Describe()}.");
         await nodes.Link.AttemptAsync(nodes.Link.Attempts + 2);
-        ReloadingNodes.ExpectWaiting([reading, applying]);
+        ReadingThread.ExpectWaiting([reading, applying]);
         await ErrorAsync(ReloadSchema.WriteNoteAsync(child, 1), LatticeErrorEnum.Unavailable);
         await ErrorAsync(child.Locks.AcquireExclusiveAsync(Team).AsTask(), LatticeErrorEnum.Unavailable);
 

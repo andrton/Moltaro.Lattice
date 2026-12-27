@@ -113,7 +113,7 @@ public sealed class ReloadReadTimeoutTests
         var read = reads.Begin("get by class");
         await nodes.WaitingAsync([read]);
         nodes.PassReadTime((Timeout / 2) - Tick);
-        ReloadingNodes.ExpectWaiting([read]);
+        ReadingThread.ExpectWaiting([read]);
         nodes.PassReadTime(Tick);
         await ReloadingNodes.ExpectRefusedAsync([read]);
 
@@ -208,7 +208,7 @@ public sealed class ReloadReadTimeoutTests
         using var second = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
         await nodes.WaitingAfterAsync(suspended, read);
         nodes.PassReadTime(Timeout - Tick);
-        ReloadingNodes.ExpectWaiting([read]);
+        ReadingThread.ExpectWaiting([read]);
         nodes.PassReadTime(Tick);
         await ReloadingNodes.ExpectRefusedAsync([read]);
 
@@ -237,7 +237,7 @@ public sealed class ReloadReadTimeoutTests
 
         await nodes.WaitingAsync(waiting);
         nodes.PassReadTime(part - Tick);
-        ReloadingNodes.ExpectWaiting(waiting);
+        ReadingThread.ExpectWaiting(waiting);
         nodes.PassReadTime(Tick);
         await ReloadingNodes.ExpectRefusedAsync(waiting);
 
@@ -327,9 +327,16 @@ public sealed class ReloadReadTimeoutTests
         var refused = await OwnThread.Run(() =>
         {
             var waiting = Enumerable.Range(0, 10 * largest).Select(_ => ReadingThread.Run(() => reads.Read("get by class"), TaskCreationOptions.None)).ToArray();
-            Assert.True(SpinWait.SpinUntil(() => waiting.Count(ReadingThread.IsBlocked) == largest, Bound),
-                $"{waiting.Count(ReadingThread.IsBlocked)} reads hold a thread of the pool, not {largest}.");
-            Assert.All(waiting, read => Assert.False(read.IsCompleted));
+
+            // A read seen blocked holds its thread for as long as it has not ended.
+            var holding = new HashSet<Task>();
+            var allHeld = SpinWait.SpinUntil(() =>
+            {
+                holding.UnionWith(waiting.Where(ReadingThread.IsBlocked));
+                return holding.Count == largest;
+            }, Bound / 2);
+            Assert.True(allHeld, $"{holding.Count} reads hold a thread of the pool, not {largest}.");
+            ReadingThread.ExpectWaiting(waiting);
 
             nodes.PassReadTime(Timeout);
             Assert.True(SpinWait.SpinUntil(() => waiting.All(read => read.IsCompleted), Bound / 2),
