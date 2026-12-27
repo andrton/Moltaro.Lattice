@@ -1471,6 +1471,9 @@ and is not built.
 To make a load shorter, look at the build of the indexes first: about four fifths of a load passed
 between the end of the data and Ready, 0.43 of 0.56 s with 121,000 entities and 4.3 of 5.4 s with
 1,000,000, on a machine with 16 cores.
+The first open of a child in a new process takes longer, 2.0 s for 0.54 s in a process that has
+opened one before, with 121,000 entities. The likely cause is code of the load that is not compiled and
+optimized yet. Shipping it compiled ahead of time is a possible later step and is not built.
 
 **The claims of lost children.** A child whose connection ended otherwise than in order may
 come back ([a connection on the master](#a-connection-on-the-master)). Its cursor stays in
