@@ -227,8 +227,12 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
 
         // An error of the COMMIT leaves the outcome open when the ROLLBACK after it gets no answer.
         LatticeErrorEnum? or = place == "commit" ? LatticeErrorEnum.IndeterminateOutcome : null;
+
+        // Only a call that changes the place can be refused there. A lookup beside a save, on the other connection, may end
+        // between the moment the driver reads the refusal of the save and the end of the save.
+        string[] refusable = RandomRefusal.OfCommit.Contains(place) ? ["commit"] : ["save", "move"];
         _provider.Refusal = place is null ? null : name =>
-            (name.StartsWith("commit", StringComparison.Ordinal) == RandomRefusal.OfCommit.Contains(place) && Interlocked.Exchange(ref _heard, 0) == 1, or);
+            (refusable.Any(call => name.StartsWith(call, StringComparison.Ordinal)) && Interlocked.Exchange(ref _heard, 0) == 1, or);
         Volatile.Write(ref _heard, 0);
         var expected = writes.Select(Expected).ToList();
         var repeats = writes.Select(write => write.Id is not null).ToList();
