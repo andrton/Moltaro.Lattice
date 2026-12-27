@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -127,8 +128,7 @@ public sealed class OperationsAfterALongLoadTests : IDisposable
         await using var nodes = await OpenAsync(again, new BuildingSetup { BeforeFollowing = HoldFollowing });
         await nodes.WriteAsync();
         LoadingPeer.Pass(nodes.Delivery, TimeSpan.FromHours(1));
-        nodes.Release();
-        await _following.ReachedAsync();
+        await HeldAtReadyAsync(nodes);
 
         var locking = nodes.Child.Locks.AcquireExclusiveAsync("ready").AsTask();
         var writing = InsertAsync(nodes.Child, First);
@@ -144,12 +144,19 @@ public sealed class OperationsAfterALongLoadTests : IDisposable
     // The child is Ready with the load that is held, and has confirmed nothing. The write is in its queue.
     private async Task<Task<LatticeWriteResult>> WriteAtReadyAsync(BuildingChild nodes)
     {
-        nodes.Release();
-        await _following.ReachedAsync();
+        await HeldAtReadyAsync(nodes);
         var writing = InsertAsync(nodes.Child, First);
         Assert.False(writing.IsCompleted);
         _following.Release();
         return writing;
+    }
+
+    // The task that follows the master begins just before the child is Ready.
+    private async Task HeldAtReadyAsync(BuildingChild nodes)
+    {
+        nodes.Release();
+        await _following.ReachedAsync();
+        await Eventually.HoldsAsync(() => nodes.Child.State == LatticeDatabaseStateEnum.Ready, () => $"The child is not Ready: {Returning.Describe(nodes.Child)}.");
     }
 
     private async Task<BuildingChild> OpenAsync(bool again, BuildingSetup setup) => _nodes = await BuildingChild.OpenAsync(again, setup);
