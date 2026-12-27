@@ -1,3 +1,4 @@
+using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
@@ -6,17 +7,21 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 // goes on with its key, and a write that was prepared is sent with it. The children draw the seed of their hashes.
 public sealed class KeysOverAReloadTests
 {
-    public static TheoryData<string> Kinds => [.. KeyedType.Names];
+    public static TheoryData<string, bool> Kinds => new(
+        from kind in KeyedType.Names
+        from anotherHistory in new[] { false, true }
+        select (kind, anotherHistory));
 
-    public static TheoryData<string, int> KindsAtAMoment => new(
+    public static TheoryData<string, int, bool> KindsAtAMoment => new(
         from kind in KeyedType.Names
         from moment in new[] { ReloadMomentEnum.Marked, ReloadMomentEnum.Loading, ReloadMomentEnum.Published }
-        select (kind, (int)moment));
+        from anotherHistory in new[] { false, true }
+        select (kind, (int)moment, anotherHistory));
 
     // While the child was away, one entity changed, one went and one came.
     [Theory]
     [MemberData(nameof(KindsAtAMoment))]
-    public async Task Reads_by_a_key_of_every_kind_that_wait_for_a_reload_find_what_the_new_load_holds(string kind, int moment)
+    public async Task Reads_by_a_key_of_every_kind_that_wait_for_a_reload_find_what_the_new_load_holds(string kind, int moment, bool anotherHistory)
     {
         const int changed = 1, gone = 2, come = 3;
         var type = KeyedType.Of(kind);
@@ -26,10 +31,11 @@ public sealed class KeysOverAReloadTests
         await type.ExpectAsync(nodes.Child, (changed, 1), (gone, 1), (come, null));
 
         using var held = nodes.HoldAt((ReloadMomentEnum)moment);
-        await nodes.LoseTooMuchAsync(back: false);
-        await type.PutAsync(nodes.Master, changed, value: 2);
-        await type.DeleteAsync(nodes.Master, gone);
-        await type.PutAsync(nodes.Master, come, value: 2);
+        var next = await LoseAsync(nodes, anotherHistory);
+        await type.PutAsync(next, changed, value: 2);
+        await type.PutAsync(next, gone, value: 2);
+        await type.DeleteAsync(next, gone);
+        await type.PutAsync(next, come, value: 2);
         nodes.Link.Refusing = false;
         await nodes.ReachedAsync((ReloadMomentEnum)moment, held);
         var waiting = new (int Number, long? Value)[] { (changed, 2), (gone, null), (come, 2) }
@@ -49,7 +55,7 @@ public sealed class KeysOverAReloadTests
 
     [Theory]
     [MemberData(nameof(Kinds))]
-    public async Task A_batch_and_an_update_prepared_before_a_reload_and_a_repeated_delete_write_by_a_key_of_every_kind_after_it(string kind)
+    public async Task A_batch_and_an_update_prepared_before_a_reload_and_a_repeated_delete_write_by_a_key_of_every_kind_after_it(string kind, bool anotherHistory)
     {
         var type = KeyedType.Of(kind);
         await using var nodes = await OpenAsync();
@@ -63,17 +69,46 @@ public sealed class KeysOverAReloadTests
         var batch = type.Prepare(child, inserted: 6, upserted: 2, deleted: 3, value: 2);
         var (byClass, byName) = (type.PrepareUpdate(child, 4, byName: false, value: 2), type.PrepareUpdate(child, 5, byName: true, value: 2));
 
-        await nodes.LoseTooMuchAsync();
+        var next = await LoseAsync(nodes, anotherHistory);
+        foreach (var number in Enumerable.Range(2, 4))
+        {
+            await type.PutAsync(next, number, value: 1);
+        }
+
+        nodes.Link.Refusing = false;
         await nodes.ReloadedAsync();
 
-        Assert.Equal(deleted, await type.DeleteAsync(child, 1, deleted.OperationId));
+        if (anotherHistory)
+        {
+            await ErrorAsync(type.DeleteAsync(child, 1, deleted.OperationId), LatticeErrorEnum.HistoryMismatch);
+        }
+        else
+        {
+            Assert.Equal(deleted, await type.DeleteAsync(child, 1, deleted.OperationId));
+        }
+
         await batch.CommitAsync().AsTask().WaitAsync(Bound);
         await byClass.CommitAsync().AsTask().WaitAsync(Bound);
         await byName.CommitAsync().AsTask().WaitAsync(Bound);
-        foreach (var node in new[] { nodes.Master, child })
+        foreach (var node in new[] { next, child })
         {
             await type.ExpectAsync(node, (1, null), (2, 2), (3, null), (4, 2), (5, 2), (6, 2));
         }
+    }
+
+    // The child has lost its master and needs a load from the one returned, which it does not reach yet.
+    private static async Task<EngineDatabase> LoseAsync(ReloadingNodes nodes, bool anotherHistory)
+    {
+        if (anotherHistory)
+        {
+            nodes.TakeOver(await nodes.OpenMasterAsync(round: 7), round: 7);
+        }
+        else
+        {
+            await nodes.LoseTooMuchAsync(back: false);
+        }
+
+        return nodes.Master;
     }
 
     private static Task<ReloadingNodes> OpenAsync() => ReloadingNodes.OpenAsync(new ReloadSetup { Schema = KeyedSchema.Schema });
