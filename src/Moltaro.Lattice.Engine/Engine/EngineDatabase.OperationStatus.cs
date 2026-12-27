@@ -19,13 +19,10 @@ internal sealed partial class EngineDatabase
     private async ValueTask<LatticeOperationStatus> LookupAsync(LatticeOperationId id, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var state = _lifecycle.Read();
-        state.ThrowIfNotOpen();
-        var instance = Part(_instance);
 
         // A child that loads again does not know, as after every loss of its master. The history of a load that is not
         // served yet decides nothing: that load can still be lost, and the child then come back to the master it had.
-        if (state.IsReloading || instance.Parts is not { } parts)
+        if (ServedParts() is not { } parts)
         {
             return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
         }
@@ -35,7 +32,7 @@ internal sealed partial class EngineDatabase
             throw PositionClock.OtherHistory();
         }
 
-        return instance.Forwarder is { } forwarder
+        return Part(_instance).Forwarder is { } forwarder
             ? await forwarder.StatusAsync(id, cancellationToken).ConfigureAwait(false)
             : await parts.Coordinator.StatusAsync(id, cancellationToken).ConfigureAwait(false);
     }
@@ -44,6 +41,8 @@ internal sealed partial class EngineDatabase
     // captures its local calls after reserving a place for a single delete.
     internal LatticeOperationId OperationId(LatticeOperationId repeatOf)
     {
+        // A reload can come between the looks at the history and at the generation. A master refuses an ID of another history
+        // whatever its generation, and a newer generation of its own is as good.
         var history = ReadyParts().Clock.History;
         if (repeatOf.IsValid)
         {

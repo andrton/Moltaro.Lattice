@@ -1398,15 +1398,36 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // The same for a member that needs the database and none of its data, which a child that loads again has too.
     internal void ThrowIfNotOpen() => _lifecycle.Read().ThrowIfNotOpen();
 
-    // The parts of a Ready instance, for a member that reads its data. A child can begin to load again after its state was
-    // read: without parts it is not Ready, and with those of the next load it is about to be.
+    // The parts of a Ready instance, for a member that reads its data.
     private DatabaseParts ReadyParts()
     {
         while (true)
         {
-            ThrowIfNotReady();
+            if (ServedParts() is { } parts)
+            {
+                return parts;
+            }
 
-            if (Part(_instance).Parts is { } parts)
+            ThrowIfNotReady();
+        }
+    }
+
+    // The parts of the load the instance serves, null while a child loads again. They are the same before and after the look
+    // at the state: a child can begin to load again at any moment, and its next load is there before it is served.
+    private DatabaseParts? ServedParts()
+    {
+        while (true)
+        {
+            var parts = _instance?.Parts;
+            var state = _lifecycle.Read();
+            state.ThrowIfNotOpen();
+
+            if (state.IsReloading)
+            {
+                return null;
+            }
+
+            if (parts is not null && parts == _instance?.Parts)
             {
                 return parts;
             }
