@@ -11,11 +11,13 @@ public sealed class StoreSelectionTests(PostgreSqlDatabase database) : IClassFix
     public async Task One_pooled_session_reads_each_selected_store_independently_of_the_order_of_open(int count)
     {
         // Leadership uses a dedicated connection. Read the stored bytes independently
-        // through a pool of one so a previous selection cannot hide a wrong schema.
+        // through a pool of one so a previous selection cannot hide a wrong schema. The
+        // smallest size keeps its session, which Npgsql otherwise ends once it was idle for
+        // ConnectionIdleLifetime: the opens between two reads can take longer than that.
         var settings = new NpgsqlConnectionStringBuilder(database.ConnectionString)
         {
             Pooling = true,
-            MinPoolSize = 0,
+            MinPoolSize = 1,
             MaxPoolSize = 1
         };
         await using var pool = NpgsqlDataSource.Create(settings.ConnectionString);
