@@ -197,6 +197,7 @@ internal sealed class FollowingLoop
             }
 
             link = answer.Link;
+            Accepted();
 
             if (hello.HoldsDatabase)
             {
@@ -250,6 +251,15 @@ internal sealed class FollowingLoop
         {
             // The master is there, and it orders the children that load.
             _atOnce = true;
+        }
+    }
+
+    // What a master answered before is over. That the child needs a load, or that its last one failed, is still true.
+    private void Accepted()
+    {
+        if (_cause is LatticeStatusReasonEnum.MasterRefused or LatticeStatusReasonEnum.SchemaChanged)
+        {
+            Explain(LatticeStatusReasonEnum.None);
         }
     }
 

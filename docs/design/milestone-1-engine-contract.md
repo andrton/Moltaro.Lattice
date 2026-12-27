@@ -1890,7 +1890,8 @@ reach the next.
 **The state of the child.** From the loss until it is back, or until a new load begins, it is
 Ready and Disconnected. The reason is how the connection ended or, once a master refused it,
 that answer: `MasterRefused`, `SchemaChanged` or `ReloadRequired`. A later attempt that reaches
-nobody leaves the reason as it is.
+nobody leaves the reason as it is. The first two end when a master accepts the child, and the
+third when the load begins.
 
 **Memory.** An attempt charges the buffers of its connection (196,800 bytes) and gives them
 back when it fails. The line of leaderships is charged to the headroom by its length, at most
