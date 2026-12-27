@@ -41,7 +41,11 @@ internal sealed partial class EngineDatabase
                     LatticeDatabaseStateEnum.Ready when loss != LatticeStatusReasonEnum.None => LatticeConnectionStateEnum.Disconnected,
                     _ => LatticeConnectionStateEnum.Connected,
                 };
-                if (loss != LatticeStatusReasonEnum.None && state is LatticeDatabaseStateEnum.Ready or LatticeDatabaseStateEnum.Connecting)
+
+                // While the child loads, the only reason left of the time before is that its last load failed.
+                var isAway = state is LatticeDatabaseStateEnum.Ready or LatticeDatabaseStateEnum.Connecting;
+                var isLoading = state is LatticeDatabaseStateEnum.Loading or LatticeDatabaseStateEnum.CatchingUp;
+                if ((isAway && loss != LatticeStatusReasonEnum.None) || (isLoading && loss == LatticeStatusReasonEnum.ReloadFailed))
                 {
                     reason = loss;
                 }

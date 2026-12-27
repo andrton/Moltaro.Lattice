@@ -102,18 +102,28 @@ public sealed class FailedLoadTests
         Assert.Equal(1, loads.Nodes.StepsAt(ReloadStepEnum.Refused));
     }
 
-    // A load that the connection ends is no failure of the load.
-    [Fact]
-    public async Task A_child_whose_loads_are_lost_with_the_connection_says_so_and_a_refused_read_carries_nothing()
+    // The end of the connection is no failure of the load.
+    [Theory]
+    [InlineData(false, LatticeStatusReasonEnum.ConnectionLost)]
+    [InlineData(true, LatticeStatusReasonEnum.MasterClosed)]
+    public async Task A_child_whose_loads_end_with_the_connection_says_how_it_ended_and_a_refused_read_carries_nothing(bool closes, LatticeStatusReasonEnum reason)
     {
         await using var loads = await FailingLoads.OpenAsync(LoadFailureEnum.DefectOfTheChild);
         loads.Mend();
         await loads.Nodes.ReloadedAsync();
 
-        loads.Lose();
+        if (closes)
+        {
+            loads.Close();
+        }
+        else
+        {
+            loads.Lose();
+        }
+
         await loads.Nodes.LoseTooMuchAsync();
 
-        await loads.SaysAsync(LatticeStatusReasonEnum.ConnectionLost);
+        await loads.SaysAsync(reason);
         Assert.Null(await loads.RefusalAsync());
         loads.Mend();
         await loads.Nodes.ReloadedAsync(2);

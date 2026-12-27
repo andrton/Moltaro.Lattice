@@ -171,7 +171,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         _barrier = new CloseBarrier(this);
         _lifecycle = new InstanceLifecycle(this);
         _locks = new AdvisoryLocks(options, _lifecycle, testInputs?.OperationTime ?? TimeProvider.System);
-        _reloads = new ReloadWaits(_lifecycle, options.ReloadReadTimeout, testInputs?.ReloadReadTime ?? TimeProvider.System);
+        _reloads = new ReloadWaits(_lifecycle, options.ReloadReadTimeout, testInputs?.ReloadReadTime ?? TimeProvider.System, () => _followingLoop?.LoadFailure);
     }
 
     // Both entry points check the options without touching the store or the network.

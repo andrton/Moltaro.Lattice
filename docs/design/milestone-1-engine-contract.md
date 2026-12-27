@@ -1911,6 +1911,15 @@ before. After it the child holds nothing, is `Connecting` for the reason its loa
 begins again at step 1 after the next pause of the ladder. The mark stays from the first of these attempts to Ready: all of
 them are one reload.
 
+**A failure of its own.** The connection, the memory and the answer of a master explain most
+failures. What none of them explains is `ReloadFailed`: a frame that is not valid, a load that
+ends below the last position shown, an exception of the child itself. Such a failure comes back
+with every load, so nothing else would tell of it. The reason stays while the next loads run, when an
+attempt reaches nobody and when a load is lost with its connection, until a load succeeds or a
+refusal or the memory explains more. The exception is kept for as long (`FollowingLoop.LoadFailure`)
+and goes with the `Unavailable` of each read that is refused. The child goes on trying and is not
+`Faulted`: the next master may send a load that it can take.
+
 **The reads that wait** do so on the threads of their callers and hold nothing of the database
 (`Lifecycle.ReloadWaits`). `ReloadReadTimeout` is the time of the reload and not of a read: it counts
 from step 2 to Ready, over the wait for a view callback and over every load that fails. When it is
@@ -1944,7 +1953,8 @@ system refuses ends its load at once and counts the same. A connection lost in b
 begin the count anew.
 
 **The status** during all this is `Loading`, then `CatchingUp`, with the connection
-`Connected`. While a view callback keeps step 3 waiting, the reason is `ViewCallback`.
+`Connected`. While a view callback keeps step 3 waiting, the reason is `ViewCallback`, and after
+a load that failed by itself it is `ReloadFailed`.
 
 **A close** ends the attempt wherever it stands and then frees the load the instance has, if
 any. A view callback keeps the close waiting as at any other time.

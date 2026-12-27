@@ -3,8 +3,8 @@ namespace Moltaro.Lattice.Engine.Lifecycle;
 // How a read waits while a child loads its database again (LatticeDatabaseOptions.ReloadReadTimeout): on the thread of its
 // caller, holding nothing, until the new load is served, the instance ends or the time of the reload is up. That time is one
 // for all its reads, so that threads are blocked for no longer than it, however many reads come. A load that failed
-// meanwhile wakes nobody.
-internal sealed class ReloadWaits(InstanceLifecycle lifecycle, TimeSpan timeout, TimeProvider time)
+// meanwhile wakes nobody; what is known of its failure goes with each refusal.
+internal sealed class ReloadWaits(InstanceLifecycle lifecycle, TimeSpan timeout, TimeProvider time, Func<Exception?> loadFailure)
 {
     // The reload in progress or the last one, made before a read can find its mark. Null on an instance that has had none.
     private volatile Reload? _reload;
@@ -33,7 +33,7 @@ internal sealed class ReloadWaits(InstanceLifecycle lifecycle, TimeSpan timeout,
             if (!_reload!.EndsInTime())
             {
                 throw new LatticeException(LatticeErrorEnum.Unavailable,
-                    $"The child loads its database again from its master, and that has gone on for longer than {nameof(LatticeDatabaseOptions.ReloadReadTimeout)} lets a read wait, {timeout}. Read again once the child is Ready.");
+                    $"The child loads its database again from its master, and that has gone on for longer than {nameof(LatticeDatabaseOptions.ReloadReadTimeout)} lets a read wait, {timeout}. Read again once the child is Ready.", loadFailure());
             }
         }
     }

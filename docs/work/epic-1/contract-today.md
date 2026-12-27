@@ -131,7 +131,8 @@ it serves reads at its position and refuses writes, and a wait for a position go
 deadline. It goes on from its position while the master holds what it lacks. Otherwise it loads the
 database again by itself, in the same instance, from part 4B on: reads wait until that has taken
 `ReloadReadTimeout` and then fail until it is over, and a master of another schema is refused and named
-by `SchemaChanged` while the child keeps its data. From S14 every declared secondary
+by `SchemaChanged` while the child keeps its data. A child whose loads fail for a cause of their own goes on
+trying and says `ReloadFailed`; the error of a read has that cause as its inner exception. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes
 never change and a reader takes no lock; the entries of a write are installed in the hold
 that publishes its root, the upkeep of every index of a type in one place

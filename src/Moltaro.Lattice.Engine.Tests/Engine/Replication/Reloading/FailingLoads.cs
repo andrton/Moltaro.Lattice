@@ -91,6 +91,10 @@ internal sealed class FailingLoads : IAsyncDisposable
         return null;
     };
 
+    // From now on the master says in every load that it closes, before the change that the child still lacks.
+    public void Close() => _spoil = frame =>
+        frame.Kind == FrameKindEnum.Transaction ? WireFrame.Make(FrameKindEnum.Closed, 0, 0, frame.StreamSequence, []) : frame;
+
     // The next load is good.
     public void Mend()
     {

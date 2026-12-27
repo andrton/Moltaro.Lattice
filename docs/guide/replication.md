@@ -140,7 +140,7 @@ Suppose the network between the nodes fails for a few seconds. The child connect
 and goes on from the last change it has applied. It loads nothing, and you do nothing. It tries at
 once, then after pauses that grow from 100 milliseconds to 5 seconds, for as long as it is open.
 After a longer outage or a restart of the master it
-[loads the whole database again](#when-a-child-loads-again), by itself too. Only the last three
+[loads the whole database again](#when-a-child-loads-again), by itself too. Only the last four
 rows need you:
 
 | What happened | What the child does |
@@ -149,6 +149,7 @@ rows need you:
 | The network was gone for a minute, or an hour | It goes on if nothing was written meanwhile. Otherwise it loads again. |
 | A durable master was restarted | It goes on if it has every change and nobody writes before it is back. Otherwise it loads again. On a busy database, expect that. |
 | A `MemoryOnly` master was restarted | It loads the new database, which is empty at first: the restart lost the old data. |
+| Its loads fail one after the other, though the master answers | It reports `ReloadFailed` and goes on trying. [Find the cause](#when-each-load-fails). |
 | The master was opened with a new schema | It reports `SchemaChanged`. [Open a new child](#when-the-master-has-another-schema). |
 | The master moved to another address | It keeps trying the old one. Open a new child with the new `MasterUri`. |
 | Its address now leads to a database of another name | It reports `MasterRefused`. [Correct it](#when-the-master-refuses-the-child). |
@@ -275,11 +276,35 @@ version of them too, so deploy it as well.
 If you roll the master back instead, you do nothing. The child asks again every 5 seconds and goes on
 by itself once the old schema is back.
 
+### When each load fails
+
+`ReloadFailed` says that a child had to load again, reached its master and began, and that something
+went wrong which is neither the network nor the memory. Such a child has nothing to serve: its reads
+wait and then fail as during a load. It tries again by itself, at most 5 seconds after each failure,
+and once a load succeeds, everything is as before.
+
+If the reason stays, find the cause. The error of a read has what ended the last load as its
+`InnerException`:
+
+```csharp
+try
+{
+    users.Get(1L);
+}
+catch (LatticeException error) when (error.Error == LatticeErrorEnum.Unavailable)
+{
+    logger.LogError(error.InnerException, "The child cannot load the database");
+}
+```
+
+Compare the versions of Lattice on the two nodes, which should be the same. If they are, report the
+problem with that exception.
+
 ### When the reason stays
 
 With `MasterRefused` or `SchemaChanged` a child normally keeps serving what it has. Only a child that
 was already loading when it met such a master has nothing left: it is `Connecting` with that reason,
-and its reads wait and then fail as during a load.
+and its reads wait and then fail as during a load. A child with `ReloadFailed` has nothing left either.
 
 If a child stays `Disconnected` with any other reason than these two or `ReloadRequired`, it
 has not got a usable answer from a master since. The reason says how the connection ended, not why
@@ -371,6 +396,7 @@ new object: check on demand or on a timer, not in a busy loop.
 | `WriteTimeout` | A forwarded write or lookup timed out after the sender took it, and the child disconnected. Look up the write once it is connected again. |
 | `MasterRefused` | The master is another database, not a master, or another version. [Correct it](#when-the-master-refuses-the-child); the child then comes back by itself. |
 | `SchemaChanged` | The master has another schema. [Open a new child](#when-the-master-has-another-schema). |
+| `ReloadFailed` | The child has to load again, and each load fails after it has begun. It has nothing to serve and goes on trying. [Find the cause](#when-each-load-fails). |
 | `ReloadRequired` | The child cannot go on from where it was, and its reads are stale. It [loads again by itself](#when-a-child-loads-again). If this lasts, other children load before it: see `ConcurrentChildLoadLimit` in the [delivery settings](#delivery-settings-on-the-master). |
 | `Loading` or `CatchingUp` on a child that was `Ready` | It [loads again](#when-a-child-loads-again). Reads wait for a second and then fail until it is `Ready`. |
 | `Loading` with `ViewCallback` | The load waits for a `TryView` callback of your application. If this stays, look for a callback that waits, does I/O or calls the database. |

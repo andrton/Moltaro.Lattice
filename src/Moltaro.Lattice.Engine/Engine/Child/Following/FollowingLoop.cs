@@ -43,6 +43,9 @@ internal sealed class FollowingLoop
     // what ended its load. None while there is neither.
     private volatile LatticeStatusReasonEnum _cause;
 
+    // The failure behind the reason ReloadFailed, null with every other one.
+    private volatile Exception? _loadFailure;
+
     // Whether the next attempt comes without a pause, and the pauses before the ones after it.
     private bool _atOnce = true;
 
@@ -83,6 +86,10 @@ internal sealed class FollowingLoop
         }
     }
 
+    // What ended the last load that failed for a cause of its own, until the child is Ready or a more exact reason explains
+    // why it is not (LatticeStatusReasonEnum.ReloadFailed). Null when there is none.
+    public Exception? LoadFailure => _loadFailure;
+
     // The holds of the tests on the application.
     public Suspensions Suspensions { get; } = new();
 
@@ -98,17 +105,22 @@ internal sealed class FollowingLoop
         follower.AttachWrites();
         _following = InstanceWorker.Start(() => follower.FollowAsync(closing));
         _current = follower;
-        _cause = LatticeStatusReasonEnum.None;
+        Explain(LatticeStatusReasonEnum.None);
         _refusedLoads = 0;
     }
 
-    // A load begins: the child lets go of the follower it had, which reaches the load before.
+    // A load begins: the child lets go of the follower it had, which reaches the load before. That the last load failed is
+    // true until one succeeds.
     public void BeginLoad()
     {
         _locks.Attach(null);
         _following = Task.CompletedTask;
         _current = null;
-        _cause = LatticeStatusReasonEnum.None;
+
+        if (_cause != LatticeStatusReasonEnum.ReloadFailed)
+        {
+            Explain(LatticeStatusReasonEnum.None);
+        }
     }
 
     // Runs until the child closes or is faulted, and ends after the last connection has. A child that has been Ready never
@@ -203,7 +215,7 @@ internal sealed class FollowingLoop
             // comes back, and nothing for one that loads.
             link?.Reset();
             link?.ReleaseBacking();
-            Failed(failure);
+            Failed(failure, accepted: link is not null);
 
             return false;
         }
@@ -227,7 +239,7 @@ internal sealed class FollowingLoop
 
     private void Refused(LatticeStatusReasonEnum reason, bool heldDatabase)
     {
-        _cause = reason;
+        Explain(reason);
 
         if (reason != LatticeStatusReasonEnum.ReloadRequired)
         {
@@ -256,8 +268,9 @@ internal sealed class FollowingLoop
         Follow(follower, closing);
     }
 
-    // No master gave a valid answer, or a load failed. A child that still serves its database keeps the reason it has.
-    private void Failed(Exception failure)
+    // No master gave a valid answer, or the load of one that accepted the child failed. A child that still serves its
+    // database keeps the reason it has.
+    private void Failed(Exception failure, bool accepted)
     {
         if (HasEnded || !_lifecycle.Read().IsReloading)
         {
@@ -266,7 +279,7 @@ internal sealed class FollowingLoop
 
         if (BudgetRefusedException.IsCauseOf(failure))
         {
-            _cause = LatticeStatusReasonEnum.Memory;
+            Explain(LatticeStatusReasonEnum.Memory);
 
             if (++_refusedLoads == LoadsWithinMemory)
             {
@@ -279,24 +292,44 @@ internal sealed class FollowingLoop
             return;
         }
 
-        // What a master answered stays until one answers again.
-        if (_cause is not (LatticeStatusReasonEnum.MasterRefused or LatticeStatusReasonEnum.SchemaChanged))
+        var cause = CauseOf(failure, accepted);
+
+        // What a master answered stays until one answers again, and a failed load until one succeeds.
+        if (cause == LatticeStatusReasonEnum.ReloadFailed
+            || _cause is not (LatticeStatusReasonEnum.MasterRefused or LatticeStatusReasonEnum.SchemaChanged or LatticeStatusReasonEnum.ReloadFailed))
         {
-            _cause = CauseOf(failure);
+            Explain(cause, failure);
         }
 
         _database.Connect();
     }
 
-    private static LatticeStatusReasonEnum CauseOf(Exception failure) => failure switch
+    // The one place that says why the child is not back.
+    private void Explain(LatticeStatusReasonEnum cause, Exception? failure = null)
     {
+        _cause = cause;
+        _loadFailure = cause == LatticeStatusReasonEnum.ReloadFailed ? failure : null;
+    }
+
+    // ReloadFailed is what none of the others explains. A frame that is not valid is a LatticeException with another code,
+    // also where the reader of what it carries ends in an IOException (Protocol.Invalid, SchemaBinaryFormat.Read).
+    private static LatticeStatusReasonEnum CauseOf(Exception failure, bool accepted) => failure switch
+    {
+        // The master stands and sent no byte in time.
         TimeoutException => LatticeStatusReasonEnum.MasterTimeout,
 
-        // The last of them when the time to connect passed.
-        IOException or SocketException or OperationCanceledException => LatticeStatusReasonEnum.ConnectionLost,
+        // The connection itself ended, or could not be made.
+        IOException or SocketException => LatticeStatusReasonEnum.ConnectionLost,
 
-        // The frame Closed in the catch-up (Follower.CatchUpAsync): what else ends a load as Unavailable is its memory.
+        // The time to connect passed. A load is cancelled by a close alone.
+        OperationCanceledException when !accepted => LatticeStatusReasonEnum.ConnectionLost,
+
+        // The master said in the catch-up that it closes (Follower.CatchUpAsync). What else ends a load as Unavailable is its
+        // memory.
         LatticeException { Error: LatticeErrorEnum.Unavailable } => LatticeStatusReasonEnum.MasterClosed,
-        _ => LatticeStatusReasonEnum.Unknown,
+
+        // An answer to the Hello that is not valid.
+        _ when !accepted => LatticeStatusReasonEnum.Unknown,
+        _ => LatticeStatusReasonEnum.ReloadFailed,
     };
 }

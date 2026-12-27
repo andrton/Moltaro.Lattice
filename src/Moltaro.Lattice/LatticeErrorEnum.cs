@@ -127,7 +127,9 @@ public enum LatticeErrorEnum
     /// its next step: begin it again. Look at <see cref="ILatticeDatabase.GetLocalStatus"/>: a child that
     /// is not <see cref="LatticeDatabaseStateEnum.Faulted"/> becomes ready again by itself, except from
     /// a master that refuses it (<see cref="LatticeStatusReasonEnum.MasterRefused"/>) or has another
-    /// schema (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>).
+    /// schema (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>), and except when each of its loads
+    /// fails (<see cref="LatticeStatusReasonEnum.ReloadFailed"/>). In that case the
+    /// <see cref="Exception.InnerException"/> of a read that reports this error is what ended the load.
     /// </para>
     /// </remarks>
     Unavailable = 9,
