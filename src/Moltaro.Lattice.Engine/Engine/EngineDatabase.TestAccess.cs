@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Children;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Persistence;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
@@ -75,6 +76,9 @@ internal sealed partial class EngineDatabase
     // forwarder of a child, the budget, the read epochs of that data, the close barrier, and on a child the follower
     // of the connection it has or had last, and the task of that connection.
     internal DatabaseParts? Parts => _instance?.Parts;
+
+    // Of the load the instance has or, on a child that loads again, gets.
+    internal PositionClock? Clock => _instance?.Clock;
 
     internal Forwarder? Forwarder => _instance?.Forwarder;
 

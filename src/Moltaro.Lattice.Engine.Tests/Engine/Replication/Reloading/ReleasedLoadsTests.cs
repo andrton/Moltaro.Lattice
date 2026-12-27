@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.ReloadSchema;
@@ -39,6 +40,32 @@ public sealed class ReleasedLoadsTests
         GC.KeepAlive(kept);
     }
 
+    // Each attempt has a clock, and the one before leads to it. A child tries for as long as its loads fail.
+    [Fact]
+    public async Task A_child_whose_loads_fail_keeps_the_clock_of_the_last_one_only()
+    {
+        await using var loads = await FailingLoads.OpenAsync(LoadFailureEnum.DefectOfTheChild);
+        var child = loads.Nodes.Child;
+        loads.Mend();
+        await loads.Nodes.ReloadedAsync();
+        var kept = Keep(child);
+        var lockHandle = await child.Locks.TryAcquireExclusiveAsync("kept", Bound);
+        Assert.NotNull(lockHandle);
+
+        var clocks = new ConcurrentQueue<WeakReference>([WeakClock(child)]);
+        loads.Fail(() =>
+        {
+            clocks.Enqueue(WeakClock(child));
+            return new InvalidOperationException("A defect of the child.");
+        });
+        await loads.Nodes.LoseTooMuchAsync();
+        await loads.Nodes.UntilAsync(() => clocks.Count > 6, () => $"The child does not go on trying: {loads.Nodes.Describe()}.");
+
+        ConnectionProbe.ExpectCollected([.. clocks.Take(6)], Bound / 2);
+        GC.KeepAlive(kept);
+        GC.KeepAlive(lockHandle);
+    }
+
     // It comes from the middle of the load, and what it refers to is not known here.
     [Fact]
     public async Task What_ended_a_load_that_failed_is_not_held_once_the_child_is_Ready()
@@ -55,6 +82,9 @@ public sealed class ReleasedLoadsTests
     // No strong reference leaves the method.
     private static async Task<WeakReference> WeakRefusalAsync(FailingLoads loads) =>
         new(Assert.IsType<InvalidOperationException>(await loads.RefusalAsync()));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference WeakClock(EngineDatabase child) => new(child.Clock);
 
     // Every object an application can hold, the enumerators each after its first step.
     [MethodImpl(MethodImplOptions.NoInlining)]
