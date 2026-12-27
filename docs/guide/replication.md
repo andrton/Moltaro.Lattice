@@ -249,7 +249,9 @@ or a slower processor lengthen it.
 Raise the value only when your database takes a little longer to load than the default, and your
 callers would rather wait than get an error. Keep it well below the `PeerSilenceTimeout` and the
 `SlowPeerTimeout` of the master, 30 seconds each: the load needs threads too, and a child whose reads hold
-all of them for that long is taken for lost and has to load again. Before you read in a background worker, let it wait with
+all of them for that long is taken for lost and has to load again.
+
+Before you read in a background worker, let it wait with
 `WaitForPositionAsync` for the position it needs: this holds no thread, and you can give it as long as
 the load may take. A worker that depends on no write checks that `database.State` is `Ready` before it
 reads.
@@ -287,7 +289,7 @@ for the callback, until that time is up and ends the read.
 
 Your application goes on writing while a child loads, and the master keeps each change for the child
 until the load is over. The load may take as long as it needs. But when the changes are more than
-`PendingDeliveryByteLimit`, 32 MiB by default, the master gives the child up, and the load begins from
+`PendingDeliveryByteLimit`, at most 32 MiB by default, the master gives the child up, and the load begins from
 the start. If your application writes as much as before, the next load ends in the same way. Such a
 child does not catch up. It falls further and further behind its master.
 
