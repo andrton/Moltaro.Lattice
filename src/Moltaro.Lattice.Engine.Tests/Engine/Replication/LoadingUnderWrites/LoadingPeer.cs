@@ -95,7 +95,11 @@ internal sealed class LoadingPeer : IAsyncDisposable
         await ReceiveLoadAsync();
     }
 
-    public Task ReceiveLoadAsync() => Peer.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.LoadEnd);
+    public async Task ReceiveLoadAsync()
+    {
+        await Peer.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.LoadEnd);
+        await MasterWaitsForAllAsync();
+    }
 
     // The same instance comes back with what it had loaded.
     public async Task<IReadOnlyList<WireFrame>> ComeBackAsync(Func<WireFrame, bool> last)
@@ -116,6 +120,7 @@ internal sealed class LoadingPeer : IAsyncDisposable
     // The master has read the frame, and its wait for the next byte has begun again, at a time of its own.
     public async Task SendAsync(Peer peer, WireFrame frame)
     {
+        await MasterWaitsForAllAsync();
         var taken = ConnectionProbe.Taken(Master);
         Silence.Advance(Tick);
         await peer.SendAsync(frame);
@@ -156,6 +161,12 @@ internal sealed class LoadingPeer : IAsyncDisposable
             await Master.DisposeAsync();
         }
     }
+
+    // The master has done what a child sees before it: it waits for the next byte of each child that has its load, and
+    // nothing of a connection it has ended is left.
+    private Task MasterWaitsForAllAsync() =>
+        Eventually.HoldsAsync(() => (ConnectionProbe.Count(Master), Silence.ArmedTimers) == (Cursors, Cursors),
+            () => $"The master has {ConnectionProbe.Count(Master)} connections, waits for a byte on {Silence.ArmedTimers} and holds changes for {Cursors} children.");
 
     private async Task<Peer> ConnectAsync()
     {
