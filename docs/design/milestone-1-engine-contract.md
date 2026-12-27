@@ -1860,7 +1860,7 @@ has ended. The attempts end when the child closes, at once, or is faulted, at th
 pause. An answer of the master moves the child on the ladder too:
 
 - It says that only a load helps: the child asks for one at once, since the master is there and
-  orders the children that load.
+  gives the children that load their turns.
 - It refuses the child, `MasterRefused` or `SchemaChanged`: every pause is the longest from
   then on. What the master said does not mend itself, but it can be opened again, or the
   address may lead to another one.
@@ -1877,9 +1877,10 @@ schema only, and gets a load.
 **The order.** The next attempt begins after the task of the last follower, so nothing of the
 old connection runs beside the new one. Before anything of the new connection is published,
 the clock takes the leaderships of the master. If they changed, every wait for a position is
-decided again with them: a wait for a write that a failover lost ends with `HistoryMismatch`,
-and never succeeds because another leadership reaches the same sequence. The locks and the
-writes go to the new connection next, and only then the state of the child says Connected.
+decided again with them: a wait for a write that a failover lost ends with `HistoryMismatch`, or
+at its deadline when the leadership of that write is not among them, and never succeeds because
+another leadership reaches the same sequence. The locks and the writes go to the new connection
+next, and only then the state of the child says Connected.
 
 **What outlives a connection** is the load of the child with its indexes, the clock with
 its waits, the reserve for one delete, the locks object and the forwarder. The queue of
@@ -1920,7 +1921,7 @@ more for it. What is computed from the data of one load does not enter the next:
 | The key of a read that waits | Finds its entity | Its hash is made with the seed of the instance, not of a load |
 | A write batch, an update, a record | Is written as one made after the reload | It holds values; its keys are made when it is submitted |
 | A revision, a version | Matches the state it was read from, and no other | It names the history, the sequence and the leadership ([write path](write-path.md#what-the-executor-does)) |
-| A position | Is reached, or ends its wait with `HistoryMismatch` | It names the history and the leadership, which the new load brings with it |
+| A position | Is reached, or ends its wait with `HistoryMismatch`; with `SynchronizationTimeout` when the new load does not know its leadership | It names the history and the leadership, which the new load brings with it |
 | An operation ID | Finds its write; in another history the write ends with `HistoryMismatch` and is not executed | It names the history |
 | A lock | Is lost | It ended with its connection, before the reload |
 
@@ -1970,7 +1971,8 @@ replaced by one that says less. `FollowingLoop.Explain` alone changes it:
 | `Memory` | A load refused memory | Nothing, but for a child that is `Faulted` by it | Every later reason, or the next load |
 
 The status adds one that is not kept: `ViewCallback`, while a view is inside the old load. It comes
-before the others. Of those, a child that is `Loading` or `CatchingUp` shows `ReloadFailed` alone.
+before the others. While the child is `Loading` or `CatchingUp`, the status shows `ReloadFailed` and
+none of the others.
 
 **The reads that wait** do so on the threads of their callers and hold nothing of the database
 (`Lifecycle.ReloadWaits`). `ReloadReadTimeout` is the time of the reload and not of a read: it counts
@@ -1993,8 +1995,9 @@ lower, and a read that depends on no position returns the state of the new maste
 
 **Another schema.** An instance has one schema for its life. A child whose master has another
 one keeps its data and says `SchemaChanged`. It learns this from the answer to its Hello, so
-the old data never goes for a load it could not take. When the master changes while the child
-already holds nothing, it is `Connecting` with that reason until a master has its schema again.
+the child never gives up its old data for a load it could not take. When the master changes while
+the child already holds nothing, it is `Connecting` with that reason until a master has its schema
+again.
 
 **Memory.** Within a load, a root, a growth or a change that is refused memory frees what
 waits for its release and is tried once more. Refused again, that load has failed. The child

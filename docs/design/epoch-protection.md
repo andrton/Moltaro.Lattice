@@ -140,7 +140,7 @@ key up while the publishing thread inserts, deletes or enlarges the table:
 - **Memory is freed later.** An owned read holds an epoch while it copies an entity.
   An enumeration holds nothing between steps. A viewer holds an epoch until its
   callback finishes. Under memory pressure it can delay a write or child application.
-  Closing, a child that loads again, and new reads when the slot table is full can also wait
+  A close, a child that loads again and, when the slot table is full, a new read can also wait
   for a viewer.
 - **Retired memory is counted.** It has its own counter, and it counts against the
   memory budget of the instance. A write that meets the budget first frees what can be

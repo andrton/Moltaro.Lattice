@@ -196,6 +196,9 @@ nothing. After the loss:
    `Unknown` can also mean that nobody could answer, because the child was
    disconnected again or PostgreSQL was unavailable. In that case ask again first.
 
+   If the lookup fails with `HistoryMismatch`, a `MemoryOnly` master was opened
+   again, and the write is gone with its database.
+
 A caller that waits for the lock of a silent child can give up before the lock
 is handed on, because `LockAcquisitionTimeout` is 30 seconds by default too. A
 second attempt with the same wait normally gets it. If the first attempt should

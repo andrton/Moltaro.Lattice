@@ -1136,10 +1136,10 @@ replacement is introduced. The master and other replicas continue independently.
 
   *Amended on 26 December 2026.* Until then every read had a time of its own, and the default was 30
   seconds. A web application with the default thread pool was run against that. Every new read took a
-  thread and began a wait of its own, so the pool stayed full until the load ended, at 30 seconds, one
-  second and 250 milliseconds alike: requests that need no database waited for seconds, and some got
-  no connection. With zero nothing happened to them. One second is the default until the time of a
-  reload is measured.
+  thread and began a wait of its own, so the pool stayed full until the load ended, whether that time
+  was 30 seconds, one second or 250 milliseconds: requests that need no database waited for seconds,
+  and some got no connection. With a time of zero those requests were served as always. One second is
+  the default until the time of a reload is measured.
 - An enumeration or a search that began before the reload is not moved to the new data. Its next step
   fails with `Unavailable`.
 - Reads that are inside when the reload begins finish first, as step 3 says. An application's view
