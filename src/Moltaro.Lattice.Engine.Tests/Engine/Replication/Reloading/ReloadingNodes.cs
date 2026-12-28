@@ -48,7 +48,7 @@ internal sealed class ReloadingNodes : ReturningNodes
     }
 
     // The clock of ReloadReadTimeout.
-    public ControlledTime ReadTime { get; } = new() { BeforeEachTimestamp = ReadingThread.CountLook };
+    public ControlledTime ReadTime { get; } = new();
 
     // The clock of the waits for a position.
     public ControlledTime PositionTime { get; } = new();

@@ -12,8 +12,8 @@ public sealed class StoreSelectionTests(PostgreSqlDatabase database) : IClassFix
     {
         // Leadership uses a dedicated connection. Read the stored bytes independently
         // through a pool of one so a previous selection cannot hide a wrong schema. The
-        // smallest size keeps its session, which Npgsql otherwise ends once it was idle for
-        // ConnectionIdleLifetime: the opens between two reads can take longer than that.
+        // smallest size keeps its session: the whole test can take longer than the
+        // ConnectionIdleLifetime of Npgsql, and most looks of the pool find the session idle.
         var settings = new NpgsqlConnectionStringBuilder(database.ConnectionString)
         {
             Pooling = true,

@@ -18,6 +18,9 @@ internal static class Blobs
         PersistenceAttemptTimeout = attempt ?? Transfer.AttemptTimeout,
         LeadershipCheckInterval = TimeSpan.FromDays(1),
 
+        // An open can read a whole transfer back over the same slow path.
+        OpenTimeout = Transfer.Bound,
+
         // No checkpoint starts before the close or the test.
         CheckpointAge = TimeSpan.FromDays(1),
         MemoryLimit = memory,
