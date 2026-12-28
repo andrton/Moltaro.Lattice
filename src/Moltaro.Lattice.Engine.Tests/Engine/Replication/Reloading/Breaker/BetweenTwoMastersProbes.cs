@@ -126,7 +126,7 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
                 }
             }
 
-            await using var free = await _child.Locks.AcquireExclusiveAsync("one", CancellationToken.None).AsTask().WaitAsync(Bound);
+            await ExpectFreeAsync(link);
         }
 
         var both = (await ReloadSchema.NotesOfAsync(_masters[0])).Intersect(await ReloadSchema.NotesOfAsync(_masters[1])).ToList();
@@ -149,10 +149,34 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
             _askedAgain++;
             await Eventually.HoldsAsync(() => link.Connections > connections,
                 () => $"The outcome of {id} is unknown, and no connection has ended: {Returning.Describe(_child)}.");
-            await Eventually.HoldsAsync(() => Returning.IsIn(_child, LatticeConnectionStateEnum.Connected, LatticeStatusReasonEnum.None),
-                () => $"The child does not follow its master again: {Returning.Describe(_child)}.");
+            await FollowsAsync();
         }
     }
+
+    // The child gets the lock from the master it is with. It is refused only when its connection ended since it was seen to
+    // follow, and it then makes another one: the number is read before that, so that it cannot count the other one already.
+    private async Task ExpectFreeAsync(FailingLink link)
+    {
+        while (true)
+        {
+            var connections = link.Connections;
+            await FollowsAsync();
+            try
+            {
+                await using var free = await _child.Locks.AcquireExclusiveAsync("one", CancellationToken.None).AsTask().WaitAsync(Bound);
+                return;
+            }
+            catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.Unavailable)
+            {
+                await Eventually.HoldsAsync(() => link.Connections > connections,
+                    () => $"The child was refused the lock, and no connection has ended: {Returning.Describe(_child)}. {exception.Message}");
+            }
+        }
+    }
+
+    private Task FollowsAsync() =>
+        Eventually.HoldsAsync(() => Returning.IsIn(_child, LatticeConnectionStateEnum.Connected, LatticeStatusReasonEnum.None),
+            () => $"The child does not follow its master again: {Returning.Describe(_child)}.");
 
     // The address leads to either master, and the connection the child has fails. The next ones may as well.
     private async Task LeadAsync(FailingLink link, Random random)
