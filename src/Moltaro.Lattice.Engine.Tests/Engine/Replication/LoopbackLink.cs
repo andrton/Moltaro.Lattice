@@ -15,7 +15,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 // master in order as well; when a side ends otherwise, the link resets the other. The link passes one
 // connection, resets every later one and keeps its port until it ends: a freed port can go to any
 // listener, which a child retrying it would then reach. So a child behind it that loses its master stays
-// without it. Every wait is bounded, and DisposeAsync ends everything the link runs.
+// without it. Every wait is bounded, and DisposeAsync ends everything the link runs. The output of a test
+// says which error of a socket ended a copy, since the nodes report only that a connection was lost.
 internal sealed class LoopbackLink : IAsyncDisposable
 {
     // The receive buffer of each socket of a link and of a peer of the tests (Peer), fixed before the
@@ -55,9 +56,9 @@ internal sealed class LoopbackLink : IAsyncDisposable
     // Each copy reads from its first socket and writes to its second until the token ends or a socket
     // fails; an exception of a socket or of the token ends the copy and so the link. A link whose socket
     // the system refuses fails with the state of the system in the message (ListenFailure): when it
-    // listens, at once; when it accepts the child or connects to the master, in DisposeAsync, as a copy
-    // that fails otherwise does. childEnded is called when the child has ended its connection in order, once
-    // the master has been told.
+    // listens, at once; when it accepts the child, connects to the master or has no buffer for a copy, in
+    // DisposeAsync, as a copy that fails otherwise does. childEnded is called when the child has ended its
+    // connection in order, once the master has been told.
     public LoopbackLink(Uri masterUri, Func<Socket, Socket, CancellationToken, Task> toChild,
         Func<Socket, Socket, CancellationToken, Task>? toMaster = null, Action? childEnded = null)
     {
@@ -192,8 +193,8 @@ internal sealed class LoopbackLink : IAsyncDisposable
                 throw new InvalidOperationException($"The link cannot connect the child to its master at {_master}: {exception.Message} {ListenFailure.Describe(exception)}", exception);
             }
 
-            var toMaster = RunCopyAsync(_toMaster, child, master);
-            var toChild = RunCopyAsync(_toChild, master, child);
+            var toMaster = RunCopyAsync("to the master", _toMaster, child, master);
+            var toChild = RunCopyAsync("to the child", _toChild, master, child);
 
             // A child that has closed refuses what is still sent to it, which the link can see before the end of that child:
             // how the child ended is what the copy from it tells.
@@ -252,16 +253,27 @@ internal sealed class LoopbackLink : IAsyncDisposable
     }
 
     // True when the copy ended because its sender ended its connection in order.
-    private async Task<bool> RunCopyAsync(Func<Socket, Socket, CancellationToken, Task> copy, Socket from, Socket to)
+    private async Task<bool> RunCopyAsync(string direction, Func<Socket, Socket, CancellationToken, Task> copy, Socket from, Socket to)
     {
         try
         {
             await copy(from, to, _ended.Token);
             return true;
         }
+        catch (SocketException exception) when (exception.SocketErrorCode == SocketError.NoBufferSpaceAvailable)
+        {
+            // The system ended the connection and no peer did, so nothing the nodes report after it is their doing.
+            throw new InvalidOperationException($"The link cannot copy {direction}: {exception.Message} {ListenFailure.Describe(exception)}", exception);
+        }
         catch (Exception exception) when (EndsAConnection(exception))
         {
             // The link was cut or ended, or a peer reset its connection.
+            if (exception is SocketException failure)
+            {
+                TestContext.Current.TestOutputHelper?.WriteLine(
+                    $"The copy of the link {direction} ended with the socket error {failure.SocketErrorCode} (native {failure.NativeErrorCode}).");
+            }
+
             return false;
         }
     }

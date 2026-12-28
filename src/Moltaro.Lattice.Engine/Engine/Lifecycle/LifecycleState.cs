@@ -40,8 +40,14 @@ internal readonly struct LifecycleState
         }
     }
 
-    // Closed or Faulted: a new read is refused (ThrowForRead).
-    public bool RefusesReads => (_word & (InstanceLifecycle.ClosedMark | InstanceLifecycle.FaultedMark)) != 0;
+    // Closed or Faulted: the instance serves nothing any more.
+    public bool HasEnded => (_word & (InstanceLifecycle.ClosedMark | InstanceLifecycle.FaultedMark)) != 0;
+
+    // The load of a child has ended and the next one is not served yet.
+    public bool IsReloading => (_word & InstanceLifecycle.ReloadingMark) != 0;
+
+    // Either of the two: a new read is refused (ReadRefusal).
+    public bool RefusesReads => (_word & (InstanceLifecycle.ClosedMark | InstanceLifecycle.FaultedMark | InstanceLifecycle.ReloadingMark)) != 0;
 
     // The public state: Closed when closed, otherwise Faulted when faulted, otherwise the phase.
     public LatticeDatabaseStateEnum State
@@ -57,11 +63,10 @@ internal readonly struct LifecycleState
         }
     }
 
-    // The refusal of a read: ObjectDisposedException after Closed, otherwise Unavailable after a fault.
-    // It returns when neither mark is set.
-    public void ThrowForRead()
+    // ObjectDisposedException after Closed, otherwise Unavailable after a fault. It returns when neither mark is set.
+    public void ThrowIfEnded()
     {
-        if (RefusesReads)
+        if (HasEnded)
         {
             throw ReadRefusal();
         }
@@ -76,11 +81,20 @@ internal readonly struct LifecycleState
         }
     }
 
-    // The refusal of an operation that needs the instance Ready, for a decision that returns it: the
-    // refusal of a read, then Unavailable before Ready. Null for a Ready instance that refuses nothing.
+    // The refusal of an operation that needs the database open and none of its data: a child that loads again answers it.
+    public void ThrowIfNotOpen()
+    {
+        if (!IsReloading || HasEnded)
+        {
+            ThrowIfNotReady();
+        }
+    }
+
+    // The refusal of an operation that needs the instance Ready, for a decision that returns it: that of an instance that
+    // has ended, then Unavailable before Ready. Null for a Ready instance that refuses nothing.
     public Exception? RefusalIfNotReady()
     {
-        if (RefusesReads)
+        if (HasEnded)
         {
             return ReadRefusal();
         }
@@ -93,8 +107,18 @@ internal readonly struct LifecycleState
         return null;
     }
 
-    // What ThrowForRead throws, for a state that refuses reads: ObjectDisposedException when closed,
-    // Unavailable otherwise.
-    public Exception ReadRefusal() =>
-        IsClosed ? new ObjectDisposedException(_owner.GetType().FullName) : InstanceLifecycle.FaultedRefusal();
+    // The refusal of a read that was refused: ObjectDisposedException when closed, Unavailable otherwise. A state read after
+    // the refusal tells its reason too: Closed and Faulted stay, and where neither is set the load of the read has ended,
+    // even if the child serves the next one by now.
+    public Exception ReadRefusal()
+    {
+        if (IsClosed)
+        {
+            return new ObjectDisposedException(_owner.GetType().FullName);
+        }
+
+        return IsFaulted
+            ? InstanceLifecycle.FaultedRefusal()
+            : new LatticeException(LatticeErrorEnum.Unavailable, "The child loads its database again from its master, which ended this read. Start it again: a new read waits for the new load.");
+    }
 }

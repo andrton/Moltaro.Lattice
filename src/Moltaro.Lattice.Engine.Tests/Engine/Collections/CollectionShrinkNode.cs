@@ -5,7 +5,6 @@ using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Roots;
 using Moltaro.Lattice.Storage.Values;
-using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Collections;
 
@@ -66,24 +65,24 @@ internal sealed class CollectionShrinkNode(EngineDatabase database, CountingNati
     public CollectionNativeSlot[] Observe(CollectionNativeSlot[] original)
     {
         CollectionNativeSlot[]? result = null;
-        Assert.True(SpinWait.SpinUntil(() => database.TryRunMaintenanceStep(parts =>
-            result = original.Select(slot => Read(parts.Arena, slot.Address)).ToArray()), Bound));
+        MaintenanceStep.Run(database, parts =>
+            result = original.Select(slot => Read(parts.Arena, slot.Address)).ToArray());
         return result!;
     }
 
     public (CollectionSlotOwnership Spare, CollectionNativeSlot Slot)[] SpareSnapshot()
     {
         (CollectionSlotOwnership, CollectionNativeSlot)[]? result = null;
-        Assert.True(SpinWait.SpinUntil(() => database.TryRunMaintenanceStep(parts => result =
-            parts.Arena.CollectionSlotOwnershipForTest().Select(spare => (spare, Read(parts.Arena, spare.Address))).ToArray()), Bound));
+        MaintenanceStep.Run(database, parts => result =
+            parts.Arena.CollectionSlotOwnershipForTest().Select(spare => (spare, Read(parts.Arena, spare.Address))).ToArray());
         return result!;
     }
 
     public bool TryMoveLookup(CollectionLookupShape shape, ArenaAddress destination)
     {
         var moved = false;
-        Assert.True(SpinWait.SpinUntil(() => database.TryRunMaintenanceStep(parts =>
-            moved = CompoundRelocation.TryMove(parts, shape.Handle, shape.Owner, Arena.RegionOf(destination), out _, out _)), Bound));
+        MaintenanceStep.Run(database, parts =>
+            moved = CompoundRelocation.TryMove(parts, shape.Handle, shape.Owner, Arena.RegionOf(destination), out _, out _));
         return moved;
     }
 
@@ -130,7 +129,7 @@ internal sealed class CollectionShrinkNode(EngineDatabase database, CountingNati
 
     public void ExpectNativeLedger(CollectionLookupShape[]? heldRoots = null, CollectionNativeSlot[]? movedOut = null)
     {
-        Assert.True(SpinWait.SpinUntil(() => database.TryRunMaintenanceStep(parts =>
+        MaintenanceStep.Run(database, parts =>
         {
             var arena = parts.Arena;
             var liveAddresses = new HashSet<ulong>();
@@ -231,7 +230,7 @@ internal sealed class CollectionShrinkNode(EngineDatabase database, CountingNati
                 counters.ClassSlackBytes, counters.PreparedBytes, counters.RetiredBytes));
             Assert.Equal((segments, reserve), (counters.Segments, counters.ReservedSegments));
             Assert.Equal(segments, allocator.Outstanding);
-        }), Bound));
+        });
     }
 
     private static void Walk(Arena arena, RootLayout layout, RootHandle handle, ArenaAddress root,
@@ -246,7 +245,7 @@ internal sealed class CollectionShrinkNode(EngineDatabase database, CountingNati
     {
         for (var turn = 0; turn < count; turn++)
         {
-            Assert.True(SpinWait.SpinUntil(database.TryRunMaintenanceTurn, Bound));
+            MaintenanceStep.RunTurn(database);
         }
     }
 

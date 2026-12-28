@@ -31,6 +31,9 @@ internal sealed class PositionClock
 
     private readonly TimeProvider _time;
 
+    // The clock of the next load of the child, with which the waits go on; null while this one is that of the last load.
+    private volatile PositionClock? _next;
+
     public PositionClock(ulong history, InstanceLifecycle lifecycle, TimeProvider? time = null)
     {
         History = history;
@@ -168,7 +171,16 @@ internal sealed class PositionClock
         Complete(taken);
     }
 
-    // After the database set a mark of the lifecycle, outside every lock: completes every target, so that each waiter
+    // For a child that loads again, once the lifecycle says so: the waits go on with the clock of the next load, whose
+    // history and leaderships they are decided with from now on.
+    public void ContinueWith(PositionClock next)
+    {
+        // Before the wake: a wait registered after it finds the next clock.
+        _next = next;
+        WakeAll();
+    }
+
+    // After the database changed the lifecycle, outside every lock: completes every target, so that each waiter
     // decides again (see the design).
     public void WakeAll()
     {
@@ -197,11 +209,19 @@ internal sealed class PositionClock
             return ValueTask.FromCanceled(cancellationToken);
         }
 
+        // Read after the state: a clock whose load has ended does not decide by the state of the next one.
+        if (state.IsReloading || _next is not null)
+        {
+            state.ThrowIfEnded();
+
+            return new ValueTask(WaitForLaterAsync(this, position, timeout, cancellationToken));
+        }
+
         state.ThrowIfNotReady();
 
         return SequenceToReach(position, Leaderships) <= sequence
             ? ValueTask.CompletedTask
-            : new ValueTask(WaitForLaterAsync(position, timeout, cancellationToken));
+            : new ValueTask(WaitForLaterAsync(this, position, timeout, cancellationToken));
     }
 
     private static LatticeException TimedOut(LatticePosition position, TimeSpan timeout) =>
@@ -264,27 +284,36 @@ internal sealed class PositionClock
         }
     }
 
-    // One registration for each line of leaderships it is decided with; its budget runs from the call, over all of them.
+    // One registration for each line of leaderships it is decided with, and for each clock, as a child that loads again has
+    // a new one; its budget runs from the call, over all of them.
     // One method, since a forwarded write waits here for its own position: a second asynchronous one adds 160 bytes to 616.
-    private async Task WaitForLaterAsync(LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
+    private static async Task WaitForLaterAsync(PositionClock clock, LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        var started = _time.GetTimestamp();
+        var started = clock._time.GetTimestamp();
 
         while (true)
         {
-            var leaderships = Leaderships;
-            var target = Enter(SequenceToReach(position, leaderships), out var observedAt);
+            while (clock._next is { } next)
+            {
+                clock = next;
+            }
+
+            // While the child loads again no publication reaches a target: the wait is decided once the load is served.
+            var reloading = clock._lifecycle.Read().IsReloading;
+            var leaderships = clock.Leaderships;
+            var sequence = clock.SequenceToReach(position, leaderships);
+            var target = clock.Enter(reloading ? ulong.MaxValue : sequence, out var observedAt);
 
             if (target is null)
             {
-                if (leaderships != Leaderships)
+                if (clock.HasMovedOn(leaderships, reloading))
                 {
                     continue;
                 }
 
                 // The sequence covered the target at its registration. Only the time it observed the
                 // published position can prove that its own budget was met.
-                Decide(position, timeout, started, observedAt, TimeSpan.Zero, cancellationToken);
+                clock.Decide(position, timeout, started, observedAt, TimeSpan.Zero, cancellationToken);
 
                 return;
             }
@@ -297,25 +326,25 @@ internal sealed class PositionClock
                     TimeSpan remaining;
 
                     // Reaching the target and observing an expired budget are ordered by the same gate.
-                    lock (_lock)
+                    lock (clock._lock)
                     {
                         reachedAt = target.ReachedAt;
-                        remaining = reachedAt.HasValue ? TimeSpan.Zero : timeout - _time.GetElapsedTime(started);
+                        remaining = reachedAt.HasValue ? TimeSpan.Zero : timeout - clock._time.GetElapsedTime(started);
                     }
 
-                    if (leaderships != Leaderships)
+                    if (clock.HasMovedOn(leaderships, reloading))
                     {
                         break;
                     }
 
-                    if (Decide(position, timeout, started, reachedAt, remaining, cancellationToken))
+                    if (clock.Decide(position, timeout, started, reachedAt, remaining, cancellationToken))
                     {
                         return;
                     }
 
                     try
                     {
-                        await target.Signal.Task.WaitAsync(PeerDeadline.TimerDelay(remaining), _time, cancellationToken).ConfigureAwait(false);
+                        await target.Signal.Task.WaitAsync(PeerDeadline.TimerDelay(remaining), clock._time, cancellationToken).ConfigureAwait(false);
                     }
                     catch (TimeoutException)
                     {
@@ -331,10 +360,16 @@ internal sealed class PositionClock
             }
             finally
             {
-                Leave(target);
+                clock.Leave(target);
             }
         }
     }
+
+    // Whether a registration was made by what no longer holds, so that the wait has to register again. A line is told from
+    // another by its object: each change of it brings a new one, and none that this clock had comes back to it, since
+    // another history has another clock.
+    private bool HasMovedOn(LeadershipLine leaderships, bool reloading) =>
+        leaderships != Leaderships || _next is not null || _lifecycle.Read().IsReloading != reloading;
 
     // GetElapsedTime rounds to TimeSpan ticks. Compare in timestamp units so the last timestamp at
     // or before the deadline and the first after it stay distinct.

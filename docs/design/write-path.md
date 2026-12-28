@@ -350,7 +350,17 @@ registers with the new line comes after that hold and keeps its target. Each com
 line it registered with to the one in force after it has read the evidence of its reach, and
 when they differ it decides again whether its position belongs to the new line: it ends with
 `HistoryMismatch` or registers again within the budget it began with. So none is reached by the same sequence of another leadership. A child that comes
-back to the same leaderships changes no wait.
+back to the same leaderships changes no wait. A line is told from another by its object: each
+change brings a new one, and none returns to a clock.
+
+A child that [loads again](milestone-1-engine-contract.md#loading-again) has a clock for each
+load. When the old load has ended, its clock is told the next one (`ContinueWith`) and completes
+every registered wait. Each goes on with the next clock and is decided again: it ends with
+`HistoryMismatch` when that clock has another history or a line the position does not belong
+to, and otherwise registers within the budget it began with. The new clock publishes while the
+load is still incomplete, so a wait registered during the reload has the target 2^64 - 1. Once
+the child is Ready all waits are completed once more and registered with their own target. So a
+wait succeeds only when the reads of the new load see its position.
 
 Close sets `Closed` in the lifecycle word first; from then on new reads, and new
 submissions to the forwarder of a child, are refused. Then it takes the read mark, and

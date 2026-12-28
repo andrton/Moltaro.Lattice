@@ -19,7 +19,7 @@ namespace Moltaro.Lattice.Engine.Child.Forwarding;
 // instance" gives the precedence each stage decides by. No lock of its own: the queue of a connection is PendingRequests.
 internal sealed class Forwarder
 {
-    private readonly PositionClock _clock;
+    private volatile PositionClock _clock;
     private readonly InstanceLifecycle _lifecycle;
     private readonly MemoryBudget _budget;
 
@@ -58,6 +58,12 @@ internal sealed class Forwarder
     {
         get => Volatile.Read(ref _generation);
         set => Volatile.Write(ref _generation, value);
+    }
+
+    // The clock of the load that this child has or gets, where a write waits for its application (OpenInstance.GoOnWith).
+    public PositionClock Clock
+    {
+        set => _clock = value;
     }
 
     // The child follows its master, and its writes go through the sender of the connection.
@@ -400,11 +406,9 @@ internal sealed class Forwarder
     private async ValueTask<LatticeWriteResult> AwaitReplyAsync(Task<ForwardedReply> outcome, UpdateReplies? updates, long estimate,
         BatchInputCharge? charge)
     {
-        ForwardedReply reply;
-
         try
         {
-            reply = await outcome.ConfigureAwait(false);
+            await outcome.ConfigureAwait(false);
         }
         finally
         {
@@ -412,18 +416,19 @@ internal sealed class Forwarder
             charge?.Dispose();
         }
 
-        if (reply.Refusal is { } refusal)
+        if (outcome.Result.Refusal is { } refusal)
         {
             throw refusal;
         }
 
-        var result = reply.Result!.Value;
-
         _testInputs?.BeforeChildApplicationWait?.Invoke();
-        await WaitForApplicationAsync(result).ConfigureAwait(false);
+        await WaitForApplicationAsync(outcome.Result.Result!.Value).ConfigureAwait(false);
+
+        // Read again from its task: a copy kept over the wait would add the bytes of a reply to every write.
+        var reply = outcome.Result;
 
         updates?.Apply(reply.Bits);
-        return result;
+        return reply.Result!.Value;
     }
 
     // A disconnected or expired lookup supplies no evidence. Cancelling a

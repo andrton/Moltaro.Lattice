@@ -14,6 +14,9 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
 {
     private const int Bytes = 4 * Transfer.LargeGroupBytes;
 
+    // The recovery wait of a master whose store does not come back.
+    private static readonly TimeSpan Away = TimeSpan.FromSeconds(10);
+
     public static TheoryData<string, int, int> Cuts => new()
     {
         { "batch_early", 32, 64 * 1024 },
@@ -39,7 +42,7 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
             proxy.Cut();
             proxy.BytesPerSecond = null;
             proxy.Restore();
-            await write.WaitAsync(TestWait.Bound);
+            await write.WaitAsync(Transfer.Bound);
             Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         }
 
@@ -52,7 +55,7 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
     public async Task A_large_write_whose_reply_is_lost_and_whose_store_stays_out_of_reach_reports_IndeterminateOutcome_and_is_stored_once(string store, int parts)
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);
-        await using (var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, store)))
+        await using (var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, store, Away)))
         {
             proxy.DropReplies();
             var write = WriteAsync(master, parts);
@@ -82,7 +85,8 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
         proxy.Cut();
 
         // The close may report that it could not release the store, which it no longer reaches.
-        await Record.ExceptionAsync(() => close.WaitAsync(TestWait.Bound));
+        var ended = await Record.ExceptionAsync(() => close.WaitAsync(TestWait.Bound));
+        Assert.False(ended is TimeoutException, "The close did not end.");
 
         Assert.Equal(0, await CountAsync($"{Store}.base"));
         await ExpectStoredAsync(Store, 1);
@@ -127,7 +131,9 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
         return (long)(await count.ExecuteScalarAsync())!;
     }
 
-    private static LatticeDatabaseOptions Options(string connectionString, string store) => new()
+    // A store that comes back has the bound of the tests for it: a slow path takes long to answer again, and to end the
+    // connection that was cut, which holds the store until then. An open reads the whole write back over the same path.
+    private static LatticeDatabaseOptions Options(string connectionString, string store, TimeSpan? recovery = null) => new()
     {
         DatabaseName = TestOptions.DatabaseName,
         PersistenceProvider = new LatticePostgreSqlProvider(connectionString, store),
@@ -143,7 +149,8 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
               ]
             }
             """),
-        PersistenceRecoveryTimeout = TimeSpan.FromSeconds(10),
+        PersistenceRecoveryTimeout = recovery ?? TestWait.Bound,
+        OpenTimeout = Transfer.Bound,
         LeadershipCheckInterval = TimeSpan.FromDays(1),
         CheckpointAge = TimeSpan.FromDays(1),
     };

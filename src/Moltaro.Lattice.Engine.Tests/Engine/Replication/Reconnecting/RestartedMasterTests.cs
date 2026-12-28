@@ -5,13 +5,13 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 
 // A durable master that was closed and opened again keeps nothing for the children it had: one that stands exactly at its
-// sequence goes on, and every other one needs a load.
+// sequence goes on, and every other one loads the database again.
 public sealed class RestartedMasterTests
 {
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task A_child_of_a_durable_master_that_was_opened_again_goes_on_when_it_lacks_nothing_and_needs_a_load_otherwise(bool lacksNothing)
+    public async Task A_child_of_a_durable_master_that_was_opened_again_goes_on_when_it_lacks_nothing_and_loads_again_otherwise(bool lacksNothing)
     {
         var (store, _) = await FailoverNodes.LedByAsync(1);
         await using var master = await FailoverNodes.OpenMasterAsync(store);
@@ -34,8 +34,8 @@ public sealed class RestartedMasterTests
         link.Refusing = false;
         if (!lacksNothing)
         {
-            await ResumeDecisionTests.ExpectNeedsALoadAsync(child, held: 2);
-            Assert.Equal([1, 2], KeysOf(child));
+            await ReloadsOf.ExpectAsync(child, link, again.Position);
+            Assert.Equal([1, 2, 3], KeysOf(child));
             return;
         }
 

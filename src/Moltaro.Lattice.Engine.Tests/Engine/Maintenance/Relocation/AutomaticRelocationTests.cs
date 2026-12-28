@@ -959,14 +959,14 @@ public sealed class AutomaticRelocationTests
     {
         var entityType = node.Set(target.Type).EntityType;
         var result = default(ArenaAddress);
-        Assert.True(node.TryRunMaintenanceStep(parts =>
+        MaintenanceStep.Run(node, parts =>
         {
             var tree = parts.Tables.Stored((uint)entityType.Id).Indexes[0].Tree;
             var address = tree.Root;
             result = new ArenaAddress((uint)(address >> 32), (uint)address);
             Assert.Equal(BlockKindEnum.IndexNode, parts.Arena.Header(result).Kind);
             Assert.False(parts.Arena.IsPrepared(result));
-        }));
+        });
         return result;
     }
 
@@ -989,10 +989,10 @@ public sealed class AutomaticRelocationTests
     }
 
     private static void Inspect(EngineDatabase node, Action<DatabaseParts> inspect) =>
-        Assert.True(SpinWait.SpinUntil(() => node.TryRunMaintenanceStep(inspect), Bound), "The writes lock did not become available.");
+        MaintenanceStep.Run(node, inspect);
 
     private static void RunTurn(EngineDatabase node) =>
-        Assert.True(SpinWait.SpinUntil(node.TryRunMaintenanceTurn, Bound), "No automatic turn was admitted.");
+        MaintenanceStep.RunTurn(node);
 
     private static void RunUntil(EngineDatabase node, Func<bool> reached, Action? checkTurn = null)
     {

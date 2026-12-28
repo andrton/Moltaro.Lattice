@@ -67,15 +67,16 @@ internal sealed class EntityTable
     // Offset 10,000; a larger round holds retired memory longer for nothing shown.
     public const int EntriesPerRound = 256;
 
-    private readonly Arena _arena;
+    // This, the next one, the clock, the primary index and the views are null once the load has ended (LetGo).
+    private Arena _arena;
 
-    private readonly RootTable _roots;
+    private RootTable _roots;
 
     private readonly ReadEpochs _epochs;
 
-    private readonly PositionClock _clock;
+    private PositionClock _clock;
 
-    private readonly PrimaryIndex _index;
+    private PrimaryIndex _index;
 
     // The primary keys of the entity type: their kind, their hash in the index, their equality, the key a
     // root stores and their form in the replication stream. Held by value, so that its fields lie in the
@@ -121,7 +122,7 @@ internal sealed class EntityTable
 
     // What a protected view reads a root through, one for all the tables. A read by key never loads it, so it
     // lies after _indexes.
-    private readonly ResidentViews _views;
+    private ResidentViews _views;
 
     // What the primary index holds, in bytes, and what it is building while it grows. For the publishing
     // thread and the counters.
@@ -137,18 +138,37 @@ internal sealed class EntityTable
     // (Entities.ChangePublisher.TryReserve).
     public bool HasUniqueIndex { get; }
 
-    // The secondary index of the given declaration of this entity type.
-    public SecondaryIndex IndexOf(LatticeIndex definition)
+    // Where the secondary index of the given declaration of this entity type stands in Indexes, the same in the table of
+    // every load.
+    public int PlaceOf(LatticeIndex definition)
     {
-        foreach (var index in _indexes)
+        for (var place = 0; place < _indexes.Length; place++)
         {
-            if (ReferenceEquals(index.Definition, definition))
+            if (ReferenceEquals(_indexes[place].Definition, definition))
             {
-                return index;
+                return place;
             }
         }
 
         throw new UnreachableException($"Index {definition.Name} does not belong to {EntityType.Name}.");
+    }
+
+    // Once the load has ended, when no read is inside and none enters any more: lets go of the data, which a set holds
+    // through this table until it has the next one, and a search that an application has begun for as long as it is kept
+    // (SecondaryIndex.LetGo). The clock goes too, since it leads to that of every load the child tries after this one. What
+    // says how the entities are laid out stays.
+    public void LetGo()
+    {
+        _arena = null!;
+        _roots = null!;
+        _clock = null!;
+        _index = null!;
+        _views = null!;
+
+        foreach (var index in _indexes)
+        {
+            index.LetGo();
+        }
     }
 
     // The live entities of the type: the entries of its primary index. Under the lock of the writes,
@@ -285,17 +305,24 @@ internal sealed class EntityTable
         throw new UnreachableException();
     }
 
-    // Reads the entity with the key into the copy: true when it exists, with the revision of the
-    // state copied; false when it does not. One lookup is enough: an insert publishes its entry before
+    // Reads the entity with the key into the copy, when it exists, with the revision of the
+    // state copied. One lookup is enough: an insert publishes its entry before
     // the position (arena-protocol.md, "What a read sees"), so a read that begins once its node has
     // reached a position finds every entity inserted up to it. ObjectDisposedException after the close.
-    public bool TryRead<TLookup, TCopy, TResult>(in TLookup key, ref TCopy copy, out LatticeRevision revision)
+    public ReadOutcomeEnum TryRead<TLookup, TCopy, TResult>(in TLookup key, ref TCopy copy, out LatticeRevision revision)
         where TLookup : struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
         var hash = LookupHash(key);
-        var protection = _epochs.Enter();
+        var protection = _epochs.TryEnter();
+
+        if (protection == ReadEpochs.Refused)
+        {
+            revision = default;
+
+            return OutcomeOfRefusal();
+        }
 
         try
         {
@@ -303,7 +330,7 @@ internal sealed class EntityTable
             {
                 revision = default;
 
-                return false;
+                return ReadOutcomeEnum.NotFound;
             }
 
             ref var entry = ref _roots.EntryOfSlot(slot);
@@ -311,7 +338,7 @@ internal sealed class EntityTable
             // The switch of the tests, after the read found its root and before it copies it.
             _epochs.OfferReadSwitch(new RootHandle(entry.Generation, slot));
 
-            return TryCopy<TCopy, TResult>(ref entry, ref copy, out revision, CancellationToken.None);
+            return TryCopy<TCopy, TResult>(ref entry, ref copy, out revision, CancellationToken.None) ? ReadOutcomeEnum.Found : ReadOutcomeEnum.NotFound;
         }
         finally
         {
@@ -319,18 +346,34 @@ internal sealed class EntityTable
         }
     }
 
+    // Of a read of one entity that the protection refused: the end of the instance is thrown, that of the load returned.
+    private ReadOutcomeEnum OutcomeOfRefusal()
+    {
+        _epochs.Lifecycle.Read().ThrowIfEnded();
+
+        return ReadOutcomeEnum.LoadEnded;
+    }
+
     // Before the first binding of a typed view, which does not hold an epoch. The lookup
     // still checks this same state when it enters the protection of reads.
-    public void CheckViewAvailability() => _epochs.Lifecycle.Read().ThrowForRead();
+    public void CheckViewAvailability() => _epochs.Lifecycle.Read().ThrowIfEnded();
 
-    // Takes one stamped root under its own epoch and holds that epoch while the viewer runs.
-    public bool TryView<TLookup, TState, TResult>(in TLookup key, TState state,
-        LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
+    // Takes one stamped root under its own epoch and holds that epoch while the viewer runs. The result is that of the
+    // viewer when the entity was found.
+    public ReadOutcomeEnum TryView<TLookup, TState, TResult>(in TLookup key, TState state,
+        LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, out TResult? result)
         where TLookup : struct
     {
         var hash = LookupHash(key);
-        var protection = _epochs.Enter();
+        var protection = _epochs.TryEnterView();
         Exception failure;
+
+        if (protection == ReadEpochs.Refused)
+        {
+            result = default;
+
+            return OutcomeOfRefusal();
+        }
 
         try
         {
@@ -340,7 +383,7 @@ internal sealed class EntityTable
             {
                 _epochs.OfferReadSwitch(default);
                 result = default;
-                return false;
+                return ReadOutcomeEnum.NotFound;
             }
 
             ref var entry = ref _roots.EntryOfSlot(slot);
@@ -349,14 +392,14 @@ internal sealed class EntityTable
             if (rootState != RootStateEnum.Live)
             {
                 result = default;
-                return false;
+                return ReadOutcomeEnum.NotFound;
             }
 
             var view = _views.Root(Layout, root, new RevisionParts(_clock.History, stamp, memberMark));
             try
             {
                 result = viewer(view, state);
-                return true;
+                return ReadOutcomeEnum.Found;
             }
             catch (Exception exception)
             {
@@ -375,16 +418,18 @@ internal sealed class EntityTable
     }
 
     // A new enumeration of the entity type under the read limits of the options, standing before its
-    // first step, with the highest number given to a lifetime so far as its mark.
+    // first step, with the highest number given to a lifetime so far as its mark. It begins outside the protection of
+    // reads, so its load can have ended: the first step of the pass is then refused, whatever its mark is.
     public EntityPass StartPass(ReadSettings settings) =>
-        new(EntityType.Name, new ReturnedKeys(Keys), settings, _roots.LastNumber);
+        new(EntityType.Name, _epochs, new ReturnedKeys(Keys), settings, _roots?.LastNumber ?? 0);
 
     // Reads the next entity of the enumeration into the copy and stages it in the pass, as
     // docs/design/arena-protocol.md, "An enumeration", says: true when there is one, which the caller
     // builds and then commits to the pass; false at the end. Each round enters the protection of reads and leaves
     // it, and a call holds nothing when it returns; a pass whose entity was not committed, because its
     // build failed, finds it again at its next step. ObjectDisposedException after the close, at every
-    // call; LatticeException with ReadLimitExceeded from a call that would exceed a read limit and from
+    // call, and LatticeException with Unavailable once the load the pass began in has ended;
+    // LatticeException with ReadLimitExceeded from a call that would exceed a read limit and from
     // every call after it (EntityPass). The token of an asynchronous enumeration ends the wait of a
     // round for a slot of the protection, and every look at a limit looks at it first (ReadLimits), so a
     // cancellation is reported before a limit is and takes effect between two rounds;
@@ -404,7 +449,9 @@ internal sealed class EntityTable
             while (true)
             {
                 PartSizes? room = null;
-                var protection = _epochs.Enter(cancellationToken);
+
+                // This table was taken before the protection of the pass admits the round, so both are of one load.
+                var protection = pass.Epochs.Enter(cancellationToken);
 
                 try
                 {
@@ -479,7 +526,7 @@ internal sealed class EntityTable
                 }
                 finally
                 {
-                    _epochs.Exit(protection);
+                    pass.Epochs.Exit(protection);
                 }
 
                 // Outside the protection: the room is counted against the memory limit, whose check looks at
@@ -507,7 +554,8 @@ internal sealed class EntityTable
     // into the copy, with the place past it, which the caller takes once it has built the entity, and what
     // only a walk needs staged, which it commits then (IndexSearch.Commit); a build that fails takes neither,
     // so the next step reads that entity again (SetOperations.Next). False at the end.
-    // ObjectDisposedException after the close, LatticeException with ReadLimitExceeded from a
+    // ObjectDisposedException after the close, LatticeException with Unavailable once the load of the index has
+    // ended, whichever load this table belongs to, and with ReadLimitExceeded from a
     // step that would exceed a read limit and from every step after it (ReadLimits). The token ends the wait
     // of a round for a slot of the protection, and every look at a limit looks at it first (ReadLimits), so
     // a cancellation is reported before a limit is; OperationCanceledException then. Allocates nothing but
@@ -540,9 +588,9 @@ internal sealed class EntityTable
     // A step of a search that has nothing to walk: one whose step before saw its end, which ends at the
     // sequence of that step. Kept apart from Step, whose frame holds the walk and the scratch of its
     // keys, which such a step needs neither of. It reads nothing of the arena, so it takes no slot of the
-    // protection of reads; it looks at the state the protection refuses by, so that a step after the close or
-    // the fault is refused as every step is and the search lets go of what it remembers, and it looks at the
-    // limits as every round does.
+    // protection of reads; it looks at what the protection refuses by, so that a step after the close, the
+    // fault or the end of the load is refused as every step is and the search lets go of what it remembers, and
+    // it looks at the limits as every round does.
     private bool StepWithoutWalk(SecondaryIndex index, ref IndexSearch search, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next, CancellationToken cancellationToken)
     {
         next = search.Place;
@@ -552,9 +600,10 @@ internal sealed class EntityTable
 
         try
         {
-            var state = _epochs.Lifecycle.Read();
+            var epochs = index.Epochs;
+            var state = epochs.Lifecycle.Read();
 
-            if (state.RefusesReads)
+            if (state.RefusesReads || epochs.HasEnded)
             {
                 search.RefuseForState(state);
             }
@@ -570,15 +619,16 @@ internal sealed class EntityTable
         }
     }
 
-    // Enters the protection of reads for a round of a step of the search. After the close, and once the
-    // database is faulted, every step fails here, so the search is over for good and lets go of what it
-    // remembers, as when a read limit fails it.
-    private int EnterProtection(ref IndexSearch search, CancellationToken cancellationToken)
+    // Enters the protection of the reads of the load the index belongs to, for a round of a step of the search. After the
+    // close, once the database is faulted and once that load has ended, every step fails here, so the search is over for
+    // good and lets go of what it remembers, as when a read limit fails it.
+    private static int EnterProtection(SecondaryIndex index, ref IndexSearch search, CancellationToken cancellationToken)
     {
-        if (!_epochs.TryEnter(cancellationToken, out var protection))
+        var protection = index.Epochs.TryEnter(cancellationToken);
+
+        if (protection == ReadEpochs.Refused)
         {
-            // A mark, once set, stays: the word read again refuses the read as well.
-            search.RefuseForState(_epochs.Lifecycle.Read());
+            search.RefuseForState(index.Epochs.Lifecycle.Read());
         }
 
         return protection;
@@ -643,7 +693,9 @@ internal sealed class EntityTable
                 var after = walked is null ? default : walked.Last;
                 var segments = walked is null ? default : walked.LastSegments;
                 var walk = new IndexWalk(index, key, full, search.Reverse, search.From, after, scratch, segments);
-                var protection = EnterProtection(ref search, cancellationToken);
+
+                // As in a pass: this table was taken before.
+                var protection = EnterProtection(index, ref search, cancellationToken);
 
                 try
                 {
@@ -794,7 +846,7 @@ internal sealed class EntityTable
                 }
                 finally
                 {
-                    _epochs.Exit(protection);
+                    index.Epochs.Exit(protection);
                 }
 
                 // The first entity of a lazy search by a full key, returned with its key, which is stored now

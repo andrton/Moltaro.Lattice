@@ -99,7 +99,7 @@ public sealed class OperationAdmissionTests
             var prepared = items.DeleteAsync(2L).AsTask();
             Assert.Equal(2, node.Counters.QueuedWrites);
             time.Advance(TimeSpan.FromMinutes(15));
-            Assert.True(node.TryRunMaintenanceTurn());
+            MaintenanceStep.RunTurn(node);
             Assert.Equal(LatticeOperationStateEnum.Pending, (await node.GetOperationStatusAsync(ids[0])).State);
             Assert.Equal(LatticeOperationStateEnum.Pending, (await node.GetOperationStatusAsync(ids[1])).State);
             var repeat = items.DeleteAsync(1L, ids[0]).AsTask();
@@ -114,7 +114,7 @@ public sealed class OperationAdmissionTests
             Assert.Equal(ids[1], executed.OperationId);
             Assert.Equal(executed.Position, node.Position);
             Assert.Equal([1, 1], storage.Commits.Select(commit => commit.Count));
-            Assert.True(node.TryRunMaintenanceTurn());
+            MaintenanceStep.RunTurn(node);
             await ExpectExpiredAsync(node, ids[0], 1L);
             await ExpectExpiredAsync(node, ids[1], 2L);
         }

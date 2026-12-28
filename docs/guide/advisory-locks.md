@@ -178,10 +178,9 @@ nothing. After the loss:
 1. Take the exclusive lock again before you write anything, and read the data
    again under it. The child
    [connects again by itself](replication.md#when-a-child-falls-behind-or-disconnects);
-   until then a lock request fails with `Unavailable`. If the child reports
-   `ReloadRequired`, [replace it](replication.md#when-a-child-has-to-load-again)
-   first: it will not connect by itself. A write without the lock
-   can overwrite the work of the next holder.
+   until then a lock request fails with `Unavailable`. It takes longer when the
+   child [has to load the database again](replication.md#when-a-child-loads-again).
+   A write without the lock can overwrite the work of the next holder.
 2. If a write was in flight,
    [look up its outcome](writes-and-outcomes.md#looking-up-a-write).
    - `Committed`: it was saved. Do not repeat the edit, or the update at the top
@@ -196,6 +195,9 @@ nothing. After the loss:
 
    `Unknown` can also mean that nobody could answer, because the child was
    disconnected again or PostgreSQL was unavailable. In that case ask again first.
+
+   If the lookup fails with `HistoryMismatch`, a `MemoryOnly` master was opened
+   again, and the write is gone with its database.
 
 A caller that waits for the lock of a silent child can give up before the lock
 is handed on, because `LockAcquisitionTimeout` is 30 seconds by default too. A

@@ -10,8 +10,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 
 // Whether a master lets a child that comes back go on from its position: only when what the child holds is a state this
-// master had, and everything after it is still there. Otherwise the child says ReloadRequired, serves what it has and
-// goes on asking. Two masters of one history and leadership are made of two copies of one store and one random half.
+// master had, and everything after it is still there. Otherwise the child loads the database of this master
+// (ReloadsOf). Two masters of one history and leadership are made of two copies of one store and one random half.
 public sealed class ResumeDecisionTests
 {
     private const uint Nonce = 7;
@@ -36,7 +36,7 @@ public sealed class ResumeDecisionTests
     // Two children are lost one change apart. The claim of the first ends with the age of the change it lacks, so the
     // tail begins with the next one: the first is one short of it, and the second lacks exactly its first change.
     [Fact]
-    public async Task A_child_whose_next_change_is_the_first_the_master_kept_resumes_and_one_that_lacks_the_change_before_it_needs_a_load()
+    public async Task A_child_whose_next_change_is_the_first_the_master_kept_resumes_and_one_that_lacks_the_change_before_it_loads_again()
     {
         var delivery = new ControlledTime();
         var timeout = TimeSpan.FromSeconds(30);
@@ -64,7 +64,8 @@ public sealed class ResumeDecisionTests
 
         // The one that is short asks first, while the master still holds the change after the one it lacks.
         shortLink.Refusing = false;
-        await ExpectNeedsALoadAsync(oneShort, held: 1);
+        await ReloadsOf.ExpectAsync(oneShort, shortLink, kept.Position);
+        Assert.Equal([1, 2, 3], KeysOf(oneShort));
         exactLink.Refusing = false;
         var pass = await ResumedAsync(exact, exactLink);
         await Eventually.AtAsync(exact, kept.Position);
@@ -100,9 +101,10 @@ public sealed class ResumeDecisionTests
         await ReplicationNodes.WaitForAcknowledgementAsync(master);
     }
 
-    // The first master wrote on after the store of the second one was copied: the same history and the same leadership.
+    // The first master wrote on after the store of the second one was copied: the same history and the same leadership. The
+    // child takes the load once it is not behind what the child has shown (Reloading.PositionWaitsOverAReloadTests).
     [Fact]
-    public async Task A_child_ahead_of_its_master_needs_a_load()
+    public async Task A_child_ahead_of_its_master_loads_again()
     {
         var store = await LedStoreAsync();
         var second = store.Copy();
@@ -116,14 +118,16 @@ public sealed class ResumeDecisionTests
 
         link.LeadTo(behind.ListenUri!);
         link.Cut();
+        await ReloadsOf.LoadsAgainAsync(link, refusedPass: 2);
+        await InsertAsync(behind, 3);
 
-        await ExpectNeedsALoadAsync(child, held: 2);
-        Assert.Equal(lost.Position, child.Position);
+        await ReloadsOf.ExpectAsync(child, link, lost.Position);
+        Assert.Equal([1, 3], KeysOf(child));
     }
 
     // As a MemoryOnly master that was opened again.
     [Fact]
-    public async Task A_child_of_another_history_needs_a_load()
+    public async Task A_child_of_another_history_loads_again()
     {
         await using var first = await OpenMasterAsync();
         await using var second = await OpenMasterAsync();
@@ -136,8 +140,8 @@ public sealed class ResumeDecisionTests
         link.LeadTo(second.ListenUri!);
         link.Cut();
 
-        await ExpectNeedsALoadAsync(child, held: 1);
-        Assert.Equal([1], KeysOf(child));
+        await ReloadsOf.ExpectAsync(child, link, second.Position);
+        Assert.Equal([2], KeysOf(child));
     }
 
     // The store failed over to a copy without the last change of the first master, taken while that master led or before.
@@ -146,7 +150,7 @@ public sealed class ResumeDecisionTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task A_child_whose_leadership_ended_before_its_sequence_or_is_unknown_to_its_master_needs_a_load(bool known)
+    public async Task A_child_whose_leadership_ended_before_its_sequence_or_is_unknown_to_its_master_loads_again(bool known)
     {
         var store = await LedStoreAsync();
         var earlier = store.Copy();
@@ -168,8 +172,8 @@ public sealed class ResumeDecisionTests
         link.LeadTo(next.ListenUri!);
         link.Cut();
 
-        await ExpectNeedsALoadAsync(child, held: 3);
-        Assert.Equal([1, 2, 3], KeysOf(child));
+        await ReloadsOf.ExpectAsync(child, link, next.Position);
+        Assert.Equal(KeysOf(next), KeysOf(child));
     }
 
     [Fact]
@@ -268,13 +272,6 @@ public sealed class ResumeDecisionTests
             Assert.True(TransactionsOf(earlier) is not { Length: > 0 } before || sent is not [var first, ..] || first <= before[^1] + 1,
                 "A change is missing between two connections.");
         }
-    }
-
-    // The row of a child that lacks too much, whose wait for a position goes on.
-    internal static async Task ExpectNeedsALoadAsync(EngineDatabase child, long held)
-    {
-        var waiting = child.WaitForPositionAsync(Ahead(child.Position, 100), ReplicationNodes.BeyondTheBound).AsTask();
-        await ExpectAwayAsync(child, LatticeStatusReasonEnum.ReloadRequired, held, waiting);
     }
 
     // A closed store in which one master wrote piece 1.

@@ -2,23 +2,9 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Replication;
 
-// What a master and a child require of each other's Hello before any data is sent. The handshake checks compatibility, not
-// identity: it authenticates nobody (milestone contract, "Replication transport and initial loading").
-//
-// The checks, in this order, the first that fails giving the reason:
-// - Format: the wire format, the layout format with its byte order, and the version of the case table
-//   are this node's. Two nodes whose case tables differ would hold different keys equal; two whose
-//   layouts or byte orders differ would read each other's roots wrongly. They are compared for equality
-//   only; nothing is converted. A name outside the rule of LatticeDatabaseOptions.DatabaseName is no name a node
-//   of this format sends.
-// - Name, on the master: a Hello whose name differs is not refused but answered with the HelloReply alone, before
-//   the checks below, so that a child of another database learns that the name differs, whatever it holds. The
-//   child compares the names after them and ends its open with both in the message (Engine.Child.MasterConnector).
-// - Role: a master accepts only a child, and a child only a master.
-// - Database, History, Schema: a child that comes back has to hold the master's database, in the master's history, with
-//   the master's schema; one that opens holds none. Whether the master can go on from its position is decided after
-//   these, under the lock of the writes (Engine.Children.Capture.Resume). A child requires of its master that it names a
-//   database, a history and a schema.
+// What a master and a child require of each other's Hello before any data is sent: that they go together, not who they are,
+// since it authenticates nobody. The first check that fails gives the reason. Their order, and why, is in
+// docs/design/milestone-1-engine-contract.md, "Replication transport and initial loading".
 internal static class HelloCheck
 {
     // The Hello of a node of this process: its identity and what it holds, with the formats of this
@@ -51,6 +37,11 @@ internal static class HelloCheck
             return RefuseReasonEnum.Role;
         }
 
+        if (child.SchemaFingerprint != default && child.SchemaFingerprint != master.SchemaFingerprint)
+        {
+            return RefuseReasonEnum.Schema;
+        }
+
         if (child.HoldsDatabase)
         {
             if (child.DatabaseId != master.DatabaseId)
@@ -61,11 +52,6 @@ internal static class HelloCheck
             if (child.History != master.History)
             {
                 return RefuseReasonEnum.History;
-            }
-
-            if (child.SchemaFingerprint != master.SchemaFingerprint)
-            {
-                return RefuseReasonEnum.Schema;
             }
         }
 

@@ -318,8 +318,13 @@ pauses, and never gives up while it is open. It names the position it has applie
 holds what the child lacks for up to `SlowPeerTimeout` and within the same byte limit as for
 a connected child, so a short interruption needs no load. When the
 master no longer holds it, or the child holds a state the master does not have, the child
-reports `ReloadRequired` and serves what it has: close it and open it again. Automatic reload
-is planned. See [coming back](milestone-1-engine-contract.md#coming-back).
+loads the whole database again, in the same instance: the objects an application holds stay
+usable. It serves its old data until the new load begins to arrive, then frees it and holds one
+arena at any time. Reads wait meanwhile until the reload has taken `ReloadReadTimeout`, and then fail
+until it is over. A child with too
+little memory for the database stops after a second attempt and is `Faulted` with the reason
+`Memory`. See [coming back](milestone-1-engine-contract.md#coming-back) and
+[loading again](milestone-1-engine-contract.md#loading-again).
 
 Once a child is open, each node waits up to its own `PeerSilenceTimeout` for
 the next byte from the other. The default is 30 seconds on a master and

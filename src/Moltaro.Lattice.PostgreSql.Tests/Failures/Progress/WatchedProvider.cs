@@ -2,16 +2,21 @@ using Moltaro.Lattice.TestSupport.Persistence;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 
-// A provider that passes everything to the store it is given and watches each commit and save of the base that
-// carries more bytes than the size given (WatchedCall). The session's reports of progress reach the engine as before.
+// A provider that passes everything to the store it is given and watches each commit and each save and move of the base
+// that carries more bytes than the size given (WatchedCall). The session's reports of progress reach the engine as before.
 internal sealed class WatchedProvider(ILatticePersistenceProvider store, long largerThan) : ILatticePersistenceProvider
 {
     private readonly TaskCompletionSource<WatchedCall> _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private volatile WatchedCall? _last;
 
     private int _calls;
 
     // The first call watched, once it has begun.
     public Task<WatchedCall> First => _first.Task;
+
+    // The call watched last, once it has begun.
+    public WatchedCall? Last => _last;
 
     // The calls watched so far.
     public int Calls => Volatile.Read(ref _calls);
@@ -29,6 +34,7 @@ internal sealed class WatchedProvider(ILatticePersistenceProvider store, long la
 
         var call = new WatchedCall();
         Interlocked.Increment(ref _calls);
+        _last = call;
         _first.TrySetResult(call);
         return call;
     }
@@ -67,6 +73,13 @@ internal sealed class WatchedProvider(ILatticePersistenceProvider store, long la
                 return true;
             });
         }
+
+        public override async ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken) =>
+            await EndingAsync(provider.Watch(state.Length), async () =>
+            {
+                await base.MoveBaseAsync(sequence, state, cancellationToken);
+                return true;
+            });
 
         private static async ValueTask<T> EndingAsync<T>(WatchedCall? call, Func<ValueTask<T>> run)
         {

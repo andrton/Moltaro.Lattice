@@ -114,10 +114,28 @@ public enum LatticeErrorEnum
     /// </para>
     /// <para>
     /// A child that has lost its master reports every write and lock request so until it is
-    /// connected again. It connects by itself, and goes on serving its reads meanwhile. Look at
-    /// <see cref="ILatticeDatabase.GetLocalStatus"/>: with
-    /// <see cref="LatticeStatusReasonEnum.ReloadRequired"/> the child has to be closed and opened
-    /// again.
+    /// connected again. It connects by itself, and goes on serving its reads meanwhile. Two reasons of
+    /// <see cref="ILatticeDatabase.GetLocalStatus"/> need you: with
+    /// <see cref="LatticeStatusReasonEnum.MasterRefused"/>, let the child reach the right master, and
+    /// with <see cref="LatticeStatusReasonEnum.SchemaChanged"/>, close the child and open a new one.
+    /// </para>
+    /// <para>
+    /// A child that was away for too long loads the whole database again by itself. Reads report this
+    /// error once that load has taken longer than
+    /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>, and a write or a lock request reports it
+    /// at once and was not executed. An enumeration or a search that began before the load reports it at
+    /// its next step: begin it again.
+    /// </para>
+    /// <para>
+    /// The child becomes ready again by itself, except in these cases, which
+    /// <see cref="ILatticeDatabase.GetLocalStatus"/> shows. It is
+    /// <see cref="LatticeDatabaseStateEnum.Faulted"/>: close it and open a new one. Its reason is
+    /// <see cref="LatticeStatusReasonEnum.MasterRefused"/> or
+    /// <see cref="LatticeStatusReasonEnum.SchemaChanged"/>: do as the text of that reason says. The reason
+    /// <see cref="LatticeStatusReasonEnum.ViewCallback"/> does not go away: a view callback of the
+    /// application does not return. Or the reason <see cref="LatticeStatusReasonEnum.ReloadFailed"/> does
+    /// not go away: the <see cref="Exception.InnerException"/> of a read that reports this error is then
+    /// what ended the load.
     /// </para>
     /// </remarks>
     Unavailable = 9,
@@ -151,12 +169,22 @@ public enum LatticeErrorEnum
     /// position and read what the database holds now.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// A child that has lost its master may itself hold the replaced database. Before you drop the
-    /// position, look at <see cref="ILatticeDatabase.GetLocalStatus"/>: unless the child is
-    /// connected, wait on another node, or on a new child. Positions of different histories are
-    /// never compared. A store remembers the last 1,000 times a master opened it and wrote
-    /// something, the current one among them. A master refuses a position from before them as
-    /// well, though its write was not lost.
+    /// position, look at <see cref="ILatticeDatabase.GetLocalStatus"/>: unless the child is ready and
+    /// connected, wait on another node, or until this one is. A child whose master has
+    /// another schema (<see cref="LatticeStatusReasonEnum.SchemaChanged"/>) does not connect again while
+    /// the master has that schema: close the child, open a new one and wait there. Positions of
+    /// different histories are never compared. A store remembers the last 1,000 times a master opened
+    /// it and wrote something, the current one among them. A master refuses a position from before them
+    /// as well, though its write was not lost.
+    /// </para>
+    /// <para>
+    /// Through a child a new write can end in this error too, not only a repeat: the child loaded a
+    /// database of another history, as after a restart of an in-memory master, while the call was under
+    /// way. The new write was not executed. Read again what it depends on, and submit it as a new write if
+    /// it is still wanted.
+    /// </para>
     /// </remarks>
     HistoryMismatch = 12,
 

@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport.Lanes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -13,9 +14,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 public sealed class LyingChildrenProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Peers = Number("LATTICE_BREAKER_PEERS", 100);
+    private static readonly int Peers = LongRun.Number("LATTICE_BREAKER_PEERS", 100);
 
-    private static readonly int Seed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int Seed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     private static readonly TimeSpan PeerTimeout = TimeSpan.FromSeconds(3);
 
@@ -222,9 +223,6 @@ public sealed class LyingChildrenProbes(ITestOutputHelper output)
         _ = master.TryRunMaintenanceStep(parts => kept = (parts.Delivery.CursorCount, parts.Delivery.ClaimCount, parts.Delivery.PendingBytes));
         return kept;
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 
     private sealed record Lie(int Seed, int End, int Stay);
 }

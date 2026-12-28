@@ -433,6 +433,59 @@ public sealed class LatticeDatabaseOptionsTests
         LongestReconnectPause = longest,
     };
 
+    // Only a child reloads, and either role refuses what no child could use. Zero is a value of its own: a read does not
+    // wait for the reload at all.
+    [Theory]
+    [InlineData(LatticeRoleEnum.Master, true)]
+    [InlineData(LatticeRoleEnum.Master, false)]
+    [InlineData(LatticeRoleEnum.Child, false)]
+    public void A_reload_makes_reads_wait_for_two_seconds_by_default_and_zero_through_one_day_are_valid_on_both_roles(LatticeRoleEnum role, bool listening)
+    {
+        Assert.Equal(TimeSpan.FromSeconds(2), new LatticeDatabaseOptions().ReloadReadTimeout);
+        var tick = TimeSpan.FromTicks(1);
+        var day = TimeSpan.FromDays(1);
+
+        foreach (var timeout in new[] { TimeSpan.Zero, tick, tick + tick, day - tick, day })
+        {
+            ReloadOptions(role, listening, timeout).Validate();
+        }
+    }
+
+    [Theory]
+    [InlineData(LatticeRoleEnum.Master, true)]
+    [InlineData(LatticeRoleEnum.Master, false)]
+    [InlineData(LatticeRoleEnum.Child, false)]
+    public async Task A_wait_of_a_read_for_a_reload_below_zero_or_above_one_day_is_refused_at_validation_and_at_open_on_both_roles(LatticeRoleEnum role, bool listening)
+    {
+        var tick = TimeSpan.FromTicks(1);
+        foreach (var timeout in new[] { -tick, Timeout.InfiniteTimeSpan, TimeSpan.MinValue, TimeSpan.FromDays(1) + tick, TimeSpan.MaxValue })
+        {
+            var options = ReloadOptions(role, listening, timeout);
+            var refusals = new[]
+            {
+                Assert.Throws<LatticeException>(options.Validate),
+                await Assert.ThrowsAsync<LatticeException>(() => LatticeDatabase.OpenAsync(options).AsTask().WaitAsync(TestWait.Bound)),
+            };
+
+            Assert.All(refusals, refusal =>
+            {
+                Assert.Equal(LatticeErrorEnum.InvalidConfiguration, refusal.Error);
+                Assert.Contains(nameof(LatticeDatabaseOptions.ReloadReadTimeout), refusal.Message);
+            });
+        }
+    }
+
+    private static LatticeDatabaseOptions ReloadOptions(LatticeRoleEnum role, bool listening, TimeSpan timeout) => new()
+    {
+        DatabaseName = TestOptions.DatabaseName,
+        Role = role,
+        PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+        Schema = role == LatticeRoleEnum.Master ? Schema : null,
+        ListenUri = listening ? Master : null,
+        MasterUri = role == LatticeRoleEnum.Child ? Master : null,
+        ReloadReadTimeout = timeout,
+    };
+
     // The open timeout (LatticeDatabaseOptions.OpenTimeout): 30 seconds by default, finite and positive, and
     // checked by Validate for every role: a child waits for its master by it, and a master bounds by it its
     // own open, the lookup of its host name and the wait of a connected child for its turn to load.

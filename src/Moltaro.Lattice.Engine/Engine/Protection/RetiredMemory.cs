@@ -115,6 +115,9 @@ internal sealed class RetiredMemory
         _bytesPerLook = arena.SegmentSize;
     }
 
+    // The protection of the reads that hold back what is retired.
+    public ReadEpochs Epochs => _epochs;
+
     internal Action<RetiredKindEnum>? BeforeRetirement { get; init; }
 
     internal Action? AfterMaintenanceMutation { get; init; }

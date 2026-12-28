@@ -1,0 +1,81 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies;
+
+// A child made by hand that blocks the thread of the test and allocates nothing while it sends and receives, so that what
+// the process allocates meanwhile is its master's. Every wait ends by the bound of the tests.
+internal sealed class BlockingChild : IDisposable
+{
+    private readonly Socket _socket = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
+    {
+        NoDelay = true,
+        ReceiveTimeout = (int)Bound.TotalMilliseconds,
+        SendTimeout = (int)Bound.TotalMilliseconds,
+    };
+
+    private readonly byte[] _received = new byte[2 * Protocol.MaxFrame];
+
+    private int _start;
+
+    private int _end;
+
+    public BlockingChild(Uri master, WireFrame hello)
+    {
+        _socket.Connect(new IPEndPoint(IPAddress.Parse(master.Host), master.Port));
+        Send(hello.Bytes);
+    }
+
+    public void Send(byte[] frames) => Assert.Equal(frames.Length, _socket.Send(frames));
+
+    // The payload of the next frame of the kind, until the next receive; the frames before it are dropped.
+    public ReadOnlySpan<byte> Receive(FrameKindEnum kind)
+    {
+        // The timeout of the socket begins again with each heartbeat of a master that never answers.
+        var began = Stopwatch.GetTimestamp();
+
+        while (true)
+        {
+            Assert.True(Stopwatch.GetElapsedTime(began) < Bound, "The master did not send the frame the test waits for.");
+            Fill(WireFrame.HeaderSize);
+            var frame = WireFrame.HeaderSize + BinaryPrimitives.ReadInt32LittleEndian(_received.AsSpan(_start + 12));
+            Fill(frame);
+
+            var bytes = _received.AsSpan(_start, frame);
+            _start += frame;
+            if ((FrameKindEnum)BinaryPrimitives.ReadUInt16LittleEndian(bytes[6..]) == kind)
+            {
+                return bytes[WireFrame.HeaderSize..^Protocol.CheckSize];
+            }
+        }
+    }
+
+    public void Dispose() => _socket.Dispose();
+
+    // Receives until the buffer holds the bytes from the start of the next frame.
+    private void Fill(int bytes)
+    {
+        if (_start + bytes > _received.Length)
+        {
+            _received.AsSpan(_start, _end - _start).CopyTo(_received);
+            _end -= _start;
+            _start = 0;
+        }
+
+        while (_end - _start < bytes)
+        {
+            var read = _socket.Receive(_received.AsSpan(_end));
+            if (read == 0)
+            {
+                Assert.Fail("The master ended the connection.");
+            }
+
+            _end += read;
+        }
+    }
+}

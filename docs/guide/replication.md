@@ -76,13 +76,20 @@ A child keeps trying to reach its master for `OpenTimeout`, 30 seconds by defaul
 be started first. If it reaches nothing or receives nothing in that time, opening fails with
 `Unavailable`. A load that keeps arriving is not ended by the timeout, however slowly it
 arrives: the timeout counts only while the child waits for the next byte, and every byte
-starts it again. If the child cannot hold the initial state, or the master drops it
+starts it again. The master has a limit of its own, though: if a load takes longer than its
+`SlowPeerTimeout`, also 30 seconds, and your application writes meanwhile, the master ends the
+load. For a database that takes so long to load, raise `SlowPeerTimeout` on the master, and
+`OperationRetention` with it ([delivery settings](#delivery-settings-on-the-master)).
+
+If the child cannot hold the initial state, or the master drops it
 for falling behind during the load, opening fails with `Unavailable`; try again after the
-burst of writes.
+burst of writes. If it fails again and again,
+[give the load more room](#when-a-load-cannot-keep-up-with-your-writes).
 
 A child requires `MemoryOnly`. When an open child is short of memory or root slots, it pauses
 at the next change, serves local reads at the position it has applied, and resumes in order
-when capacity returns.
+when capacity returns. A child that has to load the whole database again
+[needs the memory for it](#a-child-with-too-little-memory).
 
 ## When the other end goes quiet
 
@@ -138,23 +145,30 @@ of its own timeout. Values from three milliseconds to one day are accepted; othe
 Suppose the network between the nodes fails for a few seconds. The child connects again by itself
 and goes on from the last change it has applied. It loads nothing, and you do nothing. It tries at
 once, then after pauses that grow from 100 milliseconds to 5 seconds, for as long as it is open.
-After a longer outage or a restart of the master you may have to replace the child:
+After a longer outage or a restart of the master it may have to
+[load the whole database again](#when-a-child-loads-again), by itself too. Only the last five
+rows need you:
 
 | What happened | What the child does |
 | --- | --- |
 | The network was gone for less than about 30 seconds | It goes on, unless more was written than `PendingDeliveryByteLimit` allows. |
-| The network was gone for a minute, or an hour | It goes on if nothing was written meanwhile. Otherwise it reports `ReloadRequired`. |
-| A durable master was restarted | It goes on if it has every change and nobody writes before it is back. Otherwise it reports `ReloadRequired`. On a busy database, expect that. |
-| A `MemoryOnly` master was restarted | It reports `ReloadRequired`: the master started a new database. |
+| The network was gone for a minute, or an hour | It goes on if nothing was written meanwhile. Otherwise it loads again. |
+| A durable master was restarted | It goes on if it has every change and nobody writes before it is back. Otherwise it loads again. [On a busy database, expect that](#when-a-child-loads-again) of all children at once. |
+| A `MemoryOnly` master was restarted | It loads the new database, which is empty at first: the restart lost the old data. |
+| PostgreSQL failed over and lost writes the child holds | It loads again. |
+| A proxy between the nodes closed the connection normally | It loads again if anything was written meanwhile: the master takes the child for closed and keeps nothing for it. |
+| It has to load again, and more is written during a load than the master keeps for it | It begins the load again and again. Its status goes round `Loading`, `CatchingUp`, `Connecting` with `ConnectionLost`. [Give it more room](#when-a-load-cannot-keep-up-with-your-writes). |
+| Its loads fail one after the other, though the master answers | It reports `ReloadFailed` and goes on trying. [Find the cause](#when-the-reason-is-reloadfailed). |
+| The master was opened with a new schema | It reports `SchemaChanged`. [Open a new child](#when-the-master-has-another-schema). |
 | The master moved to another address | It keeps trying the old one. Open a new child with the new `MasterUri`. |
-| Its address now leads to a database of another name | It reports `MasterRefused`. |
+| Its address now leads to a database of another name | It reports `MasterRefused`. [Correct it](#when-the-master-refuses-the-child). |
 
-Until the child is back it is `Ready` and `Disconnected`:
+Until the child is back, or begins to load, it is `Ready` and `Disconnected`:
 
 | What you call on a disconnected child | What happens |
 | --- | --- |
 | A read | It answers from what the child has, which may be stale. |
-| `WaitForPositionAsync` | It keeps waiting. It succeeds if the child is back in time, and otherwise fails with `SynchronizationTimeout` instead of letting you read older data as current. |
+| `WaitForPositionAsync` | It keeps waiting. It succeeds if the child is back in time, and otherwise fails with `SynchronizationTimeout` instead of letting you read older data as current. A position from a database the child has not loaded yet fails at once with `HistoryMismatch`: wait again once the child is `Ready` and `Connected`, or on another node. |
 | A write, or a lock | It fails with `Unavailable`. Nothing was executed. Try again when the child is connected. |
 | `GetOperationStatusAsync` | It answers `Unknown`. Ask again when the child is connected. |
 
@@ -169,45 +183,153 @@ A new connection does not carry on what was under way when the old one ended:
 - **A lock.** It is lost, and connecting again does not bring it back.
   [Take it again](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent) before you go on.
 
-### When a child has to load again
+### When a child loads again
 
 While a child is away, the master keeps the changes it misses: for 30 seconds (`SlowPeerTimeout`),
 and up to `PendingDeliveryByteLimit`. The same limits hold for a connected child that is slow. Past
 them the master disconnects it. The other children go on.
 
-When the master no longer has what the child lacks, only a new load helps. The child then reports
-`Disconnected` with the reason `ReloadRequired`. It still answers reads, but they are stale and stay
-so: the child does not load again by itself yet. Watch for this reason, for example in a health
-check:
+When the master no longer has what the child lacks, the child loads the whole database again. You
+do nothing, and the objects your application holds, such as sets, indexes and batches, stay usable.
+But for the time of the load this node cannot answer, because a child never holds two copies of the
+database:
 
-```csharp
-var needsNewChild = child.GetLocalStatus().Reason == LatticeStatusReasonEnum.ReloadRequired;
-```
+| | Its old data, until the new data begins to arrive | The load |
+| --- | --- | --- |
+| Status | `Ready`, `Disconnected`, reason `ReloadRequired` | `Loading`, then `CatchingUp` |
+| A read | It answers at once. What it returns is stale. | It waits and answers from the new data. Once the load has taken two seconds (`ReloadReadTimeout`), reads fail with `Unavailable` at once until it is over. |
+| An enumeration or a search already under way | It goes on. | Its next step fails with `Unavailable`. Begin it again. |
+| `WaitForPositionAsync` | It keeps waiting. A position from a database the child has not loaded yet fails at once with `HistoryMismatch`: wait again once the child is `Ready` and `Connected`, or on another node. | It keeps waiting, and succeeds once the child is `Ready` with that position. If the new data does not hold that write, it fails with `HistoryMismatch`, or after a failover possibly with `SynchronizationTimeout` ([reading your own writes](reading.md#reading-your-own-writes)). |
+| A write, or a lock | It fails with `Unavailable` at once. Nothing was executed. | The same. |
 
-Until you replace the child, no wait for a newer position on it succeeds. Most take their full time,
-10 seconds by default, before they fail; one for a position of a new database fails at once with
-`HistoryMismatch`. Replace it like this:
-
-1. If a write was in flight, keep its operation ID and its inputs, outside the process if you
-   will restart it.
-2. Dispose the child and open a new one with the same options. It loads the current data.
-   If the database comes from dependency injection, restart the process: it opens a new child.
-3. Check the outcome of that write on the new child. If the lookup fails with `HistoryMismatch`, the
-   master started a new database and the write is gone with the old one. Read what the database
-   holds now and decide whether to make it again.
+After the load a child can hold less than before: a new database when a `MemoryOnly` master was
+opened again, or a store that lost writes in a failover. If a write was in flight, look up its
+outcome once the child is `Ready`. If the lookup fails with `HistoryMismatch`, the master started a
+new database and the write is gone with the old one. Read what the database holds now and decide
+whether to make it again.
 
 [ReconnectSample.cs](../../src/Moltaro.Lattice.Samples/Replication/ReconnectSample.cs) shows a child
-that loses its master and is then replaced.
+that loses its master and loads from the next one.
 
-A child has to load again when:
+**How long your application can stand still.** A read that waits holds its thread. In a web application
+each new request that reads takes another thread, until none is left for anything else. For the time of
+`ReloadReadTimeout`, two seconds by default, the whole application can stand still, its health check
+included. A longer value lengthens exactly that. The time is one for the whole load, and not for each
+read, so when it is up, the application answers again: requests that need no database as always, and
+reads with an error that you can turn into "try again in a moment".
 
-- the child was away longer than the limits allow, and changes were made meanwhile;
-- a `MemoryOnly` master was opened again, since it starts a new database;
-- a durable master was opened again, and the child lacked a change or somebody wrote before it was
-  back;
-- PostgreSQL failed over and lost writes that the child holds;
-- the child connects through a proxy that closes the connection normally when the child is cut off.
-  The master then takes the child for closed and keeps nothing for it.
+With the default, a health check that gives up after one second can miss once. Let it act only on
+several misses in a row. If you cannot accept that the application stands still for so long, set a
+smaller value, or zero, with which reads fail at once while the child loads.
+
+A load that ends within that time is only a short pause for your callers. How long yours takes depends
+on the size of the database and on the network between the nodes.
+
+Measured with small entities (users, each in three indexes) on a machine with 16 cores that ran both
+nodes, so without a network between them:
+
+| Entities | Their memory in the child | It loads again: time without data | It opens in a new process |
+| --- | --- | --- | --- |
+| 10,000 | 3 MB | 0.03 to 0.25 seconds | 0.4 seconds |
+| 121,000 | 32 MB | 0.6 seconds | 2 seconds |
+| 1,000,000 | 263 MB | 5.5 seconds | 7 seconds |
+
+A child with 4 processors took as long as one with 16, at both larger sizes. The first open of a
+process takes longer because .NET still compiles and optimizes the code of the load while it runs. So
+if your child opens in less than two seconds, a later load normally fits into the default.
+
+Interpolated from this table, and not measured: with such entities a load of up to about 360,000 fits
+into the default of two seconds, and one of about 180,000 into one second.
+
+Most of the time passes after the data has arrived, while the child builds its indexes: more indexes
+or a slower processor lengthen it.
+
+Raise the value only when your database takes a little longer to load than the default, and your
+callers would rather wait than get an error. Before you read in a background worker, let it wait with
+`WaitForPositionAsync` for the position it needs: this holds no thread, and you can give it as long as
+the load may take. A worker that depends on no write checks that `database.State` is `Ready` before it
+reads.
+
+**Behind a load balancer.** If other nodes can answer, take this one out while it loads. Let the
+health check of the load balancer ask for the state:
+
+```csharp
+app.MapGet("/health/ready", (ILatticeDatabase database) =>
+    database.State == LatticeDatabaseStateEnum.Ready
+        ? Results.Ok()
+        : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
+```
+
+and set `ReloadReadTimeout` to `TimeSpan.Zero`, so that a request that still arrives fails at once
+and can go to another node, and the health check always gets its answer. Use this check only to take
+the node out of the load balancer. A check that restarts the process would end the load, and it would
+begin again from the start.
+
+**When you restart the master of a busy database,** expect all its children to load at the same time.
+Each finds the master at most 5 seconds after it is open. Until then it answers reads from its old
+data, and during its load it cannot answer. The master answers as soon as it is open. In the
+measurement above, ten children that loaded at once were all back after 0.8 seconds with 121,000
+entities, and after 7.4 seconds with 1,000,000. Between machines, add the time to send the whole
+database once to each child. So restart the master when few requests come, or let your load balancer
+send them to the master meanwhile.
+
+**Do not call the database in a view callback.** The load waits until every `TryView` callback on
+the child has returned, because the callback reads the old data. The status then says `ViewCallback`,
+and there is no time limit. The time of `ReloadReadTimeout` runs meanwhile, so a callback that takes
+long makes other reads fail. A callback that reads the same database waits for the load, which waits
+for the callback, until that time is up and ends the read.
+
+### When a load cannot keep up with your writes
+
+Your application goes on writing while a child loads, and the master keeps each change for the child
+until the load is over. When that is more than `PendingDeliveryByteLimit`, or when the load takes
+longer than `SlowPeerTimeout`, the master gives the child up, and the load begins from the start. If
+your application writes as much as before, the next load ends in the same way. Such a child does not
+catch up. It falls further and further behind its master.
+
+You see it in the status of the child, which goes round in a circle: `Loading`, `CatchingUp`, then
+`Connecting` with the reason `ConnectionLost`, although the network is fine. In between it can be
+`Ready` for a moment, with data that is already some seconds old. A child that opens for the first
+time meets the same limits, and its load takes longer in a new process: its open fails with
+`Unavailable`, or it succeeds and the child then goes round in the same way. The status of the master tells you which of the two limits it is:
+
+| `PendingDeliveryBytes` on the master | What to raise on the master |
+| --- | --- |
+| It climbs to `PendingDeliveryByteLimit`, falls to nearly zero and climbs again. | `PendingDeliveryByteLimit`. Take twice what your application writes in the time of a load: at 10 MB a second and a load of 5 seconds, 100 MB. The master needs that memory beside its `MemoryLimit`, and only while a child is behind. |
+| It falls to nearly zero well before that limit, about 30 seconds after the load began. | `SlowPeerTimeout`, to more than a load takes, and `OperationRetention` with it. |
+
+How fast `PendingDeliveryBytes` climbs during a load is how much your application writes.
+
+With a `PendingDeliveryByteLimit` of 32 MiB, which is the default from a `MemoryLimit` of 160 MiB on,
+and the users of the [table above](#when-a-child-loads-again), whose changes take about 180 bytes each:
+
+| Entities | Measured: the child is back after one load at | Measured: it does not come back at | Computed, not measured: a load just fits at |
+| --- | --- | --- | --- |
+| 121,000 | 100,000 changes a second, the most that was tried | not reached | about 330,000 changes a second |
+| 1,000,000 | 10,000 changes a second | 50,000 changes a second | about 34,000 changes a second |
+
+The computed numbers are an upper bound, because writes make a load slower. Plan for half of them at
+most. Larger changes, a slower processor and the network between your nodes lower all of them. With the
+limit raised to 185 MiB, twice what was written during a load, the child with 1,000,000 users was back
+after one load at 100,000 changes a second too.
+
+A master takes new options only when you open it again. A durable master keeps its data over that, but
+on a busy database all its children then load again. A `MemoryOnly` master loses all of its data, so do
+not open it again for this alone: set the larger limit for its next start. Until then, let the child
+load while your application writes less, for example after a nightly import instead of during it.
+
+A child that has been open tries again by itself, at most 5 seconds after each load that ended, and is
+back with the first one that fits. A child whose first open failed does not try again: open it once
+more when fewer writes come.
+
+### A child with too little memory
+
+A load needs as much memory as the open of a child. If the database has grown since, it may no
+longer fit. The child then frees everything and tries once more. When that fails too, it stops: it is
+`Faulted` with the reason `Memory`, every call fails at once with `Unavailable`, and it tries nothing
+again, because the next load would fail in the same way. Raise `MemoryLimit`, or give the process
+more memory. Then close the child and open a new one; if the database comes from dependency
+injection, restart the process.
 
 ### When the master refuses the child
 
@@ -217,22 +339,66 @@ address, the name or the version. The child asks again every 5 seconds, so it co
 once the master accepts it. If the mistake is in the options of the child, open it again with the
 right ones.
 
-If a child stays `Disconnected` with any reason other than `MasterRefused` or `ReloadRequired`, it
-has not got a usable answer from a master since. The reason says how the connection ended, not why
-the child is not back. Check the address, the port and whether the master runs. If it does, compare
-the versions of Lattice on both nodes: a master of a very different version cannot read what the
-child asks, and hangs up without an answer.
+### When the master has another schema
+
+Suppose you deploy a new version of your application, and it opens a `MemoryOnly` master with a changed
+schema. (A durable master refuses a changed schema when it opens, so there you meet this only after a
+move to a new store.) A child keeps the schema it was opened with, so it cannot load the new database.
+It reports `SchemaChanged` and serves its old data, which is stale. Close it and open a new one: it
+takes the schema of the master. If your application uses entity classes, the process of the child needs
+the new version of them too, so deploy the new version there as well.
+
+If you roll the master back instead, you do nothing. The child asks again every 5 seconds and, once the
+old schema is back, loads the database of that master by itself.
+
+### When the reason is `ReloadFailed`
+
+`ReloadFailed` says that a child had to load again, reached its master and began, and that something
+went wrong which is neither the network nor the memory. Such a child has nothing to serve: its reads
+wait and then fail as during a load. It tries again by itself, at most 5 seconds after each failure,
+and once a load succeeds, everything is as before.
+
+If the reason stays, find the cause. The error of a read has it as its `InnerException`: what ended
+the last load that failed in this way. A later load that was only lost with its connection does not
+replace it.
+
+```csharp
+try
+{
+    users.Get(1L);
+}
+catch (LatticeException error) when (error.Error == LatticeErrorEnum.Unavailable)
+{
+    logger.LogError(error.InnerException, "The child cannot load the database");
+}
+```
+
+Compare the versions of Lattice on the two nodes, which should be the same. If they are, report the
+problem to the project, with that exception.
+
+### When a child does not come back
+
+With `MasterRefused` or `SchemaChanged` a child normally keeps serving what it has. Only a child that
+was already loading when it met such a master has nothing left: it is `Connecting` with that reason,
+and its reads wait and then fail as during a load. A child with `ReloadFailed` has nothing left either.
+
+If a child stays `Ready` and `Disconnected` with `MasterClosed`, `ConnectionLost`, `MasterTimeout`,
+`WriteTimeout` or `Unknown`, it has not got a usable answer from a master since. The reason says how
+the connection ended, not why the child is not back. Check the address, the port and whether the
+master runs. If it does, compare the versions of Lattice on both nodes: a master of a very different
+version cannot read what the child asks, and hangs up without an answer.
 
 ### How often a child tries
 
 Keep the defaults unless you have many children or need them back sooner. A child that loses its
 master tries at once. `ShortestReconnectPause`, 100 milliseconds, is the pause after the first failed
 attempt. Each further pause is twice as long, up to `LongestReconnectPause`, 5 seconds. A connection
-that is lost again within `LongestReconnectPause` counts as a failed attempt. So on a network that
-fails again and again the pauses grow too, up to `LongestReconnectPause`. A child that opens pauses
-in the same way until its `OpenTimeout` has passed. Shorter pauses find the master sooner and cost it
-more attempts from every child while it starts. Lengthen them if many children together burden a
-master that is starting.
+that is lost again within `LongestReconnectPause` counts as a failed attempt, and so does a load that
+does not reach its end. So on a network that fails again and again the pauses grow too, up to
+`LongestReconnectPause`. After `MasterRefused` or `SchemaChanged` every pause is
+`LongestReconnectPause`. A child that opens pauses in the same way until its `OpenTimeout` has passed.
+Shorter pauses find the master sooner and cost it more attempts from every child while it starts.
+Lengthen them if many children together burden a master that is starting.
 Keep `LongestReconnectPause` well below the master's `SlowPeerTimeout`: a child that comes back
 later than that needs a new load if anything was written. Values from one millisecond to one day are
 accepted, the shortest not above the longest; others give `InvalidConfiguration`.
@@ -250,19 +416,22 @@ when children that start together fail to open.
 - `SlowPeerTimeout`, 30 seconds by default, is how long a child has to confirm each change
   from its publication, even while loading or disconnected. It also limits a stalled send, and gives all
   connections together that long to finish when the master closes. A new connection has a third
-  of it to introduce itself. Increase `SlowPeerTimeout` for a long load under writes if the
-  extra retention and longer shutdown are acceptable. Raise it, and `PendingDeliveryByteLimit`
-  with it, if your network fails for longer than 30 seconds and the children should go on without a
-  new load. The master then holds more memory for a child that is away. Raise
-  `OperationRetention` with `SlowPeerTimeout`, so
-  that a write through a child still reaches the master within the window of its ID; otherwise
-  such a write can be refused with `OperationExpired`
-  ([writes through a child](writes-and-outcomes.md#writes-through-a-child)).
+  of it to introduce itself.
+
+  Raise it in two cases. The first is a long load: a child confirms nothing before it is `Ready`, so
+  the master ends a load that takes longer than this while your application writes. Raise it above the
+  time of your longest load. The second is a network that fails for longer than 30 seconds, when the
+  children should go on without a new load. Raise `PendingDeliveryByteLimit` with it then.
+
+  A higher value has its price. The master holds more memory for a child that loads or is away, and
+  closing the master can take longer. `OperationRetention` has to grow with it, so that a write through
+  a child still reaches the master within the window of its ID; otherwise such a write can be refused
+  with `OperationExpired` ([writes through a child](writes-and-outcomes.md#writes-through-a-child)).
 - `ConcurrentChildLoadLimit`, 10 by default, is how many children the master loads at once.
   A child beyond the limit waits for a turn; if no turn frees within its own `OpenTimeout` or
-  the master's, its open fails with `Unavailable`. Raise `OpenTimeout` on the master and the
-  child, or the limit at the cost of memory and read latency on the master while the children
-  load.
+  the master's, its open fails with `Unavailable`. A child that loads again does not fail then: it
+  tries again after a pause. Raise `OpenTimeout` on the master and the child, or the limit at the
+  cost of memory and read latency on the master while the children load.
 
 ```csharp
 var masterOptions = new LatticeDatabaseOptions
@@ -305,7 +474,13 @@ new object: check on demand or on a timer, not in a busy loop.
 | `MasterTimeout` | The child read no byte from its master in time. Check the connection and the load on both nodes. |
 | `WriteTimeout` | A forwarded write or lookup timed out after the sender took it, and the child disconnected. Look up the write once it is connected again. |
 | `MasterRefused` | The master is another database, not a master, or another version. [Correct it](#when-the-master-refuses-the-child); the child then comes back by itself. |
-| `ReloadRequired` | The child cannot go on, and its reads stay stale. [Close it and open a new one](#when-a-child-has-to-load-again). |
+| `SchemaChanged` | The master has another schema. [Open a new child](#when-the-master-has-another-schema). |
+| `ReloadFailed` | The child has to load again, and each load fails after it has begun. It has nothing to serve and goes on trying. [Find the cause](#when-the-reason-is-reloadfailed). |
+| `ReloadRequired` | The child cannot go on from where it was, and its reads are stale. It [loads again by itself](#when-a-child-loads-again). If this lasts, other children load before it (`ConcurrentChildLoadLimit` in the [delivery settings](#delivery-settings-on-the-master)), the master has no memory free for the load, or the master is gone again. |
+| `Loading` or `CatchingUp` on a child that was `Ready` | It [loads again](#when-a-child-loads-again). Reads wait during the first two seconds of the load, by default, and then fail until it is `Ready`. |
+| `Loading` with `ViewCallback` | The load waits for a `TryView` callback of your application. If this stays, look for a callback that waits, does I/O or calls the database. |
+| `Connecting` on a child that was `Ready` | Its load ended before it was complete, and it tries again. The reason says why. It has nothing to serve until then, so reads wait or fail as during the load. If it comes to `Loading` and falls back again and again with `ConnectionLost`, [the load needs more room](#when-a-load-cannot-keep-up-with-your-writes). |
+| `Faulted` with `Memory` | The child has [too little memory](#a-child-with-too-little-memory) for the database. |
 | `Faulted` | The instance cannot serve further data operations. Resolve outstanding write outcomes and close it. |
 
 - `MemoryUsedBytes` against `MemoryLimitBytes` shows the budget; the charge can exceed the

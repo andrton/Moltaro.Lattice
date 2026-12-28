@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Entities;
+using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Child.Loading;
 
@@ -127,8 +128,8 @@ internal sealed class MissingUpdateTargets(long memoryLimit)
         }
     }
 
-    private LatticeException Exhausted() => new(LatticeErrorEnum.Unavailable,
-        $"The {memoryLimit}-byte load budget of this child cannot hold the missing update targets.");
+    private LatticeException Exhausted() =>
+        BudgetRefusedException.Explained($"The {memoryLimit}-byte load budget of this child cannot hold the missing update targets.");
 
     private int NextCapacity(int capacity) => capacity switch
     {

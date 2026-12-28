@@ -28,7 +28,7 @@ public sealed class OperationPressureTests
         // wakes the waiter here. The timeout callback has not run.
         time.Advance(timeout + TimeSpan.FromTicks(ticks));
         time.AdjustUtc(TimeSpan.FromMinutes(15));
-        Assert.True(node.TryRunMaintenanceTurn());
+        MaintenanceStep.RunTurn(node);
         if (ticks < 0)
         {
             var result = await waiting.WaitAsync(Bound);
@@ -71,12 +71,12 @@ public sealed class OperationPressureTests
         // Closing the previous generation releases the first slot. The second
         // caller cannot resume until after that commit expires and cleanup runs.
         time.Advance(TimeSpan.FromMinutes(1));
-        Assert.True(node.TryRunMaintenanceTurn());
+        MaintenanceStep.RunTurn(node);
         var committed = await earlier.WaitAsync(Bound);
         Assert.False(committed.Changed);
         Assert.Equal(id, committed.OperationId);
         time.Advance(TimeSpan.FromSeconds(1));
-        Assert.True(node.TryRunMaintenanceTurn());
+        MaintenanceStep.RunTurn(node);
         pause.Release();
         var failure = await Assert.ThrowsAsync<LatticeException>(() => delayed.WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.OperationExpired, failure.Error);
@@ -163,7 +163,7 @@ public sealed class OperationPressureTests
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
         time.Advance(TimeSpan.FromMinutes(15));
         time.DeliverDueTimers();
-        Assert.True(node.TryRunMaintenanceTurn());
+        MaintenanceStep.RunTurn(node);
         Assert.Equal(atCapacity, node.Position);
         Assert.Equal(0, node.Counters.QueuedWrites);
     }
@@ -201,7 +201,7 @@ public sealed class OperationPressureTests
             Assert.False(delete.IsCompleted, "The delete did not wait for room.");
             time.Advance(pastTheClose);
             var waits = time.ArmCount;
-            Assert.True(node.TryRunMaintenanceTurn());
+            MaintenanceStep.RunTurn(node);
 
             // The turn wakes the delete, which takes the lock of the writes to look for room before it waits again.
             await Eventually.HoldsAsync(() => time.ArmCount > waits, "The delete did not wait for room again.");
@@ -210,7 +210,7 @@ public sealed class OperationPressureTests
         Assert.False(delete.IsCompleted, "The delete did not wait for room.");
         Assert.Equal(atCapacity, node.Position);
         holder.Dispose();
-        Assert.True(node.TryRunMaintenanceTurn());
+        MaintenanceStep.RunTurn(node);
         var result = await delete.WaitAsync(Bound);
         Assert.Equal(id, result.OperationId);
         Assert.True(result.Changed);

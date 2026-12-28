@@ -41,6 +41,10 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     // SendBufferBytes.
     private const int SlowestBytesPerSecond = 64 * 1024;
 
+    // How often a save is tried whose path did not carry a statement in the default attempt timeout. The port of a container
+    // of Docker on Windows stood still for longer than that now and then (Transfer.AttemptSeconds).
+    private const int TriesOfASave = 5;
+
     [PostgreSqlFact]
     public async Task A_write_batch_whose_transfer_takes_three_attempt_timeouts_commits()
     {
@@ -120,15 +124,11 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     [PostgreSqlFact]
     public async Task A_base_image_is_saved_at_the_default_attempt_timeout_over_a_path_that_carries_a_statement_in_it()
     {
-        await using var proxy = new NetworkProxy(database.ConnectionString);
-        await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(proxy.ConnectionString, "base_tail"), DefaultAttempt));
-        var blobs = master.Set("Blob");
-        await blobs.InsertAsync(Blob(blobs, 1, TailBytes));
-
-        proxy.BytesPerSecond = Transfer.BytesPerSecond;
-        await master.CloseAsync().AsTask().WaitAsync(Transfer.Bound);
-
-        await ExpectBaseAsync("base_tail", TailBytes);
+        await ExpectSavedAtDefaultAttemptAsync("base_tail", TailBytes, async master =>
+        {
+            var blobs = master.Set("Blob");
+            await blobs.InsertAsync(Blob(blobs, 1, TailBytes));
+        });
     }
 
     // A save sends the key of a root beside its image, which holds the key as well. The first key alone takes 12 s at this
@@ -140,21 +140,17 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     public async Task A_base_of_long_keys_is_saved_at_the_default_attempt_timeout_over_a_path_that_carries_a_statement_in_it(
         string store, int entities, int characters)
     {
-        await using var proxy = new NetworkProxy(database.ConnectionString);
-        await using var master = await LatticeDatabase.OpenAsync(Options(new LatticePostgreSqlProvider(proxy.ConnectionString, store), DefaultAttempt));
-        var names = master.Set("Named");
-        var batch = master.CreateWriteBatch();
-        for (var id = 1; id <= entities; id++)
+        await ExpectSavedAtDefaultAttemptAsync(store, entities * characters, async master =>
         {
-            batch.Insert(Named(names, id, characters));
-        }
+            var names = master.Set("Named");
+            var batch = master.CreateWriteBatch();
+            for (var id = 1; id <= entities; id++)
+            {
+                batch.Insert(Named(names, id, characters));
+            }
 
-        await batch.CommitAsync();
-
-        proxy.BytesPerSecond = Transfer.BytesPerSecond;
-        await master.CloseAsync().AsTask().WaitAsync(Transfer.Bound);
-
-        await ExpectBaseAsync(store, entities * characters);
+            await batch.CommitAsync();
+        });
     }
 
     // A store that has refused a batch and answers is not lost, however long it takes the rest of the batch. The
@@ -247,6 +243,44 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         proxy.BytesPerSecond = null;
 
         Assert.True(written.Changed);
+    }
+
+    // The close saves the one write at the default attempt timeout, over a path that carries a statement in it. A path that
+    // stood still did not, and says nothing of the provider: the next close saves what the base is missing.
+    private async Task ExpectSavedAtDefaultAttemptAsync(string store, int bytes, Func<ILatticeDatabase, Task> writeAsync)
+    {
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        for (var attempt = 1; ; attempt++)
+        {
+            var watched = new WatchedProvider(new LatticePostgreSqlProvider(proxy.ConnectionString, store), largerThan: 0);
+
+            // The open of a later try reads the whole write back, over the path that has just stood still.
+            await using var master = await LatticeDatabase.OpenAsync(Options(watched, DefaultAttempt, open: Transfer.Bound));
+            if (attempt == 1)
+            {
+                await writeAsync(master);
+            }
+
+            proxy.BytesPerSecond = Transfer.BytesPerSecond;
+            await master.CloseAsync().AsTask().WaitAsync(Transfer.Bound);
+            proxy.BytesPerSecond = null;
+
+            // What a close calls last is the move of the base, or the save that failed before it. One that finds nothing to
+            // save calls neither: the move before it had come through, and only its reply was lost.
+            if (watched.Last is not { Failure: { } failure } failed)
+            {
+                break;
+            }
+
+            var (began, silence) = failed.LongestSilence;
+            var carried = proxy.ForwardedWithin(began, DefaultAttempt);
+            var pathStood = silence >= DefaultAttempt && carried < Transfer.LargeGroupBytes;
+            Assert.True(pathStood && attempt < TriesOfASave,
+                $"The save of close {attempt} failed after a silence of {silence.TotalSeconds:F1} s, in which the path carried {carried} bytes within the attempt timeout: {failure}");
+            TestContext.Current.TestOutputHelper?.WriteLine($"The path stood still in close {attempt} of {store}: {carried} bytes in {silence.TotalSeconds:F1} s.");
+        }
+
+        await ExpectBaseAsync(store, bytes);
     }
 
     // The close has saved the one write of the store, whose values take the bytes given.

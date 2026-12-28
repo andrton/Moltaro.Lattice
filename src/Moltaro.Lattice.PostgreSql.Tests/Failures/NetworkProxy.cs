@@ -20,6 +20,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private readonly Lock _gate = new();
     private readonly List<Pair> _pairs = [];
     private readonly List<TcpClient> _unanswered = [];
+    private readonly List<(long At, int Bytes)> _taken = [];
     private readonly CancellationTokenSource _stopping = new();
     private readonly Task _accepting;
     private bool _refusing;
@@ -91,6 +92,16 @@ internal sealed class NetworkProxy : IAsyncDisposable
             {
                 return _forwarded;
             }
+        }
+    }
+
+    // The bytes taken from the clients of every connection in the time given, which begins at a timestamp of Stopwatch. The
+    // proxy takes no more than one buffer ahead of what the server's side takes from it.
+    public long ForwardedWithin(long began, TimeSpan time)
+    {
+        lock (_gate)
+        {
+            return _taken.Where(part => part.At >= began && Stopwatch.GetElapsedTime(began, part.At) <= time).Sum(part => (long)part.Bytes);
         }
     }
 
@@ -445,6 +456,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
                 {
                     pair.Taken += read;
                     _forwarded += read;
+                    _taken.Add((Stopwatch.GetTimestamp(), read));
                     held = pair.Held;
                     if (held)
                     {

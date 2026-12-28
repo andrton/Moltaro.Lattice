@@ -251,7 +251,7 @@ public sealed class CollectionPressureTests
         var revision = ExpectMap(items, Small);
 
         time.Advance(TimeSpan.FromSeconds(5));
-        Assert.True(database.TryRunMaintenanceStep(parts => parts.Arena.ReleaseCollectionTail()));
+        MaintenanceStep.Run(database, parts => parts.Arena.ReleaseCollectionTail());
         var ready = Assert.Single(node.SpareSnapshot()).Slot;
         Assert.Equal(shortSlotBytes, ready.NativeBytes);
         Assert.True(ready.SameGrantAs(Assert.Single(original.Chunks, slot => slot.NativeBytes == shortSlotBytes)));
@@ -316,8 +316,8 @@ public sealed class CollectionPressureTests
         Assert.Equal(4, node.SpareSnapshot().Length);
         var revisions = keys.Select(key => ExpectMap(items, Small, key)).ToArray();
         time.Advance(TimeSpan.FromSeconds(5));
-        Assert.True(database.TryRunMaintenanceStep(parts => parts.Arena.ReleaseCollectionTail()));
-        Assert.True(database.TryRunMaintenanceStep(parts => parts.Arena.ReleaseCollectionTail()));
+        MaintenanceStep.Run(database, parts => parts.Arena.ReleaseCollectionTail());
+        MaintenanceStep.Run(database, parts => parts.Arena.ReleaseCollectionTail());
         var former = node.SpareSnapshot();
         Assert.Equal(2, former.Length);
         Assert.NotEqual(former[0].Slot.Address, former[1].Slot.Address);

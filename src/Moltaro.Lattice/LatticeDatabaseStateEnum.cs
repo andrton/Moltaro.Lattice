@@ -4,12 +4,26 @@ namespace Moltaro.Lattice;
 /// Lifecycle state of a database instance. Reads and writes are served only in
 /// <see cref="Ready"/>.
 /// </summary>
+/// <remarks>
+/// A master becomes <see cref="Ready"/> once. A child can leave <see cref="Ready"/> and return to it by
+/// itself: when its master no longer holds the changes it lacks
+/// (<see cref="LatticeStatusReasonEnum.ReloadRequired"/>), it loads the database again and passes through
+/// <see cref="Loading"/> and <see cref="CatchingUp"/> as in its open, and through
+/// <see cref="Connecting"/> if it loses its master meanwhile. The instance stays the same, and the sets,
+/// indexes, updates and batches taken from it before stay usable. A read that begins during the load
+/// waits for as long as <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/> allows. A child that only
+/// loses its connection stays <see cref="Ready"/>.
+/// </remarks>
 public enum LatticeDatabaseStateEnum
 {
     /// <summary>The instance has been created and not opened yet.</summary>
     Created = 0,
 
-    /// <summary>A child is establishing the connection to its master.</summary>
+    /// <summary>
+    /// A child is establishing the connection to its master: in its open, or because it lost its master,
+    /// or its load failed, while it loaded the database again. In the second case the reason in
+    /// <see cref="ILatticeDatabase.GetLocalStatus"/> says why it is not back.
+    /// </summary>
     Connecting = 1,
 
     /// <summary>
@@ -29,7 +43,9 @@ public enum LatticeDatabaseStateEnum
 
     /// <summary>
     /// The instance has stopped because it can no longer guarantee coherent local state, for
-    /// example because publication or automatic maintenance failed during a change.
+    /// example because publication or automatic maintenance failed during a change, or because the
+    /// memory of a child did not hold the database when the child had to load it again
+    /// (<see cref="LatticeStatusReasonEnum.Memory"/>).
     /// New data operations report <see cref="LatticeErrorEnum.Unavailable"/>.
     /// <see cref="ILatticeDatabase.GetLocalStatus"/> and <see cref="ILatticeDatabase.CloseAsync"/>
     /// remain available. Close it and create a new instance to recover.

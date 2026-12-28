@@ -431,14 +431,50 @@ An open view holds its original state across later writes. Publication proceeds 
 the viewer runs. The epoch keeps memory retired since it began from being freed. A
 new read can wait for a free slot if all slots are held. Under memory pressure a write
 or a child's application of a change can wait for reclamation. A close waits for the
-viewer before freeing any memory. Those four waits can last as long as the viewer runs
+viewer before freeing any memory, and so does a child that
+[loads again](#the-end-of-a-load). Those five waits can last as long as the viewer runs
 ([exception X6](../work/exceptions.md#x6-waits-inside-the-engine-that-have-no-timeout)).
-A fault refuses new views and leaves retired memory for close. An exception from the
+The slot of a view carries a mark beside its epoch, so that a child whose reload waits for one
+says so in its status. A fault refuses new views and leaves retired memory for close. An exception from the
 viewer leaves the epoch before it reaches a caller's exception filter.
 
 The caller must avoid waiting, I/O and nested database operations in the viewer. The
 engine adds no guard. A separate read still takes its own slot. Independent views share
-no snapshot.
+no snapshot. A read made in the viewer while the child loads again waits for a reload that
+waits for the viewer: it ends when the `ReloadReadTimeout` of that reload is up.
+
+### The end of a load
+
+A child that [loads again](milestone-1-engine-contract.md#loading-again) frees a whole arena
+while the application goes on reading. Two things together make sure that no read reaches it.
+
+**The mark.** `Reloading` is set in the lifecycle word, which every read tests after it has
+taken its slot. A read that finds it leaves at once and waits for the new load, or ends when it
+is a step of an enumeration or of a search begun before.
+
+**The sweep.** The mark is cleared when the new load is served, and a read can be late: it took
+the table of its set before the reload and is held up before it enters. When it goes on, the
+word says Ready again and its table leads to freed memory. So the reload takes every slot of
+the old protection for good (`ReadEpochs.EndAsync`), each when the read that holds it has left.
+Such a slot holds a value no epoch has. A read that finds every slot taken this way learns that
+the load has ended: one that has not begun takes the table of its set anew, and a later step of
+an enumeration or of a search ends with `Unavailable`. It is the slots that decide, so this
+holds however late the read comes.
+
+The mark comes first, so that the sweep ends: no new read stays in a slot. It is set by an
+interlocked change, a full fence, as the claim of a slot is. Either the read sees the mark, or
+the sweep sees its slot held and waits.
+
+A read pays nothing for this. The test of the word covers three marks instead of two, and the
+search for a free slot learns of the end only where it found none.
+
+The sweep looks at the slots again every millisecond and holds no thread and no lock meanwhile.
+It has no time limit, since memory cannot be taken from a viewer that reads it; a close ends it
+and then waits itself.
+
+What an application may still hold of the old load, an enumerator or a search it has not
+finished, keeps the protection of 16 KiB and no table: when the load is freed, its tables and
+indexes let go of their arrays (`EntityTable.LetGo`).
 
 ### Ownership across partial updates
 
@@ -702,12 +738,14 @@ consulted, and nothing of the casing of the runtime is called.
 
 The hash of a key in the primary index is the engine's own, seeded with the seed of the
 instance, so that the index depends on nothing a process sets and nobody who does not know
-the seed can choose keys that share a hash: Marvin32, the hash of text of the .NET runtime,
-over the UTF-16 code units of the text, and for a comparison without case over the code units
-the case rule maps the text to, the mapping every hash without case follows. It is a hash of
-code units, so a text hashes the same in a UTF-8 and in a UTF-16 database. The engine
-computes it from the text a caller gives, when it makes the key, before the read enters the
-protection of reads, and the index keeps it in its entry, so no stored text is ever hashed.
+the seed can choose keys that share a hash. The instance draws it once: every load of a child
+has it, because a read that waits for the next load takes its key there with the hash it has.
+The hash of a text is Marvin32, that of the .NET runtime, over the UTF-16 code units of the
+text, and for a comparison without case over the code units the case rule maps the text to,
+the mapping every hash without case follows. It is a hash of code units, so a text hashes the
+same in a UTF-8 and in a UTF-16 database. The engine computes it from the text a caller gives,
+when it makes the key, before the read enters the protection of reads, and the index keeps it
+in its entry, so no stored text is ever hashed.
 
 A comparison allocates nothing, whatever the length of the text and wherever it lies: its
 buffers are pieces of 512 bytes of its stack, those of the mapping only for a comparison

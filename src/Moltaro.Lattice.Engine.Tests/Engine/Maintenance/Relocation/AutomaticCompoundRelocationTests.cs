@@ -353,7 +353,7 @@ public sealed class AutomaticCompoundRelocationTests(ITestOutputHelper output)
 
     private static MaintenanceTurnSample RunTurn(EngineDatabase node, List<MaintenanceTurnSample> samples)
     {
-        Assert.True(SpinWait.SpinUntil(node.TryRunMaintenanceTurn, Bound));
+        MaintenanceStep.RunTurn(node);
         var sample = samples[^1];
         Assert.True(sample.Admitted);
         Assert.InRange(sample.SelectionWork, 0, AutomaticMaintenance.SelectionWorkLimit);

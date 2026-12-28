@@ -160,7 +160,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
         // A cancellation observed only after the deadline cannot win merely
         // because its callback ran before the timer.
         var cancelled = waiter.Token.IsCancellationRequested;
-        if (lifecycle.Read().RefusesReads)
+        if (lifecycle.Read().HasEnded)
         {
             waiter.Remove();
             waiter.Outcome.SetException(Unavailable());
@@ -206,7 +206,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
     {
         lock (_uncertainGate)
         {
-            if (original.IsCompleted || lifecycle.Read().RefusesReads || !_uncertain.Add(original))
+            if (original.IsCompleted || lifecycle.Read().HasEnded || !_uncertain.Add(original))
             {
                 return;
             }
@@ -258,7 +258,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
 
             // A remote holder has already waited for its own connection.
             var earlier = remote ? null : EarlierWrites();
-            if (earlier is null || earlier.IsCompleted || lifecycle.Read().RefusesReads)
+            if (earlier is null || earlier.IsCompleted || lifecycle.Read().HasEnded)
             {
                 Remove(segment, queue, handle);
                 return default;
@@ -309,7 +309,7 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
     private void Remove(LockSegment segment, LockQueue queue, LockHandle handle)
     {
         // Shutdown marks the lifecycle before the database notifies its holders.
-        if (lifecycle.Read().RefusesReads)
+        if (lifecycle.Read().HasEnded)
         {
             _ = handle.SignalLossAsync();
         }

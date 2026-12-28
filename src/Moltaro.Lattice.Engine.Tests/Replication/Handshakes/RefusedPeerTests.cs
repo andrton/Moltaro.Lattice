@@ -30,6 +30,9 @@ public sealed class RefusedPeerTests
         new("another database", "Database"),
         new("another history", "History"),
         new("another schema", "Schema"),
+        new("another database and another schema", "Schema"),
+        new("another history and another schema", "Schema"),
+        new("no database and another schema", "Schema"),
         new("another wire format", "Format"),
         new("the wire format 3", "Format"),
         new("the wire format 4", "Format"),
@@ -84,6 +87,13 @@ public sealed class RefusedPeerTests
             "another database" => child with { DatabaseId = Guid.NewGuid() },
             "another history" => child with { DatabaseId = master.DatabaseId, History = master.History + 1, SchemaFingerprint = master.SchemaFingerprint },
             "another schema" => child with { DatabaseId = master.DatabaseId, History = master.History, SchemaFingerprint = OtherSchema.Fingerprint },
+
+            // As at a master that was opened again without a store and with another schema: a load would not mend it.
+            "another database and another schema" => child with { DatabaseId = Guid.NewGuid(), History = master.History + 1, SchemaFingerprint = OtherSchema.Fingerprint },
+            "another history and another schema" => child with { DatabaseId = master.DatabaseId, History = master.History + 1, SchemaFingerprint = OtherSchema.Fingerprint },
+
+            // As a child that has to load again, and keeps the schema of its instance.
+            "no database and another schema" => child with { SchemaFingerprint = OtherSchema.Fingerprint },
             "another wire format" => child with { WireFormat = child.WireFormat + 1 },
 
             // The format before the refusal of a forwarded write carried the index of a unique index it

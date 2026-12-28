@@ -1,4 +1,5 @@
 using System.Buffers;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -16,21 +17,21 @@ public sealed class RefusedChildTests
 
     private const int Longest = 5_000;
 
-    // name: a master of another database name. history: one that was opened again and holds another database. The others are
-    // answers of a master of another version or schema, or of a node that is no master, made by the link.
+    // name: a master of another database name. The others are answers of a master of another version or schema, or of a node
+    // that is no master, made by the link. A child refused for what a load mends does not wait (Reloading.ReloadInPlaceTests).
     [Theory]
     [InlineData("name", LatticeStatusReasonEnum.MasterRefused)]
     [InlineData("refused format", LatticeStatusReasonEnum.MasterRefused)]
     [InlineData("refused role", LatticeStatusReasonEnum.MasterRefused)]
     [InlineData("replied format", LatticeStatusReasonEnum.MasterRefused)]
-    [InlineData("history", LatticeStatusReasonEnum.ReloadRequired)]
-    [InlineData("refused schema", LatticeStatusReasonEnum.ReloadRequired)]
+    [InlineData("refused schema", LatticeStatusReasonEnum.SchemaChanged)]
+    [InlineData("replied schema", LatticeStatusReasonEnum.SchemaChanged)]
     public async Task A_ready_child_that_its_master_does_not_accept_says_why_asks_after_the_longest_pause_and_comes_back_once_it_is_accepted(
         string difference, LatticeStatusReasonEnum reason)
     {
         await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
-        await using var stranger = await OpenStrangerAsync(difference);
-        if (difference is "name" or "history")
+        await using var stranger = await OpenStrangerAsync(difference, UniqueSchema.Schema);
+        if (difference == "name")
         {
             nodes.Link.LeadTo(stranger.ListenUri!);
         }
@@ -66,11 +67,11 @@ public sealed class RefusedChildTests
     // Nobody is there to say that the reason has gone.
     [Theory]
     [InlineData("name", LatticeStatusReasonEnum.MasterRefused)]
-    [InlineData("history", LatticeStatusReasonEnum.ReloadRequired)]
+    [InlineData("schema", LatticeStatusReasonEnum.SchemaChanged)]
     public async Task The_reason_of_a_refusal_stays_while_the_next_attempts_reach_nobody(string difference, LatticeStatusReasonEnum reason)
     {
         await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
-        await using var stranger = await OpenStrangerAsync(difference);
+        await using var stranger = await OpenStrangerAsync(difference, UniqueSchema.Schema);
         nodes.Link.LeadTo(stranger.ListenUri!);
         nodes.Link.Cut();
         await nodes.PauseArmedAsync(Longest);
@@ -107,27 +108,20 @@ public sealed class RefusedChildTests
         await ResumedAsync(nodes.Child, nodes.Link, pass: 5);
     }
 
-    private static Task<EngineDatabase> OpenStrangerAsync(string difference) =>
-        ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
-        {
-            DatabaseName = difference == "name" ? "another" : TestOptions.DatabaseName,
-            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
-        }, new EngineTestInputs());
-
     private static WireFrame AnswerOf(string difference, WireFrame reply)
     {
-        if (difference is "name" or "history")
+        if (difference == "name")
         {
             return reply;
         }
 
         var body = new ArrayBufferWriter<byte>();
-        if (difference == "replied format")
+        if (difference.StartsWith("replied", StringComparison.Ordinal))
         {
             var master = FrameCodec.ReadHelloBody(new ReadOnlySequence<byte>(reply.Payload));
-            FrameCodec.WriteHelloBody(body, master with { WireFormat = master.WireFormat + 1 });
+            FrameCodec.WriteHelloBody(body, difference == "replied format"
+                ? master with { WireFormat = master.WireFormat + 1 }
+                : master with { SchemaFingerprint = ReloadSchema.Schema.Fingerprint });
             return reply.WithPayload(body.WrittenSpan);
         }
 

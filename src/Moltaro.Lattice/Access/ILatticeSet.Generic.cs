@@ -19,11 +19,20 @@ namespace Moltaro.Lattice.Access;
 /// the other properties of the class, which are get-only or marked <see cref="LatticeNotStoredAttribute"/>.
 /// </para>
 /// <para>
-/// Every read answers at once from what this node has at the moment; on a child that can be
-/// older than the master. To read on any node what an earlier write left, carry the
+/// Every read answers from what this node has at the moment, and at once, except while a child
+/// loads the database again (below). What a child has can be older than what the master has. To
+/// read on any node what an earlier write left, carry the
 /// <see cref="LatticeWriteResult.Position"/> of that write and wait for it once with
 /// <see cref="ILatticeDatabase.WaitForPositionAsync"/>; the reads that follow on that node
 /// see that position or a later one.
+/// </para>
+/// <para>
+/// A child whose master no longer holds the changes it lacks loads the database again by itself, and
+/// this set stays usable. A read during the load waits for its end. Once the load has taken longer than
+/// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>, reads fail with
+/// <see cref="LatticeErrorEnum.Unavailable"/> until it is over. No read mixes data from before the load
+/// with data from after it. A write during the load is refused at once with the same error and was not
+/// executed.
 /// </para>
 /// <para>
 /// <b>Writes</b> are executed by the master, which orders conflicting writes. A write
@@ -130,8 +139,10 @@ namespace Moltaro.Lattice.Access;
 /// <see cref="LatticeErrorEnum.WriteRejected"/> or
 /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>, and a write that creates or replaces
 /// an entity with <see cref="LatticeErrorEnum.UniqueConstraintViolation"/> when another
-/// entity already has its values in a unique index. All members are safe to call from
-/// several threads.
+/// entity already has its values in a unique index. Through a child a new write can also end
+/// in <see cref="LatticeErrorEnum.HistoryMismatch"/>, when the child loaded a database of
+/// another history while the call was under way; it was not executed. All members are safe to
+/// call from several threads.
 /// </para>
 /// <para>
 /// A write checks its arguments, such as the type of a key, which is an
@@ -263,7 +274,9 @@ public interface ILatticeSet<TEntity>
     /// Nothing is held between two steps, so an enumeration that is abandoned, disposed or
     /// not, leaves nothing behind and holds back no write. A step after the database was
     /// closed throws <see cref="ObjectDisposedException"/>; an enumeration never goes on over
-    /// a closed database.
+    /// a closed database. Nor does it go on on a child that has loaded the database again since the
+    /// enumeration began: every further step throws <see cref="LatticeErrorEnum.Unavailable"/>. The entities
+    /// returned before stay valid. Enumerate again to read the new data.
     /// </para>
     /// <para>
     /// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/> and
@@ -277,6 +290,9 @@ public interface ILatticeSet<TEntity>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.ReadLimitExceeded"/>: the step would have exceeded a read
     /// limit of the options, which <see cref="LatticeException.Limit"/> names.
+    /// <see cref="LatticeErrorEnum.Unavailable"/>: the child has begun to load the database again since
+    /// the enumeration began, or the enumeration began during such a load, and the load took longer
+    /// than <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
     /// </exception>
     /// <exception cref="ObjectDisposedException">A step came after the database was closed.</exception>
     IEnumerable<TEntity> Enumerate();

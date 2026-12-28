@@ -53,7 +53,10 @@ a time in primary-key order. A version is not stored: read it with `Get<long>` o
 
 A write may publish while the view reads the earlier state. An active view delays the reuse
 of memory retired meanwhile. Under memory pressure that can delay a write, a child's
-progress, new reads once all protection slots are occupied, and closing. See the
+progress, new reads once all protection slots are occupied, and closing. A child that has to
+[load the database again](replication.md#when-a-child-loads-again) waits for every callback
+before it can begin: all other reads on that child wait meanwhile, and fail once
+`ReloadReadTimeout` is up. See the
 [view sample](../../src/Moltaro.Lattice.Samples/Basics/ViewSample.cs).
 
 ### Generated views for a class
@@ -122,7 +125,8 @@ See the [index sample](../../src/Moltaro.Lattice.Samples/Indexes/IndexSample.cs)
 
 ## Reading your own writes
 
-A child can lag behind its master, and every read answers at once from what its node has.
+A child can lag behind its master, and every read answers at once from what its node has, except
+while a child [loads the database again](replication.md#when-a-child-loads-again).
 Every write returns the `Position` at which it took effect. To read what a write left, on
 any node, wait for that position once on the node that serves the read, then read as usual.
 
@@ -149,16 +153,17 @@ User? read = child.Set<User>().Get(ada.Id);
   failed over to a standby that had not received the write
   ([hosting](hosting.md#keeping-data-in-postgresql)). Waiting again does not help.
 
-  On a child, first look at `GetLocalStatus()`. If its `Connection` is `Disconnected`, the child
-  itself is out of date. After `SynchronizationTimeout`, wait again: it
-  [connects again by itself](replication.md#when-a-child-falls-behind-or-disconnects). After
-  `HistoryMismatch`, waiting on this child does not help: wait on another node. If its `Reason` is
-  `ReloadRequired`, [open a new child](replication.md#when-a-child-has-to-load-again) and wait there.
-  If the child is connected and the position still times out, wait for it on the master, which
-  answers `HistoryMismatch` at once when it does not hold the write.
+  On a child, first look at `GetLocalStatus()`. If it is not `Ready` and `Connected`, the child
+  itself may be out of date. It [comes up to date by
+  itself](replication.md#when-a-child-falls-behind-or-disconnects): wait again once it is both,
+  also after `HistoryMismatch`, since the write can be of a new database that this child
+  has not loaded yet. Or wait on another node. With the reason `SchemaChanged` or `MasterRefused`,
+  wait on another node.
+  If the child is `Ready` and `Connected` and the position still times out, wait for it on the
+  master, which answers `HistoryMismatch` at once when it does not hold the write.
 
-  Once a master or a connected child answers `HistoryMismatch`, drop the position, read what
-  the database holds now, and decide whether to make the write again.
+  Once a master, or a child that is `Ready` and `Connected`, answers `HistoryMismatch`, drop the
+  position, read what the database holds now, and decide whether to make the write again.
 
   A store remembers about the last 1,000 times a master opened it and wrote something. A
   master refuses a position from before them too, though its write is still there. A position

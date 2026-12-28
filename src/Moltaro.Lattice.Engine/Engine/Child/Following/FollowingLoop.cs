@@ -1,8 +1,6 @@
-using Moltaro.Lattice.Engine.Child.Forwarding;
-using Moltaro.Lattice.Engine.Child.Loading;
+using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Locks;
-using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -10,24 +8,26 @@ using Moltaro.Lattice.Storage.Budgeting;
 namespace Moltaro.Lattice.Engine.Child.Following;
 
 // How a child stays with its master once it has loaded (docs/design/milestone-1-engine-contract.md, "Coming back"): one
-// Follower for each connection, one after the other, and between two of them the attempts to come back. One task runs it.
-// Whatever belongs to a connection is made and ended with its follower; what outlives it is here or shared by all of them.
+// Follower for each connection, one after the other, and between two of them the attempts to come back, with what the child
+// holds or, once a master has said that it needs one, with a load (EngineDatabase.LoadAgainAsync). One task runs it. What
+// belongs to a connection is made and ended with its follower; what outlives it is here or shared by all of them.
 internal sealed class FollowingLoop
 {
+    // The attempts at a load that the memory of the child may refuse until the child is Ready.
+    private const int LoadsWithinMemory = 2;
+
+    private readonly EngineDatabase _database;
+
+    private readonly OpenInstance _instance;
+
     private readonly MasterConnector _connector;
 
-    // What the child says of itself when it comes back, but for the position it has reached by then.
+    // What the child says of itself when it holds nothing.
     private readonly HelloBody _hello;
-
-    private readonly Forwarder _forwarder;
 
     private readonly AdvisoryLocks _locks;
 
     private readonly InstanceLifecycle _lifecycle;
-
-    private readonly PositionClock _clock;
-
-    private readonly ReceivedChanges _changes;
 
     private readonly MemoryBudget _budget;
 
@@ -35,66 +35,111 @@ internal sealed class FollowingLoop
 
     private readonly EngineTestInputs? _inputs;
 
-    private volatile Follower _current;
+    private volatile Follower? _current;
 
     private volatile Task _following = Task.CompletedTask;
 
-    // For the child that has loaded over the link, whose Hello is given.
-    public FollowingLoop(MasterConnector connector, HelloBody hello, MasterLink link, LoadEndBody end, Forwarder forwarder, AdvisoryLocks locks,
-        InstanceLifecycle lifecycle, PositionClock clock, ReceivedChanges changes, MemoryBudget budget, LatticeDatabaseOptions options, EngineTestInputs? inputs)
+    // Why the child is not back, beside how its last connection ended: the last answer of a master that did not take it, or
+    // what ended its load. None while there is neither.
+    private volatile LatticeStatusReasonEnum _cause;
+
+    // The failure behind the reason ReloadFailed, null with every other one.
+    private volatile Exception? _loadFailure;
+
+    // Whether the next attempt comes without a pause, and the pauses before the ones after it.
+    private bool _atOnce = true;
+
+    private RetryPause _pause;
+
+    // The loads that the memory refused since the child was Ready.
+    private int _refusedLoads;
+
+    public FollowingLoop(EngineDatabase database, OpenInstance instance, MasterConnector connector, HelloBody hello, AdvisoryLocks locks,
+        InstanceLifecycle lifecycle, MemoryBudget budget, LatticeDatabaseOptions options, EngineTestInputs? inputs)
     {
+        _database = database;
+        _instance = instance;
         _connector = connector;
-        _hello = hello with { DatabaseId = link.Master.DatabaseId, History = link.Master.History, SchemaFingerprint = link.Master.SchemaFingerprint };
-        _forwarder = forwarder;
+        _hello = hello with { SchemaFingerprint = instance.Schema.Fingerprint };
         _locks = locks;
         _lifecycle = lifecycle;
-        _clock = clock;
-        _changes = changes;
         _budget = budget;
         _options = options;
         _inputs = inputs;
-        _current = FollowerOf(link, end);
+        _pause = connector.Pauses();
     }
 
-    // The follower of the connection the child has, or had last: until the child is back, its loss is the state of the child.
-    public Follower Current => _current;
+    // The follower of the connection the child has, or had last; null while a load has none yet.
+    public Follower? Current => _current;
 
     // The task of that follower.
     public Task Following => _following;
 
+    // Why the child is without its master, which its status says until it is back. None while the connection stands.
+    public LatticeStatusReasonEnum Loss
+    {
+        get
+        {
+            var cause = _cause;
+
+            return cause != LatticeStatusReasonEnum.None ? cause : _current?.EndReason ?? LatticeStatusReasonEnum.None;
+        }
+    }
+
+    // What ended the last load that failed for a cause of its own, until the child is Ready or a more exact reason explains
+    // why it is not (LatticeStatusReasonEnum.ReloadFailed). Null when there is none.
+    public Exception? LoadFailure => _loadFailure;
+
     // The holds of the tests on the application.
     public Suspensions Suspensions { get; } = new();
 
-    // Once the child has caught up after its load, before it is Ready: follows the master over the connection of the load, so
-    // that no write finds the child without it.
-    public void Start(CancellationToken closing) => Follow(_current, closing);
+    // For a connection that leads into the load of the parts, from where the master said.
+    public Follower FollowerOf(DatabaseParts parts, MasterLink link, LoadEndBody end) =>
+        new(link, end, _instance.Forwarder!, _lifecycle, parts.Clock, parts.Received!, Suspensions, _budget, _options, _inputs);
+
+    // The child follows its master: from here on its writes and its lock requests go over the connection of the follower.
+    // Before the child is Ready with a load, so that no write finds it without its master.
+    public void Follow(Follower follower, CancellationToken closing)
+    {
+        _locks.Attach(follower.Locks);
+        follower.AttachWrites();
+        _following = InstanceWorker.Start(() => follower.FollowAsync(closing));
+        _current = follower;
+        Explain(LatticeStatusReasonEnum.None);
+        _refusedLoads = 0;
+    }
+
+    // A load begins: the child lets go of the follower it had, which reaches the load before. That the last load failed is
+    // true until one succeeds.
+    public void BeginLoad()
+    {
+        _locks.Attach(null);
+        _following = Task.CompletedTask;
+        _current = null;
+
+        if (_cause != LatticeStatusReasonEnum.ReloadFailed)
+        {
+            Explain(LatticeStatusReasonEnum.None);
+        }
+    }
 
     // Runs until the child closes or is faulted, and ends after the last connection has. A child that has been Ready never
     // gives up: it tries at once, and then after pauses that grow. Each loss and each failed attempt takes the next of these
     // steps, so that a master that accepts the child and loses it each time is not asked without a pause.
     public async Task RunAsync(CancellationToken closing)
     {
-        var atOnce = true;
-        var pause = _connector.Pauses();
-
         while (true)
         {
             // Everything of the connection has ended after this: its sender, its receiver, its calls and its applying.
             await _following.ConfigureAwait(false);
-
-            // Only a connection that served the child for a while begins the steps again.
-            if (_current.CaughtUp && _current.Link.Age >= _options.LongestReconnectPause)
-            {
-                atOnce = true;
-                pause = _connector.Pauses();
-            }
+            RenewPauses();
 
             var isBack = false;
             while (!isBack)
             {
-                if (!atOnce)
+                if (!_atOnce)
                 {
-                    await PauseAsync(pause.Next(), closing).ConfigureAwait(false);
+                    await PauseAsync(_pause.Next(), closing).ConfigureAwait(false);
                 }
 
                 if (HasEnded)
@@ -102,18 +147,24 @@ internal sealed class FollowingLoop
                     return;
                 }
 
-                atOnce = false;
+                _atOnce = false;
                 isBack = await TryReturnAsync(closing).ConfigureAwait(false);
-                if (_current.IsRefused)
-                {
-                    pause.Rest();
-                }
             }
         }
     }
 
+    // Only a connection that served the child for a while begins the steps again.
+    private void RenewPauses()
+    {
+        if (_current is { CaughtUp: true } last && last.Link.Age >= _options.LongestReconnectPause)
+        {
+            _atOnce = true;
+            _pause = _connector.Pauses();
+        }
+    }
+
     // A child that closed or is faulted does not come back.
-    private bool HasEnded => _lifecycle.Read().RefusesReads;
+    private bool HasEnded => _lifecycle.Read().HasEnded;
 
     // Ends at its time, or when the child closes.
     private async Task PauseAsync(TimeSpan pause, CancellationToken closing)
@@ -128,56 +179,176 @@ internal sealed class FollowingLoop
         }
     }
 
-    // One attempt: true once the child follows its master over a new connection. False when none was reached that gave a
-    // valid answer, when the child has no memory for the connection, when the master refused it, which the state of the
-    // child then says, and when the child ends.
+    // One attempt: true once the child follows its master over a new connection, with what it has or with a new load. False
+    // when it does not, for a reason that Loss says from then on, and when the child ends.
     private async Task<bool> TryReturnAsync(CancellationToken closing)
     {
         MasterLink? link = null;
 
         try
         {
-            var position = _clock.Position;
-            var answer = await _connector.ReturnAsync(_hello with { Leadership = position.Leadership, Sequence = position.Sequence }, closing).ConfigureAwait(false);
+            var hello = NextHello();
+            var answer = await _connector.ReturnAsync(hello, closing).ConfigureAwait(false);
 
             if (answer.Link is null)
             {
-                _current.Refuse(answer.Reason);
+                Refused(answer.Reason, hello.HoldsDatabase);
                 return false;
             }
 
             link = answer.Link;
+            Accepted();
 
-            // Before anything of the new connection is published: the leaderships that wrote what comes over it.
-            var leaderships = link.Master.Leaderships;
-            _budget.ChangeHeadroom(leaderships.Bytes - _clock.Leaderships.Bytes);
-            _clock.Continue(leaderships);
-
-            var follower = FollowerOf(link, answer.End);
-            _forwarder.Generation = answer.End.Generation;
-            Follow(follower, closing);
-            _current = follower;
+            if (hello.HoldsDatabase)
+            {
+                GoOn(link, answer.End, closing);
+            }
+            else
+            {
+                await _database.LoadAgainAsync(this, link, closing).ConfigureAwait(false);
+            }
 
             return true;
         }
-        catch (Exception)
+        catch (Exception failure)
         {
-            // Nothing of the connection was published. The master keeps for the next attempt what the child lacks.
+            // The child follows nobody over this connection. A master keeps for the next attempt what a child lacks that
+            // comes back, and nothing for one that loads.
             link?.Reset();
             link?.ReleaseBacking();
+            Failed(failure, accepted: link is not null);
 
             return false;
         }
     }
 
-    private Follower FollowerOf(MasterLink link, LoadEndBody end) =>
-        new(link, end, _forwarder, _lifecycle, _clock, _changes, Suspensions, _budget, _options, _inputs);
-
-    // From here on the writes and the lock requests of the child go over the connection of the follower.
-    private void Follow(Follower follower, CancellationToken closing)
+    // With the database the child serves it asks to go on from its position, and after every refusal but one asks so again:
+    // the master it had can be back. Once a master has said that the child needs a load, and once the child has no database,
+    // it asks for one.
+    private HelloBody NextHello()
     {
-        _locks.Attach(follower.Locks);
-        follower.AttachWrites();
-        _following = InstanceWorker.Start(() => follower.FollowAsync(closing));
+        if (_lifecycle.Read().IsReloading || _cause == LatticeStatusReasonEnum.ReloadRequired)
+        {
+            return _hello;
+        }
+
+        var master = _current!.Link.Master;
+        var position = _instance.Parts!.Clock.Position;
+
+        return _hello with { DatabaseId = master.DatabaseId, History = master.History, Leadership = position.Leadership, Sequence = position.Sequence };
     }
+
+    private void Refused(LatticeStatusReasonEnum reason, bool heldDatabase)
+    {
+        Explain(reason);
+
+        if (reason != LatticeStatusReasonEnum.ReloadRequired)
+        {
+            // Somebody has to change something first.
+            _pause.Rest();
+        }
+        else if (heldDatabase)
+        {
+            // The master is there, and it orders the children that load.
+            _atOnce = true;
+        }
+    }
+
+    // What a master answered before is over. That the child needs a load, or that its last one failed, is still true.
+    private void Accepted()
+    {
+        if (_cause is LatticeStatusReasonEnum.MasterRefused or LatticeStatusReasonEnum.SchemaChanged)
+        {
+            Explain(LatticeStatusReasonEnum.None);
+        }
+    }
+
+    // The master holds what the child lacks.
+    private void GoOn(MasterLink link, LoadEndBody end, CancellationToken closing)
+    {
+        var parts = _instance.Parts!;
+
+        // Before anything of the new connection is published: the leaderships that wrote what comes over it.
+        var leaderships = link.Master.Leaderships;
+        parts.Arena.Budget.ChangeHeadroom(leaderships.Bytes - parts.Clock.Leaderships.Bytes);
+        parts.Clock.Continue(leaderships);
+
+        var follower = FollowerOf(parts, link, end);
+        _instance.Forwarder!.Generation = end.Generation;
+        Follow(follower, closing);
+    }
+
+    // No master gave a valid answer, or the load of one that accepted the child failed. A child that still serves its
+    // database keeps the reason it has.
+    private void Failed(Exception failure, bool accepted)
+    {
+        if (HasEnded || !_lifecycle.Read().IsReloading)
+        {
+            return;
+        }
+
+        if (BudgetRefusedException.IsCauseOf(failure))
+        {
+            Explain(LatticeStatusReasonEnum.Memory);
+
+            if (++_refusedLoads == LoadsWithinMemory)
+            {
+                _database.FaultForMemory();
+                return;
+            }
+
+            _database.Connect();
+            _inputs?.AtReloadStep?.Invoke(ReloadStepEnum.Refused);
+            return;
+        }
+
+        var cause = CauseOf(failure, accepted);
+
+        // What a master answered stays until one answers again, and a failed load until one succeeds.
+        if (cause == LatticeStatusReasonEnum.ReloadFailed
+            || _cause is not (LatticeStatusReasonEnum.MasterRefused or LatticeStatusReasonEnum.SchemaChanged or LatticeStatusReasonEnum.ReloadFailed))
+        {
+            Explain(cause, failure);
+        }
+
+        _database.Connect();
+    }
+
+    // The one place that says why the child is not back. Whenever the reason is ReloadFailed its failure is there: it comes
+    // before the reason and goes after it.
+    private void Explain(LatticeStatusReasonEnum cause, Exception? failure = null)
+    {
+        if (cause == LatticeStatusReasonEnum.ReloadFailed)
+        {
+            _loadFailure = failure;
+            _cause = cause;
+        }
+        else
+        {
+            _cause = cause;
+            _loadFailure = null;
+        }
+    }
+
+    // ReloadFailed is what none of the others explains. A frame that is not valid is a LatticeException with another code,
+    // also where the reader of what it carries ends in an IOException (Protocol.Invalid, SchemaBinaryFormat.Read).
+    private static LatticeStatusReasonEnum CauseOf(Exception failure, bool accepted) => failure switch
+    {
+        // The master stands and sent no byte in time.
+        TimeoutException => LatticeStatusReasonEnum.MasterTimeout,
+
+        // The connection itself ended, or could not be made.
+        IOException or SocketException => LatticeStatusReasonEnum.ConnectionLost,
+
+        // The time to connect passed. A load is cancelled by a close alone.
+        OperationCanceledException when !accepted => LatticeStatusReasonEnum.ConnectionLost,
+
+        // The master said in the catch-up that it closes (Follower.CatchUpAsync). What else ends a load as Unavailable is its
+        // memory.
+        LatticeException { Error: LatticeErrorEnum.Unavailable } => LatticeStatusReasonEnum.MasterClosed,
+
+        // An answer to the Hello that is not valid.
+        _ when !accepted => LatticeStatusReasonEnum.Unknown,
+        _ => LatticeStatusReasonEnum.ReloadFailed,
+    };
 }

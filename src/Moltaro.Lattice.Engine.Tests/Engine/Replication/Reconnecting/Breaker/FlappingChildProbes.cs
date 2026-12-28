@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
+using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
 
@@ -10,9 +11,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 public sealed class FlappingChildProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
-    private static readonly int Losses = Number("LATTICE_BREAKER_LOSSES", 100);
+    private static readonly int Losses = LongRun.Number("LATTICE_BREAKER_LOSSES", 100);
 
-    private static readonly int Seed = Number("LATTICE_BREAKER_SEED", 1);
+    private static readonly int Seed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
     [Fact]
     public async Task A_child_whose_connections_break_at_any_byte_and_its_master_hold_no_more_after_many_of_them_than_after_a_few()
@@ -54,9 +55,6 @@ public sealed class FlappingChildProbes(ITestOutputHelper output)
         _ = master.TryRunMaintenanceStep(parts => kept = (parts.Delivery.CursorCount + parts.Delivery.ClaimCount, parts.Delivery.PendingBytes));
         return kept;
     }
-
-    private static int Number(string name, int otherwise) =>
-        int.TryParse(Environment.GetEnvironmentVariable(name), out var given) ? given : otherwise;
 
     // The charges of both nodes, and the handles of the whole process, which are to be read and not compared.
     private readonly record struct Held(long Master, long Child, int Handles);

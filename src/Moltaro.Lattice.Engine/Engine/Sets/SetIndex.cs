@@ -8,7 +8,8 @@ namespace Moltaro.Lattice.Engine.Sets;
 
 // One declared index of a set, on the engine, for either copy: an object of a class (ClassCopy) or a
 // record (RecordCopy), as ILatticeIndex<TEntity> says. It is resolved from the schema by its name, once
-// for the object, and holds the secondary index of the table that keeps it (Indexes.SecondaryIndex).
+// for the object, and holds its place among the declared ones: each search takes the secondary index of the load
+// it begins in from the table (Indexes.SecondaryIndex), so the object stays usable when a child loads again.
 //
 // A key is checked against the index before anything is searched (Access.Sets.IndexCriteria): a key the
 // index cannot serve is ArgumentException, and the default of IndexKey is no key. A search is a walk of the
@@ -28,7 +29,8 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 {
     private readonly SetOperations _operations;
 
-    private readonly SecondaryIndex _index;
+    // Where the table keeps the index (EntityTable.Indexes).
+    private readonly int _place;
 
     private readonly TCopy _prototype;
 
@@ -36,7 +38,7 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
     {
         _operations = operations;
         _prototype = prototype;
-        _index = operations.Table.IndexOf(definition);
+        _place = operations.Table.PlaceOf(definition);
         Definition = definition;
     }
 
@@ -58,7 +60,7 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
     }
 
     public IEnumerable<TEntity> Find(IndexKey key) =>
-        new IndexMatches<TCopy, TEntity>(_operations, _index, IndexCriteria.Prepare(Definition, key), _prototype);
+        new IndexMatches<TCopy, TEntity>(_operations, _place, IndexCriteria.Prepare(Definition, key), _prototype);
 
     // The entities of the key the options ask for, a step of the search at a time, each built outside the
     // protection of reads. With a Limit reached, one look more says whether a match follows.
@@ -67,13 +69,13 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
         ArgumentNullException.ThrowIfNull(options);
 
         var bound = IndexCriteria.Prepare(Definition, key);
-        var search = _operations.StartSearch(_index, bound, options.Reverse, options.Offset);
+        var search = _operations.StartSearch(_place, bound, options.Reverse, options.Offset, out var index);
         var items = new List<TEntity>();
         var hasMore = false;
 
         while (options.Limit is not { } limit || items.Count < limit)
         {
-            var found = _operations.Next<TCopy, TEntity>(ref search, _index, bound, _prototype);
+            var found = _operations.Next<TCopy, TEntity>(ref search, index, bound, _prototype);
 
             if (found is null)
             {
@@ -87,7 +89,7 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
             {
                 var capacity = items.Capacity == 0 ? 4 : (int)Math.Min(2L * items.Capacity, Array.MaxLength);
 
-                _operations.Hold(ref search, _index, (long)(capacity - items.Capacity) * IntPtr.Size, default);
+                _operations.Hold(ref search, index, (long)(capacity - items.Capacity) * IntPtr.Size, default);
                 items.Capacity = capacity;
             }
 
@@ -96,7 +98,7 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
         if (options.Limit is { } most && items.Count == most)
         {
-            hasMore = _operations.HasMore(ref search, _index, bound, default);
+            hasMore = _operations.HasMore(ref search, index, bound, default);
         }
 
         return new LatticeFindResult<TEntity>(items, hasMore);

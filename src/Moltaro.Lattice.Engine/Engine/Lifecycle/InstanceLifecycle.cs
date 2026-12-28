@@ -1,9 +1,10 @@
 namespace Moltaro.Lattice.Engine.Lifecycle;
 
-// How far one instance has opened, and whether it has closed, faulted or failed in its maintenance: the one word every
-// decision of an outcome reads (docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance"). Every change
-// is one interlocked operation, so a reader sees the phase and the marks of one moment. The phase moves on under the lock
-// of the state of the database; a mark can be set by any thread and is never cleared. Whoever sets one wakes the waits.
+// How far one instance has opened, and whether it loads again, has closed, faulted or failed in its maintenance: the one
+// word every decision of an outcome reads (docs/design/milestone-1-engine-contract.md, "The lifecycle of an instance").
+// Every change is one interlocked operation, so a reader sees the phase and the marks of one moment. The phase and the mark
+// of a reload move under the lock of the state of the database. Any thread can set the other marks, which are never
+// cleared. Whoever sets one wakes the waits.
 internal sealed class InstanceLifecycle
 {
     // The low bits of the word hold the phase, a value of LatticeDatabaseStateEnum from Created (0) to
@@ -14,11 +15,15 @@ internal sealed class InstanceLifecycle
 
     internal const int ClosedMark = 16;
 
-    internal const int MaintenanceStoppedMark = 32;
+    // A child loads its database again: from the end of its load to Ready with the next one. With the two marks before it,
+    // it refuses a read, whose test of the three fits one byte.
+    internal const int ReloadingMark = 32;
 
-    internal const int UncertainMaintenanceMark = 64;
+    internal const int MaintenanceStoppedMark = 64;
 
-    internal const int UncertainRetirementMark = 128;
+    internal const int UncertainMaintenanceMark = 128;
+
+    internal const int UncertainRetirementMark = 256;
 
     // The object a read refused after the close is disposed of, for its message.
     private readonly object _owner;
@@ -40,15 +45,21 @@ internal sealed class InstanceLifecycle
     // The word as one moment: the phase and the marks read together.
     public LifecycleState Read() => new(Volatile.Read(ref _word.Value), _owner);
 
-    // Moves the phase on. The marks it does not change: a mark set meanwhile makes the exchange fail, and
-    // the phase is put beside it on the next round.
-    public void Enter(LatticeDatabaseStateEnum phase)
+    // Moves the phase on. Ready ends a reload. The other marks it does not change.
+    public void Enter(LatticeDatabaseStateEnum phase) =>
+        Change(phase == LatticeDatabaseStateEnum.Ready ? PhaseBits | ReloadingMark : PhaseBits, (int)phase);
+
+    // The load a child served has ended: it is not Ready from the moment on at which a read is refused.
+    public void BeginReload() => Change(PhaseBits, (int)LatticeDatabaseStateEnum.Loading | ReloadingMark);
+
+    // A mark set meanwhile makes the exchange fail, and the change is made beside it on the next round.
+    private void Change(int cleared, int set)
     {
         var word = Volatile.Read(ref _word.Value);
 
         while (true)
         {
-            var found = Interlocked.CompareExchange(ref _word.Value, (word & ~PhaseBits) | (int)phase, word);
+            var found = Interlocked.CompareExchange(ref _word.Value, (word & ~cleared) | set, word);
 
             if (found == word)
             {

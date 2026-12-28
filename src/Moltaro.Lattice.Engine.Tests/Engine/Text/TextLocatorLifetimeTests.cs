@@ -113,7 +113,7 @@ public sealed class TextLocatorLifetimeTests
                 while (after.Address == original.Address || after.WriterOrdinal == original.WriterOrdinal)
                 {
                     Assert.True(turns++ < 32_768, "The held text did not move and change writer ordinal.");
-                    _ = node.TryRunMaintenanceTurn();
+                    MaintenanceStep.RunTurn(node);
                     after = Entry(node, ids[index])!.Value;
                 }
 

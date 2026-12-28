@@ -154,10 +154,7 @@ internal sealed class MasterConnector(LatticeDatabaseOptions options, MemoryBudg
             case FrameKindEnum.Refuse:
                 var reason = FrameCodec.ReadRefuseBody(new ReadOnlySequence<byte>(reply.Payload));
 
-                // What a load would mend is not refused for good: the master serves this database, or another one that took
-                // its place under the same name.
-                return MasterAnswer.Refused(LatticeErrorEnum.Unavailable, $"The master at {_address} refused this child, for its {reason}.",
-                    reason is RefuseReasonEnum.Format or RefuseReasonEnum.Role ? LatticeStatusReasonEnum.MasterRefused : LatticeStatusReasonEnum.ReloadRequired);
+                return MasterAnswer.Refused(LatticeErrorEnum.Unavailable, $"The master at {_address} refused this child, for its {reason}.", StatusOf(reason));
 
             case FrameKindEnum.HelloReply:
                 master = FrameCodec.ReadHelloBody(new ReadOnlySequence<byte>(reply.Payload));
@@ -169,16 +166,31 @@ internal sealed class MasterConnector(LatticeDatabaseOptions options, MemoryBudg
                 }
 
                 // An open does not try again: the same master at that address answers the same.
-                return master.DatabaseName == child.DatabaseName
-                    ? null
-                    : MasterAnswer.Refused(LatticeErrorEnum.InvalidConfiguration,
+                if (master.DatabaseName != child.DatabaseName)
+                {
+                    return MasterAnswer.Refused(LatticeErrorEnum.InvalidConfiguration,
                         $"The master at {_address} serves the database '{master.DatabaseName}', and this child is configured for '{child.DatabaseName}'. Check {nameof(LatticeDatabaseOptions.MasterUri)} and {nameof(LatticeDatabaseOptions.DatabaseName)} of this child.",
                         LatticeStatusReasonEnum.MasterRefused);
+                }
+
+                // Before anything of the load comes: the child reads what follows by its own schema.
+                return child.SchemaFingerprint == default || child.SchemaFingerprint == master.SchemaFingerprint
+                    ? null
+                    : MasterAnswer.Refused(LatticeErrorEnum.Unavailable, $"The master at {_address} has another schema than this child.", LatticeStatusReasonEnum.SchemaChanged);
 
             default:
                 throw new LatticeException(LatticeErrorEnum.ValidationFailed, $"The master at {_address} replied to the Hello with a {reply.Kind} frame.");
         }
     }
+
+    // What the status of the child says of the refusal. A load mends the reasons not named here: the master serves this
+    // database, or another one that took its place under the same name.
+    private static LatticeStatusReasonEnum StatusOf(RefuseReasonEnum reason) => reason switch
+    {
+        RefuseReasonEnum.Format or RefuseReasonEnum.Role => LatticeStatusReasonEnum.MasterRefused,
+        RefuseReasonEnum.Schema => LatticeStatusReasonEnum.SchemaChanged,
+        _ => LatticeStatusReasonEnum.ReloadRequired,
+    };
 
     // What a master that accepts a child without a load says after its HelloReply: a load of no root, from what the child
     // has applied.

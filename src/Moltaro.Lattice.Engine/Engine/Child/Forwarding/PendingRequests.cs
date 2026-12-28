@@ -182,7 +182,7 @@ internal sealed class PendingRequests
             lock (_lock)
             {
                 var state = _lifecycle.Read();
-                if (_ended || state.RefusesReads || token.IsCancellationRequested)
+                if (_ended || state.HasEnded || token.IsCancellationRequested)
                 {
                     return false;
                 }

@@ -6,6 +6,7 @@ using Moltaro.Lattice.Engine.Children;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Persistence;
+using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Schema;
@@ -64,22 +65,26 @@ internal sealed partial class EngineDatabase
             }
         }
 
-        return new HeldMemory(_budget.Charged, _budget.Peak, _budget.Headroom, parts.Arena.GrantedSegments, parts.Arena.SegmentSize,
+        var ofLoad = parts.Arena.Budget == _budget ? 0 : parts.Arena.Budget.Headroom;
+        return new HeldMemory(_budget.Charged, _budget.Peak, _budget.Headroom + ofLoad, parts.Arena.GrantedSegments, parts.Arena.SegmentSize,
             held, parts.Delivery.CapacityBytes, parts.Delivery.MetadataCapacityBytes);
     });
 
     internal void ResetBudgetPeak() => _budget.ResetPeak();
 
     // For the tests of the engine: the data of the instance, null before the open and after the close, the
-    // forwarder of a child, the budget, the read epochs, the close barrier, and on a child the follower of the
-    // connection it has or had last, and the task of that connection.
+    // forwarder of a child, the budget, the read epochs of that data, the close barrier, and on a child the follower
+    // of the connection it has or had last, and the task of that connection.
     internal DatabaseParts? Parts => _instance?.Parts;
+
+    // Of the load the instance has or, on a child that loads again, gets.
+    internal PositionClock? Clock => _instance?.Clock;
 
     internal Forwarder? Forwarder => _instance?.Forwarder;
 
     internal MemoryBudget Budget => _budget;
 
-    internal ReadEpochs Epochs => _epochs;
+    internal ReadEpochs Epochs => Part(_instance).Parts!.Epochs;
 
     internal CloseBarrier Barrier => _barrier;
 
@@ -210,7 +215,7 @@ internal sealed partial class EngineDatabase
             var table = parts.Tables.Stored((uint)entityType.Id);
             var nodes = new List<(int Level, List<(object?[] Key, object? Entity)> Items, int RunLength)>();
 
-            var index = table.IndexOf(declaredIndex);
+            var index = table.Indexes[table.PlaceOf(declaredIndex)];
             var values = new object?[entityType.FieldsByOrdinal.Length];
 
             foreach (var (level, entries, runLength) in index.Tree.Nodes())
@@ -358,9 +363,7 @@ internal sealed partial class EngineDatabase
 
         using (_barrier.Enter())
         {
-            var parts = Part(_instance).Parts;
-
-            lock (parts.Writes)
+            lock (_writes)
             {
                 // A drain that waited for a faulting turn must not resume its cursor.
                 if (_lifecycle.Read().IsFaulted)
@@ -368,7 +371,8 @@ internal sealed partial class EngineDatabase
                     throw InstanceLifecycle.FaultedRefusal();
                 }
 
-                return action(parts);
+                // Under this lock, without which no load is freed.
+                return action(Part(_instance).Parts ?? throw new LatticeException(LatticeErrorEnum.Unavailable, "The child loads its database again."));
             }
         }
     }
@@ -392,8 +396,14 @@ internal sealed partial class EngineDatabase
         ArgumentNullException.ThrowIfNull(action);
         ThrowIfNotReady();
 
-        _epochs.ArmReadSwitch(action);
+        Epochs.ArmReadSwitch(action);
     }
+
+    // For the tests of the engine (exception X3, docs/work/exceptions.md): the next read, or step of a pass, that finds every
+    // slot of the protection held runs the action, once, on its own thread, with the table of its set taken and the protection
+    // not entered yet. A test takes every slot itself (Epochs) and gives them back while it waits inside the action, with a
+    // bounded wait.
+    public void ArmSlotSwitch(Action action) => Epochs.ArmSlotSwitch(action);
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next growth of the
     // primary index of the entity type runs the action, once, on the thread of the write that grows it and
@@ -431,7 +441,7 @@ internal sealed partial class EngineDatabase
         ArgumentNullException.ThrowIfNull(action);
         ThrowIfNotReady();
 
-        Part(_instance).Parts.Retired.ArmWaitSwitch(action);
+        ReadyParts().Retired.ArmWaitSwitch(action);
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next pass of a write through
@@ -463,7 +473,7 @@ internal sealed partial class EngineDatabase
         ArgumentOutOfRangeException.ThrowIfNegative(timesToLetThrough);
         ThrowIfNotReady();
 
-        Part(_instance).Parts.Coordinator.ArmFault(point, timesToLetThrough);
+        ReadyParts().Coordinator.ArmFault(point, timesToLetThrough);
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the next publication that passes
@@ -479,7 +489,7 @@ internal sealed partial class EngineDatabase
         ArgumentNullException.ThrowIfNull(action);
         ThrowIfNotReady();
 
-        Part(_instance).Parts.Publisher.ArmPublicationSwitch(point, action);
+        ReadyParts().Publisher.ArmPublicationSwitch(point, action);
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): the internal switch that holds
@@ -500,9 +510,8 @@ internal sealed partial class EngineDatabase
             : throw new InvalidOperationException("A master applies nothing it receives; only a child holds back its application.");
     }
 
-    // For the measurement program: what the catch-up of a child applied from LoadEnd to Ready; null on a
-    // master and on a child that is not Ready yet. Set before the state becomes Ready and never changed
-    // afterwards.
+    // For the measurement program: what the catch-up of a child applied from LoadEnd to Ready, at its last
+    // load; null on a master and on a child that has not been Ready. Set before the state becomes Ready.
     internal CatchUpReport? CatchUp { get; private set; }
 
     // For the tests of the engine and the measurement program: runs one checkpoint of a Durable master
@@ -526,7 +535,7 @@ internal sealed partial class EngineDatabase
     // For the tests of the engine: runs the retirement of the receipts of expired generations of a Durable master
     // once now, as the master's own work does, and returns how many receipts it removed.
     internal Task<int> RetireReceiptsAsync(CancellationToken cancellationToken = default) =>
-        Part(_instance).Parts.Coordinator.RetireReceiptsAsync(cancellationToken);
+        ReadyParts().Coordinator.RetireReceiptsAsync(cancellationToken);
 
     // For the tests of the engine and the measurement program: what the open of a Durable master loaded;
     // null on any other instance. Set before the state becomes Ready and never changed afterwards.

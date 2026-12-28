@@ -10,13 +10,14 @@ internal static class Blobs
 {
     public static readonly TimeSpan DefaultAttempt = new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName }.PersistenceAttemptTimeout;
 
-    public static LatticeDatabaseOptions Options(ILatticePersistenceProvider provider, TimeSpan? attempt = null, long? memory = null) => new()
+    public static LatticeDatabaseOptions Options(ILatticePersistenceProvider provider, TimeSpan? attempt = null, long? memory = null, TimeSpan? open = null) => new()
     {
         DatabaseName = TestOptions.DatabaseName,
         PersistenceProvider = provider,
         Schema = Schema(),
         PersistenceAttemptTimeout = attempt ?? Transfer.AttemptTimeout,
         LeadershipCheckInterval = TimeSpan.FromDays(1),
+        OpenTimeout = open ?? new LatticeDatabaseOptions().OpenTimeout,
 
         // No checkpoint starts before the close or the test.
         CheckpointAge = TimeSpan.FromDays(1),

@@ -47,9 +47,6 @@ internal sealed class Follower
 
     private volatile LatticeStatusReasonEnum _pause;
 
-    // Why a master did not take the child back, after the end of the connection.
-    private volatile LatticeStatusReasonEnum _refusal;
-
     // The advisory locks of this connection, for the database to attach once the child has caught up.
     public ChildLockConnection Locks => _pending.Locks;
 
@@ -61,21 +58,8 @@ internal sealed class Follower
 
     public LatticeStatusReasonEnum Pause => _pause;
 
-    // Why the child is without its master, which its state says until it is back: the last answer of a master, or how the
-    // connection ended. None while the connection stands.
-    public LatticeStatusReasonEnum Loss
-    {
-        get
-        {
-            var refusal = _refusal;
-
-            return refusal != LatticeStatusReasonEnum.None ? refusal : _pending.EndReason;
-        }
-    }
-
-    public bool IsRefused => _refusal != LatticeStatusReasonEnum.None;
-
-    public void Refuse(LatticeStatusReasonEnum reason) => _refusal = reason;
+    // How the connection ended; None while it stands.
+    public LatticeStatusReasonEnum EndReason => _pending.EndReason;
 
     // Once the connection has ended: whether the child had applied everything the master had published when it took the
     // child.
@@ -130,7 +114,7 @@ internal sealed class Follower
 
     // After a load: applies the transactions after S up to R, which LoadEnd announced
     // (docs/design/milestone-1-engine-contract.md, "Following the master"), and reports what it applied. A
-    // failure passes through, and the open of the child fails.
+    // failure passes through, and the load fails.
     public async Task<CatchUpReport> CatchUpAsync(CancellationToken cancellationToken)
     {
         var started = Stopwatch.GetTimestamp();
@@ -155,6 +139,7 @@ internal sealed class Follower
         catch
         {
             _changes.DropMissingUpdates();
+            _budget.KeepIdle(null);
             _assembler.Dispose();
             _changes.ReleaseTransferBacking();
             throw;
@@ -213,7 +198,7 @@ internal sealed class Follower
 
             // The master drops what it holds for a child that ends the connection in order, and keeps it
             // for one that comes back.
-            if (_lifecycle.Read().RefusesReads)
+            if (_lifecycle.Read().HasEnded)
             {
                 _link.Dispose();
             }
@@ -320,10 +305,17 @@ internal sealed class Follower
             }
 
             var refused = AcceptFrame(frame, received, out var complete, out sequence, out effectCount, out effects);
-            if (refused is { } beforeReady && !ready)
+            if (refused is not null && !ready)
             {
-                // Before Ready a frame the child cannot hold ends the open Unavailable (ChildLoad.OpenFailure).
-                throw new BudgetRefusedException(beforeReady);
+                // Before Ready the child waits for no memory: it gives back what it can do without and tries once more. A
+                // frame refused again ends the load, and with it an open (ChildLoad.OpenFailure).
+                _assembler.ReturnIdlePieces();
+                _changes.MakeRoom();
+                refused = AcceptFrame(frame, received, out complete, out sequence, out effectCount, out effects);
+                if (refused is { } limitOfLoad)
+                {
+                    throw new BudgetRefusedException(limitOfLoad);
+                }
             }
 
             // Once Ready, a frame the child cannot hold waits for memory, after the idle pieces of the buffer of

@@ -9,6 +9,9 @@ internal sealed class PausedNodes : ReturningNodes
 
     public ControlledTime Delivery { get; } = new();
 
+    // The clock of the reads that wait while the child loads its database again.
+    public ControlledTime ReadTime { get; } = new();
+
     public static Task<PausedNodes> OpenAsync(int shortest, int longest) => OpenAsync(new PausedNodes(), async nodes =>
     {
         nodes.Master = await OpenMasterAsync();
@@ -16,7 +19,7 @@ internal sealed class PausedNodes : ReturningNodes
         nodes.Link = ReturningLink.Start(nodes.Master.ListenUri!);
         nodes.Child = await ReplicationNodes.OpenChildAsync(
             ChildOptions(nodes.Link.Address, TimeSpan.FromMilliseconds(shortest), TimeSpan.FromMilliseconds(longest)),
-            new EngineTestInputs { DeliveryTime = nodes.Delivery });
+            new EngineTestInputs { DeliveryTime = nodes.Delivery, ReloadReadTime = nodes.ReadTime });
     });
 
     public void Pass(TimeSpan time)
@@ -41,19 +44,18 @@ internal sealed class PausedNodes : ReturningNodes
     // The child pauses for exactly the time given, and then makes one attempt.
     public static async Task PassPauseAsync(ReturningLink link, ControlledTime delivery, int milliseconds)
     {
+        var pause = TimeSpan.FromMilliseconds(milliseconds);
         await PauseArmedAsync(delivery, milliseconds);
         var attempts = link.Attempts;
-        delivery.Advance(TimeSpan.FromMilliseconds(milliseconds) - Tick);
-        delivery.DeliverDueTimers();
+        await delivery.AdvanceOnceArmedAsync(pause, pause - Tick);
         Assert.True(delivery.HasTimerDueIn(Tick), "The child ended its pause early.");
         Assert.Equal(attempts, link.Attempts);
-        delivery.Advance(Tick);
-        delivery.DeliverDueTimers();
+        await delivery.AdvanceOnceArmedAsync(Tick, Tick);
         await link.AttemptAsync(attempts + 1);
         Assert.Equal(attempts + 1, link.Attempts);
     }
 
-    private static Task PauseArmedAsync(ControlledTime delivery, int milliseconds) =>
+    public static Task PauseArmedAsync(ControlledTime delivery, int milliseconds) =>
         Eventually.HoldsAsync(() => delivery.HasTimerDueIn(TimeSpan.FromMilliseconds(milliseconds)),
             $"The child does not pause for {milliseconds} ms before its next attempt.");
 }

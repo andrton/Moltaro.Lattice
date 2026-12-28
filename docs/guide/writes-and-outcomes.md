@@ -162,6 +162,7 @@ before your next read.
 | `OperationConflict` | The repeat differs from the original request. Check the inputs kept for this ID. |
 | `OperationExpired` or `HistoryMismatch` on repeat | The ID cannot be used here. Reconcile what happened before deciding on a new write. |
 | `OperationExpired` on a new write | The write reached the master after the window of its new ID, as a write through a child can, and did not run unless the ID was repeated elsewhere. Submit it again as a new write; if this recurs, widen `OperationRetention` ([writes through a child](#writes-through-a-child)). |
+| `HistoryMismatch` on a new write | While the call was under way, the child loaded another database, for example because a `MemoryOnly` master was opened again. The write did not run. Read what the database holds now, and submit it as a new write if you still want it. |
 
 ### When a write is `Unavailable`
 
@@ -182,11 +183,13 @@ write refused before it got one: it never executed.
   attempt with that ID did run, the repeat returns its outcome instead of running it
   twice. Submit a write without an ID again as a new write. On a child, check
   `GetLocalStatus()` first: a `Disconnected` child connects again by itself, so repeat once it
-  is `Connected`. With the `Reason` `ReloadRequired` or `MasterRefused` it does not come back
-  without you ([master and children](replication.md#when-a-child-falls-behind-or-disconnects)).
+  is `Connected`. With the `Reason` `MasterRefused` or `SchemaChanged` it does not come back
+  without you ([master and children](replication.md#when-the-master-refuses-the-child)).
 - **`Closed`.** The instance was closed while the write waited. Repeat on an open instance.
-- **Any other state.** The instance is not open yet. Call `OpenAsync`, or await the call
-  already made, then repeat.
+- **Any other state.** The instance is not open yet, or it is a child that was open and
+  [loads the database again](replication.md#when-a-child-loads-again). For the first, call
+  `OpenAsync` or await the call already made. For the second, do nothing. Repeat once the state is
+  `Ready`.
 
 ### Looking up a write
 

@@ -431,8 +431,7 @@ A request is served, or it is refused in one of three ways:
   MemoryOnly master restarted, or PostgreSQL failed over to a standby that had not received the
   save. The next request is served from the database this server has. That is the current one when
   the cookie was the older. It is the old one when a MemoryOnly master restarted and this server's
-  child still holds the data from before, until that server is restarted (see "When a child loses its
-  master" below).
+  child has not loaded the new database yet (see "When a child loses its master" below).
 
 The servers must share the keys of Data Protection, as they already must for the cookies of Identity.
 
@@ -447,11 +446,11 @@ Until it is back it still answers reads, but registrations and every other save 
 and a request whose cookie carries a position the child has not reached waits for the
 `SynchronizationTimeout` and then gets `503`; the cookie stays.
 
-After a longer outage or a restart of the master the child can report `ReloadRequired` in
-`GetLocalStatus()`. It then keeps serving old data until you restart the process of that server,
-which opens a new child with the current data. If the master was MemoryOnly, a request that carries a
-save made since its restart gets `503` and its cookie is deleted. The next request is served from the
-old data.
+After a longer outage or a restart of the master the child may have to
+[load the whole database again](replication.md#when-a-child-loads-again), which it does by itself.
+A request that reads users meanwhile waits. Once the load has taken two seconds (`ReloadReadTimeout`),
+such requests fail at once until it is over. If the master was MemoryOnly, its restart lost every
+user, and the child loads the new database.
 
 The [Identity sample](../../src/Moltaro.Lattice.Samples/Hosting/IdentitySample.cs) registers a user,
 checks a password, and adds a role, an external login and a passkey.

@@ -212,7 +212,7 @@ internal sealed class OperationReceipts
     {
         lock (_writes)
         {
-            if (_lifecycle.Read().RefusesReads || id.History != _history)
+            if (_lifecycle.Read().HasEnded || id.History != _history)
             {
                 return false;
             }
@@ -268,7 +268,7 @@ internal sealed class OperationReceipts
                 TimeSpan remaining;
                 using (_writes.EnterScope())
                 {
-                    _lifecycle.Read().ThrowForRead();
+                    _lifecycle.Read().ThrowIfEnded();
                     token.ThrowIfCancellationRequested();
                     remaining = _timeout - _time.GetElapsedTime(started);
                     if (remaining <= TimeSpan.Zero)
@@ -324,7 +324,7 @@ internal sealed class OperationReceipts
                     if (_waiting.First == waiting)
                     {
                         _wake = waiting.Value;
-                        _lifecycle.Read().ThrowForRead();
+                        _lifecycle.Read().ThrowIfEnded();
                     }
                 }
 

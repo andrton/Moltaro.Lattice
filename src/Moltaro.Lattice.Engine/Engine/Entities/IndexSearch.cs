@@ -135,7 +135,7 @@ internal struct IndexSearch
         }
     }
 
-    // The refusal of a step of the search when the database refuses every read, after the close or a fault
+    // The refusal of a step of the search after the close, a fault or the end of the load it began in
     // (Lifecycle.LifecycleState.ReadRefusal): the search is over for good and lets go of what it remembers,
     // as when a read limit fails it.
     [DoesNotReturn]

@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Indexes;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
@@ -9,22 +10,22 @@ using Moltaro.Lattice.Storage.Roots;
 
 namespace Moltaro.Lattice.Engine.Child.Loading;
 
-// The load of a child from its master: the steps of the open of a child that receive and place what the
-// master sends, between the steps of that open that change the state of the database
-// (EngineDatabase.LoadFromMasterAsync): the schema, checked against the handshake; the roots, placed into
-// the empty database once its primary indexes are sized for them; and what the open reports for what ended
-// it. Each runs on the task of the open; the sizing and every placement take the lock of the writes.
+// The load of a child from its master: the steps that receive and place what the master sends, between those that change
+// the state of the database, at the open of the child (EngineDatabase.LoadFromMasterAsync) and when it loads again
+// (EngineDatabase.LoadAgainAsync): the schema, checked against the handshake; the roots, placed into the empty database
+// once its primary indexes are sized for them; and what the open reports for what ended it. Each runs on the task of the
+// load; the sizing and every placement take the lock of the writes.
 internal static class ChildLoad
 {
-    // The schema the master sends, with the counts of the roots of each entity type, once it is the schema
-    // the handshake bound: the master announced its fingerprint in its HelloReply.
-    public static async Task<(LatticeSchema Schema, long[] Counts)> ReceiveSchemaAsync(MasterLink master, Uri masterUri, long memoryLimit, CancellationToken cancellationToken)
+    // The schema the master sends, which begins with the frame given, with the counts of the roots of each entity type, once
+    // it is the schema the handshake bound: the master announced its fingerprint in its HelloReply.
+    public static async Task<(LatticeSchema Schema, long[] Counts)> ReceiveSchemaAsync(MasterLink master, ReceivedFrame first, long memoryLimit, CancellationToken cancellationToken)
     {
-        var (schema, counts) = await master.ReceiveSchemaAsync(memoryLimit, cancellationToken).ConfigureAwait(false);
+        var (schema, counts) = await master.ReceiveSchemaAsync(first, memoryLimit, cancellationToken).ConfigureAwait(false);
 
         if (schema.Fingerprint != master.Master.SchemaFingerprint)
         {
-            throw new LatticeException(LatticeErrorEnum.Unavailable, $"The master at {masterUri} sent a schema whose fingerprint {schema.Fingerprint} is not the {master.Master.SchemaFingerprint} its HelloReply announced.");
+            throw Protocol.Invalid($"It sent a schema whose fingerprint {schema.Fingerprint} is not the {master.Master.SchemaFingerprint} its HelloReply announced.");
         }
 
         return (schema, counts);
@@ -32,12 +33,12 @@ internal static class ChildLoad
 
     // Sizes the primary indexes of the tables for the roots the master announced, then places every root
     // it sends (RootPlacement), and returns what LoadEnd announced.
-    public static Task<LoadEndBody> ReceiveRootsAsync(MasterLink master, ReceivedChanges changes, EntityTables tables,
-        RootTable roots, Lock writes, long[] counts, MemoryBudget budget, CancellationToken cancellationToken)
+    public static Task<LoadEndBody> ReceiveRootsAsync(MasterLink master, DatabaseParts parts, long[] counts, MemoryBudget budget,
+        CancellationToken cancellationToken)
     {
-        PresizeIndexes(tables.InSchemaOrder, roots, writes, counts, budget);
+        PresizeIndexes(parts.Tables.InSchemaOrder, parts.Roots, parts.Writes, counts, budget);
 
-        return master.ReceiveRootsAsync(new RootPlacement(changes, tables), budget.Limit, cancellationToken);
+        return master.ReceiveRootsAsync(new RootPlacement(parts.Received!, parts.Tables), budget.Limit, cancellationToken);
     }
 
     // What the open of a child reports for what ended it: its own token, and a close that came while the open
@@ -108,8 +109,7 @@ internal static class ChildLoad
 
         if (leastRoots > budget.Limit - indexCapacity)
         {
-            throw new LatticeException(LatticeErrorEnum.Unavailable,
-                "The announced indexes and roots exceed the memory limit of this instance.");
+            throw BudgetRefusedException.Explained("The announced indexes and roots exceed the memory limit of this instance.");
         }
 
         lock (writes)

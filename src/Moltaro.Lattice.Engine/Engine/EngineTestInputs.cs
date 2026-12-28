@@ -31,7 +31,7 @@ internal sealed class EngineTestInputs
 
     // The seed with which the primary indexes and the text table compute every hash, so that a test can
     // build keys that share one hash under one seed and show them spread under another, and give a child
-    // another seed than its master. Null: the instance draws its own when it opens.
+    // another seed than its master. Null: the instance draws its own.
     public ulong? IndexSeed { get; init; }
 
     // The persistence step of the commit stage, so that a test can hold a commit until it releases it
@@ -236,6 +236,14 @@ internal sealed class EngineTestInputs
     // the queue. The sender can also drain it. A test that needs a write still
     // queued holds the sender separately at BeforeChildSendAdmission.
     public Action? AfterMasterLost { get; init; }
+
+    // On a child that loads the database again, on the task that does it and outside every lock: invoked at each step, so that
+    // a test can hold the child there.
+    public Action<ReloadStepEnum>? AtReloadStep { get; init; }
+
+    // The clock of the time for which the reads of a child wait while it loads the database again
+    // (LatticeDatabaseOptions.ReloadReadTimeout), so that a test moves it alone. Null uses system time.
+    public TimeProvider? ReloadReadTime { get; init; }
 
     // For a child, on the thread of the call of a write: invoked when the memory of the child refuses a
     // reservation of the write, before the call is decided again with that refusal

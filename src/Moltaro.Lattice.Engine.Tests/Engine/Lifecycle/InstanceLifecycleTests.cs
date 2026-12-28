@@ -102,9 +102,33 @@ public sealed class InstanceLifecycleTests
         var closed = lifecycle.Read();
 
         Assert.True(faulted.RefusesReads);
-        Assert.Equal(LatticeErrorEnum.Unavailable, Assert.Throws<LatticeException>(faulted.ThrowForRead).Error);
+        Assert.Equal(LatticeErrorEnum.Unavailable, Assert.Throws<LatticeException>(faulted.ThrowIfEnded).Error);
         Assert.True(closed.RefusesReads);
-        Assert.Throws<ObjectDisposedException>(closed.ThrowForRead);
+        Assert.Throws<ObjectDisposedException>(closed.ThrowIfEnded);
+    }
+
+    [Fact]
+    public void A_reload_refuses_reads_until_the_child_is_Ready_again_and_does_not_end_the_instance()
+    {
+        var lifecycle = new InstanceLifecycle(this);
+        lifecycle.Enter(LatticeDatabaseStateEnum.Ready);
+
+        lifecycle.BeginReload();
+        var loading = lifecycle.Read();
+        lifecycle.Enter(LatticeDatabaseStateEnum.CatchingUp);
+        var catchingUp = lifecycle.Read();
+        lifecycle.Enter(LatticeDatabaseStateEnum.Ready);
+
+        Assert.Equal(LatticeDatabaseStateEnum.Loading, loading.State);
+        Assert.All([loading, catchingUp], state =>
+        {
+            Assert.True(state.RefusesReads);
+            Assert.True(state.IsReloading);
+            Assert.False(state.HasEnded);
+            state.ThrowIfEnded();
+            Assert.Equal(LatticeErrorEnum.Unavailable, Assert.IsType<LatticeException>(state.ReadRefusal()).Error);
+        });
+        Assert.False(lifecycle.Read().RefusesReads);
     }
 
     [Fact]

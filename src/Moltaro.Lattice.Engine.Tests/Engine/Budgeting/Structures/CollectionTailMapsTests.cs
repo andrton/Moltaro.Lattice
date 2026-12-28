@@ -60,7 +60,7 @@ public sealed class CollectionTailMapsTests
         // The tails the shrinks left become ready to be borrowed.
         for (var turn = 0; turn < 12; turn++)
         {
-            Assert.True(SpinWait.SpinUntil(database.TryRunMaintenanceTurn, Bound));
+            MaintenanceStep.RunTurn(database);
         }
 
         var ready = Spares(database);
@@ -77,7 +77,7 @@ public sealed class CollectionTailMapsTests
         Assert.True(Spares(database) < ready, "The regrowths borrowed no slot of the tails.");
         var first = new Dictionary<int, int> { [0] = 0 }.EnsureCapacity(0);
         CollectionTails tails = null!;
-        Assert.True(SpinWait.SpinUntil(() => database.TryRunMaintenanceStep(parts => tails = parts.Arena.CollectionTails!), Bound));
+        MaintenanceStep.Run(database, parts => tails = parts.Arena.CollectionTails!);
         var capacities = tails.MapCapacities();
         Assert.InRange(capacities.Preparations, 0, first);
         Assert.InRange(capacities.Borrowed, 0, first);
@@ -97,7 +97,7 @@ public sealed class CollectionTailMapsTests
     private static int Spares(EngineDatabase database)
     {
         var spares = 0;
-        Assert.True(SpinWait.SpinUntil(() => database.TryRunMaintenanceStep(parts => spares = parts.Arena.CollectionSlotOwnershipForTest().Length), Bound));
+        MaintenanceStep.Run(database, parts => spares = parts.Arena.CollectionSlotOwnershipForTest().Length);
         return spares;
     }
 }

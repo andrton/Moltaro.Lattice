@@ -32,8 +32,6 @@ internal sealed class AutomaticMaintenance(
     private int _sizeClass;
     private long _destination;
 
-    public void Run(DatabaseParts parts) => _ = Step(parts);
-
     public MaintenanceTurnSample Step(DatabaseParts parts)
     {
         parts.Coordinator.MaintainReceipts();

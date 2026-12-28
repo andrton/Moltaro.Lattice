@@ -73,7 +73,10 @@ public sealed class LockReleaseRaceTests
             await original.WaitAsync(Bound);
             await releasing.WaitAsync(Bound);
             Assert.Equal(ticks >= 0, lost.IsCancellationRequested);
-            await using var next = await master.Locks.TryAcquireExclusiveAsync("ledger");
+            // A disposal that has lost its grant ends before the lock is free: the next request may wait for a moment.
+            await using var next = ticks < 0
+                ? await master.Locks.TryAcquireExclusiveAsync("ledger")
+                : await master.Locks.AcquireExclusiveAsync("ledger").AsTask().WaitAsync(Bound);
             Assert.NotNull(next);
         }
         finally

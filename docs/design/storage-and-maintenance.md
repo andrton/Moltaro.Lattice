@@ -68,7 +68,8 @@ Durable by default or explicit MemoryOnly, selected when opening a local instanc
 and fixed for its lifetime in v1. MemoryOnly omits engine-managed persistence,
 including schema/index files and disk WAL/checkpoints, while retaining the same
 arena and record semantics. Allocator reclamation and bounded replication/query
-memory remain necessary. Detailed restart/reconnect policy remains open;
+memory remain necessary. What a child does after a loss is
+[decided and built](../decisions/replication-and-hosting.md#q08.1.3-how-does-a-replica-recover-after-falling-behind);
 [Q09.1](../decisions/write-acknowledgment.md#q09.1-when-does-a-durable-write-succeed)
 now requires reliable storage acknowledgment before Durable write success.
 
@@ -187,7 +188,7 @@ Categories must be defined without double-counting; thresholds remain Q14/Q17 wo
 MemoryOnly enforces peak preparation and publication capacity in one instance budget,
 which [the memory budget](#the-memory-budget) below describes. A child
 reports its current pressure through [local status](#status-observations-and-failures).
-Automatic reload remains separate work. The [engine contract](milestone-1-engine-contract.md#initial-bounded-settings)
+The [engine contract](milestone-1-engine-contract.md#initial-bounded-settings)
 defines the accounting boundary.
 
 By the owner's decision of 15 November 2026 an entity has no size limit of its own, and the
@@ -222,6 +223,17 @@ engine). A reservation is a compare-and-swap that never passes the limit, a rele
 interlocked subtraction; neither takes a lock, except a waiter for memory — a child, or on a
 master the oldest load that waits — and a release that has such a waiter to wake. Every
 instance has one; a structure made alone in a test has an unlimited one.
+
+**The budget of a load.** A child can load its database again in the same instance
+([engine contract](milestone-1-engine-contract.md#loading-again)), and nothing charged for the
+old load may stay. So each load of a child has a budget of its own (`MemoryBudget.ForLoad`),
+which every structure of the load charges, and each of these charges is one of the instance's
+budget too. Closing it at the end of the load gives back in one step whatever it still holds,
+also what no structure releases by itself. The limit, the reserve for one delete, the wait for
+memory and the pieces a child keeps idle belong to the instance, and so do the charges that
+outlive a load or belong to no load: the input of a batch, a forwarded request, the buffers of
+a connection. A master has one load for its life and charges the budget of the instance
+directly. A child pays a second interlocked change for each reservation and each release.
 
 **What is charged, and when.**
 
@@ -365,8 +377,9 @@ instance has one; a structure made alone in a test has an unlimited one.
 
   Their values are charged where they land: in the root image, in the native blocks, and,
   for a transaction or a forwarded request, in the connection buffers that carry it.
-- *The headroom*, once, when the parts of the instance are made: at open on a master, when
-  the schema arrives with the load on a child.
+- *The headroom*, when the parts are made: at open on a master, once; on a child the part of
+  the instance once, when the schema arrives with its first load, and the part of the data
+  with each load.
 
 Not charged: the owner objects of the structures and of their pieces (their arrays are),
 the working objects of a write under its estimate — edits, claims, decoded commands (but
@@ -590,8 +603,10 @@ reusable — or at most the retry pause, and tries again, until the change appli
 in order. The two marks answer two races: memory freed before the mark is seen by the
 attempt that follows it, and memory freed after it moves the count past the ticket. The
 attempt's own rollback is not counted as a free, so the child does not wake itself. Close
-and cancellation end the wait. Before Ready, a child that cannot hold its initial state
-ends its open with `Unavailable`.
+and cancellation end the wait. Before Ready there is no such wait. A root, a growth or a change
+that the budget refuses during a load frees what waits for its release and is tried once more.
+Refused again, it ends the load: an open with `Unavailable`, a reload as
+[loading again](milestone-1-engine-contract.md#loading-again) says.
 
 On a master the load at the head of the line of memory that cannot reserve its memory at
 its turn waits in the same way, with the same two marks, but with no retry pause: only a free

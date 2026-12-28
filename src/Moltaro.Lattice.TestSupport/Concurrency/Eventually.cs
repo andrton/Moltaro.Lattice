@@ -13,14 +13,15 @@ internal static class Eventually
 {
     public static Task HoldsAsync(Func<bool> condition, string failure) => HoldsAsync(condition, () => failure);
 
-    // The same, with the message made when the wait fails, so that it can tell what the condition saw last.
-    public static async Task HoldsAsync(Func<bool> condition, Func<string> failure)
+    // The same, with the message made when the wait fails, so that it can tell what the condition saw last. A test that holds
+    // something for the bound of these tests meanwhile gives a shorter one, so that this failure comes first.
+    public static async Task HoldsAsync(Func<bool> condition, Func<string> failure, TimeSpan? bound = null)
     {
         var waited = Stopwatch.StartNew();
 
         while (!condition())
         {
-            if (waited.Elapsed > Bound)
+            if (waited.Elapsed > (bound ?? Bound))
             {
                 Assert.Fail(failure());
             }

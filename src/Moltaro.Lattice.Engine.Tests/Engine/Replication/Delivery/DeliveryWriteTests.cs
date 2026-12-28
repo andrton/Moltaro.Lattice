@@ -18,8 +18,11 @@ public sealed class DeliveryWriteTests
         await using var master = await DeliveryMaster.OpenAsync(timeout: timeout,
             inputs: new EngineTestInputs { DeliveryTime = time });
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!,
-            new EngineTestInputs { AfterMasterLost = lost.SetResult });
+
+        // The relay passes one connection, so the child stays away once its master has given it up.
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address,
+            new EngineTestInputs { AfterMasterLost = () => lost.TrySetResult() });
         using var pause = child.SuspendApplying();
         await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "The master still has a pending send from the load.");
 
@@ -61,7 +64,10 @@ public sealed class DeliveryWriteTests
             PositionWaitTime = waitTime,
             BeforeMasterSend = held.WaitAsync,
         });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+
+        // The relay passes one connection, so the child stays away once its master has given it up.
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
         var parts = master.Parts!;
 
         // Applied frames are ordered. Once the seed is acknowledged, no delayed
@@ -242,9 +248,12 @@ public sealed class DeliveryWriteTests
         await using var master = await DeliveryMaster.OpenAsync(limit: allowance + neighbor,
             inputs: new EngineTestInputs { Persistence = storage });
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
+
+        // The relay passes one connection, so the child stays away once its master has given it up.
+        await using var relay = FrameRelay.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs
         {
-            AfterMasterLost = lost.SetResult,
+            AfterMasterLost = () => lost.TrySetResult(),
         });
         using var pause = child.SuspendApplying();
         var source = master.Set<PieceSchema.Piece>();

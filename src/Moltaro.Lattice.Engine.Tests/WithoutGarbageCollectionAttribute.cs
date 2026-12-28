@@ -19,9 +19,9 @@ namespace Moltaro.Lattice.Engine.Tests;
 [AttributeUsage(AttributeTargets.Class)]
 public sealed class WithoutGarbageCollectionAttribute : BeforeAfterTestAttribute
 {
-    // Between Before and After of one test the whole process allocated at most 4.3 MiB, the test
-    // runner's allocations included (RootTableAllocationTests, GC.GetTotalAllocatedBytes, Windows,
-    // .NET 10): the budget is about fifteen times that.
+    // The runtime grants this much for small objects and as much again for large ones. Of both together, the runner's
+    // included, a test allocated at most 68 MiB (TextMetadataMigrationTests), the next ones 29 (ViewListTraversalTests) and
+    // 21 (ForwardedStepAllocationTests; GC.GetTotalAllocatedBytes, Windows, .NET 10).
     private const long Budget = 64L * 1024 * 1024;
 
     public override void Before(MethodInfo methodUnderTest, IXunitTest test)

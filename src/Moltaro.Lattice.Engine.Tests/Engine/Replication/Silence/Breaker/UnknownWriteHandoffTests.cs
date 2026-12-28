@@ -107,7 +107,7 @@ public sealed class UnknownWriteHandoffTests
                     link.SeverToMaster();
                 }
 
-                await LoseToSilenceAsync(silence, other);
+                await LoseToSilenceAsync(master, silence, other);
             }
 
             // The lock is granted, for a registered write not before it has published.
@@ -150,17 +150,19 @@ public sealed class UnknownWriteHandoffTests
         }
     }
 
-    // The other child gives a sign of life an interval before the deadline of the lost one.
-    private static async Task LoseToSilenceAsync(ControlledTime silence, EngineDatabase other)
-    {
-        Advance(silence, Interval);
-        await using (await other.Locks.AcquireExclusiveAsync("a sign of life").AsTask().WaitAsync(Bound))
+    // The other child gives a sign of life in every interval until the master has given up the lost one. The wait for the
+    // lost one begins with the last of its bytes, which can reach the master after the clock has moved, so the test does
+    // not name its end. The exact deadline is in SilentChildLockTests.
+    private static Task LoseToSilenceAsync(EngineDatabase master, ControlledTime silence, EngineDatabase other) =>
+        Eventually.HoldsAsync(async limit =>
         {
-        }
+            Advance(silence, Interval);
+            await using (await other.Locks.AcquireExclusiveAsync("a sign of life", cancellationToken: limit))
+            {
+            }
 
-        await MasterWaitsAsync(silence);
-        Advance(silence, SilenceTimeout - Interval);
-    }
+            return ConnectionProbe.Count(master) == 1;
+        }, "The master did not give up the silent child.");
 
     private static async Task ExpectAsync(EngineDatabase holder, LatticeOperationId id, bool runs)
     {

@@ -10,8 +10,8 @@ namespace Moltaro.Lattice.Engine.Protection;
 // 3d104a76ec410499545bc7fb39d0e3168f8ee709; MIT licence, Copyright (c) Microsoft Corporation (see
 // THIRD-PARTY-NOTICES.md).
 //
-// The protection of the reads of one database by epochs (docs/design/arena-protocol.md, "Deferred
-// reclamation"). The database has one epoch, a number that only grows, and a table of slots. A read
+// The protection of the reads of the data of one load by epochs (docs/design/arena-protocol.md, "Deferred
+// reclamation"). The load has one epoch, a number that only grows, and a table of slots. A read
 // enters by writing the current epoch into a free slot and leaves by clearing it; that slot is the only
 // memory it writes, and no other read writes it while it is held. The publishing thread retires what a read
 // could still reach, tagged with the current epoch (RetiredMemory), and frees it once every slot is free
@@ -37,10 +37,12 @@ namespace Moltaro.Lattice.Engine.Protection;
 //   acquires or releases; here what is retired lives in the arena, the table of root entries and
 //   the primary index, which only the thread holding the lock of the writes changes, so only that
 //   thread frees (RetiredMemory).
-// - A read that enters after the close or a fault finds the mark in the lifecycle of the instance
-//   (Lifecycle.InstanceLifecycle) and leaves at once; the close takes its read mark after Closed is
+// - A read that enters after the close, a fault or the end of its load finds the mark in the lifecycle of the
+//   instance (Lifecycle.InstanceLifecycle) and leaves at once; the close takes its read mark after Closed is
 //   visible and waits for the reads that entered before it (Close, WaitForReadsBefore). LightEpoch's
 //   Dispose does not wait for protected threads.
+// - The end of a load of a child takes every slot for good (EndAsync), since its mark goes with the next load and
+//   a read can come late, with a reference to this one (docs/design/arena-protocol.md, "The end of a load").
 //
 // Why a read and the publishing thread never miss each other (the .NET memory model, not that of x64).
 // The publishing thread first unlinks what it retires, by a store with release semantics (the index, the root
@@ -62,22 +64,42 @@ namespace Moltaro.Lattice.Engine.Protection;
 // Memory: 128 bytes a slot, 16 KiB at up to 64 logical processors. Nothing per thread.
 internal sealed class ReadEpochs
 {
+    // No slot: the read was refused (TryEnter).
+    public const int Refused = -1;
+
     // A slot that no read holds.
     private const long Free = 0;
+
+    // Beside the epoch in the slot of a view, which holds it while the callback of the application runs: what makes a
+    // reload that waits for the callback say so (HoldsView). An epoch never reaches it.
+    private const long OfView = 1L << 62;
+
+    // A slot that no read takes any more: later than every epoch, so that it holds nothing back.
+    private const long Ended = long.MaxValue;
+
+    // Between two looks at the slots that are still held at the end of a load. A read holds its slot for microseconds; only
+    // a callback of the application holds one for longer.
+    private static readonly TimeSpan LookPause = TimeSpan.FromMilliseconds(1);
 
     private readonly EpochSlot[] _slots;
 
     // The slots less one: a number masked with it is a slot of the table.
     private readonly int _mask;
 
-    // The current epoch; 1 when the database opens. Only the publishing thread and the close move it on.
+    // The current epoch, from 1. Only the publishing thread and the close move it on.
     private long _current = 1;
+
+    // Every slot has been taken for good.
+    private bool _hasEnded;
 
     // An action at the next read cut under protection (EngineDatabase.ArmReadSwitch): before reading a
     // root found by key or search, in a view after its lookup missed, and where a round of an
     // enumeration found none at the end of its table.
     // A read only loads a null field when the switch is unarmed.
     private Action<RootHandle>? _readSwitch;
+
+    // An action at the next read that finds every slot held (EngineDatabase.ArmSlotSwitch).
+    private Action? _slotSwitch;
 
     public ReadEpochs(InstanceLifecycle lifecycle)
     {
@@ -86,10 +108,14 @@ internal sealed class ReadEpochs
         _mask = _slots.Length - 1;
     }
 
-    // The lifecycle of the instance, whose marks Closed and Faulted refuse a read (TryEnter). A read
+    // The lifecycle of the instance, whose marks Closed, Faulted and Reloading refuse a read (TryEnter). A read
     // loads its word, and only that, on its ordinary path; what reads the protection of reads reads the
     // state of the instance there as well.
     public InstanceLifecycle Lifecycle { get; }
+
+    // Whether the load has ended (EndAsync). Read after the word of the lifecycle: a word that does not refuse a read of an
+    // ended load shows the next one, and this was set before it.
+    public bool HasEnded => Volatile.Read(ref _hasEnded);
 
     // The number of slots: how many reads can be inside at once without waiting.
     public int SlotCount => _slots.Length;
@@ -102,77 +128,91 @@ internal sealed class ReadEpochs
     // which is the only one that moves it on besides the close.
     public long Current => Volatile.Read(ref _current);
 
-    // Enters a read and returns the slot it holds, which the read gives to Exit. A read takes no lock
-    // and writes only its slot. ObjectDisposedException of the database after the close, and
-    // LatticeException with Unavailable once the database is faulted (LifecycleState.ThrowForRead).
+    // Enters a read and returns the slot it holds, which the read gives to Exit; or Refused, holding none, once
+    // the instance is closed or faulted or the load has ended, so that the caller can wait for the next load, or let go
+    // of what it holds, before it reports the refusal (LifecycleState.ReadRefusal). A read takes no lock and writes only
+    // its slot.
     //
     // When every slot is held it waits for one to be left, spinning and then yielding its processor.
     // An owned read holds its slot for one engine step. A protected view holds its slot while the
     // application callback runs. The caller keeps that callback short because all slots can be held
     // by viewers (exception X6 and docs/design/arena-protocol.md, "Protected views").
-    // The token of an asynchronous read ends the wait with OperationCanceledException. Enter
-    // checks it only after finding every slot held.
+    // The token of an asynchronous read ends the wait with OperationCanceledException. It is
+    // checked only after every slot was found held.
+    //
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int TryEnter(CancellationToken cancellationToken = default) => Claim(closeRefuses: true, mark: 0, cancellationToken);
+
+    // Enters a view as TryEnter does. A call of its own: inlined into a view, it leaves the compiler no room to inline the
+    // lookup by the key.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public int TryEnterView() => Claim(closeRefuses: true, OfView, CancellationToken.None);
+
+    // Enters a read as TryEnter does, and throws the refusal.
     public int Enter(CancellationToken cancellationToken = default)
     {
-        if (!TryEnter(cancellationToken, out var slot))
-        {
-            // A mark, once set, stays: the word read again refuses the read as well.
-            throw Lifecycle.Read().ReadRefusal();
-        }
+        var slot = Claim(closeRefuses: true, mark: 0, cancellationToken);
 
-        return slot;
+        return slot != Refused ? slot : throw Lifecycle.Read().ReadRefusal();
     }
-
-    // Enters a read as Enter does, but returns false, holding no slot, where Enter refuses the read after
-    // the close or once the database is faulted, so that the caller can let go of what it holds before it
-    // reports the refusal (LifecycleState.ReadRefusal).
-    public bool TryEnter(CancellationToken cancellationToken, out int slot) =>
-        TryEnter(cancellationToken, closeRefuses: true, out slot);
 
     // Enters for the checkpoint as Enter does, but only a fault refuses it: the close waits for the
     // checkpoint before it frees the arena, and its last checkpoint reads the arena after the close began.
     public int EnterForCheckpoint(CancellationToken cancellationToken)
     {
-        if (!TryEnter(cancellationToken, closeRefuses: false, out var slot))
-        {
-            throw InstanceLifecycle.FaultedRefusal();
-        }
+        var slot = Claim(closeRefuses: false, mark: 0, cancellationToken);
 
-        return slot;
+        return slot != Refused ? slot : throw InstanceLifecycle.FaultedRefusal();
     }
 
+    // Nearly every read finds the slot of its processor free, so the search for another one is kept out of its path.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryEnter(CancellationToken cancellationToken, bool closeRefuses, out int slot)
+    private int Claim(bool closeRefuses, long mark, CancellationToken cancellationToken)
     {
-        var start = Thread.GetCurrentProcessorId();
+        var slot = Thread.GetCurrentProcessorId() & _mask;
+
+        return TryClaim(slot, mark) ? Admit(slot, closeRefuses) : ClaimAnother(slot, closeRefuses, mark, cancellationToken);
+    }
+
+    // The slot of a read that has claimed it, or Refused with the slot given back.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int Admit(int slot, bool closeRefuses)
+    {
+        if (!Refuses(closeRefuses))
+        {
+            return slot;
+        }
+
+        Exit(slot);
+
+        return Refused;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int ClaimAnother(int first, bool closeRefuses, long mark, CancellationToken cancellationToken)
+    {
         var spinner = default(SpinWait);
 
         while (true)
         {
             for (var probe = 0; probe < _slots.Length; probe++)
             {
-                slot = (start + probe) & _mask;
+                var slot = (first + probe) & _mask;
 
-                if (!TryClaim(slot))
+                if (TryClaim(slot, mark))
                 {
-                    continue;
+                    return Admit(slot, closeRefuses);
                 }
-
-                if (Refuses(closeRefuses))
-                {
-                    Exit(slot);
-
-                    return false;
-                }
-
-                return true;
             }
 
-            if (Refuses(closeRefuses))
+            if (Volatile.Read(ref _slotSwitch) is not null)
             {
-                slot = 0;
+                RunSlotSwitch();
+            }
 
-                return false;
+            if (Refuses(closeRefuses) || HasEnded)
+            {
+                return Refused;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -192,6 +232,53 @@ internal sealed class ReadEpochs
     // seen free (see the class).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Exit(int slot) => Volatile.Write(ref _slots[slot].Epoch, Free);
+
+    // Whether a view is inside, with its callback, for the status of a child that waits for it to leave.
+    public bool HoldsView
+    {
+        get
+        {
+            foreach (ref var slot in _slots.AsSpan())
+            {
+                var held = Volatile.Read(ref slot.Epoch);
+
+                if ((held & OfView) != 0 && held != Ended)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    // The end of the load, once Reloading is in the lifecycle: takes every slot for good, each when the read that holds it
+    // has left, and completes when it has them all: no read is inside and none ever will be. The interlocked change that
+    // set the mark is a full fence, as the claim of a slot is: either a read finds the mark, or its slot is found held.
+    // It holds no thread while it waits, and has no limit of its own: a view callback of the application ends when it
+    // ends (exception X6). The token, the close, ends it with OperationCanceledException.
+    public async Task EndAsync(CancellationToken cancellationToken)
+    {
+        while (!TryTakeAll())
+        {
+            await Task.Delay(LookPause, cancellationToken).ConfigureAwait(false);
+        }
+
+        Volatile.Write(ref _hasEnded, true);
+    }
+
+    private bool TryTakeAll()
+    {
+        var hasAll = true;
+
+        foreach (ref var slot in _slots.AsSpan())
+        {
+            var held = Interlocked.CompareExchange(ref slot.Epoch, Ended, Free);
+            hasAll &= held is Free or Ended;
+        }
+
+        return hasAll;
+    }
 
     // Under the lock of the writes: moves the epoch on and returns the safe epoch, the latest epoch whose
     // retired things no read in progress can reach: one below the oldest epoch a slot holds, or the epoch
@@ -242,15 +329,22 @@ internal sealed class ReadEpochs
     // of the exchange orders the read of the lifecycle and of everything the read reads after it (see the
     // class).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryClaim(int slot)
+    private bool TryClaim(int slot, long mark)
     {
         ref var epoch = ref _slots[slot].Epoch;
 
-        return Volatile.Read(ref epoch) == Free && Interlocked.CompareExchange(ref epoch, Volatile.Read(ref _current), Free) == Free;
+        return Volatile.Read(ref epoch) == Free && Interlocked.CompareExchange(ref epoch, Volatile.Read(ref _current) | mark, Free) == Free;
     }
 
     // Arms a one-shot action at the next read cut under protection.
     public void ArmReadSwitch(Action<RootHandle> action) => Volatile.Write(ref _readSwitch, action);
+
+    // Arms a one-shot action at the next read that finds every slot held, outside the protection.
+    public void ArmSlotSwitch(Action action) => Volatile.Write(ref _slotSwitch, action);
+
+    // Kept out of the reads, which spin here: an unarmed switch costs each round one field load.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void RunSlotSwitch() => Interlocked.Exchange(ref _slotSwitch, null)?.Invoke();
 
     // Offers the read switch inside the epoch with the handle of a found root, or a default handle
     // where a read found none. An unarmed switch costs one field load.
@@ -272,7 +366,7 @@ internal sealed class ReadEpochs
 
         foreach (ref var slot in _slots.AsSpan())
         {
-            var held = Volatile.Read(ref slot.Epoch);
+            var held = Volatile.Read(ref slot.Epoch) & ~OfView;
 
             if (held != Free && held < oldest)
             {
