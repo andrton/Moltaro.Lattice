@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -38,6 +39,43 @@ public sealed class ReloadReadTimeoutTests
         held.Release();
         await nodes.ReloadedAsync();
         await reads.ExpectRoundAsync(2);
+    }
+
+    // The other tests take two looks at the clock for a wait (ReadingThread.WaitingAsync), which a read that spins makes as
+    // well. A wait of a millisecond can end early, but only once in a step of the clock of the system, half a millisecond at
+    // the finest, so that these take 10 ms or more; a read that spins needs some microseconds for as many looks.
+    [Fact]
+    public async Task A_read_whose_time_is_nearly_up_waits_between_its_looks_at_the_clock_and_does_not_spin()
+    {
+        const int waits = 20;
+        var least = TimeSpan.FromMilliseconds(5);
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var reads = new EntryReads(nodes.Child);
+        using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
+        nodes.PassReadTime(Timeout - Tick);
+
+        // Noted by the read itself: the time until the test sees them would hide that they came at once.
+        var looks = new ConcurrentQueue<long>();
+        nodes.ReadTime.BeforeNextTimestamp(NoteLook);
+        var read = reads.Begin("get by class");
+        await Eventually.HoldsAsync(() => looks.Count > waits || read.IsCompleted, () => $"The read looked {looks.Count} times at its clock, not {waits + 1}.", Bound / 2);
+        ReadingThread.ExpectWaiting([read]);
+        var took = Stopwatch.GetElapsedTime(looks.First(), looks.Last());
+        Assert.True(took >= least, $"The read spins until its time is up: it looked {waits + 1} times at its clock in {took.TotalMilliseconds} ms.");
+
+        nodes.PassReadTime(Tick);
+        await ReloadingNodes.ExpectRefusedAsync([read]);
+        held.Release();
+        await nodes.ReloadedAsync();
+
+        void NoteLook()
+        {
+            looks.Enqueue(Stopwatch.GetTimestamp());
+            if (looks.Count <= waits)
+            {
+                nodes.ReadTime.BeforeNextTimestamp(NoteLook);
+            }
+        }
     }
 
     [Fact]

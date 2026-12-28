@@ -253,7 +253,9 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
         for (var attempt = 1; ; attempt++)
         {
             var watched = new WatchedProvider(new LatticePostgreSqlProvider(proxy.ConnectionString, store), largerThan: 0);
-            await using var master = await LatticeDatabase.OpenAsync(Options(watched, DefaultAttempt));
+
+            // The open of a later try reads the whole write back, over the path that has just stood still.
+            await using var master = await LatticeDatabase.OpenAsync(Options(watched, DefaultAttempt, open: Transfer.Bound));
             if (attempt == 1)
             {
                 await writeAsync(master);
