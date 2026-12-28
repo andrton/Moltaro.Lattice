@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -12,6 +14,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.FailureCaptures;
 // of the system was read (TestSupport.Diagnostics.SystemState).
 // - A master whose socket the system refuses (ListenFailure), with an address in use: the error of the
 //   socket.
+// - A child whose master does not answer it (ListenFailure): what the master has of it, or that no master the
+//   tests know listens at the address.
 // - A write through a child that the child did not apply within its SynchronizationTimeout
 //   (ApplicationWait), with the application of the child suspended: the committed position, and the
 //   position the child has applied.
@@ -39,6 +43,59 @@ public sealed class FailureCaptureTests
         var original = Assert.IsType<LatticeException>(exception.InnerException);
         Assert.StartsWith(original.Message, exception.Message, StringComparison.Ordinal);
         Assert.Matches(@" The socket error is AddressAlreadyInUse \(native \d+\)\. ", exception.Message);
+        ExpectStateOfTheSystem(exception.Message);
+    }
+
+    [Fact]
+    public async Task Child_a_test_cannot_open_says_what_its_master_has_of_it_and_what_the_system_had_left()
+    {
+        var time = new ControlledTime();
+        using var reply = new HeldMasterSend(FrameKindEnum.HelloReply);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { BeforeMasterSend = reply.WaitAsync });
+        var opening = ReplicationNodes.OpenChildAsync(
+            ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.ShortOpenTimeout), new EngineTestInputs { DeliveryTime = time });
+        await reply.EnteredAsync();
+
+        time.Advance(ReplicationNodes.ShortOpenTimeout);
+        time.DeliverDueTimers();
+        var exception = await Assert.ThrowsAsync<LatticeException>(() => opening);
+
+        // The held send keeps the connection on the master; a close waits for it.
+        reply.Dispose();
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
+        var original = Assert.IsType<LatticeException>(exception.InnerException);
+        Assert.StartsWith(original.Message, exception.Message, StringComparison.Ordinal);
+        Assert.Contains($" Its master at {master.ListenUri} is Ready. After the failure, which ends the connection of the child, it has 1 connections of children: "
+            + "0 before a turn to load or its memory, 1 in a load and 0 past it. 0 wait for a turn, and 1 of ", exception.Message, StringComparison.Ordinal);
+        Assert.Matches(@" turns are held\. Their buffers hold [1-9]\d* bytes, and [1-9]\d* of [1-9]\d* bytes of the memory of the master are charged\. ", exception.Message);
+        ExpectStateOfTheSystem(exception.Message);
+    }
+
+    [Fact]
+    public async Task Child_a_test_cannot_open_at_an_address_where_the_tests_opened_no_master_says_so()
+    {
+        using var port = new ClosedPort();
+
+        var exception = await Assert.ThrowsAsync<LatticeException>(
+            () => ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildOptions(port.Address, ShortBound), new EngineTestInputs()));
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
+        Assert.Contains($" No master the tests know listens at {port.Address}: ", exception.Message, StringComparison.Ordinal);
+        ExpectStateOfTheSystem(exception.Message);
+    }
+
+    [Fact]
+    public async Task Open_of_a_child_that_the_bound_of_the_test_ends_says_how_the_pool_stood_at_the_bound_and_what_its_master_has_of_it()
+    {
+        var opening = BoundedWait.ForAsync(new TaskCompletionSource().Task, "The open of the child", ShortBound);
+
+        var exception = await Assert.ThrowsAsync<TimeoutException>(
+            () => ListenFailure.ExplainChildAsync(opening, () => Task.FromResult("Its master has nothing of it.")));
+
+        var original = Assert.IsType<TimeoutException>(exception.InnerException);
+        Assert.Matches($@"^The open of the child did not end within the bound of 00:00:00\.1000000\. At the bound: {Pool}\.$", original.Message);
+        Assert.StartsWith($"{original.Message} Its master has nothing of it. The state of the system ", exception.Message, StringComparison.Ordinal);
         ExpectStateOfTheSystem(exception.Message);
     }
 

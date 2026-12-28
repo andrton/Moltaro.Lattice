@@ -33,7 +33,7 @@ internal static class FailoverNodes
             DisableBackgroundMaintenance = true,
         });
 
-        await master.OpenAsync().AsTask().WaitAsync(Bound);
+        await ReplicationNodes.OpenListeningAsync(master);
         return master;
     }
 

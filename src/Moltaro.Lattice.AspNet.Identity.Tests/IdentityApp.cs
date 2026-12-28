@@ -64,7 +64,7 @@ internal sealed class IdentityApp : IAsyncDisposable
             ReadMemoryLimit = readMemoryLimit,
             SynchronizationTimeout = TestWait.Bound,
         });
-        await ListenFailure.ExplainAsync(child.OpenAsync().AsTask());
+        await ListenFailure.ExplainChildAsync(child.OpenAsync().AsTask());
 
         return new IdentityApp(
             master,

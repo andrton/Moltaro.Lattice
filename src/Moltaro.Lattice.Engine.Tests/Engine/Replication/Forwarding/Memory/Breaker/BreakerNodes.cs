@@ -73,7 +73,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
                 ChildSilenceTime = new ControlledTime(),
                 BeforeForwardedPieceReservation = nodes.OnPiece,
             });
-            await ListenFailure.ExplainAsync(BoundedWait.ForAsync(nodes.Master.OpenAsync().AsTask(), "The open of the master"));
+            await ReplicationNodes.OpenListeningAsync(nodes.Master);
             nodes._relay = relay ? FrameRelay.Start(nodes.Master.ListenUri!) : null;
             nodes.Child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
             {

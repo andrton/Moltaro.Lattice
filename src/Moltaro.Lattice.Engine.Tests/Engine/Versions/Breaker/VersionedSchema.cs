@@ -50,7 +50,7 @@ internal static class VersionedSchema
             OperationSubmitting = capture,
         }, new EngineTestInputs { Persistence = storage });
 
-        await master.OpenAsync().AsTask().WaitAsync(TestWait.Bound);
+        await ReplicationNodes.OpenListeningAsync(master);
         return master;
     }
 
@@ -67,7 +67,7 @@ internal static class VersionedSchema
             OpenTimeout = TestWait.Bound,
         }, new EngineTestInputs { DisableBackgroundMaintenance = true });
 
-        await master.OpenAsync().AsTask().WaitAsync(TestWait.Bound);
+        await ReplicationNodes.OpenListeningAsync(master);
         return master;
     }
 

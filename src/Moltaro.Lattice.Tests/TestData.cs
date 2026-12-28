@@ -87,7 +87,7 @@ internal static class TestData
     // (TestWait): a test expects them to end, and a busy machine can hold a child behind for longer than
     // the defaults of the options. A test that states what such a timeout does gives its own value.
     public static ValueTask<ILatticeDatabase> OpenChildAsync(Uri masterUri, CancellationToken cancellationToken = default) =>
-        LatticeDatabase.OpenAsync(
+        OpenChildAsync(
             new LatticeDatabaseOptions
             {
                 DatabaseName = TestOptions.DatabaseName,
@@ -98,6 +98,16 @@ internal static class TestData
                 ReloadReadTimeout = TestWait.Bound,
             },
             cancellationToken);
+
+    // Opens a child. One its master did not let through in time fails its open with the state of the system in the message
+    // (ListenFailure).
+    public static async ValueTask<ILatticeDatabase> OpenChildAsync(LatticeDatabaseOptions options, CancellationToken cancellationToken = default)
+    {
+        var child = LatticeDatabase.Create(options);
+
+        await ListenFailure.ExplainChildAsync(child.OpenAsync(cancellationToken).AsTask());
+        return child;
+    }
 
     public static ILatticeSet<User> Users(this ILatticeDatabase database) => database.Set<User>();
 

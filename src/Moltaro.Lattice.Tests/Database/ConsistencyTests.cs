@@ -187,7 +187,7 @@ public sealed class ConsistencyTests
     private static IDisposable Lagging(ILatticeDatabase child) => ((EngineDatabase)child).SuspendApplying();
 
     private static ValueTask<ILatticeDatabase> OpenChildAsync(Uri masterUri, TimeSpan synchronizationTimeout) =>
-        LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+        TestData.OpenChildAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
