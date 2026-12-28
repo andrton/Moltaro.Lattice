@@ -3,9 +3,9 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.TestSupport.Concurrency;
 
 // For tests in which readers read while one writer writes, to state what a read returns while the
-// entities it reads change. Each reader runs on a thread of its own, so that a reader that never
-// waits does not hold back the writer by taking a thread of the pool from it. Nothing sleeps: the
-// writes start once every reader has read once, and the readers read until the writes are done.
+// entities it reads change. Each reader and the writer have a thread of their own (OwnThread): a reader never
+// waits, nor does a loop of writes that each complete at once. Nothing sleeps: the writes start once every
+// reader has read once, and the readers read until the writes are done.
 internal static class ReadersAndWriter
 {
     // Starts the readers, each with the read that readFor makes for its number, runs write once every
@@ -28,7 +28,7 @@ internal static class ReadersAndWriter
                 throw new TimeoutException("The readers did not start within a minute.");
             }
 
-            await write();
+            await OwnThread.Run(write);
         }
         finally
         {

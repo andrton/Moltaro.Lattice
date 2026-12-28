@@ -212,7 +212,7 @@ public sealed class HeldReadTests
                         Assert.Equal<long?>(0, StampSchema.NumberOf(key, stamps.Get((long)key)));
                     };
                 },
-                () => Task.Run(async () =>
+                async () =>
                 {
                     for (var key = 1; !Volatile.Read(ref grown) && key < MostKeys; key++)
                     {
@@ -220,7 +220,7 @@ public sealed class HeldReadTests
                         await stamps.InsertAsync(StampSchema.StampOf(key, 0));
                         Volatile.Write(ref inserted, key + 1);
                     }
-                }))
+                })
                 .WaitAsync(Bound);
 
             database.DrainRetired();

@@ -48,15 +48,15 @@ public sealed class ReadAfterWaitProbes
         var failures = new ConcurrentQueue<string>();
         using var stop = new CancellationTokenSource();
 
-        var writer = Task.Run(async () =>
+        var writer = OwnThread.Run(() =>
         {
             try
             {
-                await WriteAllAsync(master, insertedAt, value => Volatile.Write(ref written, value), position => Volatile.Write(ref last, new StrongBox<LatticePosition>(position)));
+                WriteAll(master, insertedAt, value => Volatile.Write(ref written, value), position => Volatile.Write(ref last, new StrongBox<LatticePosition>(position)));
             }
             finally
             {
-                await stop.CancelAsync();
+                stop.Cancel();
             }
         });
 
@@ -69,7 +69,7 @@ public sealed class ReadAfterWaitProbes
                 TaskCreationOptions.LongRunning));
         }
 
-        readers.Add(Task.Run(() => EnumerateAsync(child, insertedAt, () => Volatile.Read(ref written), () => Volatile.Read(ref last).Value, failures, stop.Token)));
+        readers.Add(OwnThread.Run(() => Enumerate(child, insertedAt, () => Volatile.Read(ref written), () => Volatile.Read(ref last).Value, failures, stop.Token)));
 
         await writer.WaitAsync(TimeSpan.FromMinutes(5));
         await Task.WhenAll(readers).WaitAsync(TestWait.Bound);
@@ -89,7 +89,7 @@ public sealed class ReadAfterWaitProbes
 
     // Inserts the keys 1 to Keys in order, alone or in batches, and between them deletes, inserts and grows the
     // scratch entities, whose keys are negative, so that the index both grows and has free words to reuse.
-    private static async Task WriteAllAsync(EngineDatabase master, long[] insertedAt, Action<int> reached, Action<LatticePosition> last)
+    private static void WriteAll(EngineDatabase master, long[] insertedAt, Action<int> reached, Action<LatticePosition> last)
     {
         var entries = master.Set("Entry");
         var random = new Random(33);
@@ -102,7 +102,7 @@ public sealed class ReadAfterWaitProbes
             LatticeWriteResult result;
             if (count == 1)
             {
-                result = await entries.InsertAsync(EntryOf(entries, key, null));
+                result = OwnThread.Wait(entries.InsertAsync(EntryOf(entries, key, null)));
             }
             else
             {
@@ -123,7 +123,7 @@ public sealed class ReadAfterWaitProbes
                     batch.Delete(EntryOf(entries, scratch, null));
                 }
 
-                result = await batch.CommitAsync();
+                result = OwnThread.Wait(batch.CommitAsync());
             }
 
             for (var member = 0; member < count; member++)
@@ -138,15 +138,15 @@ public sealed class ReadAfterWaitProbes
             var churn = -random.Next(1, ScratchKeys);
             if (entries.Get((long)churn) is null)
             {
-                await entries.InsertAsync(EntryOf(entries, churn, new byte[random.Next(0, 300)]));
+                OwnThread.Wait(entries.InsertAsync(EntryOf(entries, churn, new byte[random.Next(0, 300)])));
             }
             else if (random.Next(2) == 0)
             {
-                await entries.DeleteAsync((long)churn);
+                OwnThread.Wait(entries.DeleteAsync((long)churn));
             }
             else
             {
-                await entries.ReplaceAsync(EntryOf(entries, churn, new byte[random.Next(0, 2000)]));
+                OwnThread.Wait(entries.ReplaceAsync(EntryOf(entries, churn, new byte[random.Next(0, 2000)])));
             }
         }
     }
@@ -202,7 +202,7 @@ public sealed class ReadAfterWaitProbes
     }
 
     // Waits for the position of the last write, then enumerates the child: every key inserted up to it is there.
-    private static async Task EnumerateAsync(EngineDatabase child, long[] insertedAt, Func<int> written, Func<LatticePosition> last,
+    private static void Enumerate(EngineDatabase child, long[] insertedAt, Func<int> written, Func<LatticePosition> last,
         ConcurrentQueue<string> failures, CancellationToken stop)
     {
         var entries = child.Set("Entry");
@@ -212,11 +212,11 @@ public sealed class ReadAfterWaitProbes
             var upTo = written();
             if (upTo == 0)
             {
-                await Task.Yield();
+                Thread.Yield();
                 continue;
             }
 
-            await child.WaitForPositionAsync(position, TestWait.Bound);
+            OwnThread.Wait(child.WaitForPositionAsync(position, TestWait.Bound));
             var reached = (long)child.Position.Sequence;
             var seen = new HashSet<long>();
             foreach (var record in entries.Enumerate())

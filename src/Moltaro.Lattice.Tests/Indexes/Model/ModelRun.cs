@@ -38,18 +38,22 @@ internal static class ModelRun
         await InsertAsync(master, table, given.Skip(half));
         await child.WaitForPositionAsync(master.Position);
 
-        foreach (var (node, database) in new[] { ("master", master), ("child", child) })
+        // Seconds of work without one wait.
+        await OwnThread.Run(() =>
         {
-            foreach (var search in searches)
+            foreach (var (node, database) in new[] { ("master", master), ("child", child) })
             {
-                await ExpectAsync(database, table, stored, search, $"{cell} on the {node}: {table.Index}{search}");
-            }
+                foreach (var search in searches)
+                {
+                    ExpectSearch(database, table, stored, search, $"{cell} on the {node}: {table.Index}{search}");
+                }
 
-            foreach (var search in pages)
-            {
-                await ExpectPagesAsync(database, table, stored, search, $"{cell} on the {node}: {table.Index}{search}");
+                foreach (var search in pages)
+                {
+                    ExpectPages(database, table, stored, search, $"{cell} on the {node}: {table.Index}{search}");
+                }
             }
-        }
+        });
     }
 
     private static async Task InsertAsync<TEntity>(ILatticeDatabase database, ModelTable<TEntity> table, IEnumerable<ModelEntry> entries)
@@ -107,7 +111,7 @@ internal static class ModelRun
     private static object? ValueOf(LatticeRecord record, string name) =>
         name.Split('.') is [var owner, var field] ? (record[owner] as LatticeOwnedValue)?[field] : record[name];
 
-    private static Task ExpectAsync<TEntity>(ILatticeDatabase database, ModelTable<TEntity> table, List<ModelEntry> stored, ModelSearch search, string name)
+    private static void ExpectSearch<TEntity>(ILatticeDatabase database, ModelTable<TEntity> table, List<ModelEntry> stored, ModelSearch search, string name)
         where TEntity : class
     {
         var byClass = database.Set<TEntity>().Index(table.Index);
@@ -128,11 +132,9 @@ internal static class ModelRun
             Expect(table, expected, Read(table, byClass.Find(key)), $"{name}, by the lazy Find through the class");
             Expect(table, expected, Read(table, byName.Find(key)), $"{name}, by the lazy Find by name");
         }
-
-        return Task.CompletedTask;
     }
 
-    private static Task ExpectPagesAsync<TEntity>(ILatticeDatabase database, ModelTable<TEntity> table, List<ModelEntry> stored, ModelSearch search, string name)
+    private static void ExpectPages<TEntity>(ILatticeDatabase database, ModelTable<TEntity> table, List<ModelEntry> stored, ModelSearch search, string name)
         where TEntity : class
     {
         var byClass = database.Set<TEntity>().Index(table.Index);
@@ -155,8 +157,6 @@ internal static class ModelRun
             IndexModel.Check(throughClass.HasMore == hasMore, () => $"{page}, through the class, has more: {throughClass.HasMore}, where the model has {hasMore}.");
             IndexModel.Check(byRecord.HasMore == hasMore, () => $"{page}, by name, has more: {byRecord.HasMore}, where the model has {hasMore}.");
         }
-
-        return Task.CompletedTask;
     }
 
     private static void Expect<TEntity>(ModelTable<TEntity> table, List<ModelEntry> expected, List<ModelEntry> actual, string name)
