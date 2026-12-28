@@ -25,6 +25,9 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
 
     private const int SmallData = 32;
 
+    // So often is one question asked at the end, when no new connection fails: more refusals than a few are a defect.
+    private const int Attempts = 5;
+
     private readonly EngineDatabase[] _masters = new EngineDatabase[2];
 
     private readonly ConcurrentQueue<Told> _told = [];
@@ -45,7 +48,8 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
 
     private int _locks;
 
-    private int _askedAgain;
+    // The questions at the end that were asked again.
+    private int _refusals;
 
     // The writes that ran, and that the child could not confirm.
     private readonly ConcurrentQueue<long> _unconfirmed = [];
@@ -93,7 +97,7 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
         finally
         {
             _running = false;
-            output.WriteLine($"seed {seed}: {link.Connections} connections, {_served.Count - 1} reloads; {_told.Count(told => told.Position is not null)} writes ran, {_unconfirmed.Count} of them unconfirmed, {_told.Count(told => told.IsUnknown)} are unknown and {_told.Count} in all; {_waits} waits succeeded, {_locks} locks were held, {_reads} reads, {_askedAgain} outcomes were asked for again.");
+            output.WriteLine($"seed {seed}: {link.Connections} connections, {_served.Count - 1} reloads; {_told.Count(told => told.Position is not null)} writes ran, {_unconfirmed.Count} of them unconfirmed, {_told.Count(told => told.IsUnknown)} are unknown and {_told.Count} in all; {_waits} waits succeeded, {_locks} locks were held, {_reads} reads, {_refusals} refusals at the end.");
         }
 
         await child.CloseAsync().AsTask().WaitAsync(Bound);
@@ -134,50 +138,53 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
     // The outcome from the master the child is with.
     private async Task<LatticeOperationStatus> AskAsync(FailingLink link, LatticeOperationId id)
     {
-        while (true)
+        LatticeOperationStatus status = null!;
+        await AnsweredAsync(link, async () =>
         {
-            var connections = await FollowsAsync(link);
-            var status = await _child.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound);
-            if (status.State != LatticeOperationStateEnum.Unknown)
-            {
-                return status;
-            }
-
-            _askedAgain++;
-            await HasConnectedAgainAsync(link, connections, $"The outcome of {id} is unknown");
-        }
+            status = await _child.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound);
+            return status.State == LatticeOperationStateEnum.Unknown ? $"The outcome of {id} is unknown" : null;
+        });
+        return status;
     }
 
     // The child gets the lock from the master it is with.
-    private async Task ExpectFreeAsync(FailingLink link)
+    private Task ExpectFreeAsync(FailingLink link) => AnsweredAsync(link, async () =>
     {
-        while (true)
+        try
         {
-            var connections = await FollowsAsync(link);
-            try
+            await using var free = await _child.Locks.AcquireExclusiveAsync("one", CancellationToken.None).AsTask().WaitAsync(Bound);
+            return null;
+        }
+        catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.Unavailable)
+        {
+            return $"The child was refused the lock ({exception.Message})";
+        }
+    });
+
+    // Asks the child while it follows its master, until the question gives no refusal. A child is left without an answer
+    // only when its connection has ended, and it then makes another one, over which it is asked again.
+    private async Task AnsweredAsync(FailingLink link, Func<Task<string?>> ask)
+    {
+        string? refusal = null;
+        for (var attempt = 0; attempt < Attempts; attempt++)
+        {
+            // Read before the child is seen to follow: once that connection has ended there is another one.
+            var connections = link.Connections;
+            await Eventually.HoldsAsync(() => Returning.IsIn(_child, LatticeConnectionStateEnum.Connected, LatticeStatusReasonEnum.None),
+                () => $"The child does not follow its master again: {Returning.Describe(_child)}.");
+            refusal = await ask();
+            if (refusal is null)
             {
-                await using var free = await _child.Locks.AcquireExclusiveAsync("one", CancellationToken.None).AsTask().WaitAsync(Bound);
                 return;
             }
-            catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.Unavailable)
-            {
-                await HasConnectedAgainAsync(link, connections, $"The child was refused the lock ({exception.Message})");
-            }
+
+            _refusals++;
+            await Eventually.HoldsAsync(() => link.Connections > connections,
+                () => $"{refusal}, and no connection has ended: {Returning.Describe(_child)}.");
         }
-    }
 
-    // The child follows its master. The connections made are read before that: once this one has ended there is another one.
-    private async Task<int> FollowsAsync(FailingLink link)
-    {
-        var connections = link.Connections;
-        await Eventually.HoldsAsync(() => Returning.IsIn(_child, LatticeConnectionStateEnum.Connected, LatticeStatusReasonEnum.None),
-            () => $"The child does not follow its master again: {Returning.Describe(_child)}.");
-        return connections;
+        Assert.Fail($"{refusal}, {Attempts} times in a row, and each time the connection had ended.");
     }
-
-    // A child is left without an answer only when its connection has ended, and it then makes another one.
-    private Task HasConnectedAgainAsync(FailingLink link, int connections, string what) => Eventually.HoldsAsync(() => link.Connections > connections,
-        () => $"{what}, and no connection has ended: {Returning.Describe(_child)}.");
 
     // The address leads to either master, and the connection the child has fails. The next ones may as well.
     private async Task LeadAsync(FailingLink link, Random random)
