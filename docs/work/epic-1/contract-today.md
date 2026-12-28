@@ -134,7 +134,8 @@ database again by itself, in the same instance, from part 4B on: reads wait unti
 by `SchemaChanged` while the child keeps its data. A child whose loads fail for a cause of their own goes on
 trying and says `ReloadFailed`; the error of a read has that cause as its inner exception.
 From part 4C on a load may take as long as it needs while the application writes: until the child is Ready,
-`PendingDeliveryByteLimit` and the child's silence bound it, and not `SlowPeerTimeout`. From S14 every declared secondary
+`PendingDeliveryByteLimit` and the child's silence bound it; `SlowPeerTimeout` bounds only a send that stands still while the data
+is sent. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes
 never change and a reader takes no lock; the entries of a write are installed in the hold
 that publishes its root, the upkeep of every index of a type in one place

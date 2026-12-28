@@ -114,7 +114,7 @@ and [connects again by itself](#when-a-child-falls-behind-or-disconnects).
 | It is cut off from the network, but still runs | Each end notices by itself, after its own `PeerSilenceTimeout`. Until then the child believes that it is connected. |
 | Its process was frozen, in a debugger or a suspended virtual machine | A pause of less than two thirds of the master's timeout, 20 seconds by default, usually changes nothing. After a longer one the child can find itself disconnected. |
 | It runs, but blocking calls, such as `Task.Wait`, hold every thread of its thread pool | It sends no heartbeats until a thread is free, so the same holds as for a frozen process. |
-| It loads the database, or builds its indexes at the end of the load | It takes the data and then sends heartbeats, so it may take as long as it needs. |
+| It loads the database, or builds its indexes at the end of the load | It is not taken for lost: the master sees that it takes the data, and after that it sends heartbeats. The load may take as long as it needs, if [what you write meanwhile](#when-a-load-cannot-keep-up-with-your-writes) is not too much. |
 | It is busy with a large change, or waits for memory | It still sends heartbeats, so it is not silent. But the master disconnects it if it has not applied a change within the master's `SlowPeerTimeout`. |
 
 The default suits most applications. If you change it, change it on the node that waits:
@@ -136,7 +136,9 @@ The default suits most applications. If you change it, change it on the node tha
 
   Lengthen it on the master too if children load over a very slow path, below about 1 Mbit/s. When the
   master has sent the last of the data, up to several MB can still be on their way. They have to reach
-  the child within this time, since it sends its first heartbeat after them.
+  the child within this time, since it sends its first heartbeat after them. Otherwise the master takes
+  the child for lost near the end of the load, and the load begins again or the open fails. At 0.5
+  Mbit/s, 4 MB take about 64 seconds: set two minutes.
 
 The values need not be equal. Each node tells the other how often it wants a heartbeat, a third
 of its own timeout. Values from three milliseconds to one day are accepted; others give
@@ -305,12 +307,15 @@ Raise `PendingDeliveryByteLimit` on the master. Take twice what your application
 a load: at 10 MB a second and a load of 5 seconds, 100 MB. The master needs that memory beside its
 `MemoryLimit`, and only while a child is behind.
 
-If you raise it far, check your network too. Once the child is `Ready`, it has the `SlowPeerTimeout` of
-the master, 30 seconds, to receive and apply everything the master has kept for it: 100 MB need about 30
-Mbit/s, 1 GB about 300. A child that does not manage that is disconnected although
-`PendingDeliveryBytes` stayed below the limit, and may have to load again. If your network carries
-less, raise `SlowPeerTimeout` as well, and
-[`OperationRetention` with it](#delivery-settings-on-the-master).
+Check your network too. It has to carry two things:
+
+- What your application writes all the time. 10 MB a second need more than 80 Mbit/s, and no setting
+  helps a child whose network carries less.
+- What the master kept during the load. Once the child is `Ready`, it has the `SlowPeerTimeout` of the
+  master, 30 seconds, to receive and apply it: 32 MiB need about 9 Mbit/s, 100 MB about 30, 1 GB about
+  300. A child that does not manage that is disconnected although `PendingDeliveryBytes` stayed below
+  the limit, and may have to load again. If only this is too much for your network, raise
+  [`SlowPeerTimeout`](#delivery-settings-on-the-master) on the master.
 
 With a `PendingDeliveryByteLimit` of 32 MiB, which is the default from a `MemoryLimit` of 160 MiB on,
 and the users of the [table above](#when-a-child-loads-again), whose changes take about 180 bytes each:
@@ -423,8 +428,9 @@ writes during a load, disconnects a child you want to keep, when your network fa
 
 - `PendingDeliveryByteLimit` is how much change history each child may have outstanding,
   plus its single largest change. It defaults to the smaller of 32 MiB and one fifth of the
-  memory budget. A larger value gives children more room during bursts, and lets the master
-  hold more memory outside `MemoryLimit`; the history is shared by all children.
+  memory budget. A larger value gives children more room during bursts and
+  [during a load](#when-a-load-cannot-keep-up-with-your-writes), and lets the master hold more
+  memory outside `MemoryLimit`; the history is shared by all children.
 - `SlowPeerTimeout`, 30 seconds by default, is how long a child has to confirm each change
   from its publication, even while disconnected. For a child that loads the time begins once it is
   `Ready`. It also limits a stalled send, and gives all
@@ -432,12 +438,15 @@ writes during a load, disconnects a child you want to keep, when your network fa
   of it to introduce itself.
 
   Raise it when your network fails for longer than 30 seconds and the children should go on without a
-  new load. Raise `PendingDeliveryByteLimit` with it then.
+  new load; raise `PendingDeliveryByteLimit` with it then. Raise it also when a child needs longer than
+  this to apply a large change, or to receive and apply
+  [what was kept during its load](#when-a-load-cannot-keep-up-with-your-writes).
 
   A higher value has its price. The master holds more memory for a child that is behind or away, and
-  closing the master can take longer. `OperationRetention` has to grow with it, so that a write through
-  a child still reaches the master within the window of its ID; otherwise such a write can be refused
-  with `OperationExpired` ([writes through a child](writes-and-outcomes.md#writes-through-a-child)).
+  closing the master can take longer. `OperationRetention`, 15 minutes by default, has to cover this
+  time, the `SlowPeerTimeout` of the child and two minutes more. Raise it when the two timeouts together
+  are longer than 13 minutes; otherwise a write through a child can be refused with `OperationExpired`
+  ([writes through a child](writes-and-outcomes.md#writes-through-a-child)).
 - `ConcurrentChildLoadLimit`, 10 by default, is how many children the master loads at once.
   A child beyond the limit waits for a turn; if no turn frees within its own `OpenTimeout` or
   the master's, its open fails with `Unavailable`. A child that loads again does not fail then: it
