@@ -108,7 +108,7 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
             var place = Place(again);
             var happens = Event(place, again);
             _sendTakes = TimeSpan.FromMilliseconds(random.Next(3) == 0 ? random.Next(1, 40) : 0);
-            _happened.Add($"{(again ? "" : "first ")}{place} {happens}");
+            _happened.Add($"{(again ? "" : "first ")}{(held > 0 ? "then " : "")}{place} {happens}");
             using var hold = new Hold(place, place == LoadPlaceEnum.Change ? random.Next(3) : 0);
             Volatile.Write(ref _heldFrom, Volatile.Read(ref _loads) + (held == 0 ? 1 : 0));
             Volatile.Write(ref _hold, hold);
@@ -135,7 +135,7 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
                 calls.AddRange(Begin(_child!));
             }
 
-            var ending = HappenAsync(happens, hold);
+            var ending = HappenAsync(happens, hold, held);
             if (happens == LoadEventEnum.None)
             {
                 // The time counts for a child that has confirmed its load.
@@ -238,7 +238,7 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
         }
     }
 
-    private async Task HappenAsync(LoadEventEnum happens, Hold hold)
+    private async Task HappenAsync(LoadEventEnum happens, Hold hold, int held)
     {
         switch (happens)
         {
@@ -250,11 +250,13 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
 
                 if (hold.Place != LoadPlaceEnum.Base)
                 {
-                    if (hold.Place != LoadPlaceEnum.Confirmed)
+                    // The child can have the whole load before the master has ended the last send of it, whose deadline counts
+                    // until then: the master waits for the child after that. At a later hold the event before can have ended the
+                    // connection. The wait is shorter than the hold, which lets go by itself and would hide a master that never waits.
+                    if (held == 0 && hold.Place != LoadPlaceEnum.Confirmed)
                     {
-                        // The child can have the whole load before the last send of it has ended at the master, whose
-                        // deadline counts until then. The master waits for the child only after it.
-                        await MasterWaitsAsync(_silence);
+                        await Eventually.HoldsAsync(() => _silence.TimersDueIn(SilenceTimeout) == 1,
+                            () => $"The child has its load, and the master does not wait for it: {MasterHolds()}.", Bound / 2);
                     }
 
                     Pass(_delivery, TimeSpan.FromHours(1));
