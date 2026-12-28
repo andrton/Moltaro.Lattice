@@ -240,6 +240,7 @@ internal sealed class BuildingChild : IAsyncDisposable
             DeliveryTime = ChildTime,
             SilenceTime = ChildTime,
             ChildSilenceTime = Signs.Time,
+            ChildSocketSend = _setup.ChildSend,
             BeforeChildFollowing = _setup.BeforeFollowing,
             BeforeChildPreparationMember = _ => HoldOnce(),
             AtReloadStep = step =>

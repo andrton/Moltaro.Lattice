@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -137,6 +138,60 @@ public sealed class EndsBeforeReadyTests
         await Eventually.HoldsAsync(() => nodes.Signs.Time.LiveTimers == 1, () => $"The child that follows its master has {nodes.Signs.Time.LiveTimers} timers of its signs of life.");
         await nodes.Child.CloseAsync();
         ExpectNothingLeft(nodes);
+    }
+
+    // The sign of life of the load that fails goes on after it was asked to end, as a send can that the system has taken.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task What_the_sender_uses_stays_until_its_last_send_has_ended(bool again)
+    {
+        var asked = new TaskCompletionSource<Socket>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var signs = 0;
+        await using var nodes = await BuildingChild.OpenAsync(again, new BuildingSetup { ChildMemory = _memory, ChildSend = SendAsync });
+        try
+        {
+            var native = _memory.Outstanding;
+            nodes.GoingOn = () => throw new InvalidOperationException("A defect of the child.");
+            nodes.Release();
+            var socket = await asked.Task.WaitAsync(Bound);
+
+            // Time for what would go too early.
+            await Task.Delay(100);
+            Assert.False(socket.SafeHandle.IsClosed, "The connection went before the last send over it had ended.");
+            Assert.True(_memory.Outstanding >= native, "The load went before the last send of its child had ended.");
+            Assert.Equal((again, 1), (nodes.Opening.IsCompleted, nodes.Loads));
+        }
+        finally
+        {
+            ended.TrySetResult();
+        }
+
+        if (again)
+        {
+            await nodes.FollowsAsync();
+            Assert.Equal(2, nodes.Loads);
+            await nodes.Child.CloseAsync();
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => nodes.Opening.WaitAsync(Bound));
+        }
+
+        ExpectNothingLeft(nodes);
+
+        async ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
+        {
+            // Each load has one, and the first load of a child that loads again is not the one that fails.
+            if (WireFrame.TryTake(bytes.Span, out var frame) && frame.Kind == FrameKindEnum.Heartbeat && signs++ == (again ? 1 : 0))
+            {
+                await using var asking = cancellationToken.Register(() => asked.TrySetResult(socket));
+                await ended.Task.WaitAsync(Bound, CancellationToken.None);
+            }
+
+            return await socket.SendAsync(bytes, SocketFlags.None, cancellationToken);
+        }
     }
 
     // The first load that is held fails so, and every later one is good.

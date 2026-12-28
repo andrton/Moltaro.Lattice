@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Storage.Allocation;
@@ -26,6 +27,9 @@ internal sealed class BuildingSetup
     public Func<WireFrame, WireFrame?>? SecondChange { get; init; }
 
     public NativeAllocator? ChildMemory { get; init; }
+
+    // In place of each send of the child.
+    public Func<Socket, ReadOnlyMemory<byte>, CancellationToken, ValueTask<int>>? ChildSend { get; init; }
 
     public Action<LatticeOperationId>? Submitting { get; init; }
 

@@ -214,7 +214,7 @@ internal sealed class FollowingLoop
         catch (Exception failure)
         {
             // The child follows nobody over this connection. A master keeps for the next attempt what a child lacks that
-            // comes back, and nothing for one that loads.
+            // comes back, and nothing for one that has not had its load whole.
             link?.Reset();
             link?.ReleaseBacking();
             Failed(failure, accepted: link is not null);
