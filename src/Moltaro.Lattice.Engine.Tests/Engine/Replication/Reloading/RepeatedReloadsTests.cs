@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Storage;
@@ -13,12 +12,14 @@ public sealed class RepeatedReloadsTests
     // retired memory then keeps 216 bytes: they would differ, and rightly so.
     private const int Reloads = 20;
 
-    // Of the test that counts handles: reloads before the count, and reloads counted.
+    // Of the test that counts handles: reloads before the first count, and the reloads and the number of the stretches after it.
     private const int WarmUp = 20;
 
-    private const int Counted = 40;
+    private const int Stretch = 40;
 
-    // Of the process that counts handles, for sixty reloads, on one slow processor too.
+    private const int Stretches = 3;
+
+    // Of the process that counts handles, for a hundred and forty reloads, on one slow processor too.
     private static readonly TimeSpan CountingBound = TimeSpan.FromMinutes(5);
 
     // The master writes a note during each load, so both children have loaded the same and applied changes after it. They
@@ -52,16 +53,21 @@ public sealed class RepeatedReloadsTests
     public async Task Reloads_leave_no_handles() => await TestApplication.RunAloneAsync(
         $"{typeof(RepeatedReloadsTests).FullName}.{nameof(Reloads_leave_no_handles_in_a_process_where_nothing_else_runs)}", cases: 1, CountingBound);
 
-    // The threads of the process come and go and have handles as well: the count moves by a few without a leak, and by 38 to
-    // 41 with one handle left by each reload. So it is compared with half of them.
+    // What a reload leaves adds to every stretch. A thread that the pool comes to need has three handles and adds them to one,
+    // so the stretch that added least is the one that tells: 3 at most without a leak, 34 at least with a handle left on purpose
+    // by each reload, and 14 at least with one left by every second (Windows x64).
     [Fact(Explicit = true)]
     public async Task Reloads_leave_no_handles_in_a_process_where_nothing_else_runs()
     {
         await using var nodes = await ReloadingNodes.OpenAsync();
-        var before = await ReloadAndCountAsync(WarmUp);
-        var after = await ReloadAndCountAsync(Counted);
+        var counts = new List<int> { await ReloadAndCountAsync(WarmUp) };
+        for (var stretch = 0; stretch < Stretches; stretch++)
+        {
+            counts.Add(await ReloadAndCountAsync(Stretch));
+        }
 
-        Assert.True(after - before < Counted / 2, $"The process has {before} handles after {WarmUp} reloads and {after} after {Counted} more.");
+        var least = counts.Zip(counts.Skip(1), (before, after) => after - before).Min();
+        Assert.True(least < Stretch / 4, $"Each {Stretch} reloads left {least} handles or more: the process has {counts[0]} after {WarmUp} reloads, and then {string.Join(", ", counts.Skip(1))}.");
 
         async Task<int> ReloadAndCountAsync(int reloads)
         {
@@ -72,10 +78,7 @@ public sealed class RepeatedReloadsTests
                 await nodes.ReloadedAsync(done + reload);
             }
 
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            using var process = Process.GetCurrentProcess();
-            return process.HandleCount;
+            return HandlesAtRest.Count();
         }
     }
 

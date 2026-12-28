@@ -59,7 +59,8 @@ public sealed class FailedLoadsProbes(ITestOutputHelper output)
         output.WriteLine($"Seed {Seed}: {memory.Failures} loads failed by a defect, {link.Connections} connections; after the first {WarmUp} {few}, and after {Loads} more {many}.");
         Assert.Equal((few.Native, few.Child, few.Master), (many.Native, many.Child, many.Master));
 
-        // The runtime makes and drops some of its own, and what a load leaves is there for each of them.
+        // The runtime makes and drops some of its own, and what a load leaves is there for each of them: 80 loads added 11 handles
+        // at most, and 84 at least where each left one on purpose (Windows x64).
         Assert.True(many.Timers - few.Timers < Loads / 2, $"{Loads} loads that failed left {many.Timers - few.Timers} timers.");
         Assert.True(many.Handles - few.Handles < Loads / 2, $"{Loads} loads that failed left {many.Handles - few.Handles} handles.");
         ExpectAsMany(few.Trying, many.Trying, "in a child that still tries");
@@ -103,10 +104,8 @@ public sealed class FailedLoadsProbes(ITestOutputHelper output)
             await new EntryReads(child).ExpectRoundAsync(1);
             await Eventually.HoldsAsync(() => ConnectionProbe.Count(master) == 1 && KeptFor(master) == 1,
                 () => $"The master runs {ConnectionProbe.Count(master)} connections and keeps {KeptFor(master)} places for the one child.");
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            using var process = Process.GetCurrentProcess();
-            return new Held(trying, ReachableObjects.CountFrom(child, master, ahead, kept), Timer.ActiveCount, process.HandleCount, memory.Outstanding, child.Budget.Charged, master.Budget.Charged);
+            var handles = HandlesAtRest.Count();
+            return new Held(trying, ReachableObjects.CountFrom(child, master, ahead, kept), Timer.ActiveCount, handles, memory.Outstanding, child.Budget.Charged, master.Budget.Charged);
         }
     }
 
