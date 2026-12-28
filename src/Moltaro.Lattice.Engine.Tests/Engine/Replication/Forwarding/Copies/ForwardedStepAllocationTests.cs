@@ -133,14 +133,17 @@ public sealed class ForwardedStepAllocationTests
         using var masterSocket = await listener.AcceptSocketAsync().WaitAsync(Bound);
         using var master = new FrameConnection(masterSocket, new MemoryBudget());
         using var connection = new FrameConnection(socket, budget);
-        var link = new MasterLink(connection, default, Bound, TimeProvider.System, budget, beforeRead: null);
+
+        // One sign of life goes out when a catch-up begins, and no other falls due during the test.
+        var hello = default(HelloBody) with { HeartbeatIntervalMilliseconds = (int)ReplicationNodes.BeyondTheBound.TotalMilliseconds };
+        var link = new MasterLink(connection, hello, Bound, TimeProvider.System, budget, beforeRead: null);
         var forwarder = new Forwarder(clock, lifecycle, Bound, Bound, budget, testInputs: null);
 
         var figures = new long[Runs];
         for (var run = 0; run < Runs; run++)
         {
             var follower = new Follower(link, new LoadEndBody(CaptureStart: 0, Readiness: 1, Roots: 0, Generation: 1), forwarder, lifecycle, clock,
-                changes, new Suspensions(), budget, Options(), inputs: null);
+                changes, new Suspensions(), budget, Options(), inputs: null, CancellationToken.None);
 
             var before = GC.GetAllocatedBytesForCurrentThread();
             var catchingUp = follower.CatchUpAsync(CancellationToken.None);
@@ -153,6 +156,7 @@ public sealed class ForwardedStepAllocationTests
             await master.SendAsync(CancellationToken.None);
             var end = await Assert.ThrowsAsync<LatticeException>(() => catchingUp.WaitAsync(Bound));
             Assert.Equal(LatticeErrorEnum.Unavailable, end.Error);
+            await follower.AbandonAsync();
         }
 
         AssertAtMost(MostBytesOfWaitForTransaction, Median(figures), "A child that begins to wait for a transaction");
