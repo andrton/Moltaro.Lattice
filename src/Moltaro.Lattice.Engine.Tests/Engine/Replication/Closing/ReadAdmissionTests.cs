@@ -44,7 +44,7 @@ public sealed class ReadAdmissionTests
         Assert.Equal(2, callbacks);
 
         using var heldSteps = typed.Enumerate().GetEnumerator();
-        var closing = OwnThread.Run(() => child.CloseAsync().AsTask()).Unwrap();
+        var closing = OwnThread.Run(() => child.CloseAsync().AsTask());
         try
         {
             await gate.ReachedAsync(closing);

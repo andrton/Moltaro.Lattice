@@ -793,7 +793,7 @@ public sealed class RefusalResolutionTests
                 }
 
                 return write().AsTask();
-            }).Unwrap();
+            });
 
         var started = (Start(one), Start(other));
         var waiting = Stopwatch.StartNew();

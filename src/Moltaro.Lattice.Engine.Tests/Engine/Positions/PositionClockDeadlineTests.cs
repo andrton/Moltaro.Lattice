@@ -136,7 +136,7 @@ public sealed class PositionClockDeadlineTests
         var clock = new PositionClock(1, ReadyLifecycle.Of(this), time);
         var position = clock.At(1);
         var token = cancellation?.Token ?? CancellationToken.None;
-        var waiting = OwnThread.Run<Task>(() => clock.WaitAsync(position, Second, token).AsTask()).Unwrap();
+        var waiting = OwnThread.Run(() => clock.WaitAsync(position, Second, token).AsTask());
 
         try
         {

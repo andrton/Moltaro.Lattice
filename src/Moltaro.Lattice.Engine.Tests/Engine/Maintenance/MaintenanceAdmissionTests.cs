@@ -152,7 +152,7 @@ public sealed class MaintenanceAdmissionTests
 
         await WithNodeAsync(role, inputs, async (_, database) =>
         {
-            var closing = OwnThread.Run(() => database.CloseAsync().AsTask()).Unwrap();
+            var closing = OwnThread.Run(() => database.CloseAsync().AsTask());
 
             try
             {
@@ -210,7 +210,7 @@ public sealed class MaintenanceAdmissionTests
             {
                 await pending.ReachedAsync(attempt);
                 Assert.Equal(LatticeDatabaseStateEnum.Ready, database.State);
-                writing = OwnThread.Run(() => stamps.InsertAsync(StampSchema.StampOf(2, 0)).AsTask()).Unwrap();
+                writing = OwnThread.Run(() => stamps.InsertAsync(StampSchema.StampOf(2, 0)).AsTask());
 
                 if (applying is not null)
                 {
@@ -260,7 +260,7 @@ public sealed class MaintenanceAdmissionTests
         {
             using var publication = HeldPublication.Arm(database, PublicationPointEnum.BeforePosition);
             var stamps = master.Set<StampSchema.Stamp>();
-            var writing = OwnThread.Run(() => stamps.InsertAsync(StampSchema.StampOf(2, 0)).AsTask()).Unwrap();
+            var writing = OwnThread.Run(() => stamps.InsertAsync(StampSchema.StampOf(2, 0)).AsTask());
 
             try
             {
@@ -346,7 +346,7 @@ public sealed class MaintenanceAdmissionTests
     }
 
     private static Task CloseWithinBoundAsync(EngineDatabase database) =>
-        OwnThread.Run(() => database.CloseAsync().AsTask()).Unwrap().WaitAsync(Bound);
+        OwnThread.Run(() => database.CloseAsync().AsTask()).WaitAsync(Bound);
 
     private static Lock WritesOf(EngineDatabase database)
     {

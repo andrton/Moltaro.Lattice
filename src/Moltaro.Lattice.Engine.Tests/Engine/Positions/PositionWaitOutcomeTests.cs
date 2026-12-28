@@ -147,7 +147,7 @@ public sealed class PositionWaitOutcomeTests
         Assert.Equal(initial, child.Position);
         Assert.False(writing.IsCompleted);
 
-        var closing = OwnThread.Run(() => child.CloseAsync().AsTask()).Unwrap();
+        var closing = OwnThread.Run(() => child.CloseAsync().AsTask());
         try
         {
             await notification.ReachedAsync();

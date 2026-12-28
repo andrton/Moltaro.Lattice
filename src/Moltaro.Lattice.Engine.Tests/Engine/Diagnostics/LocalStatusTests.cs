@@ -64,7 +64,7 @@ public sealed class LocalStatusTests
         using var beforeReady = new HeldEngineCallback();
         await using var master = EngineDatabase.Create(ReplicationNodes.MasterOptions(PieceSchema.Schema, MasterAndChild.Loopback),
             new EngineTestInputs { BeforeMasterReady = beforeReady.Hold });
-        var opening = OwnThread.Run(() => master.OpenAsync().AsTask()).Unwrap();
+        var opening = OwnThread.Run(() => master.OpenAsync().AsTask());
         using (beforeReady)
         {
             await beforeReady.ReachedAsync(opening);
