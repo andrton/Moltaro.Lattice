@@ -23,6 +23,9 @@ public sealed class FailureCaptureTests
 {
     private static readonly TimeSpan ShortBound = TimeSpan.FromMilliseconds(100);
 
+    // At least one thread of the pool runs while a test does.
+    private const string Pool = @"the pool has [1-9]\d* threads and \d+ items waiting for one, and one waited at most \d+\.\d s, until \d\d:\d\d:\d\d UTC";
+
     [Fact]
     public async Task Master_a_test_cannot_open_because_the_system_refused_its_socket_says_what_the_system_had_left()
     {
@@ -97,6 +100,7 @@ public sealed class FailureCaptureTests
     {
         Assert.Matches(@" The state of the system after the failure: commit charge \d+ of [1-9]\d* MiB; available physical memory \d+ MiB; ", message);
         Assert.Matches(@"this process holds [1-9]\d* handles and [1-9]\d* threads; ", message);
+        Assert.Matches($" threads; {Pool}; the machine ", message);
         Assert.Matches(@"the machine has [1-9]\d* TCP listeners and \d+ TCP connections\.$", message);
     }
 }

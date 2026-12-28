@@ -3,4 +3,11 @@
   <ItemGroup Condition="'$(IsPackable)' != 'false'">
     <None Include="$(MSBuildThisFileDirectory)..\README.md" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
+  <!-- Every test project watches how long work waits for a thread of its pool. -->
+  <ItemGroup Condition="$(MSBuildProjectName.EndsWith('.Tests'))">
+    <AssemblyAttribute Include="Xunit.AssemblyFixtureAttribute">
+      <_Parameter1>typeof(Moltaro.Lattice.TestSupport.Diagnostics.PoolWatch)</_Parameter1>
+      <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
+    </AssemblyAttribute>
+  </ItemGroup>
 </Project>
