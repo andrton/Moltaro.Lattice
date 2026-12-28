@@ -41,7 +41,14 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         {
             for (var seed = FirstSeed; seed < FirstSeed + Rounds; seed++)
             {
-                await CloseAsync(master, seed, states, steps);
+                try
+                {
+                    await CloseAsync(master, seed, states, steps);
+                }
+                catch (Exception exception)
+                {
+                    throw new InvalidOperationException($"Seed {seed}: {exception.Message}", exception);
+                }
             }
         }
         finally
@@ -76,7 +83,7 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         using var stopped = new CancellationTokenSource();
         var writing = WriteAsync(master, stopped.Token);
         var reads = new EntryReads(child);
-        var begun = Enumerable.Range(0, 14).Select(number => OwnThread.Run(() => OperateAsync(child, reads, new Random(HashCode.Combine(seed, number)), number))).ToArray();
+        var begun = Enumerable.Range(0, 14).Select(number => OwnThread.Run(() => Operate(child, reads, new Random(HashCode.Combine(seed, number)), number))).ToArray();
         await begins.Task.WaitAsync(Bound);
         await Task.Delay(TimeSpan.FromMicroseconds(random.Next(0, 60_000)));
 
@@ -94,24 +101,24 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             });
         }
 
-        await BoundedWait.ForAsync(Task.WhenAll(closing), $"Seed {seed}: the close of a child in {child.State} after {last}", CloseBound);
-        await BoundedWait.ForAsync(Task.WhenAll(begun), $"Seed {seed}: what the closed child had begun", CloseBound);
+        await BoundedWait.ForAsync(Task.WhenAll(closing), $"The close of a child in {child.State} after {last}", CloseBound);
+        await BoundedWait.ForAsync(Task.WhenAll(begun), "What the closed child had begun", CloseBound);
         await stopped.CancelAsync();
         await writing;
-        Assert.True(child.FollowingTask is null or { IsCompleted: true }, $"Seed {seed}: the closed child follows its master.");
+        Assert.True(child.FollowingTask is null or { IsCompleted: true }, "The closed child follows its master.");
         Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
         memory.ExpectEverythingReturned();
         Assert.Equal(0, child.Budget.Charged);
     }
 
     // Goes on until the child is closed, over everything it is refused meanwhile. A read finds one load.
-    private static async Task OperateAsync(EngineDatabase child, EntryReads reads, Random random, int number)
+    private static void Operate(EngineDatabase child, EntryReads reads, Random random, int number)
     {
         while (true)
         {
             try
             {
-                await OperateOnceAsync(child, reads, random, number);
+                OperateOnce(child, reads, random, number);
             }
             catch (ObjectDisposedException)
             {
@@ -120,27 +127,27 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             catch (LatticeException exception) when (exception.Error is LatticeErrorEnum.Unavailable or LatticeErrorEnum.IndeterminateOutcome)
             {
                 // Its load has ended, or the child has lost its master or closes.
-                await Task.Delay(1);
+                Thread.Sleep(1);
             }
         }
     }
 
-    private static async Task OperateOnceAsync(EngineDatabase child, EntryReads reads, Random random, int number)
+    private static void OperateOnce(EngineDatabase child, EntryReads reads, Random random, int number)
     {
         switch (number)
         {
             case 0:
-                await child.Locks.AcquireExclusiveAsync("one for all");
+                OwnThread.Wait(child.Locks.AcquireExclusiveAsync("one for all"));
                 break;
             case 1:
-                await child.WaitForPositionAsync(Returning.Ahead(child.Position, 1_000_000), ReplicationNodes.BeyondTheBound);
+                OwnThread.Wait(child.WaitForPositionAsync(Returning.Ahead(child.Position, 1_000_000), ReplicationNodes.BeyondTheBound));
                 break;
             case 2 or 3:
                 // The reload waits for the callback, and so does the close.
-                await reads.BeginView(byName: number == 3, () => Thread.Sleep(random.Next(8)));
+                reads.BeginView(byName: number == 3, () => Thread.Sleep(random.Next(8))).GetAwaiter().GetResult();
                 break;
             case 4:
-                await ReloadSchema.WriteNoteAsync(child, random.NextInt64(1_000, long.MaxValue));
+                ReloadSchema.WriteNoteAsync(child, random.NextInt64(1_000, long.MaxValue)).GetAwaiter().GetResult();
                 break;
             default:
                 var kind = EntryReads.Kinds.ElementAt(random.Next(EntryReads.Kinds.Count()));
