@@ -6,6 +6,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication;
@@ -187,8 +188,9 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
         Volatile.Read(ref _hold)?.Release();
         if (_child is not null)
         {
-            await _child.DisposeAsync();
-            await _open.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            // Only a turn that failed leaves its child, and a close that hangs as well must not hide what failed.
+            await BoundedWait.ForAsync(_child.DisposeAsync().AsTask(), "The close of the child").ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await BoundedWait.ForAsync(_open, "The open of the child").ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 
         if (_link is not null)
@@ -248,6 +250,13 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
 
                 if (hold.Place != LoadPlaceEnum.Base)
                 {
+                    if (hold.Place != LoadPlaceEnum.Confirmed)
+                    {
+                        // The child can have the whole load before the last send of it has ended at the master, whose
+                        // deadline counts until then. The master waits for the child only after it.
+                        await MasterWaitsAsync(_silence);
+                    }
+
                     Pass(_delivery, TimeSpan.FromHours(1));
                 }
 
@@ -311,6 +320,9 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
         {
             DeliveryTime = _delivery,
             ChildSilenceTime = _silence,
+
+            // Never moves: a sign of life of the master under way while the time passes would count as one not taken.
+            SilenceTime = new ControlledTime(),
             DisableBackgroundMaintenance = true,
             BeforeMasterSend = (bytes, _) => BeforeMasterSendAsync(bytes),
             BeforeMasterAcknowledgement = _ => At(LoadPlaceEnum.Confirmed),
@@ -396,7 +408,10 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
     private void OpenChild()
     {
         (_memory, _childTime, _signs, _opening) = (new CountingNativeAllocator(), new CountedTime(), new SignsOfLife(), new CancellationTokenSource());
-        var child = EngineDatabase.Create(Returning.ChildOptions(_link.Address, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(10), reloadRead: TimeSpan.FromHours(1)), new EngineTestInputs
+
+        // It bears the silence of its idle master for a day: a child that came back for it would confirm by that alone.
+        var options = Returning.ChildOptions(_link.Address, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(10), reloadRead: TimeSpan.FromHours(1), silence: TimeSpan.FromDays(1));
+        var child = EngineDatabase.Create(options, new EngineTestInputs
         {
             Allocator = _memory,
             DeliveryTime = _childTime,
@@ -527,7 +542,7 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
         }
     }
 
-    // A write whose outcome is unknown is repeated under its ID, and asked for at the master once the child is closed.
+    // A write whose outcome is unknown is repeated under its ID, and at the master once the child is closed.
     private async Task WriteUntilKnownAsync(EngineDatabase child, long key)
     {
         LatticeOperationId? id = null;
@@ -561,10 +576,12 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
 
                 if (child.State == LatticeDatabaseStateEnum.Closed)
                 {
-                    // Nobody submits it any more, but the master can still have it from the last connection.
+                    // The master can still run what it had from the last connection: the repeat joins that and has its answer.
                     EndPasses(but: 0);
                     await MasterServesAsync(_master, children: 0);
-                    Tell(key, (await _master.GetOperationStatusAsync(unknown)).State == LatticeOperationStateEnum.Committed);
+                    var answer = await _master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(key, 8), unknown).AsTask().WaitAsync(Bound);
+                    Assert.True(answer.OperationId == unknown, $"A repeat of {unknown} at the master was answered for {answer.OperationId}.");
+                    Tell(key, ran: true);
                     return;
                 }
             }
@@ -600,7 +617,7 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
             _happened.Add($"no open ({exception.GetType().Name})");
             _child = null;
             await ExpectNothingLeftAsync(child);
-            await child.DisposeAsync();
+            await BoundedWait.ForAsync(child.DisposeAsync().AsTask(), "The close of a child whose open failed");
             return;
         }
 
@@ -641,18 +658,40 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
             Assert.True(ran == there.Contains(key), $"The caller of the write {key} was told that it {(ran ? "ran" : "did not run")}, and it is {(ran ? "not " : "")}there.");
         }
 
+        // A child that closed before its next send left it for the next one.
+        _sendFails = false;
         if (_child is null)
         {
             await ExpectNothingKeptAsync(children: 0);
             return;
         }
 
-        _sendFails = false;
         await AnsweredAsync(_child);
         await Eventually.HoldsAsync(Follows, () => $"The child does not follow its master at {_master.Position} after the last write: {Returning.Describe(_child)}.");
         Pieces.ExpectSameAt(_master, _child);
+        var attempts = _link.Attempts;
+
+        // Follows asks the child alone. It can have the answer to the release of its lock, or have confirmed the last write,
+        // before the master has ended that send or taken that in, and the time would count against it. The bytes of the tail
+        // do not tell: the claim of a lost load keeps them for its time.
+        await Eventually.HoldsAsync(HasConfirmed, () => $"The child follows its master, and the master waits for it: {MasterHolds()}.");
+        var before = MasterHolds();
         await ExpectNothingKeptAsync(children: 1);
-        Assert.True(Follows(), $"The child that had confirmed everything was given up: {Returning.Describe(_child)}.");
+        Assert.True(Follows() && attempts == _link.Attempts,
+            $"The child that had confirmed everything was given up: {Returning.Describe(_child)}, {_link.Attempts - attempts} connections more. Before the time passed: {before}.");
+    }
+
+    // The place first: once the child has confirmed the last write, no send begins, and one that has ended stays so.
+    private bool HasConfirmed() =>
+        ConnectionProbe.Places(_master).Where(place => !place.IsLost).ToList() is [{ Loads: false } connected]
+        && connected.Acknowledged == _master.Position.Sequence && UnsentBytes().All(bytes => bytes == 0);
+
+    private IEnumerable<int> UnsentBytes() => ConnectionProbe.Connections(_master).Select(connection => ConnectionProbe.Frames(connection).PendingBytes);
+
+    private string MasterHolds()
+    {
+        var places = ConnectionProbe.Places(_master).Select(place => $"[acknowledged {place.Acknowledged} sent {place.Sent} loading {place.Loads} lost {place.IsLost}]");
+        return $"unconfirmed {Read(tail => tail.PendingBytes)}, position {_master.Position}, sends [{string.Join(' ', UnsentBytes())}], places {string.Join(' ', places)}";
     }
 
     // A connection the child has not noticed to be lost refuses it once.

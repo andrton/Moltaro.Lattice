@@ -17,7 +17,7 @@ internal static class Returning
     // the bound: a request that ends within the bound did not end because its time was up.
     public static LatticeDatabaseOptions ChildOptions(Uri address, TimeSpan? shortest = null, TimeSpan? longest = null,
         TimeSpan? openTimeout = null, TimeSpan? synchronization = null, Action<LatticeOperationId>? submitting = null, long? memoryLimit = null,
-        TimeSpan? reloadRead = null) => new()
+        TimeSpan? reloadRead = null, TimeSpan? silence = null) => new()
         {
             DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
@@ -31,6 +31,7 @@ internal static class Returning
             OperationSubmitting = submitting,
             MemoryLimit = memoryLimit,
             ReloadReadTimeout = reloadRead ?? new LatticeDatabaseOptions().ReloadReadTimeout,
+            PeerSilenceTimeout = silence,
         };
 
     public static Task<EngineDatabase> OpenChildAsync(ReturningLink link, EngineTestInputs? inputs = null, TimeSpan? synchronization = null,

@@ -88,7 +88,17 @@ internal static class ConnectionProbe
         var tail = master.Parts!.Delivery!;
         lock (tail.Writes)
         {
-            return ((List<DeliveryCursor>)typeof(DeliveryTail).GetField("_cursors", Private)!.GetValue(tail)!).Any(cursor => cursor.UnreadSince is not null);
+            return CursorsOf(tail).Any(cursor => cursor.UnreadSince is not null);
+        }
+    }
+
+    // What the tail holds for each child, connected or lost: how far the child has confirmed, and how far it was sent.
+    public static IReadOnlyList<(ulong Acknowledged, ulong Sent, bool Loads, bool IsLost)> Places(EngineDatabase master)
+    {
+        var tail = master.Parts!.Delivery!;
+        lock (tail.Writes)
+        {
+            return [.. CursorsOf(tail).Select(cursor => (cursor.Acknowledged, cursor.Sent, cursor.Loading, cursor.LostAt is not null))];
         }
     }
 
@@ -108,6 +118,10 @@ internal static class ConnectionProbe
 
         Assert.All(weak, reference => Assert.False(reference.IsAlive, $"A {reference.Target?.GetType().Name} of an ended connection is still reachable."));
     }
+
+    // Under the lock of the writes.
+    private static List<DeliveryCursor> CursorsOf(DeliveryTail tail) =>
+        (List<DeliveryCursor>)typeof(DeliveryTail).GetField("_cursors", Private)!.GetValue(tail)!;
 
     private static int PlaceOf(FrameConnection frames, string field) =>
         (int)typeof(FrameConnection).GetField(field, Private)!.GetValue(frames)!;
