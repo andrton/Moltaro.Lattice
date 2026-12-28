@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Moltaro.Lattice.Engine.Child.Following;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites.Breaker;
 using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -23,6 +24,9 @@ public sealed class LocksOverLossesProbes(ITestOutputHelper output)
 
     private const string Key = "guarded";
 
+    // Of the master, for a child that follows, where a load stops for longer.
+    private static readonly TimeSpan ShortTimeout = TimeSpan.FromMilliseconds(100);
+
     private readonly ConcurrentDictionary<int, bool> _shared = [];
 
     private int _grants;
@@ -44,7 +48,11 @@ public sealed class LocksOverLossesProbes(ITestOutputHelper output)
     [MemberData(nameof(Seeds))]
     public Task The_same_holds_when_a_child_that_lost_its_master_loads_the_database_again(int seed) => RunAsync(seed, reloads: true);
 
-    private async Task RunAsync(int seed, bool reloads)
+    [Theory]
+    [MemberData(nameof(Seeds))]
+    public Task The_same_holds_when_its_loads_stop_for_longer_than_the_master_waits_for_a_child_that_follows(int seed) => RunAsync(seed, reloads: true, stops: true);
+
+    private async Task RunAsync(int seed, bool reloads, bool stops = false)
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
         {
@@ -52,7 +60,13 @@ public sealed class LocksOverLossesProbes(ITestOutputHelper output)
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = UpdateSchema.Schema,
             ListenUri = MasterAndChild.Loopback,
-            PendingDeliveryByteLimit = reloads ? 1 : null,
+            PendingDeliveryByteLimit = (reloads, stops) switch
+            {
+                (_, true) => 4 * 1024,
+                (true, _) => 1,
+                _ => null,
+            },
+            SlowPeerTimeout = stops ? ShortTimeout : new LatticeDatabaseOptions().SlowPeerTimeout,
         }, new EngineTestInputs());
         var loadedAgain = 0;
         var guarded = UpdateSchema.Item(Key);
@@ -65,6 +79,7 @@ public sealed class LocksOverLossesProbes(ITestOutputHelper output)
             for (var child = 0; child < Children; child++)
             {
                 links.Add(FailingLink.Start(master.ListenUri!, unchecked((seed * 397) + child), TimeSpan.FromMilliseconds(200)));
+                var pause = stops ? new LoadPauses(new Random(HashCode.Combine(seed, child, 2)), 2 * ShortTimeout) : null;
                 nodes.Add(await ReplicationNodes.OpenChildAsync(
                     Returning.ChildOptions(links[child].Address, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(4)), new EngineTestInputs
                     {
@@ -74,7 +89,12 @@ public sealed class LocksOverLossesProbes(ITestOutputHelper output)
                             {
                                 Interlocked.Increment(ref loadedAgain);
                             }
+
+                            pause?.Reach(step);
                         },
+                        BeforeChildPreparationMember = _ => pause?.Step(),
+                        BeforeChildSendAdmission = _ => pause?.Step(),
+                        BeforeChildFollowing = pause is null ? null : pause.BeforeFollowing,
                     }));
             }
 
