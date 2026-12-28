@@ -305,7 +305,8 @@ public sealed class LatticeDatabaseOptions
     /// If you raise the limit far, a child can have that much to receive and apply when it becomes ready.
     /// It has to manage that within the <see cref="SlowPeerTimeout"/> of the master, or it is disconnected
     /// and may have to load again: 1 GiB in 30 seconds takes about 300 Mbit/s. If your network is slower
-    /// than that, raise <see cref="SlowPeerTimeout"/> on the master too.
+    /// than that, but still carries more than your application writes, raise <see cref="SlowPeerTimeout"/>
+    /// on the master too.
     /// </para>
     /// <para>
     /// A child that lost its connection keeps its place within the same two limits, so it can go on
