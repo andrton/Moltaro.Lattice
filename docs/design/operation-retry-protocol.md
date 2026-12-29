@@ -75,7 +75,9 @@ a write that reaches the master after the window of its generation is
 refused as expired and never executed. A child that loads takes the
 generation of its LoadEnd and learns of later ones once it follows, so
 after a build of its indexes of about the window its first writes are
-refused in that way until it has caught up. A window change closes earlier
+refused in that way until it has caught up. So are those a child sends around the
+moment at which a store that confirmed nothing for about the window confirms
+again. A window change closes earlier
 generations for new work; each generation keeps the window it began
 with. Keep evidence through generation
 close and settlement even for a shorter retention window. Use a
@@ -232,7 +234,22 @@ again. When the leadership is not back within the storage recovery wait, or anot
 master has taken the store, the commit reports `IndeterminateOutcome` and faults the
 master. Nothing more can commit through that leadership: the provider ends the session,
 and a new master takes the store only after it ended. After reopen the receipt alone
-decides, as above. A definite failure is known at once to have committed nothing, and
+decides, as above.
+
+A store that answered within that wait and does not confirm, as while a synchronous
+standby is away, leaves the master Ready
+([engine contract](milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary)). The commit reports `IndeterminateOutcome` once,
+and from then on the master never sends the group again, since its callers may have
+submitted the writes under new IDs. Until the store confirms, the outcome of these IDs is
+open: status answers `Unknown`, and a repeat joins the attempt and waits, at most
+`OperationAdmissionTimeout`. Then the receipt decides. Present: the group is published and
+the repeat returns its outcome. Absent: the repeat ends with `Unavailable`, and the ID can
+be sent again. A repeat that found no attempt to join and whose receipt cannot be looked up
+ends with `Unavailable` too: the earlier call may have run, so the same ID is to be sent
+again. None of this extends the retention of an ID, which counts from its admission: after
+a longer absence it is expired, whether the write committed or not.
+
+A definite failure is known at once to have committed nothing, and
 the master stays Ready ([engine contract](milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary)).
 
 Status waits only within configured deadlines and returns explicit uncertainty on
@@ -284,8 +301,11 @@ As built (`Engine/Writes/AdmissionState.cs`, `DurableStore`, `WriteCoordinator.D
 - The master rotates a generation as its own work when it is due, one generation
   duration after its start, whatever `LeadershipCheckInterval` is, and a write rotates
   one before it issues an ID. A rotation that does not commit is tried again a
-  generation duration later. The delivery to a child and its load read only the
-  generation confirmed last, so a store that is away or refuses the advance never holds
+  generation duration later. If the store answered and did not confirm, it is tried as
+  soon as the store confirms again
+  ([engine contract](milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary)).
+  The children are told of a new generation at once. The delivery to a child and its load
+  read only the generation confirmed last, so a store that is away or refuses the advance never holds
   up a heartbeat, and an idle child holds a generation the master still admits.
   A MemoryOnly master has no store: a maintenance turn, every 16 ms, and each write
   advance a due generation whenever the writes lock is free, and so does a sender at

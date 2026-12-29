@@ -151,7 +151,7 @@ User? read = child.Set<User>().Get(ada.Id);
 - The wait fails with `HistoryMismatch` when the database does not hold that write. Either
   the database was replaced since, for example a MemoryOnly master restarted, or PostgreSQL
   failed over to a standby that had not received the write
-  ([hosting](hosting.md#keeping-data-in-postgresql)). Waiting again does not help.
+  ([hosting](hosting.md#promoting-the-standby)). Waiting again does not help.
 
   On a child, first look at `GetLocalStatus()`. If it is not `Ready` and `Connected`, the child
   itself may be out of date. It [comes up to date by

@@ -403,7 +403,8 @@ changes, and for the root entries of this engine:
 
 **Growth.** The main table grows by the count of entries alone, the chains by overflow
 alone (`IndexTable`, "The capacity policy"). When the table is full, the publishing thread
-builds a table with twice the main buckets from the words of the current one, while
+builds a table with twice the main buckets from the words of the current one and makes in it
+the room of every insert prepared and not published yet, while
 readers go on with the current one, which nobody changes meanwhile because only the
 publishing thread changes a table; it publishes the new table by one store and retires the
 old one by the epoch of the reads, which lets go of it once the readers that could hold it
@@ -2279,9 +2280,9 @@ read are taken as the table says.
 | An enumeration or a search, at a later step | Closed ODE > Faulted U > its load has ended U |
 | A read inside the protection that waits for a publication in progress | Faulted U > cancelled OCE. Closed is no condition: the close waits for the read and for that publication |
 | Write of a master, at the call, and a batch whose parts the close let go of | cancelled OCE > Closed ODE (the barrier refuses, or `ExecuteAsync` finds no parts) |
-| Write of a master, inside the barrier, before dispatch | Faulted U > cancelled OCE > another history `HistoryMismatch`. For a durable call waiting for admission capacity, see the next row. Otherwise the close waits for the write. A fault ends every write admitted and not handed to storage with U |
-| Write of a master, waiting for durable admission capacity | Closed U > Faulted U > cancelled OCE > admission timeout U. Recheck the lifecycle on wake before starting the attempt. Already admitted writes drain during close. |
-| Write of a master, dispatched | Its own fate. A fault decides by the write path: a write published before it has its result; the write that failed, and those handed to storage with it or after it, get IO |
+| Write of a master, inside the barrier, before dispatch | Faulted U > cancelled OCE > another history `HistoryMismatch`. For a durable call waiting for admission capacity, see the next row. Otherwise the close waits for the write. A fault ends every write admitted and not handed to storage with U, and so does the end of a window in which the store did not confirm, which leaves the master Ready |
+| Write of a master, waiting for durable admission capacity | Closed U > Faulted U > cancelled OCE > end of a window in which the store did not confirm U > admission timeout U. Recheck the lifecycle on wake before starting the attempt. Already admitted writes drain during close. |
+| Write of a master, dispatched | Its own fate. A fault decides by the write path: a write published before it has its result; the write that failed, and those handed to storage with it or after it, get IO. The end of a window in which the store did not confirm gives IO to a write that may be in the store, and the settlement no second answer; U to one that is not |
 | Write of a child, at the call | cancelled OCE > Closed ODE > Faulted or not Ready U > another history `HistoryMismatch` > no master, U not executed > memory, `WriteRejected` |
 | Write of a child, queued | Closed U > Faulted U > cancelled OCE > end of its connection U > expiry U. Whoever removes it reads the lifecycle and token there. The master never executes it. |
 | Write of a child, taken by the sender | The token no longer decides. At expiry, close or loss, an unanswered call gives U with proof of non-execution (including timely `Closed`), otherwise IO. |
@@ -2383,7 +2384,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Explicit WriteBatch | Local snapshots and execution use the instance budget. A new lifetime needs an addressable root slot and a durable append needs capacity in the journal. The application chooses the number of operations and their size. |
 | Internal group | Up to 32 operations / 8 MiB; 1 ms collection delay for a durable commit only, not built before S27; never split a WriteBatch |
 | Queued write input | No limit of its own, by the owner's decision of 15 November 2026: neither on the number of requests nor on their bytes. A write waits for its turn, what waits is counted in the instance budget, and a write is refused only when the budget cannot hold it |
-| Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`), which a send begun within it may outlast / 5 s without progress per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait |
+| Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`), which a send begun within it may outlast / 5 s without progress per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait. The master faults then, unless the store answered in it and did not confirm |
 | Position wait (`SynchronizationTimeout`) / wait of a read for a reload (`ReloadReadTimeout`) | 10 s / 2 s over the whole reload, configurable, zero for the second refuses reads during a reload at once; cancellation allowed for position waits |
 | Scan/query temporary memory and execution | No limit by default, by the owner's decision of 15 November 2026. An application may set a limit on the memory an enumeration remembers and on the engine time of a read, for the database (`ReadMemoryLimit`, `ReadTimeLimit`); only time inside the engine counts, not the time a caller spends between two items. That memory is not counted in the instance budget |
 | Child open | 30 s to reach the master and between two parts of the load, configurable; then the open fails with Unavailable |
@@ -2546,13 +2547,17 @@ a commit or a transaction of the base. The master also checks its leadership ses
 configurable interval. When the session has ended, writes pause
 as during any unavailability of the store, and the master tries to take the leadership
 again within the storage recovery wait. It goes on only when it holds the lock again, the
-leadership number is still its own and the store holds everything it saw confirmed;
-otherwise it becomes Faulted and a new instance has to be opened. No transaction of a master is
+leadership number is still its own, the store confirms a commit and holds everything the master
+saw confirmed. While the store answers and does not confirm, the master stays Ready and asks
+again (How a failure of the store ends, below); in every other case it becomes Faulted and a new
+instance has to be opened. No transaction of a master is
 committed after another master took the store. The activation of a restored store takes the
 leadership as an open does.
 The check runs every `LeadershipCheckInterval`, 5 seconds by default, under the same turn
 of the session as a commit; the wait is `PersistenceRecoveryTimeout`, 30 seconds by
-default.
+default. A master that nobody writes to learns only by this check that another master has taken its
+store, also when that one held the lock for a while before it advanced the number: up to one
+interval later.
 
 **How a failure of the store ends.** A provider reports each failed change of the store
 as one of three kinds (`ILatticePersistenceSession`): a definite rejection, an unknown
@@ -2580,8 +2585,8 @@ write.
   ends within its own attempt.
 - While a synchronous standby of the store is away, the confirmation of the leadership over a
   new connection is an unknown outcome itself: the store is still the master's own and has not
-  confirmed what it holds. The engine tries again until the recovery ends, as with a store that
-  cannot be reached.
+  confirmed what it holds. The engine tries again until the recovery ends, and the master then
+  goes on (A store that answers and does not confirm, below).
 - One call to the store runs at a time, in a turn handed on in the order the callers came
   (`Writes.StoreTurn`). A write behind a large group that makes progress waits for it, and
   one behind a call that makes none does not wait for ever: the wait for the turn is long
@@ -2605,7 +2610,8 @@ write.
   progress, as a first send does; when that send fails too, nothing more is sent. When the
   deadline passes, or another master has taken the store, the writes of a group that may
   have committed end with `IndeterminateOutcome`, every other waiting write with
-  `Unavailable`, and the master becomes Faulted. The application settles an
+  `Unavailable`, and the master becomes Faulted, unless the store answered before the deadline and
+  did not confirm. The application settles an
   `IndeterminateOutcome` by its operation ID after a reopen. When it passes after the lookup
   found nothing and before the send, the writes of the group end with `Unavailable`, as
   nothing of them is in the store, and the master stays Ready.
@@ -2625,6 +2631,66 @@ write.
   next checkpoint would build on what is not there
   ([checkpoint-and-load.md](checkpoint-and-load.md), Checkpoint, 4). A save or a move of the
   base that comes before the check is refused by the same two counts.
+
+**A store that answers and does not confirm.** The wait of the previous list, from the first failure to
+its deadline, is a window (`Writes.StoreRecovery`), and one place decides how it ends
+(`StoreRecovery.AskAsync`): the store confirmed, another master has it, it did not confirm, or it was not
+reached. It "did not confirm" when a confirmation of the leadership in this window ended with
+`IndeterminateOutcome`, also one that the end of the window cut short. No other failure says so: a store
+that cannot be reached, or that confirms and cannot be read, ends the master. The provider gives that
+answer when the synchronous standby is away, and when another session holds the lock of a store that still
+has exactly the leadership number of the master: an instance that opens, or an earlier connection of the
+master itself that it cannot end. Nobody but this master can lead under its number. Under an earlier one the
+holder can, as in a store restored from a backup, so there the answer is `Unavailable`.
+
+At the end of such a window the master stays Ready, and its local status gives `StoreNotConfirming` until
+the store confirms:
+
+- Each write that waits at that moment is refused with `Unavailable` and never runs later, whatever it
+  waits for: a place among the admitted writes, the reserve of a delete, a generation, its lookup, memory,
+  a read or another write. A write that has just come can therefore wait anything from nothing to a whole
+  window; longer only when the store confirms and stops again at once, because the next transaction of the
+  master then has a window of its own. A request of a child that still waits for memory for its input is no
+  write yet and ends by its own deadline.
+- A group that may have committed is told and kept (`Writes.ToldGroup`). Telling: each caller gets
+  `IndeterminateOutcome`, once. Letting go comes only with the settlement. Until then the group is
+  unpublished and holds its place in the order of its entities, its memory, its inputs with their charge, its
+  IDs and the [advisory locks](../decisions/advisory-locks.md#release-uncertain-writes-and-loss) of its callers.
+- The master settles that group before anything else of its own goes to the store: it holds the turn over
+  the windows that follow, takes the store back and asks whether the first receipt of the group is there.
+  There: the group is published once, in its place and as it was sent, to the children too. Absent: it is
+  given back. It is never sent again, since a caller that was told may have submitted the write under a new
+  ID.
+- The question is whether the receipt is there, never whether its ID has expired. The generation of the
+  group stays unretired until the settlement, because retiring one is a transaction of the master and waits
+  behind the group. The ID counts from its admission as every ID does. So after an absence longer than
+  `OperationRetention` a status and a new repeat say `Expired`, whether the write is there or not.
+- A repeat of a told write joins it and waits over the ends of windows, up to its own
+  `OperationAdmissionTimeout`: the outcome if the group is there, `Unavailable` if it is not, and the same
+  ID can then be sent again. A repeat that joined an attempt of which nothing was sent ends with it. One
+  whose receipt could not be looked up ends with `Unavailable` too, and its text says that an earlier call
+  may have run. A status by ID is `Unknown` until the settlement.
+- The check of the leadership does not hold the turn for a window: it ends at the first answer that the
+  store does not confirm and asks again at its next interval. It refuses no write.
+- A generation that became due during the absence is rotated as soon as the store confirms and nothing is left
+  to settle, whichever call found the store back: the confirmation ends the wait of the rotation
+  (`DurableStore.WaitForRotationAsync`), which takes its turn behind the told group, and the children are told
+  at once.
+- A child gives a new write the generation it was told last, which is over after an absence of about
+  `OperationRetention` or longer. So a new write of a child that waited at the master when the store came back,
+  or comes before the child has the new generation, is refused with `OperationExpired`: it never executed, and
+  the caller submits it as a new write. This lasts no longer than the child needs to learn the new generation,
+  since the commit that saves the expiry of the first such write rotates the generation too.
+- A close ends the window at once. The told group then stays in doubt, and its receipt decides after a
+  reopen.
+
+What ends a window has the last answer that the store does not confirm as its inner exception, or without one
+the last failure.
+
+*Known limit.* An old primary that never saw the open of this master has an earlier number. When another
+instance opens the store there and waits for the standby with the lock, and this master meets that server
+for a whole window, it is told `Unavailable` each time and becomes Faulted. Nothing is lost; the
+application opens the store again.
 
 **What PostgreSQL has confirmed.** A call that changes the store is confirmed when it ended
 without an error, its token has not fired, and PostgreSQL did not warn during it that it gave up
@@ -2678,7 +2744,8 @@ discarded.
    the lock. When the lock is held and no other master has the store by step 2, the provider ends the
    process of its own that held the lock last, and the engine asks again. It knows that process by its
    ID and its start time: an ID alone comes again, after a restart or on a promoted standby, and could
-   name another master that is opening.
+   name another master that is opening. While a commit is in doubt it may leave the process alone, as said
+   below.
 2. The leadership number, read with the counters in a statement of its own, whose snapshot follows the
    lock. Its high half counts the opens of the store; its low half is random and orders nothing. A later
    count, or the same count with another low half, is another master, and the leadership is lost at once.
@@ -2689,6 +2756,18 @@ discarded.
    disk, the connection is dropped and the outcome is unknown.
 4. The comparison of the number and the counters with what the session saw confirmed. When the store has
    less, or an earlier count of opens, it lost something, and the leadership is lost.
+
+A commit in doubt may still be on its way to the earlier process, as over a slow network. Ending the process
+would throw away what has arrived, and the commit would be sent again from its beginning, as often as the
+recovery wait allows. So the provider then ends it only when it waits for the standby, or when
+`pg_stat_activity` shows it as `idle`: it has nothing of the commit yet, or is done with it. From the
+first message of a commit to its end the state is `active`, or `idle in transaction` behind an error barrier
+of a large one. In these and every other state the process is left alone, also when it waits for something
+else, such as a lock on a table. The answer is `Unavailable` all the same, so the recovery wait bounds it,
+and each attempt looks anew. When the network path dropped in the middle of a commit, the keepalives end the
+process. With `track_activities` off no process shows as idle, and the keepalives end that one too. With
+nothing in doubt, as after a commit that PostgreSQL refused, the process is ended at once in any state.
+Seen on PostgreSQL 14 and 18.
 
 The comparison comes last because a server is believed only once it has confirmed, when it says "lost" as
 well as when it says "held". An old primary that is started again beside the promoted standby can have
@@ -2750,7 +2829,8 @@ provider cancels the batch itself when the token fires: a refused call that make
 ends as any other does. An ordinary group or save has one synchronization at its end. It reports no
 progress, and the driver gives the provider its refusal only at that end. So on a path that does
 not carry one of up to 2 MiB within `PersistenceAttemptTimeout` its outcome is unknown, refused
-or not; the group is sent again, and the master is Faulted when the recovery ends.
+or not. The group can still commit late, when the system had taken all of it from the driver. Otherwise
+it is sent again, and the master is Faulted when the recovery ends.
 
 The end of an answer is a message of its own, a few bytes, and the driver reads it without the token
 when it disposes of a reader, and keeps a failure there to itself. A network that falls silent
@@ -2791,7 +2871,7 @@ so that a test can move one and leave the other.
 | Room among the admitted writes | `OperationAdmissionTimeout`, for a forwarded write what is left of its deadline when that is less; operation clock | with the call | never |
 | The turn of the store | `PersistenceRecoveryTimeout` and twice `PersistenceAttemptTimeout`; operation clock | when the group, or the lookup before it, comes to wait | at each handover of the turn and each progress of its holder |
 | One call to the store: a send, a lookup, a confirmation of the leadership | `PersistenceAttemptTimeout`; operation clock | with the call | at each progress of that call, which only a large send reports before its end |
-| The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the first failure of the transaction | never |
+| The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the first failure of the transaction | after each window in which the store answered and did not confirm, for a group whose callers were told |
 | The end of a call whose token has fired | the provider's own; for PostgreSQL twice the connect `Timeout` and a lookup of the host name | when the token fires | never |
 
 - The recovery and a call bound each other: the end of the recovery also ends a confirmation
@@ -2800,6 +2880,8 @@ so that a test can move one and leave the other.
   recovery and a last send begun just before the recovery ended, and for the ends of two calls.
   A larger one may take longer while the store keeps taking it, and a write behind it waits
   that much longer.
+- A group whose callers were told keeps the turn for as long as the store does not confirm. A write behind
+  it waits at most until the current recovery ends.
 - A caller's cancellation ends the first two waits and no call to the store.
 - The close ends a recovery at once and waits for a send in progress, the first or a repeated
   one, which ends by the bound of its call.

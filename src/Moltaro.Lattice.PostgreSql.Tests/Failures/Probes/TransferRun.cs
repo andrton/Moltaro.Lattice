@@ -225,14 +225,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
             (fault == TransferFaultEnum.Slow ? $", {rate} bytes a second" : ""));
         await _refusal.PlanAsync(place, row);
 
-        // An error of the COMMIT leaves the outcome open when the ROLLBACK after it gets no answer.
-        LatticeErrorEnum? or = place == "commit" ? LatticeErrorEnum.IndeterminateOutcome : null;
-
-        // Only a call that changes the place can be refused there. A lookup beside a save, on the other connection, may end
-        // between the moment the driver reads the refusal of the save and the end of the save.
-        string[] refusable = RandomRefusal.OfCommit.Contains(place) ? ["commit"] : ["save", "move"];
-        _provider.Refusal = place is null ? null : name =>
-            (refusable.Any(call => name.StartsWith(call, StringComparison.Ordinal)) && Interlocked.Exchange(ref _heard, 0) == 1, or);
+        _provider.Refusal = call => ToldWhenRefused(call, place) is { } errors && Interlocked.Exchange(ref _heard, 0) == 1 ? errors : null;
         Volatile.Write(ref _heard, 0);
         var expected = writes.Select(Expected).ToList();
         var repeats = writes.Select(write => write.Id is not null).ToList();
@@ -342,6 +335,21 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
             await CheckpointAsync();
         }
     }
+
+    // What a call that the store refused at the place may be told; null for a call that does not change the place, and so
+    // cannot be refused there. A lookup beside a save, on the other connection, may end between the moment the driver reads
+    // the refusal of the save and the end of the save.
+    private static LatticeErrorEnum[]? ToldWhenRefused(string call, string? place) => (call.Split(' ')[0], place) switch
+    {
+        // An error of the COMMIT leaves the outcome open when the ROLLBACK after it gets no answer.
+        ("commit", "commit") => [LatticeErrorEnum.Unavailable, LatticeErrorEnum.IndeterminateOutcome],
+        ("commit", "control" or "receipts" or "journal") => [LatticeErrorEnum.Unavailable],
+
+        // The commit of a confirmation changes nothing. Refused, it leaves open what the session sent before it.
+        ("confirmation", "control") => [LatticeErrorEnum.IndeterminateOutcome],
+        ("save" or "move", "base" or "position") => [LatticeErrorEnum.Unavailable],
+        _ => null,
+    };
 
     // Until the store executes the COMMIT of a call of the step, or the step is over.
     private async Task<bool> CommittingAsync(CancellationToken over)

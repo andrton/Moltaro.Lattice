@@ -1,4 +1,3 @@
-using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -186,34 +185,5 @@ public sealed class StoreOutageTests
         Assert.False(provider.Receipts.ContainsKey(ids[2]));
         Assert.False(provider.Receipts.ContainsKey(ids[3]));
         Assert.Equal(2, provider.Journal.Count);
-    }
-
-    // As while a synchronous standby is away. The master commits by itself once a generation is due, a minute at the most
-    // (WriteCoordinator.RotateGenerationsAsync).
-    [Fact]
-    public async Task An_idle_master_whose_store_stops_confirming_notices_it_without_a_write()
-    {
-        var provider = new ControlledProvider();
-        var operation = new ControlledTime();
-        var leadership = new ControlledTime();
-        await using var master = await OpenAsync(provider, operation, leadership: leadership, recovery: TimeSpan.FromSeconds(10),
-            interval: TimeSpan.FromDays(1));
-        provider.Committing = _ => Task.FromException(Unconfirmed());
-        provider.Confirming = _ => Task.FromException<bool>(Unconfirmed());
-
-        var arms = leadership.ArmCount;
-        operation.Advance(WriteCoordinator.GenerationDuration);
-        await Eventually.HoldsAsync(() =>
-        {
-            operation.DeliverDueTimers();
-            return provider.Confirmations > 0;
-        }, "The idle master did not find that its store confirms nothing.");
-        var faulted = Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The idle master stayed Ready.");
-        await DriveAsync(leadership, arms, faulted, Step);
-        await faulted;
-
-        Assert.Empty(provider.Commits);
-
-        static LatticeException Unconfirmed() => new(LatticeErrorEnum.IndeterminateOutcome, "The store did not confirm the commit.");
     }
 }

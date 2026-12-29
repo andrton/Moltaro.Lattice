@@ -68,7 +68,10 @@ public enum LatticeErrorEnum
     /// <remarks>
     /// A Durable master that loses the answer to a commit waits for its store and settles the
     /// commit by its operation ID; it reports this error only when it could not do so within
-    /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/>, and then faults.
+    /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/>. It faults then, unless the store
+    /// answers and does not confirm (<see cref="LatticeStatusReasonEnum.StoreNotConfirming"/>). In that
+    /// case it stays Ready and settles the commit once the store confirms again; the status of the ID
+    /// is <see cref="LatticeOperationStateEnum.Unknown"/> until then.
     /// A write is reported so as well when the instance became
     /// <see cref="LatticeDatabaseStateEnum.Faulted"/> during its publication, or during the
     /// publication of a write taken for storage together with it and before it: storage took the
@@ -99,8 +102,10 @@ public enum LatticeErrorEnum
     /// call may have run, so send the same request again with the same ID, never as a new write:
     /// the repeat then returns its outcome instead of running it twice. A master that could not
     /// take the leadership of its store back within
-    /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/> faults and reports this
-    /// error to the writes that waited for it.
+    /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/> reports this error to the
+    /// writes that waited for it, and faults. If the store answers and does not confirm, the master
+    /// stays Ready (<see cref="LatticeStatusReasonEnum.StoreNotConfirming"/>), and the writes can be
+    /// submitted again once it confirms.
     /// </para>
     /// <para>
     /// For a write through a child this means the master could not have executed it.
@@ -220,9 +225,10 @@ public enum LatticeErrorEnum
     /// The master can no longer accept this ID. The attempt had no effect, but a previous
     /// attempt may have committed. Reconcile before deciding whether to make a new write. A new
     /// write, submitted without an ID to repeat, can get this too when it reaches the master after
-    /// the window of its new ID, as a write through a child can: unless that ID was repeated
-    /// elsewhere, nothing executed it. Submit it again as a new write, and widen
-    /// <see cref="LatticeDatabaseOptions.OperationRetention"/> if this recurs.
+    /// the window of its new ID, as a write through a child can, also when the store confirmed
+    /// nothing for that long: unless that ID was repeated elsewhere, nothing executed it. Submit
+    /// it again as a new write after a short pause, since the child may need a moment before its new
+    /// IDs are accepted, and widen <see cref="LatticeDatabaseOptions.OperationRetention"/> if this recurs.
     /// </summary>
     OperationExpired = 17,
 

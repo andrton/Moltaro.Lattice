@@ -69,6 +69,13 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public List<LatticeOperationId[]> Commits { get; } = [];
     public int StateCommits { get; private set; }
 
+    // Every commit, lookup and removal, in call order, with the operations of the commit or the lookup.
+    public List<(StoreCallEnum Call, LatticeOperationId[] Ids)> Calls { get; } = [];
+
+    // Whether a commit did not begin where the store ends. The engine takes that failure for an unknown outcome and may
+    // recover from it, so a test asks here.
+    public bool CameOutOfSequence { get; private set; }
+
     // Every lookup of receipts, in call order: one query each, with the operations it asked for.
     public List<LatticeOperationId[]> LookupCalls { get; } = [];
 
@@ -251,6 +258,8 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             }
 
             var head = Head;
+            Calls.Add((StoreCallEnum.Commit, ids));
+            CameOutOfSequence |= head.Sequence != expectedSequence;
             Assert.Equal(head.Sequence, expectedSequence);
             Assert.True(lastRootId >= head.LastRootId);
             Assert.False(admissionState.IsEmpty);
@@ -324,6 +333,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         {
             var ids = operationIds.ToArray();
             LookupCalls.Add(ids);
+            Calls.Add((StoreCallEnum.Lookup, ids));
             if (LookingUp is not null)
             {
                 await LookingUp(cancellationToken);
@@ -514,6 +524,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         Enter();
         try
         {
+            Calls.Add((StoreCallEnum.Removal, []));
             if (Removing is not null)
             {
                 await Removing(throughGeneration, cancellationToken);

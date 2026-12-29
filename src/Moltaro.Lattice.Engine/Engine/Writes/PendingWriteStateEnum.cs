@@ -30,7 +30,8 @@ internal enum PendingWriteStateEnum
     // persistence step.
     Prepared = 6,
 
-    // In the group handed to the persistence step: from here on it gets its real outcome.
+    // In the group handed to the persistence step: from here on it gets its real outcome. Its caller can have been told
+    // before that the outcome is unknown (ToldGroup).
     Dispatched = 7,
 
     // It has its outcome, or is about to be given it: it holds nothing of the coordinator any more.

@@ -240,7 +240,7 @@ public sealed class LostCheckpointTests(PostgreSqlDatabase database) : IClassFix
             var after = await BaseAsync(store);
             proxy.Restore();
 
-            // The session has a connection again before anything is asserted: its close would otherwise hide what failed.
+            // The session has a connection again before its next call.
             var leads = await ProviderFailures.ConfirmAsync(session, token);
 
             var refused = Assert.IsType<LatticeException>(failure);

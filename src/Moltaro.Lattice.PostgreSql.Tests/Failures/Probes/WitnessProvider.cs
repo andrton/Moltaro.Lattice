@@ -52,9 +52,9 @@ internal sealed class WitnessProvider(
     // How many commits were cancelled before anything of them was sent.
     public int Unsent => Volatile.Read(ref _unsent);
 
-    // Tells whether the driver has read a refusal since it was last asked, and what the call it was meant for may then
-    // report beside Unavailable; null when the store refuses nothing.
-    public Func<string, (bool Heard, LatticeErrorEnum? Or)>? Refusal { get; set; }
+    // What the call of the name given may be told, when the driver has read a refusal meant for such a call and no call has
+    // been held to it yet; null otherwise.
+    public Func<string, LatticeErrorEnum[]?>? Refusal { get; set; }
 
     // How many saves and moves of the base have succeeded.
     public int BaseChanges => Volatile.Read(ref _baseChanges);
@@ -145,8 +145,7 @@ internal sealed class WitnessProvider(
             var silent = Stopwatch.GetElapsedTime(call.LastProgress);
             var told = failure is LatticeException { Error: var error } ? error.ToString() : failure?.GetType().Name ?? "ok";
             Ended.Enqueue($"{name} {told} {Stopwatch.GetElapsedTime(call.Began).TotalMilliseconds:F0} ms");
-            if (Refusal?.Invoke(name) is (true, var or) && failure is not LatticeException { Error: LatticeErrorEnum.Unavailable } &&
-                !(or is not null && (failure as LatticeException)?.Error == or))
+            if (Refusal?.Invoke(name) is { } allowed && !(failure is LatticeException refused && allowed.Contains(refused.Error)))
             {
                 Violations.Enqueue($"The driver read the refusal of the {name}, which was told as {told}.");
             }

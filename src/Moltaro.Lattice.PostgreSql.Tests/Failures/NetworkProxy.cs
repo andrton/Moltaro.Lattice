@@ -15,6 +15,10 @@ internal sealed class NetworkProxy : IAsyncDisposable
     // ReadyForQuery, the message that ends an answer of the server, without its last byte, the state of the transaction.
     private static readonly byte[] _ready = [(byte)'Z', 0, 0, 0, 5];
 
+    // Sync, the message that ends a commit, behind its last statement and a few short messages.
+    private static readonly byte[] _sync = [(byte)'S', 0, 0, 0, 4];
+    private const int CommitEndBytes = 128;
+
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly string _host;
     private readonly int _port;
@@ -29,17 +33,26 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private bool _receiving = true;
     private bool _droppingReplies;
     private byte[]? _heldFrom;
+    private byte[]? _heldBehind;
     private int _answersToHeldEnd;
     private long? _bytesPerSecond;
     private long _forwarded;
     private long _actionAt;
     private Action? _action;
 
-    public NetworkProxy(string connectionString)
+    // The buffer, in bytes, bounds what the system takes from a client ahead of the proxy: about twice as much on each side.
+    // Without one the system decides, and can take several megabytes.
+    public NetworkProxy(string connectionString, int? buffer = null)
     {
         var settings = new NpgsqlConnectionStringBuilder(connectionString);
         _host = settings.Host!;
         _port = settings.Port;
+        if (buffer is { } size)
+        {
+            _listener.Server.ReceiveBufferSize = size;
+            settings.SocketSendBufferSize = size;
+        }
+
         _listener.Start();
         settings.Host = "127.0.0.1";
         settings.Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -81,6 +94,18 @@ internal sealed class NetworkProxy : IAsyncDisposable
             lock (_gate)
             {
                 return _pairs.Sum(pair => pair.Pending.Length);
+            }
+        }
+    }
+
+    // Whether a commit is held to its end, so that its client has nothing of it left to send.
+    public bool HoldsCommit
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _pairs.Any(pair => pair.Held && EndsCommit(pair.Pending.GetBuffer().AsSpan(0, (int)pair.Pending.Length)));
             }
         }
     }
@@ -250,6 +275,16 @@ internal sealed class NetworkProxy : IAsyncDisposable
         {
             _refusing = true;
             _pairs.Last(pair => pair.Answered).Held = true;
+        }
+    }
+
+    // As StallLast, for the connection whose client sends the text first, from behind that text on. Its first character does
+    // not come again in it.
+    public void HoldBehind(string text)
+    {
+        lock (_gate)
+        {
+            _heldBehind = Encoding.UTF8.GetBytes(text);
         }
     }
 
@@ -481,6 +516,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
                 }
 
                 bool held;
+                var passing = 0;
                 lock (_gate)
                 {
                     pair.Taken += read;
@@ -491,11 +527,19 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     {
                         pair.Pending.Write(buffer, 0, read);
                     }
+                    else
+                    {
+                        passing = Passing(pair, buffer.AsSpan(0, read));
+                    }
                 }
 
                 if (!held)
                 {
-                    await pair.ServerStream.WriteAsync(buffer.AsMemory(0, read), _stopping.Token);
+                    await pair.ServerStream.WriteAsync(buffer.AsMemory(0, passing), _stopping.Token);
+                    if (passing < read)
+                    {
+                        HoldRest(pair, buffer.AsSpan(passing, read - passing));
+                    }
                 }
 
                 DueAction()?.Invoke();
@@ -523,6 +567,41 @@ internal sealed class NetworkProxy : IAsyncDisposable
             {
                 // Already ended.
             }
+        }
+    }
+
+    // Under the gate: how much of what the client sent passes, up to the end of the text of HoldBehind.
+    private int Passing(Pair pair, ReadOnlySpan<byte> sent)
+    {
+        for (var index = 0; _heldBehind is { } text && index < sent.Length; index++)
+        {
+            if (sent[index] != text[pair.Matched])
+            {
+                pair.Matched = 0;
+            }
+
+            if (sent[index] == text[pair.Matched])
+            {
+                pair.Matched++;
+            }
+
+            if (pair.Matched == text.Length)
+            {
+                _heldBehind = null;
+                return index + 1;
+            }
+        }
+
+        return sent.Length;
+    }
+
+    private void HoldRest(Pair pair, ReadOnlySpan<byte> rest)
+    {
+        lock (_gate)
+        {
+            _refusing = true;
+            pair.Held = true;
+            pair.Pending.Write(rest);
         }
     }
 
@@ -637,6 +716,9 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
+    private static bool EndsCommit(ReadOnlySpan<byte> held) =>
+        held.EndsWith(_sync) && held[^Math.Min(held.Length, CommitEndBytes)..].IndexOf("COMMIT"u8) >= 0;
+
     // The server sends a short answer at once, so that its end is the end of what is read.
     private static bool EndsAnswer(ReadOnlySpan<byte> answer) =>
         answer.Length > _ready.Length && answer[^(_ready.Length + 1)..^1].SequenceEqual(_ready);
@@ -669,6 +751,10 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
         public MemoryStream Pending { get; } = new();
         public bool Held { get; set; }
+
+        // How much of the text of HoldBehind the client has sent last.
+        public int Matched { get; set; }
+
         public bool Answered { get; set; }
         public bool Unheard { get; set; }
         public bool ClientGone { get; set; }

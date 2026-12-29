@@ -28,8 +28,8 @@ internal sealed class StoreTurn
     private TimeProvider Time => Progress.Time;
 
     // A wait bounded on the clock given fails with Unavailable once its bound passes (see the class); one with no clock
-    // waits until the turn is had. The token ends any wait.
-    public Task EnterAsync(TimeProvider? clock, CancellationToken cancellationToken)
+    // waits until the turn is had. The token ends any wait, and EndWaits one with endsWithWindow.
+    public Task EnterAsync(TimeProvider? clock, CancellationToken cancellationToken, bool endsWithWindow = false)
     {
         if (cancellationToken.IsCancellationRequested)
         {
@@ -46,7 +46,7 @@ internal sealed class StoreTurn
                 return Task.CompletedTask;
             }
 
-            waiter = new Waiter(this, clock);
+            waiter = new Waiter(this, clock, endsWithWindow);
             waiter.Node = _waiters.AddLast(waiter);
             if (clock is not null)
             {
@@ -99,6 +99,32 @@ internal sealed class StoreTurn
         next.Entered.TrySetResult();
     }
 
+    // Refuses what waits for the turn on behalf of a write, each with a failure of its own.
+    public void EndWaits(Func<Exception> failure)
+    {
+        List<Waiter> ended = [];
+        lock (_gate)
+        {
+            var node = _waiters.First;
+            while (node is not null)
+            {
+                var waiter = node.Value;
+                node = node.Next;
+                if (waiter.EndsWithWindow)
+                {
+                    Remove(waiter);
+                    ended.Add(waiter);
+                }
+            }
+        }
+
+        foreach (var waiter in ended)
+        {
+            waiter.Cancelling.Dispose();
+            waiter.Entered.TrySetException(failure());
+        }
+    }
+
     public static LatticeException TimedOut() => new(LatticeErrorEnum.Unavailable, "Waiting for the turn of the store timed out.");
 
     // Under the lock.
@@ -109,9 +135,11 @@ internal sealed class StoreTurn
         waiter.Timer?.Dispose();
     }
 
-    private sealed class Waiter(StoreTurn turn, TimeProvider? clock)
+    private sealed class Waiter(StoreTurn turn, TimeProvider? clock, bool endsWithWindow)
     {
         public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool EndsWithWindow => endsWithWindow;
 
         // Under the lock of the turn; Node is null once the waiter is settled.
         public long Joined;

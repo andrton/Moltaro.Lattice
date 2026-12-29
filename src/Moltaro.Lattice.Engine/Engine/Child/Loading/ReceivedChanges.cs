@@ -288,7 +288,7 @@ internal sealed class ReceivedChanges
             if (epoch != 0)
             {
                 _retired.RunWaitSwitch();
-                _epochs.WaitForReadsBefore(epoch, stopOnFault: false, cancellationToken);
+                _epochs.WaitForReadsBefore(epoch, givesUp: null, cancellationToken);
             }
 
             FreeRetiredAndGiveBackReserves();

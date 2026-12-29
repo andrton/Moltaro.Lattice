@@ -190,9 +190,10 @@ public sealed class LatticeDatabaseOptions
     public TimeSpan PersistenceAttemptTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// How long a Durable master waits for its store to come back after it lost the connection
-    /// to it, or after a commit whose outcome it does not know. The default is 30 seconds.
-    /// MemoryOnly has no store to wait for.
+    /// How long the writes of a Durable master wait for its store after the master lost the connection
+    /// to it, or after a commit whose outcome it does not know. The default is 30 seconds. A master
+    /// that could not reach its store in this time stops; one whose store answers and does not confirm
+    /// goes on. MemoryOnly has no store to wait for.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -204,22 +205,42 @@ public sealed class LatticeDatabaseOptions
     /// </para>
     /// <para>
     /// One deadline bounds one wait, and a failed attempt does not extend it: once it has passed the
-    /// master sends nothing more. A commit it began to send again before then goes on while the store
-    /// keeps taking it, as <see cref="PersistenceAttemptTimeout"/> says; one it had yet to send
-    /// reports <see cref="LatticeErrorEnum.Unavailable"/>, and the master stays Ready.
+    /// master sends none of the writes that waited. A commit it began to send again before then goes on
+    /// while the store keeps taking it, as <see cref="PersistenceAttemptTimeout"/> says; one it had yet
+    /// to send reports <see cref="LatticeErrorEnum.Unavailable"/>, and the master stays Ready.
     /// </para>
     /// <para>
-    /// A store that answers but does not confirm a commit counts as not back, as PostgreSQL while a
-    /// synchronous standby that it waits for is away.
-    /// When the deadline passes before the store is back, or when another master has taken the
-    /// store, the master becomes
-    /// <see cref="LatticeDatabaseStateEnum.Faulted"/>. A write whose commit may have reached the
-    /// store reports <see cref="LatticeErrorEnum.IndeterminateOutcome"/>; check it with
-    /// <see cref="ILatticeDatabase.GetOperationStatusAsync"/> after you reopen the database. Every
-    /// other waiting write reports <see cref="LatticeErrorEnum.Unavailable"/> and never runs later.
+    /// When the deadline passes, a write whose commit may have reached the store reports
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>, and every other waiting write reports
+    /// <see cref="LatticeErrorEnum.Unavailable"/> and never runs later. What becomes of the master
+    /// depends on the store:
+    /// </para>
+    /// <list type="bullet">
+    /// <item><description>
+    /// The store could not be reached. The master becomes
+    /// <see cref="LatticeDatabaseStateEnum.Faulted"/>. Reopen the database once the store is back, and
+    /// check the writes in doubt with <see cref="ILatticeDatabase.GetOperationStatusAsync"/>. The same
+    /// happens at once, without the wait, when another master has taken the store.
+    /// </description></item>
+    /// <item><description>
+    /// The store answered in that time and does not confirm, as PostgreSQL while a synchronous standby
+    /// that it waits for is away. The master stays <see cref="LatticeDatabaseStateEnum.Ready"/> with the
+    /// reason <see cref="LatticeStatusReasonEnum.StoreNotConfirming"/> and serves reads. It goes on
+    /// asking, and a new write waits for at most this and one <see cref="PersistenceAttemptTimeout"/>.
+    /// Once the store confirms, the master publishes each write in doubt that the store holds, drops the
+    /// others and goes on by itself. It never sends a write again whose caller got an answer. Until then
+    /// the status of a write in doubt is <see cref="LatticeOperationStateEnum.Unknown"/>.
+    /// </description></item>
+    /// </list>
+    /// <para>
     /// A waiting write whose group was not handed to the store yet ends at once when its caller
     /// cancels it, and never runs later. Once its group is with the store, the write waits for
     /// the outcome of the group even when its caller cancels it.
+    /// </para>
+    /// <para>
+    /// A child waits for the answer of its master no longer than its own <see cref="SlowPeerTimeout"/>.
+    /// Give that more time than this wait and <see cref="PersistenceAttemptTimeout"/> together, 35 seconds
+    /// by default, if a child is to pass on the answer of its master instead of disconnecting.
     /// </para>
     /// <para>
     /// Raise it to ride out longer interruptions of the store, such as a failover of PostgreSQL,
@@ -239,7 +260,8 @@ public sealed class LatticeDatabaseOptions
     /// Every commit already proves the leadership of the master, so the check matters for a master
     /// that nobody writes to. If the session that holds the leadership has ended, for example
     /// because an administrator ended it or the network dropped it, the master notices within this
-    /// interval and then waits for its store as <see cref="PersistenceRecoveryTimeout"/> says. A
+    /// interval and then waits for its store as <see cref="PersistenceRecoveryTimeout"/> says. While
+    /// the store answers and does not confirm, the master asks it again at each interval. A
     /// master that another master replaced becomes <see cref="LatticeDatabaseStateEnum.Faulted"/>
     /// and stops answering, even while nobody writes to it. No master ever commits a write after
     /// another master took its store, whatever this interval.
@@ -686,13 +708,13 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// A new ID is admitted until this window has ended, also when its write reaches the master
     /// late. The window counts from the start of the ID's generation, a minute the master issued:
-    /// up to two minutes before the ID was made, more on a child that is behind its master. A write
-    /// that has been admitted is never refused as expired before its outcome, however long it
-    /// waits. A write through a child is admitted within its deadlines while the sum of the child's
-    /// <see cref="SlowPeerTimeout"/>, the master's and two minutes stays within this window, as
-    /// <see cref="SlowPeerTimeout"/> explains; raise this window when the sum no longer fits. Beyond
-    /// it, a write that reaches the master after the window of its ID is refused with
-    /// <see cref="LatticeErrorEnum.OperationExpired"/> and never executed.
+    /// up to two minutes before the ID was made, more on a child that is behind its master and in the
+    /// two cases below. A write that has been admitted is never refused as expired before its outcome,
+    /// however long it waits. Except in those two cases, a write through a child is admitted within its
+    /// deadlines while the sum of the child's <see cref="SlowPeerTimeout"/>, the master's and two minutes
+    /// stays within this window, as <see cref="SlowPeerTimeout"/> explains; raise this window when the
+    /// sum no longer fits. Beyond it, a write that reaches the master after the window of its ID is
+    /// refused with <see cref="LatticeErrorEnum.OperationExpired"/> and never executed.
     /// </para>
     /// <para>
     /// The same can happen to a write through a child that has only just become ready, when it built its
@@ -700,6 +722,13 @@ public sealed class LatticeDatabaseOptions
     /// as old as the data it loaded, also that of a write submitted again at once. Submit the write as a
     /// new one after a short pause, or on the master. Raise this window well above that time if such
     /// builds are usual.
+    /// </para>
+    /// <para>
+    /// It can also happen to a new write through a child after the store of its master did not confirm
+    /// (<see cref="LatticeStatusReasonEnum.StoreNotConfirming"/>) for about as long as this window or
+    /// longer, as while a synchronous standby of PostgreSQL is away: the master could issue no generation
+    /// meanwhile, so the child has one that is over. Submit the write as a new one after a short pause.
+    /// Raising this window well above the length of such an absence, up to its limit of one day, avoids it.
     /// </para>
     /// <para>
     /// Extend this window when a caller needs more time to recover a lost reply. A longer

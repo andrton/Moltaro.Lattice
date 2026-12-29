@@ -17,7 +17,8 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
     private readonly List<StatusLookup> _statuses = [];
     private readonly SemaphoreSlim _room = new(CommitGroup.MaxOperations, CommitGroup.MaxOperations);
     private readonly SemaphoreSlim _reserve = new(1, 1);
-    private readonly CancellationTokenSource _stopping = new();
+    private WaitsForPlace _waits = new();
+    private bool _stopped;
     private DurableAttempt? _delete;
 
     // Under the write lock: the oldest generation of an active attempt, long.MaxValue when none is. The turns of the store
@@ -89,11 +90,14 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
     public bool TryEnter() => _room.Wait(0);
 
     // Waits for a place, or for the reserve for one delete, until the admission timeout counted from the start
-    // of the call or, for a forwarded write, its deadline, whichever comes first (ForwardedDeadline): Unavailable
-    // then, not executed. A place granted at that instant is given back.
-    public async Task ReserveAsync(bool delete, long started, TimeSpan timeout, ForwardedDeadline? deadline, CancellationToken cancellationToken)
+    // of the call or, for a forwarded write, its deadline, whichever comes first (ForwardedDeadline), or until
+    // RefuseWaiting: Unavailable then, not executed. A place granted at that instant is given back. mayRepeat: the call
+    // brought its ID.
+    public async Task ReserveAsync(bool delete, bool mayRepeat, long started, TimeSpan timeout, ForwardedDeadline? deadline,
+        CancellationToken cancellationToken)
     {
         var slots = delete ? _reserve : _room;
+        var waits = Volatile.Read(ref _waits);
         var remaining = timeout - time.GetElapsedTime(started);
         var left = deadline?.Left(time) ?? TimeSpan.MaxValue;
         var forwarded = left <= remaining;
@@ -106,7 +110,7 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
         {
             using var elapsed = new CancellationTokenSource(wait, time);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(
-                cancellationToken, elapsed.Token, _stopping.Token);
+                cancellationToken, elapsed.Token, waits.Ended.Token);
             try
             {
                 await slots.WaitAsync(linked.Token).ConfigureAwait(false);
@@ -125,6 +129,11 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (waits.Answer is { } answer)
+        {
+            throw mayRepeat ? NotConfirmingFailure.OfRepeat(answer) : NotConfirmingFailure.OfNewCall(answer);
+        }
+
         throw forwarded
             ? ForwardedOrigin.DeadlinePassed()
             : new LatticeException(LatticeErrorEnum.Unavailable, "The write could not enter durable admission.");
@@ -161,7 +170,26 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
         }
     }
 
-    public void Stop() => _stopping.Cancel();
+    // Outside the write lock, at a close or a fault: ends every wait for a place, and every later one.
+    public void Stop()
+    {
+        // Either this finds the waits RefuseWaiting began, or that finds the stop: both exchanges are full fences.
+        Interlocked.Exchange(ref _stopped, true);
+        _waits.Ended.Cancel();
+    }
+
+    // Outside the write lock: refuses the calls that wait for a place now, because the store gave this answer and does not
+    // confirm. One that comes later waits anew.
+    public void RefuseWaiting(Exception answer)
+    {
+        var refused = Interlocked.Exchange(ref _waits, new WaitsForPlace());
+        refused.Answer = answer;
+        refused.Ended.Cancel();
+        if (_stopped)
+        {
+            _waits.Ended.Cancel();
+        }
+    }
 
     private long OldestGeneration()
     {
@@ -172,5 +200,14 @@ internal sealed class DurableAdmissions(MemoryBudget budget, TimeProvider time)
         }
 
         return oldest;
+    }
+
+    // What ends the waits for a place that began while it was the present one.
+    private sealed class WaitsForPlace
+    {
+        public readonly CancellationTokenSource Ended = new();
+
+        // Set before the end when the store does not confirm; null at a close or a fault.
+        public Exception? Answer;
     }
 }

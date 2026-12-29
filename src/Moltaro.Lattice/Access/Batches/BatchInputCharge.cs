@@ -134,6 +134,9 @@ internal sealed class BatchInputCharge : IDisposable
         Interlocked.Add(ref _bytes, -bytes);
     }
 
+    // As Take, for all that is left, which it returns.
+    public long TakeAll() => Interlocked.Exchange(ref _bytes, 0);
+
     public void Dispose()
     {
         Return();
@@ -142,7 +145,7 @@ internal sealed class BatchInputCharge : IDisposable
 
     private void Return()
     {
-        var bytes = Interlocked.Exchange(ref _bytes, 0);
+        var bytes = TakeAll();
         if (bytes != 0)
         {
             _executor.ReleaseInput(bytes);

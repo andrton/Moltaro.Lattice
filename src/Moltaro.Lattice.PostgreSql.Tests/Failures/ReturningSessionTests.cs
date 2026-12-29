@@ -136,7 +136,121 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
         });
     }
 
-    // The other open holds the lock and has not advanced the number yet, so the store is still that of this session.
+    // The server process of the earlier connection waits, and so does not notice that its client is gone. It has the whole
+    // commit, which it carries out once it can.
+    [PostgreSqlFact]
+    public async Task A_session_whose_own_earlier_process_still_carries_out_a_commit_leaves_it_alone_and_does_not_call_the_store_unconfirmed()
+    {
+        const string Store = "own_process";
+        await using var gate = await StoreGate.OpenAsync(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, Store), async (session, token) =>
+        {
+            await CommitAsync(session, 1, token);
+            await gate.HoldAsync($"{Store}.receipts");
+            var unheard = CommitAsync(session, 2, token);
+            var process = await gate.UntilHeldAsync(unheard);
+            proxy.Cut();
+            Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, (await Assert.ThrowsAsync<LatticeException>(() => unheard)).Error);
+            proxy.Restore();
+
+            for (var question = 0; question < 3; question++)
+            {
+                await ExpectToldAsync(session, LatticeErrorEnum.Unavailable, token);
+                Assert.Equal(process, (await database.LeadershipBackendAsync(Store)).Pid);
+            }
+
+            await gate.ReleaseAsync();
+            Assert.True(await ProviderFailures.ConfirmAsync(session, token));
+            Assert.NotNull(await session.FindReceiptAsync(ProviderWrites.Admission(2).OperationId, token));
+            await CommitAsync(session, 3, token);
+        }, create: true);
+    }
+
+    // The server gives the lock, and the call ends before the answer arrives.
+    [PostgreSqlFact]
+    public async Task A_session_that_never_heard_that_it_got_the_store_ends_its_process_that_holds_it_and_leads_again()
+    {
+        const string Store = "unheard_lock";
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, Store), async (session, token) =>
+        {
+            await CommitAsync(session, 1, token);
+            Assert.True(await database.EndLeadershipAsync(Store));
+
+            // The answer names its column after the function.
+            proxy.HoldRepliesFrom("pg_try_advisory_lock");
+            await EndUnheardAsync(session, proxy, () => proxy.HeldReplies == 1, token);
+            Assert.True(await database.StoreLockHeldAsync(Store));
+
+            await ExpectEndsItsProcessAndLeadsAsync(session, Store, token);
+            await CommitAsync(session, 2, token);
+        }, create: true);
+    }
+
+    // As with an old primary beside the promoted standby. A schema of the same name and another OID has a lock of its own, as
+    // the store has on another server.
+    [PostgreSqlFact]
+    public async Task A_session_ends_its_process_that_holds_the_store_also_after_it_took_the_lock_on_another_server()
+    {
+        const string Store = "two_servers";
+        await using var servers = await StoreGate.OpenAsync(database.ConnectionString);
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, Store), async (session, token) =>
+        {
+            await CommitAsync(session, 1, token);
+
+            // Held from before the question on: the answer could otherwise be there before the connection is held.
+            proxy.StallLast();
+            await EndUnheardAsync(session, proxy, () => proxy.HeldBytes > 0, token);
+
+            await servers.ChangeAsync($"""
+                ALTER SCHEMA {Store} RENAME TO {Store}_away;
+                CREATE SCHEMA {Store};
+                CREATE TABLE {Store}.leadership AS TABLE {Store}_away.leadership;
+                CREATE TABLE {Store}.control AS TABLE {Store}_away.control;
+                CREATE TABLE {Store}.base_position AS TABLE {Store}_away.base_position
+                """);
+            await servers.CommitAsync();
+            await StoreRefusal.OfAsync(database.ConnectionString, Store, "commit", RefusedAtEnum.ControlRow);
+            await ExpectToldAsync(session, LatticeErrorEnum.IndeterminateOutcome, token);
+            await servers.ChangeAsync($"DROP SCHEMA {Store} CASCADE; ALTER SCHEMA {Store}_away RENAME TO {Store}");
+            await servers.CommitAsync();
+            Assert.True(await database.StoreLockHeldAsync(Store));
+
+            await ExpectEndsItsProcessAndLeadsAsync(session, Store, token);
+            await CommitAsync(session, 2, token);
+        }, create: true);
+    }
+
+    // The store went back to its state before the last two opens, and another master opened it there. The count in its number is
+    // an earlier one, so it does not say that this session has lost its store, and no standby is what it waits for.
+    [PostgreSqlFact]
+    public async Task A_session_whose_restored_store_another_master_leads_is_told_each_time_that_the_store_is_held()
+    {
+        const string Store = "restored_and_led";
+        await using var standby = new Standby(database.ConnectionString, Store);
+        var provider = new LatticePostgreSqlProvider(standby.ConnectionString, Store);
+        await ProviderWrites.InSessionAsync(provider, (session, token) => CommitAsync(session, 1, token), create: true);
+        await standby.KeepAsync();
+        await ProviderWrites.InSessionAsync(provider, (_, _) => Task.CompletedTask);
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            await standby.FailOverAsync();
+            var other = await database.Provider(Store).OpenAsync(null, AnyCatalog.Accepted, 0, token);
+            for (var question = 0; question < 3; question++)
+            {
+                await ExpectToldAsync(session, LatticeErrorEnum.Unavailable, token);
+            }
+
+            await CommitAsync(other, 2, token);
+            await other.CloseAsync(token);
+            Assert.False(await ProviderFailures.ConfirmAsync(session, token));
+        });
+    }
+
+    // The other open holds the lock and has not advanced the number yet, so the store is still that of this session, and no
+    // answer says that it is lost. That open may itself wait for a synchronous standby.
     [PostgreSqlFact]
     public async Task A_session_that_returns_while_another_master_opens_leaves_the_process_of_that_master_alone()
     {
@@ -156,8 +270,8 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
                 await gate.UntilHeldAsync(opening);
                 for (var question = 0; question < 3; question++)
                 {
-                    var told = await Assert.ThrowsAsync<LatticeException>(() => session.ConfirmLeadershipAsync(token).AsTask());
-                    Assert.Equal(LatticeErrorEnum.Unavailable, told.Error);
+                    var told = await ExpectToldAsync(session, LatticeErrorEnum.IndeterminateOutcome, token);
+                    Assert.Contains("opening", told.Message, StringComparison.Ordinal);
                 }
             }
             finally
@@ -171,6 +285,35 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
             await CommitAsync(other, 2, token);
             await other.CloseAsync(token);
         }, create: true);
+    }
+
+    // Ends the connection of the session's next question once the condition holds, without the server learning of it: the
+    // process there goes on with what it holds. The condition says that the proxy holds the question or its answer, so that the
+    // question cannot end before.
+    private static async Task EndUnheardAsync(ILatticePersistenceSession session, NetworkProxy proxy, Func<bool> when, CancellationToken token)
+    {
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var unheard = session.ConfirmLeadershipAsync(attempt.Token).AsTask();
+        await Eventually.HoldsAsync(when, "The question did not come to the point where it is to end.");
+        proxy.StallLast();
+        await attempt.CancelAsync();
+        await Assert.ThrowsAnyAsync<Exception>(() => unheard);
+        proxy.Restore();
+    }
+
+    private static async Task<LatticeException> ExpectToldAsync(ILatticePersistenceSession session, LatticeErrorEnum error, CancellationToken token)
+    {
+        var told = await Assert.ThrowsAsync<LatticeException>(() => session.ConfirmLeadershipAsync(token).AsTask());
+        Assert.Equal(error, told.Error);
+        return told;
+    }
+
+    // The question that meets the process ends it and says that the store is held; the one after the end of the process leads.
+    private async Task ExpectEndsItsProcessAndLeadsAsync(ILatticePersistenceSession session, string store, CancellationToken token)
+    {
+        await ExpectToldAsync(session, LatticeErrorEnum.Unavailable, token);
+        await Eventually.HoldsAsync(async _ => !await database.StoreLockHeldAsync(store), "The earlier process of the session still holds its store.");
+        Assert.True(await session.ConfirmLeadershipAsync(token));
     }
 
     private static async Task CommitAsync(ILatticePersistenceSession session, byte write, CancellationToken token) =>

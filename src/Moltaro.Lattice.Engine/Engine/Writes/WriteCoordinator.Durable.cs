@@ -292,7 +292,8 @@ internal sealed partial class WriteCoordinator
         {
             try
             {
-                await store.Admissions.ReserveAsync(delete, started, _admissionTimeout, submission.Forwarded?.Deadline, cancellationToken).ConfigureAwait(false);
+                await store.Admissions.ReserveAsync(delete, id.IsValid, started, _admissionTimeout, submission.Forwarded?.Deadline, cancellationToken)
+                    .ConfigureAwait(false);
             }
             catch
             {
@@ -423,7 +424,8 @@ internal sealed partial class WriteCoordinator
 
     // Confirms at every LeadershipCheckInterval, under the turn, that this master still leads its store, so
     // that a master whose session ended notices it even when nobody writes: it takes the store back while it
-    // can and faults otherwise (DurableStore.CheckLeadershipAsync). Ends with the close or the fault.
+    // can, goes on while the store does not confirm and faults otherwise (DurableStore.CheckLeadershipAsync). Ends with the
+    // close or the fault.
     private async Task WatchLeadershipAsync()
     {
         var store = _store!;
@@ -530,7 +532,7 @@ internal sealed partial class WriteCoordinator
                 // Only a clock advance can fail here. No effect of these writes was dispatched.
                 foreach (var attempt in attempts)
                 {
-                    DecideFailure(attempt.Write, DurableStore.StorageFailure(error, dispatched: false), ref hold);
+                    DecideFailure(attempt.Write, store.LookupFailure(attempt, error), ref hold);
                 }
 
                 if (store.Ended)
@@ -667,10 +669,15 @@ internal sealed partial class WriteCoordinator
         InstanceWorker.Start(RotateGenerationsAsync),
         InstanceWorker.Start(RetireGenerationsAsync));
 
-    // Rotates the generation when it is due, whatever the interval of the check of the leadership, so the generation
-    // a child reads is one this master admits.
+    // Rotates the generation when it is due, whatever the interval of the check of the leadership, and as soon as a store
+    // that was away confirms, so the generation a child reads is one this master admits. The children learn it at once: a
+    // child gives a new write the one it was told last, which a long absence leaves behind.
     private Task RotateGenerationsAsync() =>
-        RepeatAsync(store => store.WaitForRotationAsync(), closing => GenerationAsync(closing).AsTask());
+        RepeatAsync(store => store.WaitForRotationAsync(), async closing =>
+        {
+            await GenerationAsync(closing).ConfigureAwait(false);
+            _delivery.Wake();
+        });
 
     // Once a generation duration, retires the expired generations and removes their receipts, however long that takes.
     private Task RetireGenerationsAsync() =>
@@ -725,10 +732,10 @@ internal sealed partial class WriteCoordinator
 
     // Runs work in a turn of the store. The token ends the wait for the turn and the caller's wait for the work, never
     // the work, which its attempts bound: a token that fires during a call ends the connection that holds the store. A
-    // turn not had in time gives Unavailable (StoreTurn).
+    // turn not had in time, or before a window ended in which the store did not confirm, gives Unavailable (StoreTurn).
     private async ValueTask<T> InTurnAsync<T>(DurableStore store, Func<ValueTask<T>> work, CancellationToken cancellationToken)
     {
-        await store.EnterAsync(cancellationToken).ConfigureAwait(false);
+        await store.EnterAsync(cancellationToken, endsWithWindow: true).ConfigureAwait(false);
 
         return await RunInTurnAsync(store, work).WaitOrLeaveAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -757,7 +764,7 @@ internal sealed partial class WriteCoordinator
                 }
             }
 
-            throw DurableStore.StorageFailure(exception, dispatched: false);
+            throw store.StorageFailure(exception, dispatched: false);
         }
         finally
         {

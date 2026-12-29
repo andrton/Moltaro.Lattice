@@ -318,7 +318,13 @@ its operation IDs, while the writes wait and reads go on, within
 group sent again within it may last longer while the store keeps taking it.
 When that wait passes, or another master has taken the store, writes that may
 have committed report <code>IndeterminateOutcome</code>, the others <code>Unavailable</code>, and the
-master faults. The receipt lookup of a retry waits for the store in the same way.
+master faults. If the store answered in that time and does not confirm, as while a
+synchronous standby is away, the writes end in the same way and the master stays
+Ready: it serves reads, reports <code>StoreNotConfirming</code> and goes on by itself once the
+store confirms. It first settles the writes that may have committed: one that is in the
+store is published, one that is not is dropped, and none is sent again. New writes
+meanwhile wait up to <code>PersistenceRecoveryTimeout</code> and then report <code>Unavailable</code>. The
+receipt lookup of a retry waits for the store in the same way.
 A store that lost a commit the master acknowledged, or only a checkpoint, as after
 a failover to an asynchronous standby, faults the master at its next write or
 leadership check.
@@ -549,8 +555,8 @@ control row, receipt table and journal atomically. A direct session holds an adv
 for that store. While held, another master is refused. Each acquisition
 advances a store-local leadership number, half of it random. Each transaction that changes the
 store checks this number. The master checks its session every <code>LeadershipCheckInterval</code> (five seconds by default). A master whose
-session ended takes the store back while the number is still its own; otherwise it faults and has to be
-reopened. A faulted master closes its session as soon as the turn of the store and the checkpoint in progress
+session ended takes the store back while the number is still its own and waits for a store that does not
+confirm; otherwise it faults and has to be reopened. A faulted master closes its session as soon as the turn of the store and the checkpoint in progress
 end, so that a replacement can open the store at once. MemoryOnly
 masters each own an independent database.
 The replication port is

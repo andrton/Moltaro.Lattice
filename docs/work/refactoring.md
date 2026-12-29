@@ -18,6 +18,16 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Found in S34D, 29 December 2026
+
+For the architect's review, from the planner.
+
+- **B26, open; not a refactoring.** A child whose write waits for longer than its own `SlowPeerTimeout` ends its link and connects again, and
+  its advisory locks go with the link. While the synchronous standby of the store is away, that can now go on for hours, since the master
+  stays Ready ([S34D](epic-1/sprints/s34d.md), part 2). With the defaults the child gives up after 30 seconds, and its master answers after up
+  to 35. To decide: whether the locks of a child should outlast such a time, for instance by a master that answers a forwarded write before
+  the child gives it up. The request already names the time the child has left (`ForwardEncoding.WriteTimeLeft`).
+
 ## Found in S34, 29 December 2026
 
 Found when a probe of [S34](epic-1/sprints/s34.md#record) was seen to lose the errors of its loops.

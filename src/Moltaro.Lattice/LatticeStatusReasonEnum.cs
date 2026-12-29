@@ -1,8 +1,8 @@
 namespace Moltaro.Lattice;
 
 /// <summary>
-/// The local reason for a pause, a lost connection or a fault. A confirmed loss
-/// takes precedence over a pause and a local fault takes precedence over both.
+/// The local reason for a pause, a lost connection, a store that does not confirm or a fault. A
+/// confirmed loss takes precedence over a pause, and a local fault over every other reason.
 /// </summary>
 public enum LatticeStatusReasonEnum
 {
@@ -157,4 +157,38 @@ public enum LatticeStatusReasonEnum
     /// </para>
     /// </remarks>
     ReloadFailed = 13,
+
+    /// <summary>
+    /// The store of this Durable master answers and does not confirm what the master sends, mostly
+    /// because it waits for a synchronous standby that is away. The master stays
+    /// <see cref="LatticeDatabaseStateEnum.Ready"/> and serves reads. It confirms no write until the
+    /// store confirms again: a write waits for at most
+    /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/> and one
+    /// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/>, and then reports
+    /// <see cref="LatticeErrorEnum.Unavailable"/>, or <see cref="LatticeErrorEnum.IndeterminateOutcome"/>
+    /// if it may be in the store.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Bring the standby back, or take it out of <c>synchronous_standby_names</c> on purpose, which
+    /// gives up its copy of every later write. The master then goes on by itself, and the reason goes
+    /// away. A master that nobody writes to notices within about a minute that its store stopped
+    /// confirming.
+    /// </para>
+    /// <para>
+    /// Without a standby that is away, another session holds the store: an instance that is just opening
+    /// it, or an earlier connection of this master that the server has not ended yet. Both end by
+    /// themselves. If that instance completes its open, it is the new master, and this one becomes
+    /// <see cref="LatticeDatabaseStateEnum.Faulted"/>. The store can also have refused the confirmation,
+    /// as when its disk is full. The exception of a refused write carries the last answer of the store
+    /// as its inner exception.
+    /// </para>
+    /// <para>
+    /// The database may have moved on without this master. If the standby was promoted and another
+    /// master works there, this one stays ready with this reason, and it and its children serve old
+    /// data until somebody closes it. So close the old master before a promotion or right after it. An
+    /// application that must not serve such reads takes the node out of service on this reason.
+    /// </para>
+    /// </remarks>
+    StoreNotConfirming = 14,
 }

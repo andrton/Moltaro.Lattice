@@ -12,8 +12,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
 // An idle child of a MemoryOnly master holds a generation the master admits, and its fresh writes are not refused as
 // expired, also when a holder of the lock of the writes keeps the sender from advancing a due generation: the sender
 // tries again once a second, no sooner, and a heartbeat never waits for the lock (docs/design/operation-retry-protocol.md,
-// "Expiry, cleanup and crash ordering"). A durable master's sender is unchanged. The first generation starts when the
-// master opens, S; it is due at S + 60 s and closes at S + 120 s. Every clock belongs to the test.
+// "Expiry, cleanup and crash ordering"). A durable master's sender keeps its idle wait, and the rotation of the store wakes
+// it. The first generation starts when the master opens, S; it is due at S + 60 s and closes at S + 120 s. Every clock
+// belongs to the test.
 public sealed class DueGenerationRetryProbes
 {
     // ChildConnection.DueGenerationRetry.
@@ -152,9 +153,10 @@ public sealed class DueGenerationRetryProbes
         Assert.True(forwarded.Changed);
     }
 
-    // The store rotates the generation on its own clock, which the test delivers only once the holder lets go.
+    // The store rotates the generation on its own clock, which the test delivers only once the holder lets go. The clock of
+    // the senders stands still from then on: the rotation alone wakes the sender.
     [Fact]
-    public async Task A_durable_masters_sender_keeps_its_idle_wait_while_a_holder_keeps_the_lock_past_the_due_time_and_gives_its_child_the_generation_the_store_rotated()
+    public async Task A_durable_masters_sender_keeps_its_idle_wait_while_a_holder_keeps_the_lock_past_the_due_time_and_gives_its_child_the_next_generation_once_as_soon_as_the_store_has_rotated_it()
     {
         await using var nodes = await IdleNodes.OpenAsync(durable: true, children: 1, RareHeartbeats);
 
@@ -167,9 +169,12 @@ public sealed class DueGenerationRetryProbes
         Assert.True(await Task.Run(nodes.Operation.DeliverDueTimers).WaitAsync(Bound) > 0, "The store's rotation was not due.");
         await Eventually.HoldsAsync(() => nodes.Master.Parts!.Coordinator.AdvertisedGeneration > nodes.First.OperationId.Generation,
             "The store did not rotate the generation.");
-        await nodes.StepAsync(Generation - Retry, wakes: 1);
         await nodes.ExpectEachReceivedAsync(FrameKindEnum.Generation, 1);
         await nodes.ExpectFreshWritesAdmittedAsync();
+
+        // The change of that write follows every Generation frame sent before it.
+        await nodes.ExpectEachReceivedAsync(FrameKindEnum.Transaction, 1);
+        await nodes.ExpectEachReceivedAsync(FrameKindEnum.Generation, 1);
     }
 
     // A master with piece 1 written at S and idle children behind relays. Its clocks of the operations and of the

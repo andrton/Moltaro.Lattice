@@ -432,7 +432,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         if (instance.Forwarder is not { } forwarder)
         {
-            return instance.Parts!.Coordinator.SubmitBatchAsync(members, repeatOf, cancellationToken);
+            return instance.Parts!.Coordinator.SubmitBatchAsync(members, charge, repeatOf, cancellationToken);
         }
 
         try
@@ -719,7 +719,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 if (parts.Epochs.HasReadsBefore(mark))
                 {
                     _testInputs?.BeforeCloseReadWait?.Invoke();
-                    await Task.Run(() => parts.Epochs.WaitForReadsBefore(mark, stopOnFault: false, CancellationToken.None)).ConfigureAwait(false);
+                    await Task.Run(() => parts.Epochs.WaitForReadsBefore(mark, givesUp: null, CancellationToken.None)).ConfigureAwait(false);
                 }
 
                 // The barrier has drained every counted operation, the network has stopped, and the

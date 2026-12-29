@@ -135,12 +135,13 @@ by `SchemaChanged` while the child keeps its data. A child whose loads fail for 
 trying and says `ReloadFailed`; the error of a read has that cause as its inner exception.
 From part 4C on a load may take as long as it needs while the application writes: until the child is Ready,
 `PendingDeliveryByteLimit` and the child's silence bound it; `SlowPeerTimeout` bounds only a send that stands still while the data
-is sent. Since [S34D](sprints/s34d.md), part 1, a success is only what PostgreSQL has confirmed under its own settings, a synchronous
+is sent. Since [S34D](sprints/s34d.md), a success is only what PostgreSQL has confirmed under its own settings, a synchronous
 standby that it requires among them. A master takes its store back over a new connection, and opens one, only once the server has
 confirmed a commit that changes nothing: a server in recovery refuses it, and an old primary beside the promoted one cannot confirm it
 while it requires a standby and has none. While no such standby confirms, writes end with `IndeterminateOutcome` or
-`Unavailable`, the master becomes Faulted after `PersistenceRecoveryTimeout`, and no master opens the store. Part 2 changes the
-Faulted. From S14 every declared secondary
+`Unavailable`, and no master opens the store. The running master stays Ready and serves reads with the reason `StoreNotConfirming`,
+settles what is in doubt once the store confirms, and goes on by itself. One that cannot reach its store at all becomes Faulted
+after `PersistenceRecoveryTimeout`. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes
 never change and a reader takes no lock; the entries of a write are installed in the hold
 that publishes its root, the upkeep of every index of a type in one place

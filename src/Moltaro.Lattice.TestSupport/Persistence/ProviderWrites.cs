@@ -278,12 +278,21 @@ internal static class ProviderWrites
         {
             await action(session, limit.Token);
         }
-        finally
+        catch
         {
-            // A time of its own: a close refused because that of the action is up would hide what the action failed of.
-            using var closing = new CancellationTokenSource(TestWait.Bound);
-            await session.CloseAsync(closing.Token);
+            // What the action failed of is told, also when the close fails after it.
+            await CloseAsync(session).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            throw;
         }
+
+        await CloseAsync(session);
+    }
+
+    // With a time of its own, since that of the action can be up.
+    private static async Task CloseAsync(ILatticePersistenceSession session)
+    {
+        using var closing = new CancellationTokenSource(TestWait.Bound);
+        await session.CloseAsync(closing.Token);
     }
 
     private static void AssertHead(ILatticePersistenceSession session, ulong sequence, long lastRoot, byte[] state)

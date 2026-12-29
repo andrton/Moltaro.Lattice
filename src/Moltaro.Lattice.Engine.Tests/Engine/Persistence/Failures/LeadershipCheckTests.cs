@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 
@@ -85,5 +86,41 @@ public sealed class LeadershipCheckTests
         Assert.Equal(LatticeDatabaseStateEnum.Faulted, master.State);
         Assert.Empty(provider.Commits);
         Assert.Empty(provider.Receipts);
+    }
+
+    // The store refuses the commit of the rotation, as on a full disk, and goes on confirming the leadership. It was not
+    // away, so the rotation waits its generation duration (docs/design/operation-retry-protocol.md).
+    [Fact]
+    public async Task A_rotation_the_store_refuses_is_tried_again_a_generation_later_however_often_the_leadership_is_checked()
+    {
+        const int Checks = 5;
+        var provider = new ControlledProvider();
+        var time = new ControlledTime();
+        var leadership = new ControlledTime();
+        await using var master = await OpenAsync(provider, time, leadership: leadership, interval: Interval);
+        var commits = provider.StateCommits;
+        provider.Committing = _ => throw new LatticeException(LatticeErrorEnum.Unavailable, "The disk is full.");
+
+        await RotateAsync(attempts: 1);
+        for (var check = 1; check <= Checks; check++)
+        {
+            leadership.Advance(Interval);
+            leadership.DeliverDueTimers();
+            await Eventually.HoldsAsync(() => provider.Confirmations == check, "The master did not check its leadership.");
+            await WatchingAsync(leadership, waits: 1);
+        }
+
+        // Neither the check nor the refused attempt is under way, so what waits on this clock is the rotation and the retirement.
+        await WatchingAsync(time);
+        await RotateAsync(attempts: 2);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+
+        async Task RotateAsync(int attempts)
+        {
+            time.Advance(WriteCoordinator.GenerationDuration);
+            time.DeliverDueTimers();
+            await Eventually.HoldsAsync(() => provider.StateCommits >= commits + attempts, "The master did not try the rotation.");
+            Assert.Equal(commits + attempts, provider.StateCommits);
+        }
     }
 }
