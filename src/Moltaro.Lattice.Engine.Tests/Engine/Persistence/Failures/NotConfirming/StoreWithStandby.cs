@@ -1,0 +1,323 @@
+using System.Collections.Concurrent;
+using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
+using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.NotConfirming;
+
+// The store of a Durable master on a server that requires a synchronous standby, as the PostgreSQL provider shows it to the
+// engine. While the standby is away a commit may stand in the store and is not confirmed, the connection is dropped with
+// it, and taking the store back over a new one is not confirmed either. The two clocks of the master move only when a test
+// moves them; a window is one storage recovery wait on the clock of the leadership.
+internal sealed class StoreWithStandby
+{
+    public static readonly TimeSpan Recovery = TimeSpan.FromSeconds(10);
+
+    // Covers every pause between two attempts of the master.
+    public static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
+
+    // The keys of the writes of PassWindowsAsync, which no test uses otherwise.
+    private const long FirstMark = 1_000_000;
+
+    private readonly ConcurrentQueue<LatticeOperationId> _ids = new();
+    private volatile ServerStateEnum _state;
+    private volatile bool _connected = true;
+    private volatile bool _reaches;
+    private volatile TaskCompletionSource? _back;
+    private volatile Exception? _lastFailure;
+    private HeldEngineCallback? _held;
+    private Action? _afterCommit;
+    private int _answers;
+    private int _arms;
+    private long _marks;
+
+    public StoreWithStandby()
+    {
+        Provider.Committing = CommittingAsync;
+        Provider.Committed = Committed;
+        Provider.LookingUp = _ => ThrowIfNotConnected();
+        Provider.Removing = (_, _) => ThrowIfNotConnected();
+        Provider.Confirming = ConfirmAsync;
+    }
+
+    private enum ServerStateEnum
+    {
+        Confirms,
+        StandbyAway,
+        Unreachable,
+        LedByAnother,
+    }
+
+    public ControlledProvider Provider { get; } = new();
+
+    // The clock of the admissions, of the attempts and of the generations.
+    public ControlledTime Time { get; } = new();
+
+    // The clock of the recovery and of the check of the leadership.
+    public ControlledTime Leadership { get; } = new();
+
+    // The ID of the last write that took a new one, on the master or on a child of this helper.
+    public LatticeOperationId LastId => _ids.Last();
+
+    public int WritesWithId => _ids.Count;
+
+    // How often the store answered an attempt to take it back that it does not confirm.
+    public int Answers => Volatile.Read(ref _answers);
+
+    // What the last call to the store that failed threw.
+    public Exception LastFailure => _lastFailure ?? throw new InvalidOperationException("No call to the store has failed.");
+
+    // The standby goes away. A commit made from now on stands in the store, or never reaches it. An attempt to take the
+    // store back is answered at once, or, as a server does it, only when the standby is back or the attempt is cancelled.
+    public void LoseStandby(bool reaches = true, bool waits = false)
+    {
+        _reaches = reaches;
+        _back = waits ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+        _state = ServerStateEnum.StandbyAway;
+    }
+
+    // As LoseStandby, once the next commit, held meanwhile, is confirmed: what is written while it is held goes together
+    // to the store that then does not confirm.
+    public void LoseStandbyAfterTheNextCommit(HeldEngineCallback held, bool reaches = true)
+    {
+        Volatile.Write(ref _afterCommit, () => LoseStandby(reaches));
+        Volatile.Write(ref _held, held);
+    }
+
+    public void ReturnStandby()
+    {
+        _state = ServerStateEnum.Confirms;
+        _back?.TrySetResult();
+    }
+
+    // The connection ends without a commit in it: the next call sends nothing.
+    public void Disconnect() => _connected = false;
+
+    public void BecomeUnreachable()
+    {
+        _state = ServerStateEnum.Unreachable;
+        _connected = false;
+    }
+
+    public void LoseToAnotherMaster()
+    {
+        _state = ServerStateEnum.LedByAnother;
+        _connected = false;
+    }
+
+    // How often a group with the operation was given to the store.
+    public int Sends(LatticeOperationId id) => Provider.Commits.Count(ids => ids.Contains(id));
+
+    public async Task<EngineDatabase> OpenAsync(LatticeSchema? schema = null, bool listens = false, TimeSpan? admission = null,
+        TimeSpan? interval = null, bool fourSegments = false)
+    {
+        _connected = true;
+        var master = EngineDatabase.Create(new LatticeDatabaseOptions
+        {
+            DatabaseName = TestOptions.DatabaseName,
+            Schema = schema ?? PieceSchema.Schema,
+            PersistenceProvider = Provider,
+            ListenUri = listens ? MasterAndChild.Loopback : null,
+            OpenTimeout = Bound,
+            OperationSubmitting = _ids.Enqueue,
+            OperationAdmissionTimeout = admission ?? new LatticeDatabaseOptions().OperationAdmissionTimeout,
+
+            // No attempt ends while a test moves the clock of the generations.
+            PersistenceAttemptTimeout = TimeSpan.FromHours(1),
+            PersistenceRecoveryTimeout = Recovery,
+            LeadershipCheckInterval = interval ?? TimeSpan.FromDays(1),
+        }, new EngineTestInputs
+        {
+            Arena = fourSegments ? new ArenaOptions { MemoryLimit = (4L * InstanceBudget.Segment) + (1024 * 1024), ReservedSegments = 0 } : null,
+            OperationTime = Time,
+            LeadershipTime = Leadership,
+            DisableBackgroundMaintenance = true,
+        });
+
+        await (listens ? ReplicationNodes.OpenListeningAsync(master) : master.OpenAsync().AsTask().WaitAsync(Bound));
+        await WatchingAsync(Time);
+        await WatchingAsync(Leadership, waits: 1);
+        _arms = Leadership.ArmCount;
+        return master;
+    }
+
+    // A child whose forwarded writes wait as long as a test needs.
+    public Task<EngineDatabase> OpenChildAsync(EngineDatabase master) => ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
+    {
+        DatabaseName = TestOptions.DatabaseName,
+        Role = LatticeRoleEnum.Child,
+        PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+        MasterUri = master.ListenUri,
+        SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
+        SynchronizationTimeout = Bound,
+        OperationSubmitting = _ids.Enqueue,
+    }, new EngineTestInputs());
+
+    // Waits until the store answered once more that it does not confirm: the group in question was sent, and what is
+    // written from now on waits behind it.
+    public async Task NotConfirmedAsync(int answers = 0) =>
+        await Eventually.HoldsAsync(() => Answers > answers, "The master did not learn that its store does not confirm.");
+
+    // Moves the clock of the leadership one step at a time, each once the master has armed a timer on it since the last
+    // step, until the task ends; returns the time moved.
+    public async Task<TimeSpan> DriveAsync(Task until)
+    {
+        var moved = TimeSpan.Zero;
+        while (true)
+        {
+            await Eventually.HoldsAsync(() => until.IsCompleted || Leadership.ArmCount > _arms,
+                () => $"The master armed no timer for its next attempt after {moved}; the store answered {Answers} times.");
+            if (until.IsCompleted)
+            {
+                return moved;
+            }
+
+            _arms = Leadership.ArmCount;
+            Leadership.Advance(Step);
+            moved += Step;
+            Leadership.DeliverDueTimers();
+        }
+    }
+
+    public async Task<TimeSpan> DriveAsync(Func<bool> until, string failure)
+    {
+        var holds = Eventually.HoldsAsync(until, failure);
+        var moved = await DriveAsync(holds);
+        await holds;
+        return moved;
+    }
+
+    // Lets the write end, and returns what it reported.
+    public async Task<LatticeException> DriveToFailureAsync(Task write, LatticeErrorEnum error, LatticeOperationId id)
+    {
+        await DriveAsync(write);
+        return await FailureAsync(write, error, id);
+    }
+
+    public async Task<T> DriveToResultAsync<T>(Task<T> write)
+    {
+        await DriveAsync(write);
+        return await write;
+    }
+
+    // Lets so many windows end while the master has a group to settle. The mark of an end is a new write of an entity of its
+    // own through the node, which is refused then; what the node was given before has reached the master by then.
+    public async Task PassWindowsAsync(EngineDatabase node, int windows)
+    {
+        for (var window = 0; window < windows; window++)
+        {
+            var mark = node.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(FirstMark + _marks++, 4)).AsTask();
+            await DriveAsync(mark);
+            var refused = await Assert.ThrowsAsync<LatticeException>(() => mark);
+            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+        }
+    }
+
+    // The failure names what the store threw last, itself or as an inner exception at any depth.
+    public void ExpectNamed(Exception failure)
+    {
+        for (var inner = failure; inner is not null; inner = inner.InnerException)
+        {
+            if (ReferenceEquals(inner, LastFailure))
+            {
+                return;
+            }
+        }
+
+        Assert.Fail($"The last failure of the store, '{LastFailure.Message}', is not in: {failure}");
+    }
+
+    private static LatticeException ConnectionEnded() => new(LatticeErrorEnum.LeadershipLost, "The connection that held the store had ended.");
+
+    private Task ThrowIfNotConnected() => _connected ? Task.CompletedTask : Task.FromException(Fail(ConnectionEnded()));
+
+    private static LatticeException Unconfirmed() =>
+        new(LatticeErrorEnum.IndeterminateOutcome, "The store did not confirm. A synchronous standby may be away.");
+
+    private Exception Fail(Exception failure)
+    {
+        _lastFailure = failure;
+        return failure;
+    }
+
+    private async Task CommittingAsync(CancellationToken token)
+    {
+        if (Interlocked.Exchange(ref _held, null) is { } held)
+        {
+            await held.HoldAsync();
+        }
+
+        if (!_connected)
+        {
+            throw Fail(ConnectionEnded());
+        }
+
+        if (_state == ServerStateEnum.StandbyAway && !_reaches)
+        {
+            _connected = false;
+            throw Fail(Unconfirmed());
+        }
+    }
+
+    // The commit stands in the store.
+    private void Committed()
+    {
+        if (_state == ServerStateEnum.StandbyAway)
+        {
+            _connected = false;
+            throw Fail(Unconfirmed());
+        }
+
+        Interlocked.Exchange(ref _afterCommit, null)?.Invoke();
+    }
+
+    // A session that never lost its connection still leads. Any other takes the store back, which commits something.
+    private async Task<bool> ConfirmAsync(CancellationToken token)
+    {
+        if (_connected)
+        {
+            return true;
+        }
+
+        switch (_state)
+        {
+            case ServerStateEnum.Unreachable:
+                throw Fail(new LatticeException(LatticeErrorEnum.Unavailable, "The store cannot be reached."));
+
+            case ServerStateEnum.LedByAnother:
+                return false;
+
+            case ServerStateEnum.StandbyAway:
+                await WaitForTheStandbyAsync(token);
+                break;
+        }
+
+        _connected = true;
+        return true;
+    }
+
+    private async Task WaitForTheStandbyAsync(CancellationToken token)
+    {
+        try
+        {
+            if (_back is { } back)
+            {
+                await back.Task.WaitAsync(token);
+                return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The server ends the wait of a cancelled commit without a confirmation.
+        }
+
+        Fail(Unconfirmed());
+        Interlocked.Increment(ref _answers);
+        throw _lastFailure!;
+    }
+}
