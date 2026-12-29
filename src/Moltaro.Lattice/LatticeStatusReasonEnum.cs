@@ -159,8 +159,8 @@ public enum LatticeStatusReasonEnum
     ReloadFailed = 13,
 
     /// <summary>
-    /// The store of this Durable master answers and does not confirm: it requires a synchronous
-    /// standby, and none confirms. The master stays
+    /// The store of this Durable master answers and does not confirm what the master sends, mostly
+    /// because it waits for a synchronous standby that is away. The master stays
     /// <see cref="LatticeDatabaseStateEnum.Ready"/> and serves reads. It confirms no write until the
     /// store confirms again: a write waits for at most
     /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/> and then reports
@@ -173,6 +173,14 @@ public enum LatticeStatusReasonEnum
     /// gives up its copy of every later write. The master then goes on by itself, and the reason goes
     /// away. A master that nobody writes to notices within about a minute that its store stopped
     /// confirming.
+    /// </para>
+    /// <para>
+    /// Without a standby that is away, another session holds the store: an instance that is just opening
+    /// it, or an earlier connection of this master that the server has not ended yet. Both end by
+    /// themselves. If that instance completes its open, it is the new master, and this one becomes
+    /// <see cref="LatticeDatabaseStateEnum.Faulted"/>. The store can also have refused the confirmation,
+    /// as when its disk is full. The exception of a refused write carries the last answer of the store
+    /// as its inner exception.
     /// </para>
     /// <para>
     /// The database may have moved on without this master. If the standby was promoted and another

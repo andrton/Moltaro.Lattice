@@ -306,6 +306,23 @@ public interface ILatticePersistenceSession
     /// <see cref="LatticeErrorEnum.Unavailable"/>.
     /// </para>
     /// <para>
+    /// The kind of the failure decides what becomes of the master once the wait is over. If each attempt
+    /// ended with <see cref="LatticeErrorEnum.Unavailable"/>, the master stops. If one ended with
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>, it goes on serving reads and asking until the
+    /// store confirms. So report that one only while no other master can lead the store: it answers, and it
+    /// holds exactly the leadership number of this session. That covers another connection that holds the
+    /// leadership under this very number: an instance that is opening the store and has not advanced the
+    /// number yet, or an earlier connection of this session that cannot be ended. With an earlier number
+    /// the holder can lead, as in a store restored from a backup: that is
+    /// <see cref="LatticeErrorEnum.Unavailable"/>.
+    /// </para>
+    /// <para>
+    /// After an <see cref="LatticeErrorEnum.IndeterminateOutcome"/> the session does not lead. Until a later
+    /// call returns true, <see cref="CommitAsync"/> and <see cref="FindReceiptsAsync"/> report
+    /// <see cref="LatticeErrorEnum.LeadershipLost"/> and send nothing. The engine relies on it: it hands
+    /// the next write to the session without asking first.
+    /// </para>
+    /// <para>
     /// The same commit comes before the answer that the store lost something: that old primary can
     /// also have fewer commits, or lack the open of this session, while the promoted standby lost
     /// nothing. Only another master that opened the store after this session, or in its place, is
@@ -320,12 +337,14 @@ public interface ILatticePersistenceSession
     /// standby that had not received it: the session can never lead again.
     /// </returns>
     /// <exception cref="LatticeException">
-    /// <see cref="LatticeErrorEnum.Unavailable"/> when the store cannot be reached or another
-    /// connection still holds the leadership, so that a later attempt may succeed.
+    /// <see cref="LatticeErrorEnum.Unavailable"/> when the store cannot be reached, or when another
+    /// connection holds the leadership and the case below does not apply, as for an earlier connection of
+    /// this session that this attempt ended. A later attempt may succeed.
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> when the store answers, no other master
     /// has it, and it did not confirm that commit: a synchronous standby is away, the store refused
-    /// the commit, or the connection was lost or the attempt cancelled during it. A later attempt
-    /// may succeed.
+    /// the commit, or the connection was lost or the attempt cancelled during it. Also when another
+    /// connection holds the leadership while the leadership number is exactly the one of this session. A
+    /// later attempt may succeed.
     /// </exception>
     /// <exception cref="OperationCanceledException">The attempt was cancelled before that commit was sent.</exception>
     ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken);
