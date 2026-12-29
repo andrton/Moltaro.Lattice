@@ -199,7 +199,10 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
         await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, Store), async (session, token) =>
         {
             await CommitAsync(session, 1, token);
-            await EndUnheardAsync(session, proxy, () => true, token);
+
+            // Held from before the question on: the answer could otherwise be there before the connection is held.
+            proxy.StallLast();
+            await EndUnheardAsync(session, proxy, () => proxy.HeldBytes > 0, token);
 
             await servers.ChangeAsync($"""
                 ALTER SCHEMA {Store} RENAME TO {Store}_away;
@@ -285,7 +288,8 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
     }
 
     // Ends the connection of the session's next question once the condition holds, without the server learning of it: the
-    // process there goes on with what it holds.
+    // process there goes on with what it holds. The condition says that the proxy holds the question or its answer, so that the
+    // question cannot end before.
     private static async Task EndUnheardAsync(ILatticePersistenceSession session, NetworkProxy proxy, Func<bool> when, CancellationToken token)
     {
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
