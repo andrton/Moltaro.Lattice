@@ -190,7 +190,8 @@ internal sealed class IndexTable
     // most one bucket and ends one reservation, a withdrawn insert ends one and takes none, and a delete
     // empties a word: the free buckets stay at least the reservations, so an insert that finds no empty
     // word when it is published finds a free bucket, also the one alone whose word another insert,
-    // reserved after it, took. A table that replaces this one is reserved anew (Engine.Indexes.PrimaryIndex.Reserve).
+    // reserved after it, took. A larger table is given the room of them all before it replaces this one
+    // (Engine.Indexes.PrimaryIndex.Grow).
     public void Reserve(uint hash, int others)
     {
         if (others == 0 && EmptyWordOf(hash, out _, out _))

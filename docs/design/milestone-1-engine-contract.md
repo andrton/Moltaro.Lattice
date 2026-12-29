@@ -403,7 +403,8 @@ changes, and for the root entries of this engine:
 
 **Growth.** The main table grows by the count of entries alone, the chains by overflow
 alone (`IndexTable`, "The capacity policy"). When the table is full, the publishing thread
-builds a table with twice the main buckets from the words of the current one, while
+builds a table with twice the main buckets from the words of the current one and makes in it
+the room of every insert prepared and not published yet, while
 readers go on with the current one, which nobody changes meanwhile because only the
 publishing thread changes a table; it publishes the new table by one store and retires the
 old one by the epoch of the reads, which lets go of it once the readers that could hold it

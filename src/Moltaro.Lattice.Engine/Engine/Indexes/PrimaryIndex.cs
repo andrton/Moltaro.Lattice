@@ -96,19 +96,21 @@ internal sealed class PrimaryIndex
     }
 
     // Makes room for the entry of one more key of the hash before it is published, beside the inserts
-    // that reserved room before and are not published or withdrawn yet: grows the main table when it is
-    // full with them, unless it is the largest, and then makes room in the chain of the hash for this
-    // one and for them (IndexTable.Reserve), in the table that is current then, so that a grown table
-    // has the room of every reservation. Each reservation ends with Add or with Release. An
-    // OutOfMemoryException leaves the current table in place and reserves nothing.
+    // that reserved room before and are not published or withdrawn yet: in a larger table when they make
+    // the main table full, unless it is the largest, and otherwise in the chain of the hash
+    // (IndexTable.Reserve). Each reservation ends with Add or with Release. A refusal of the budget or an
+    // OutOfMemoryException reserves nothing, and leaves the current table with the room of every insert before.
     public void Reserve(uint hash)
     {
         if (_table.IsFull(_reserved) && _table.BucketBits < IndexTable.MostBucketBits)
         {
-            Grow();
+            Grow(hash);
+        }
+        else
+        {
+            _table.Reserve(hash, _reserved);
         }
 
-        _table.Reserve(hash, _reserved);
         _reserved++;
     }
 
@@ -174,12 +176,13 @@ internal sealed class PrimaryIndex
     // (EngineDatabase.ArmGrowthSwitch).
     public void ArmGrowthSwitch(Action action) => Volatile.Write(ref _growthSwitch, action);
 
-    private void Grow()
+    // The larger table, with the room of the insert of the hash and of every one reserved before it.
+    private void Grow(uint hash)
     {
         var current = _table;
 
-        // Retiring the old table after the publication allocates nothing. An OutOfMemoryException
-        // while the new table is built gives the place back and leaves the current table in place.
+        // Retiring the old table after the publication allocates nothing. A refusal while the new table
+        // is built gives the place back and leaves the current table in place.
         _retired.Reserve();
 
         IndexTable? grown = null;
@@ -189,6 +192,9 @@ internal sealed class PrimaryIndex
             grown = new IndexTable(current.BucketBits + 1, current.Version + 1, _budget);
             _replacementBytes = grown.Bytes;
             current.CopyInto(grown);
+
+            // Before the table is published: the room reserved in the current one goes with that one.
+            grown.Reserve(hash, _reserved);
             _replacementBytes = grown.Bytes;
         }
         catch
