@@ -38,7 +38,7 @@ public sealed class ForwardingApplicationTests
         using var publication = end == "fault" ? HeldPublication.Arm(child, PublicationPointEnum.BeforePosition) : null;
         var update = child.Set("Piece").CreateUpdate(1L);
         var command = update.Assign("Name", "new");
-        var writing = OwnThread.Run(() => update.CommitAsync(token.Token).AsTask()).Unwrap();
+        var writing = OwnThread.Run(() => update.CommitAsync(token.Token).AsTask());
         using (beforeWait)
         {
             if (end == "already applied")

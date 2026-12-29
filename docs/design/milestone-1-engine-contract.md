@@ -2703,6 +2703,11 @@ of a call to the session on a thread whose blocking stops other work: a timer en
 token that the application, the close or the bound of an attempt cancels reaches the call from a
 thread of the pool (`Writes.SessionCancellation`).
 
+A call whose answer arrives while that request is on its way ends as the answer says, and its
+connection stays in use. A request that reaches the server only after that cancels what the same
+server process runs then, as an administrator's cancel does: a group that has not committed yet is
+rolled back, and its writes end with `Unavailable`.
+
 **How the bounds of one durable write combine.** A write meets them in this order. All count on
 one monotonic clock; the engine takes it as two, the operation clock and the leadership clock,
 so that a test can move one and leave the other.

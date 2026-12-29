@@ -26,7 +26,7 @@ public sealed class EndWhileSendingTests(ITestOutputHelper output)
         await InsertAsync(master, 1);
         var handshake = await Handshake.RecordSettledAsync(master);
         using var stop = new CancellationTokenSource();
-        var writing = Task.Run(() => WriteAsync(master, stop.Token));
+        var writing = OwnThread.Run(() => Write(master, stop.Token));
 
         for (var child = 1; child <= Children; child++)
         {
@@ -86,11 +86,11 @@ public sealed class EndWhileSendingTests(ITestOutputHelper output)
         }, "The master went on sending to a peer that reads nothing.");
     }
 
-    private static async Task WriteAsync(EngineDatabase master, CancellationToken stop)
+    private static void Write(EngineDatabase master, CancellationToken stop)
     {
         while (!stop.IsCancellationRequested)
         {
-            await master.Set<PieceSchema.Piece>().UpsertAsync(PieceSchema.Of(1, 8), CancellationToken.None);
+            OwnThread.Wait(master.Set<PieceSchema.Piece>().UpsertAsync(PieceSchema.Of(1, 8), CancellationToken.None));
         }
     }
 

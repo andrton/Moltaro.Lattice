@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites.LoadingPeer;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.ChildSilence;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -28,6 +29,9 @@ internal sealed class BuildingChild : IAsyncDisposable
     private int _loads;
     private int _changes;
     private bool _holds;
+
+    // A master that has closed does not say it any more.
+    private Uri _masterAddress = null!;
 
     private BuildingChild(bool again, BuildingSetup? setup)
     {
@@ -128,9 +132,13 @@ internal sealed class BuildingChild : IAsyncDisposable
         Pieces.ExpectSameAt(Master, Child);
     }
 
+    // The child has opened. A failure says what its master has of it, which the link between the two hides from the address.
+    public Task OpenedAsync() =>
+        ListenFailure.ExplainChildAsync(BoundedWait.ForAsync(Opening, "The open of the child"), () => ListeningMasters.DescribeAsync(_masterAddress));
+
     public async Task FollowsAsync()
     {
-        await BoundedWait.ForAsync(Opening, "The open of the child");
+        await OpenedAsync();
         await Eventually.HoldsAsync(() => Returning.FollowsAt(Child, Master.Position),
             () => $"The child does not follow its master at {Master.Position} after {Loads} loads: {Returning.Describe(Child)}.");
     }
@@ -232,7 +240,8 @@ internal sealed class BuildingChild : IAsyncDisposable
             await Pieces.InsertAsync(Master, 1, 16, dataBytes: 16);
         }
 
-        Link = ReturningLink.Start(Master.ListenUri!);
+        _masterAddress = Master.ListenUri!;
+        Link = ReturningLink.Start(_masterAddress);
         Link.FromMaster = (_, frame) => ValueTask.FromResult(IsSecondChange(frame) && _setup.SecondChange is { } second ? second(frame) : frame);
         Child = EngineDatabase.Create(Returning.ChildOptions(Link.Address, submitting: _setup.Submitting), new EngineTestInputs
         {

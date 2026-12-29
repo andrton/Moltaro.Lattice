@@ -196,11 +196,11 @@ public sealed class MaintenanceLifetimeTests
 
             // The turn is called by this test, so there is no background task to
             // join. Both a normal write and close can finish while the observer is held.
-            var writing = OwnThread.Run(() => items.InsertAsync(new LatticeRecord(items.EntityType) { ["Id"] = 2L }).AsTask()).Unwrap();
+            var writing = OwnThread.Run(() => items.InsertAsync(new LatticeRecord(items.EntityType) { ["Id"] = 2L }).AsTask());
             await writing.WaitAsync(Bound);
             Assert.True(items.TryGet(2L, out _, out _));
             Assert.Equal(1, allocator.Outstanding);
-            var closing = OwnThread.Run(() => node.CloseAsync().AsTask()).Unwrap();
+            var closing = OwnThread.Run(() => node.CloseAsync().AsTask());
             await closing.WaitAsync(Bound);
             allocator.ExpectEverythingReturned();
             Assert.False(attempt.IsCompleted);
@@ -251,7 +251,7 @@ public sealed class MaintenanceLifetimeTests
         {
             await beforeWrites.ReachedAsync(attempt);
             Assert.Equal(LatticeDatabaseStateEnum.Ready, node.State);
-            writing = OwnThread.Run(() => items.InsertAsync(new LatticeRecord(items.EntityType) { ["Id"] = 1L }).AsTask()).Unwrap();
+            writing = OwnThread.Run(() => items.InsertAsync(new LatticeRecord(items.EntityType) { ["Id"] = 1L }).AsTask());
             if (applying is not null)
             {
                 await writing.WaitAsync(Bound);

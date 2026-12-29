@@ -76,8 +76,8 @@ internal static class TestApplication
     private static async Task<string> RunAsync(ProcessStartInfo start, int cases, TimeSpan timeout)
     {
         using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
+        var output = OwnThread.Run(process.StandardOutput.ReadToEnd);
+        var error = OwnThread.Run(process.StandardError.ReadToEnd);
         using var bound = new CancellationTokenSource(timeout);
 
         try

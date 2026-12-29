@@ -111,7 +111,7 @@ public sealed class CancellationTests
         using var notification = new HeldCancellation(cancellation.Token);
         var cancelling = cancellation.CancelAsync();
         await notification.ReachedAsync();
-        var closing = OwnThread.Run(() => child.CloseAsync().AsTask()).Unwrap();
+        var closing = OwnThread.Run(() => child.CloseAsync().AsTask());
         try
         {
             await closed.ReachedAsync(closing);

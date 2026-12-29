@@ -3,20 +3,14 @@ using Moltaro.Lattice.TestSupport.Diagnostics;
 
 namespace Moltaro.Lattice.TestSupport.Replication;
 
-// What a test says when the system refuses the socket of a master, a child or a relay it opens. A system
-// short of memory, buffers or handles refuses a socket with a message such as "the system lacked
-// sufficient buffer space or a queue was full", which alone does not say what was short. The helpers that
-// open a listening master, a child or a relay rethrow such a failure with the error of the socket and the
-// state of the system in its message (Describe, Diagnostics.SystemState) and the original as its inner
-// exception, so that the output kept of a failed run explains it. For diagnosis only: nothing is
-// retried, and the code of the failure stays what the engine reported.
+// What a test says when a master, a child or a relay does not open for a reason its failure alone does not tell: the system
+// refused the socket, or the master did not let the child through in time. The failure is rethrown with the same type and
+// code, the original as its inner exception and what was seen of the cause in its message, so that the output kept of a
+// failed run explains it. For diagnosis only: nothing is retried.
 internal static class ListenFailure
 {
-    // Awaits the open of a master that listens, or of a child that connects to its master. An open that
-    // fails because the system refused its socket, a LatticeException whose inner exception is a
-    // SocketException, is rethrown as a LatticeException with the same code, the message followed by the
-    // error of the socket and the state of the system, and the original as its inner exception. Every other
-    // outcome passes unchanged.
+    // Awaits the open of a master that listens. A LatticeException whose inner exception is a SocketException goes on with
+    // the error of the socket and the state of the system. Every other outcome passes unchanged.
     public static async Task ExplainAsync(Task open)
     {
         try
@@ -25,11 +19,39 @@ internal static class ListenFailure
         }
         catch (LatticeException exception) when (exception.InnerException is SocketException refused)
         {
-            throw new LatticeException(exception.Error, $"{exception.Message} {Describe(refused)}", exception);
+            throw Refused(exception, refused);
+        }
+    }
+
+    // Awaits the open of a child. A refused socket is told as ExplainAsync tells it. An open that ends with Unavailable, or
+    // with the bound of the test, goes on with what the caller can say of the master and the state of the system.
+    public static async Task ExplainChildAsync(Task open, Func<Task<string>>? master = null)
+    {
+        try
+        {
+            await open;
+        }
+        catch (LatticeException exception) when (exception.InnerException is SocketException refused)
+        {
+            throw Refused(exception, refused);
+        }
+        catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.Unavailable)
+        {
+            throw new LatticeException(exception.Error, $"{exception.Message} {await DescribeAsync(master)}", exception);
+        }
+        catch (TimeoutException exception)
+        {
+            throw new TimeoutException($"{exception.Message} {await DescribeAsync(master)}", exception);
         }
     }
 
     // The error the system reported for the socket, and what the system had left.
     public static string Describe(SocketException refused) =>
         $"The socket error is {refused.SocketErrorCode} (native {refused.NativeErrorCode}). {SystemState.Describe()}";
+
+    private static LatticeException Refused(LatticeException exception, SocketException refused) =>
+        new(exception.Error, $"{exception.Message} {Describe(refused)}", exception);
+
+    private static async Task<string> DescribeAsync(Func<Task<string>>? master) =>
+        master is null ? SystemState.Describe() : $"{await master()} {SystemState.Describe()}";
 }

@@ -76,7 +76,7 @@ public sealed class WriteAdmissionTests
     private static async Task RefusesWhileCloseIsHeldAsync(
         ILatticeDatabase database, HeldEngineCallback notification, Func<ValueTask<LatticeWriteResult>> write)
     {
-        var closing = OwnThread.Run(() => database.CloseAsync().AsTask()).Unwrap();
+        var closing = OwnThread.Run(() => database.CloseAsync().AsTask());
 
         try
         {

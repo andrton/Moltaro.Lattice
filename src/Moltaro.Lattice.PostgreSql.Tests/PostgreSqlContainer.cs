@@ -123,8 +123,8 @@ internal sealed class PostgreSqlContainer : IAsyncDisposable
 
         info.Environment["POSTGRES_PASSWORD"] = _password;
         using var process = Process.Start(info)!;
-        var output = process.StandardOutput.ReadToEndAsync();
-        var errors = process.StandardError.ReadToEndAsync();
+        var output = OwnThread.Run(process.StandardOutput.ReadToEnd);
+        var errors = OwnThread.Run(process.StandardError.ReadToEnd);
         try
         {
             await process.WaitForExitAsync().WaitAsync(TestWait.Bound);

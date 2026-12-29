@@ -612,7 +612,7 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
 
         try
         {
-            await BoundedWait.ForAsync(_open, "The open of the child");
+            await BoundedWait.ForAsync(_open, "The open of the child", Bound, () => $"its master has {MasterHolds()}");
         }
         catch (Exception exception) when (exception is OperationCanceledException or InvalidOperationException or LatticeException { Error: LatticeErrorEnum.Unavailable })
         {

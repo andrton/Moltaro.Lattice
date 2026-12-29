@@ -1,6 +1,6 @@
 # Epic 1: Core
 
-**State of `main` · 28 December 2026.** Done through [S34](sprints/s34.md#record): a durable
+**State of `main` · 29 December 2026.** Done through [S34](sprints/s34.md#record): a durable
 master in PostgreSQL that starts fast from a saved base and recovers under failure
 ([S29](sprints/s29.md#record)), bounded delivery to children ([S33](sprints/s33.md#record)),
 advisory locks ([S34A](sprints/s34a.md#record)), the refactoring after them, and the fixes of the review of
@@ -265,7 +265,7 @@ Why this order:
 | [S33E](sprints/s33e.md) | Every read ends under writes that never pause ([Q102](../open-questions-answered.md)) | Full, critical | Done on 22 December 2026. [Record](sprints/s33e.md#record) |
 | [S34B](sprints/s34b.md) | A write's deadline decides its admission ([Q94](../open-questions-answered.md)); re-armed timers; receive deadlines | Full, critical | Done on 23 December 2026. [Record](sprints/s34b.md#record) |
 | [S34L](sprints/s34l.md) | The listener and the deadline of a handshake | Full | Done on 23 December 2026. [Record](sprints/s34l.md#record) |
-| [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | Done on 28 December 2026. [Record](sprints/s34.md#record). The owner answered its questions and approved its Acceptance on 21 December 2026 |
+| [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | Done on 29 December 2026. [Record](sprints/s34.md#record). The owner answered its questions and approved its Acceptance on 21 December 2026 |
 | [S34D](sprints/s34d.md) | A successful write is on the synchronous standby | Full, critical | Not started. Two gaps found in [S34, part 2](sprints/s34.md#record) |
 | [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |

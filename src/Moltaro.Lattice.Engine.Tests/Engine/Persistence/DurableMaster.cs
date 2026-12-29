@@ -42,6 +42,11 @@ internal static class DurableMaster
             await WatchingAsync(time);
         }
 
+        if (leadership is not null)
+        {
+            await WatchingAsync(leadership, waits: 1);
+        }
+
         return master;
     }
 
@@ -84,12 +89,13 @@ internal static class DurableMaster
         }
     }
 
-    // The master's own work on its store arms its first waits on the operation clock after the open returns
-    // (WriteCoordinator.WatchStoreAsync): the rotation, the retirement and, when it shares that clock, the check of
-    // the leadership. A test waits for them before it takes the clock's next timer, counts its arms or moves it.
-    public static Task WatchingAsync(ControlledTime operation, int waits = 2) =>
-        Eventually.HoldsAsync(() => operation.ArmedTimers >= waits,
-            "The master's own work on its store did not wait on the operation clock.");
+    // The master's own work on its store arms its first waits after the open returns (WriteCoordinator.WatchStoreAsync):
+    // the rotation and the retirement on the operation clock, the check of the leadership on its own, which a test may
+    // make the same. A test waits for them before it takes a clock's next timer, counts its arms or moves it: a timer
+    // armed after the clock was moved is due only when it moves again.
+    public static Task WatchingAsync(ControlledTime clock, int waits = 2) =>
+        Eventually.HoldsAsync(() => clock.ArmedTimers >= waits,
+            () => $"The master's own work on its store armed {clock.ArmedTimers} timers on the clock it waits by, not {waits}.");
 
     public static async Task<LatticeException> FailureAsync(Task write, LatticeErrorEnum code, LatticeOperationId id)
     {

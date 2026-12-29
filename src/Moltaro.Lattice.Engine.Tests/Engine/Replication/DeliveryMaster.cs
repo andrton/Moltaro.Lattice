@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.TestSupport.Replication;
-using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 
@@ -23,7 +22,7 @@ internal static class DeliveryMaster
             PeerSilenceTimeout = silence,
         }, inputs ?? new EngineTestInputs());
 
-        await master.OpenAsync().AsTask().WaitAsync(Bound);
+        await ReplicationNodes.OpenListeningAsync(master);
         return master;
     }
 }

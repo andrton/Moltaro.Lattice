@@ -55,6 +55,7 @@ public sealed class LoopbackLinkTests
     {
         var master = new TcpListener(IPAddress.Loopback, 0);
         master.Start();
+        var accepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             var link = toMaster
@@ -63,6 +64,7 @@ public sealed class LoopbackLinkTests
             using var child = Connect();
             await child.ConnectAsync(IPAddress.Loopback, link.Address.Port).WaitAsync(Bound);
             using var passed = await master.AcceptSocketAsync().WaitAsync(Bound);
+            accepted.SetResult();
 
             // The link ends both connections by itself, before the test ends the link.
             await Assert.ThrowsAsync<SocketException>(() => child.ReceiveAsync(new byte[1], SocketFlags.None).WaitAsync(Bound));
@@ -78,8 +80,12 @@ public sealed class LoopbackLinkTests
             master.Stop();
         }
 
-        static Task Refused(Socket from, Socket to, CancellationToken cancellationToken) =>
-            Task.FromException(new SocketException((int)SocketError.NoBufferSpaceAvailable));
+        // Not before the test has its connection of the link: on Windows the accept fails when the link has reset that one already.
+        async Task Refused(Socket from, Socket to, CancellationToken cancellationToken)
+        {
+            await accepted.Task.WaitAsync(Bound, cancellationToken);
+            throw new SocketException((int)SocketError.NoBufferSpaceAvailable);
+        }
     }
 
     private static Uri AddressOf(TcpListener master) => new($"lattice://127.0.0.1:{((IPEndPoint)master.LocalEndpoint).Port}");

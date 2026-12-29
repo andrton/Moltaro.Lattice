@@ -130,7 +130,7 @@ public sealed class EndsBeforeReadyTests
         nodes.Link.Cut(refusing: true);
         await Eventually.HoldsAsync(() => nodes.Claims == 1, "The master holds nothing for the loaded child it lost.");
         nodes.Release();
-        await BoundedWait.ForAsync(nodes.Opening, "The open of the child");
+        await nodes.OpenedAsync();
         await Returning.AwayAsync(nodes.Child, LatticeStatusReasonEnum.ConnectionLost);
 
         nodes.Link.Refusing = false;

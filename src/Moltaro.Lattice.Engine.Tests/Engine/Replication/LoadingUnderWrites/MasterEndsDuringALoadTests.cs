@@ -76,7 +76,7 @@ public sealed class MasterEndsDuringALoadTests
         nodes.Release();
 
         await BoundedWait.ForAsync(closing, "The close of the master");
-        await BoundedWait.ForAsync(nodes.Opening, "The open of the child");
+        await nodes.OpenedAsync();
         await Returning.AwayAsync(nodes.Child, LatticeStatusReasonEnum.MasterClosed);
         Assert.Equal((last, 1), (nodes.Child.Position, nodes.Loads));
     }
@@ -119,7 +119,7 @@ public sealed class MasterEndsDuringALoadTests
             nodes.Release();
         }
 
-        await BoundedWait.ForAsync(nodes.Opening, "The open of the child");
+        await nodes.OpenedAsync();
         await Eventually.HoldsAsync(() => Returning.FollowsAt(nodes.Child, last), () => $"The child is not at {last}: {Returning.Describe(nodes.Child)}.");
         nodes.Link.Refusing = true;
         await nodes.Master.CloseAsync().AsTask().WaitAsync(Bound);

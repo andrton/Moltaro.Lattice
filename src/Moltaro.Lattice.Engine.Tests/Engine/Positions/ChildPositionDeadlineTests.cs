@@ -157,7 +157,7 @@ public sealed class ChildPositionDeadlineTests
         Assert.False(waiting.IsCompleted);
         Assert.Equal(initial, child.Position);
 
-        var closing = OwnThread.Run(() => child.CloseAsync().AsTask()).Unwrap();
+        var closing = OwnThread.Run(() => child.CloseAsync().AsTask());
         try
         {
             await notification.ReachedAsync();
@@ -236,7 +236,7 @@ public sealed class ChildPositionDeadlineTests
 
         // Hold the child after publication too when the deadline timer must run before Wake.
         using var after = deliverTimer ? HeldPublication.Arm(child, PublicationPointEnum.AfterPosition) : null;
-        var closing = OwnThread.Run(() => child.CloseAsync().AsTask()).Unwrap();
+        var closing = OwnThread.Run(() => child.CloseAsync().AsTask());
         try
         {
             await notification.ReachedAsync();

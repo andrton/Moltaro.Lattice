@@ -63,7 +63,7 @@ public sealed class SignsOfLifeDuringTheBuildTests
     {
         await using var nodes = await BuildingChild.FollowAsync();
         using var inside = new HeldEngineCallback();
-        var viewing = Task.Run(() => nodes.Child.Set("Piece").TryView(1L, _ =>
+        var viewing = OwnThread.Run(() => nodes.Child.Set("Piece").TryView(1L, _ =>
         {
             inside.Hold();
             return true;
