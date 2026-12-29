@@ -95,42 +95,52 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         using var stopped = new CancellationTokenSource();
         var writing = WriteAsync(master, stopped.Token);
         var reads = new EntryReads(child);
-        var begun = Enumerable.Range(0, 14).Select(number => OwnThread.Run(() => Operate(child, reads, new Random(HashCode.Combine(seed, number)), number))).ToArray();
-        await begins.Task.WaitAsync(Bound);
-        await Task.Delay(TimeSpan.FromMicroseconds(random.Next(0, 60_000)));
+        var begun = Enumerable.Range(0, 14).Select(number => OwnThread.Run(() => Operate(child, reads, new Random(HashCode.Combine(seed, number)), number, stopped.Token))).ToArray();
 
-        Add(states, child.State.ToString());
-        Add(steps, Volatile.Read(ref last));
-        var closing = Enumerable.Range(0, 3).Select(_ => Task.Run(() => child.CloseAsync().AsTask())).ToList();
-        if (random.Next(2) == 0)
+        try
         {
-            // It gives up the wait and not the close.
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-            {
-                await child.CloseAsync(new CancellationToken(canceled: true));
-                Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
-                throw new OperationCanceledException("The child had closed.");
-            });
-        }
+            await begins.Task.WaitAsync(Bound);
+            await Task.Delay(TimeSpan.FromMicroseconds(random.Next(0, 60_000)));
 
-        await BoundedWait.ForAsync(Task.WhenAll(closing), $"The close of a child in {child.State} after {last}", CloseBound);
-        await BoundedWait.ForAsync(Task.WhenAll(begun), "What the closed child had begun", CloseBound);
-        await stopped.CancelAsync();
-        await writing;
-        Assert.True(child.FollowingTask is null or { IsCompleted: true }, "The closed child follows its master.");
-        Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
-        memory.ExpectEverythingReturned();
-        Assert.Equal(0, child.Budget.Charged);
+            Add(states, child.State.ToString());
+            Add(steps, Volatile.Read(ref last));
+            var closing = Enumerable.Range(0, 3).Select(_ => Task.Run(() => child.CloseAsync().AsTask())).ToList();
+            if (random.Next(2) == 0)
+            {
+                // It gives up the wait and not the close.
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+                {
+                    await child.CloseAsync(new CancellationToken(canceled: true));
+                    Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
+                    throw new OperationCanceledException("The child had closed.");
+                });
+            }
+
+            await BoundedWait.ForAsync(Task.WhenAll(closing), $"The close of a child in {child.State} after {last}", CloseBound);
+            await BoundedWait.ForAsync(Task.WhenAll(begun), "What the closed child had begun", CloseBound);
+            await stopped.CancelAsync();
+            await writing;
+            Assert.True(child.FollowingTask is null or { IsCompleted: true }, "The closed child follows its master.");
+            Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
+            memory.ExpectEverythingReturned();
+            Assert.Equal(0, child.Budget.Charged);
+        }
+        finally
+        {
+            // A round that failed leaves no loop behind: the token ends their waits, and the close, which may hang, their reads.
+            await stopped.CancelAsync();
+            _ = child.CloseAsync().AsTask();
+        }
     }
 
-    // Goes on until the child is closed, over everything it is refused meanwhile.
-    private void Operate(EngineDatabase child, EntryReads reads, Random random, int number)
+    // Goes on until the child is closed, over everything it is refused meanwhile, or until a round that failed is stopped.
+    private void Operate(EngineDatabase child, EntryReads reads, Random random, int number, CancellationToken stopped)
     {
-        while (true)
+        while (!stopped.IsCancellationRequested)
         {
             try
             {
-                OperateOnce(child, reads, random, number);
+                OperateOnce(child, reads, random, number, stopped);
             }
             catch (ObjectDisposedException)
             {
@@ -138,7 +148,9 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             }
             catch (LatticeException exception) when (exception is { Error: LatticeErrorEnum.SynchronizationTimeout, CommittedPosition: not null })
             {
-                // The master has the note, and the child closed before it could confirm it.
+                // The master has the note, and the close of the child ended its wait to confirm it. Only a fault or the bound of
+                // the tests could end it otherwise.
+                Assert.True(child.State == LatticeDatabaseStateEnum.Closed, $"The child is {child.State} and could not confirm a write: {exception.Message}");
             }
             catch (LatticeException exception) when (exception.Error is LatticeErrorEnum.Unavailable or LatticeErrorEnum.IndeterminateOutcome)
             {
@@ -148,22 +160,22 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         }
     }
 
-    private void OperateOnce(EngineDatabase child, EntryReads reads, Random random, int number)
+    private void OperateOnce(EngineDatabase child, EntryReads reads, Random random, int number, CancellationToken stopped)
     {
         switch (number)
         {
             case 0:
-                OwnThread.Wait(child.Locks.AcquireExclusiveAsync("one for all"));
+                OwnThread.Wait(child.Locks.AcquireExclusiveAsync("one for all", stopped));
                 break;
             case 1:
-                OwnThread.Wait(child.WaitForPositionAsync(Returning.Ahead(child.Position, 1_000_000), ReplicationNodes.BeyondTheBound));
+                OwnThread.Wait(child.WaitForPositionAsync(Returning.Ahead(child.Position, 1_000_000), ReplicationNodes.BeyondTheBound, stopped));
                 break;
             case 2 or 3:
                 // The reload waits for the callback, and so does the close.
                 reads.BeginView(byName: number == 3, () => Thread.Sleep(random.Next(8))).GetAwaiter().GetResult();
                 break;
             case 4:
-                ReloadSchema.WriteNoteAsync(child, random.NextInt64(1_000, long.MaxValue)).GetAwaiter().GetResult();
+                ReloadSchema.WriteNoteAsync(child, random.NextInt64(1_000, long.MaxValue), stopped).GetAwaiter().GetResult();
                 break;
             default:
                 Read(child, reads, EntryReads.Kinds.ElementAt(random.Next(EntryReads.Kinds.Count())));
@@ -171,44 +183,46 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         }
     }
 
-    // A read beside which nothing was applied finds one round, whole. Another may find entries of several rounds, and a search
-    // through ByArea may miss those that a round, which changes their indexed values, moved while it ran (ILatticeIndex). The
-    // position is unknown while the child loads: a read that begins then waits for the load, and is one of the others.
+    // A round is one write. So a read between two readings of one entry that find the same round finds that round, whole. Any
+    // other may find entries of several rounds, and a search through ByArea may miss those that a round, which changes their
+    // indexed values, moved while it ran (ILatticeIndex). A read that begins while the child loads waits for the load, and has
+    // no reading before it.
     private void Read(EngineDatabase child, EntryReads reads, string kind)
     {
-        var before = child.GetLocalStatus().Position;
+        long? before = child.State == LatticeDatabaseStateEnum.Ready ? RoundOfOne(reads) : null;
         var found = EntryReads.LazyKinds.Contains(kind) ? ReadByStep(reads, kind) : reads.Read(kind);
-        var after = child.GetLocalStatus().Position;
-
-        if (before is not null && after == before)
-        {
-            EntryReads.ExpectRound(kind, found.FirstOrDefault(), found);
-            return;
-        }
-
         var count = EntryReads.CountOf(kind);
+        var isShort = EntryReads.IsByArea(kind) && found.Length < count;
 
-        if (EntryReads.IsByArea(kind) && found.Length < count)
+        // Before the second reading, which a child that has closed since refuses.
+        Assert.True(isShort || found.Length == count, $"The read '{kind}' found {found.Length} entries of the rounds {string.Join(' ', found.Distinct())}, not {count}.");
+
+        if (before is { } round && RoundOfOne(reads) == round)
+        {
+            EntryReads.ExpectRound(kind, round, found);
+        }
+        else if (isShort)
         {
             Interlocked.Increment(ref _shortSearches);
-            return;
         }
-
-        Assert.True(found.Length == count, $"The read '{kind}' found {found.Length} entries of the rounds {string.Join(' ', found.Distinct())}, not {count}, between the positions '{before}' and '{after}'.");
     }
+
+    private static long RoundOfOne(EntryReads reads) => reads.Read("get by class")[0];
 
     // No step of a lazy read goes on over the end of its load. The first may wait for a load, so the ends count from there on.
     // An end is told a moment after the load takes no read any more, and a step between the two is not judged here.
+    // Find with options is one call, and EndOfALoadTests and ReadsOverAReloadTests hold it to the end of its load.
     private long[] ReadByStep(EntryReads reads, string kind)
     {
         using var steps = reads.Start(kind);
         var moved = steps.MoveNext();
         var endedAtFirst = Volatile.Read(ref _endedLoads);
         var found = new List<long>();
+        var returned = new HashSet<long>();
 
         while (moved)
         {
-            found.Add(ReloadSchema.RoundOf(steps.Current));
+            found.Add(EntryReads.RoundOnce(kind, returned, steps.Current));
             var ended = Volatile.Read(ref _endedLoads);
             moved = steps.MoveNext();
 
