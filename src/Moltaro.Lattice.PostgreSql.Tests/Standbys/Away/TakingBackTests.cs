@@ -91,18 +91,27 @@ public sealed class TakingBackTests(SharedPair shared)
     }
 
     // The network keeps the server's side of the connection open, so nothing tells the process that its client is gone. It would
-    // hold the store for as long as the standby is away.
+    // hold the store for as long as the standby is away. The same on a server that never saw the open of the session: its number
+    // is an earlier one, and the process is still the session's own.
     [PostgreSqlTheory]
     [InlineData("commit")]
     [InlineData("leadership")]
+    [InlineData("earlier_leadership")]
     public async Task A_session_ends_the_process_of_its_own_vanished_connection_that_waits_for_the_standby(string call)
     {
         var store = $"vanished_{call}";
         await using var standby = await RequiredStandby.OfAsync(shared);
         var first = standby.Pair.First;
         await using var proxy = new NetworkProxy(first.ConnectionString);
+        var behind = call == "earlier_leadership";
         await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), async (session, token) =>
         {
+            if (behind)
+            {
+                // The first open of a store: what is left is the random half, and the store takes no number below 1.
+                await first.ExecuteAsync($"UPDATE {store}.leadership SET number = number - (1::bigint << 32)");
+            }
+
             await standby.LeaveAsync();
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
             Task called;
@@ -140,8 +149,11 @@ public sealed class TakingBackTests(SharedPair shared)
             Assert.False(await first.AskAsync<bool>($"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = {process})"));
 
             await standby.ReturnAsync();
-            Assert.True(await ProviderFailures.ConfirmAsync(session, token));
-            Assert.Equal(call == "commit", await session.FindReceiptAsync(ProviderWrites.Admission(1).OperationId, token) is not null);
-        }, create: true);
+            Assert.Equal(!behind, await ProviderFailures.ConfirmAsync(session, token));
+            if (!behind)
+            {
+                Assert.Equal(call == "commit", await session.FindReceiptAsync(ProviderWrites.Admission(1).OperationId, token) is not null);
+            }
+        }, create: true, nonce: 1);
     }
 }
