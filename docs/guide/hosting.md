@@ -308,27 +308,25 @@ time. On a network that has gone silent, ending a call takes longer
 ([connection settings](#connection-settings)).
 
 **Known limit: a very slow network.** This concerns you if the network to PostgreSQL carries less
-than 2 MiB in `PersistenceAttemptTimeout`, about 3.4 Mbit/s with the default of five seconds. Two
-things can then make the master Faulted, although PostgreSQL works:
+than 2 MiB in `PersistenceAttemptTimeout`, about 3.4 Mbit/s with the default of five seconds. Small
+writes work there. But a write that takes longer to send than the timeout never succeeds, whatever
+its size: a larger one goes in parts of up to 2 MiB, and each of them is too slow. Writes made at the
+same moment go to PostgreSQL together and count as one.
 
-- A write of up to 2 MiB that takes longer to send than the timeout never succeeds. The master sends
-  it again and again until `PersistenceRecoveryTimeout`, 30 seconds by default, has passed. Writes
-  made at the same moment go to PostgreSQL together and count as one.
-- After a large write was refused or timed out, the master may have to connect again. PostgreSQL keeps
-  the store locked for the old connection until it has received the data already on its way, up to
-  4 MiB on Linux, and your writes wait meanwhile. With the default timeouts we saw a wait of about
-  30 seconds at 0.5 Mbit/s, and a Faulted master at 0.4 Mbit/s and below.
+The master sends such a write again and again until `PersistenceRecoveryTimeout` has passed. Then its
+caller gets `IndeterminateOutcome` and the master becomes Faulted, although PostgreSQL works: after 37
+to 40 seconds in our measurement with the default timeouts. The other waiting writes end as they do when
+the server cannot be reached ([when storage fails](#keeping-data-in-postgresql)), and no confirmed write
+is lost.
+
+Close the master and open the store again with a longer `PersistenceAttemptTimeout`; with the old value
+the same write fails again. Set it to the time your network needs for 4 MiB, since a background save can
+run beside a write: by calculation about 34 seconds at 1 Mbit/s. On such a network, set it before you see
+a failure. The cost is that a failure is noticed that much later.
 
 A background save of the base can fail for the same reason, even if all your writes are small. The
-master stays Ready and no confirmed write is lost, but `CheckpointFailures` goes on counting and the
-journal grows. The longer timeout below helps here too.
-
-The waiting writes then end as they do when the server cannot be reached
-([when storage fails](#keeping-data-in-postgresql)): no confirmed write is lost. Close the master and
-open the store again with a longer `PersistenceAttemptTimeout`; with the old value the same write
-fails again. Set it to the time your network needs for 4 MiB, by calculation about 34 seconds at
-1 Mbit/s. On such a network, set it before you see a failure. The cost is that a failure is noticed
-that much later.
+master stays Ready, but `CheckpointFailures` goes on counting and the journal grows. The longer timeout
+helps here too.
 
 ## Connection settings
 
@@ -371,9 +369,10 @@ nothing.
 that other role two rights: `GRANT pg_read_all_stats, pg_signal_backend TO owner`. A lost connection
 can leave a session on the server that still holds the store, and the master ends that session when it
 connects again. Without the rights it cannot. It stays `Ready` and waits until the server ends the session:
-for the times above after a path dropped, and while a synchronous standby is away until that standby is
-back or taken out. An open says meanwhile that another master owns the store. Skip this if your role
-switches to no other one.
+for the times above after a path dropped, while a synchronous standby is away until that standby is
+back or taken out, and after a large write timed out on [a very slow network](#how-long-a-call-may-take)
+until the server has received what was on its way, up to 4 MiB on Linux. An open says meanwhile that
+another master owns the store. Skip this if your role switches to no other one.
 
 **When PostgreSQL is far away.** Skip this unless `ping` from the master's machine to PostgreSQL shows
 several milliseconds or more, and your application writes tens of MiB per second for minutes at a time.
