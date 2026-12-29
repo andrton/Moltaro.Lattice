@@ -28,15 +28,6 @@ internal sealed partial class PostgreSqlSession(
     // with one Sync.
     private const int LargeBytes = GroupBytes;
 
-    // The counters of the control row as this session last saw them committed: the sequence, the last root ID and
-    // the number of commits, which every commit advances, also one that changes only the admission state. Used, as
-    // the connection, only under the engine's use of the session.
-    private (ulong Sequence, long LastRootId, long Commits) _stored = (head.Sequence, head.LastRootId, commits);
-
-    // The counters the control row holds if the commit whose outcome is unknown committed; null when no
-    // outcome is unknown.
-    private (ulong Sequence, long LastRootId, long Commits)? _sent;
-
     // Set by the first commit, with which the engine ends its open; read by a read of the journal (ReadJournalAsync).
     private volatile bool _committedOnce;
 
@@ -351,26 +342,6 @@ internal sealed partial class PostgreSqlSession(
         }
     }
 
-    // After the check of the control row failed, which checks the leadership number as well: true when the number
-    // is still the session's own and the store holds what this session last committed, so that the check refused
-    // the request itself. Otherwise another master advanced the number, or the store changed under the session,
-    // as a failover to a standby that lacks a commit does. Numbers only grow and nothing else changes the control
-    // row, so a read after the failure tells which. A read that fails ends the connection, and one on a connection
-    // that has ended tells nothing: the leadership is lost then.
-    private async ValueTask<bool> StillLeadsAsync(CancellationToken token)
-    {
-        try
-        {
-            var held = await ReadHeldAsync(connection, token).ConfigureAwait(false);
-            return held.Number == leadershipNumber && (held.Sequence, held.LastRootId, held.Commits) == _stored;
-        }
-        catch (Exception)
-        {
-            await connection.DisposeAsync().ConfigureAwait(false);
-            return false;
-        }
-    }
-
     // Sends a batch, whose first command is BEGIN, in one round trip. With reportProgress each statement ends with an
     // error barrier, so that the server answers it once it completed; the reader stops at each statement that returns
     // rows, as every statement that carries data does, and reports progress. After a statement that failed the others
@@ -552,57 +523,6 @@ internal sealed partial class PostgreSqlSession(
             cancellationToken.ThrowIfCancellationRequested();
             throw Unavailable("Could not take the PostgreSQL leadership back.", error);
         }
-    }
-
-    // Whether the session leads the store it committed to: its number, the counters of the last commit it
-    // saw confirmed or of the one whose outcome it does not know, which the engine then settles by its
-    // operation ID, and every transaction of the base it saw confirmed. Otherwise the store lost something the
-    // session saw confirmed, as after a failover to a standby that had not received it: the session can never
-    // lead that store again. The count of commits finds a lost commit that changed neither the sequence nor the
-    // last root ID, such as one of refusals or of the admission state alone.
-    private bool Holds((long Number, ulong Sequence, long LastRootId, long Commits, bool Base) held)
-    {
-        var counters = (held.Sequence, held.LastRootId, held.Commits);
-        if (held.Number != leadershipNumber || !held.Base || (counters != _stored && counters != _sent))
-        {
-            return false;
-        }
-
-        Confirmed(counters);
-        return true;
-    }
-
-    // The control row holds these counters, as a commit or a read of the row confirmed.
-    private void Confirmed((ulong Sequence, long LastRootId, long Commits) counters)
-    {
-        _stored = counters;
-        _sent = null;
-        Volatile.Write(ref _confirmedCommits, counters.Commits);
-    }
-
-    // The leadership number, the counters of the control row, and whether the store holds every transaction of the base
-    // this session saw confirmed. A missing row reads as the number 0, which no session holds: such a store is not the one
-    // the session led. The base is saved beside this read, so its bound is taken before the statement is sent: a save
-    // confirmed after the store answered would otherwise look lost. The store may hold more, whose reply was lost.
-    private async ValueTask<(long Number, ulong Sequence, long LastRootId, long Commits, bool Base)> ReadHeldAsync(
-        NpgsqlConnection target, CancellationToken cancellationToken)
-    {
-        await using var read = new NpgsqlCommand($"""
-            SELECT (SELECT number FROM ONLY {schema}.leadership), (SELECT sequence FROM ONLY {schema}.control),
-                (SELECT last_root_id FROM ONLY {schema}.control), (SELECT commits FROM ONLY {schema}.control),
-                (SELECT generation FROM ONLY {schema}.base_position) >= $1
-            """, target);
-        read.Parameters.AddWithValue(Volatile.Read(ref _confirmedBase));
-        return await read.ReadAnswerAsync(async reader =>
-        {
-            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-            if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3) || reader.IsDBNull(4))
-            {
-                return (0L, 0UL, 0L, 0L, false);
-            }
-
-            return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetBoolean(4));
-        }, cancellationToken).ConfigureAwait(false);
     }
 
     // A connection whose first command holds the statements of setup, each ended, and SessionSettings, in one round trip;
