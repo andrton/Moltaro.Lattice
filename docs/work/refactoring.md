@@ -22,7 +22,7 @@ path says otherwise.
 
 Found when a probe of [S34](epic-1/sprints/s34.md#record) was seen to lose the errors of its loops.
 
-- **B24, joined to [S34T](epic-1/sprints/s34t.md).** Six more tests start work and never look at how it ended. Each should await it, or name what it
+- **B25, joined to [S34T](epic-1/sprints/s34t.md).** Six more tests start work and never look at how it ended. Each should await it, or name what it
   expects. Paths are in `src/Moltaro.Lattice.Engine.Tests/Engine`, the last three in `src/Moltaro.Lattice.PostgreSql.Tests/Failures`.
   - `Replication/Reconnecting/Breaker/AcceptedAndLostProbes.cs`: the cut of a connection. Where it fails, the child stays connected, and the test
     names a wrong count of attempts instead.
