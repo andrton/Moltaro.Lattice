@@ -136,6 +136,10 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             {
                 return;
             }
+            catch (LatticeException exception) when (exception is { Error: LatticeErrorEnum.SynchronizationTimeout, CommittedPosition: not null })
+            {
+                // The master has the note, and the child closed before it could confirm it.
+            }
             catch (LatticeException exception) when (exception.Error is LatticeErrorEnum.Unavailable or LatticeErrorEnum.IndeterminateOutcome)
             {
                 // Its load has ended, or the child has lost its master or closes.
