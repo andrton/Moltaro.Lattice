@@ -15,11 +15,13 @@ public sealed class SettledFirstTests
 
     private readonly StoreWithStandby _store = new();
 
-    // A group of refusals alone does not move the position, so no other commit of the master would be out of sequence.
+    // A group of refusals alone does not move the position, so no other commit of the master would be out of sequence. When
+    // another window ends meanwhile, the check and the status go on waiting behind the group.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_store_that_confirms_again_is_asked_for_the_told_group_before_anything_else_that_is_due(bool refused)
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public async Task A_store_that_confirms_again_is_asked_for_the_told_group_before_anything_else_that_is_due(bool refused, int windows)
     {
         await using var master = await _store.OpenAsync(interval: Interval);
         var pieces = master.Set<PieceSchema.Piece>();
@@ -36,6 +38,7 @@ public sealed class SettledFirstTests
         _store.Leadership.DeliverDueTimers();
         var status = master.GetOperationStatusAsync(stored.OperationId).AsTask();
         await Eventually.HoldsAsync(() => _store.TurnWaits >= waits + 4, () => $"Of four, {_store.TurnWaits - waits} wait for the told group.");
+        await _store.PassWindowsAsync(master, windows);
         Assert.Equal(calls, _store.Provider.Calls.Count);
 
         _store.ReturnStandby();
