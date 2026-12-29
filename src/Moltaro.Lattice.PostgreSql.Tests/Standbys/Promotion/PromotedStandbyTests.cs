@@ -12,7 +12,7 @@ public sealed class PromotedStandbyTests(ITestOutputHelper output)
     private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(100);
 
     [PostgreSqlFact]
-    public async Task Every_write_told_as_a_success_is_on_the_promoted_standby_and_none_told_as_unavailable_is()
+    public async Task Every_write_told_as_a_success_is_on_the_promoted_standby_none_told_as_unavailable_is_and_the_master_goes_on()
     {
         const string Store = "lost_server";
         await using var pair = await StreamingPair.StartAsync();
@@ -21,9 +21,10 @@ public sealed class PromotedStandbyTests(ITestOutputHelper output)
         var calls = new EndedCallsProvider(new LatticePostgreSqlProvider(pair.ConnectionString(primary: false), Store));
         var writes = new ConcurrentQueue<(int Product, Task<LatticeWriteResult> Write)>();
 
+        LatticeDatabaseStateEnum state;
+
         // The master waits for its store for longer than the whole outage takes.
-        await using (var master = await LatticeDatabase.OpenAsync(
-            Options("", Store, recovery: TestWait.Bound, attempt: TimeSpan.FromSeconds(1), provider: calls)))
+        await using (var master = await LatticeDatabase.OpenAsync(Options("", Store, recovery: 2 * TestWait.Bound, provider: calls)))
         {
             using var stop = new CancellationTokenSource();
             var writing = WriteAsync(master.Set("Item"), writes, stop.Token);
@@ -37,10 +38,12 @@ public sealed class PromotedStandbyTests(ITestOutputHelper output)
             await pair.First.KillAsync();
             await pair.PromoteAsync();
 
+            // The writes begun from now on meet a store that is there.
             await WrittenAsync(writes, writes.Count + 5);
             await stop.CancelAsync();
             await writing;
-            await Task.WhenAll(writes.Select(async write => await Record.ExceptionAsync(() => write.Write))).WaitAsync(TestWait.Bound);
+            await Task.WhenAll(writes.Select(async write => await Record.ExceptionAsync(() => write.Write))).WaitAsync(2 * TestWait.Bound);
+            state = master.State;
         }
 
         await using var reopened = await LatticeDatabase.OpenAsync(Options(pair.Second.ConnectionString, Store));
@@ -63,6 +66,8 @@ public sealed class PromotedStandbyTests(ITestOutputHelper output)
         }
 
         Assert.Empty(untrue);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, state);
+        Assert.True(writes.Last().Write.IsCompletedSuccessfully, "The master did not go on after the promotion: its last write failed.");
     }
 
     // One write after another at a slow pace, whether or not those before have ended.
