@@ -195,25 +195,31 @@ public sealed class SettledFirstTests
         var refused = await _store.DriveToFailureAsync(write, LatticeErrorEnum.OperationExpired, id);
         await Eventually.HoldsAsync(() => child.Forwarder.Generation > before, "The child was not told of a new generation.");
         var stored = told ? 1 : 0;
-        Expect(stored, name: null);
+        await ExpectAsync(stored, name: null);
         Assert.Equal(0, _store.Sends(id));
         Assert.False(_store.Provider.Receipts.ContainsKey(id));
 
         var again = await _store.DriveToResultAsync(child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask());
         Assert.NotEqual(id, again.OperationId);
         await child.WaitForPositionAsync(again.Position, Bound);
-        Expect(stored + 1, name: 4);
+        await ExpectAsync(stored + 1, name: 4);
         Assert.Contains("never executed", refused.Message, StringComparison.Ordinal);
         Assert.Contains("again as a new write", refused.Message, StringComparison.Ordinal);
 
-        void Expect(int writes, int? name)
+        // Neither the refusal nor the generation says that the child has applied what the master has published.
+        async Task ExpectAsync(int writes, int? name)
         {
             Assert.Equal(writes, _store.Provider.Journal.Count);
-            foreach (var node in new[] { master, child })
-            {
-                Assert.Equal((ulong)writes, node.Position.Sequence);
-                Assert.Equal(name, node.Set<PieceSchema.Piece>().Get(1L)?.Name.Length);
-            }
+            Expect("master", master, writes, name);
+            await child.WaitForPositionAsync(master.Position, Bound);
+            Expect("child", child, writes, name);
+        }
+
+        static void Expect(string role, EngineDatabase node, int writes, int? name)
+        {
+            var (sequence, length) = (node.Position.Sequence, node.Set<PieceSchema.Piece>().Get(1L)?.Name.Length);
+            Assert.True(sequence == (ulong)writes, $"The {role} is at {sequence} and not at {writes}.");
+            Assert.True(length == name, $"The name of piece 1 on the {role} has the length {length?.ToString() ?? "none"} and not {name?.ToString() ?? "none"}.");
         }
     }
 }
