@@ -20,7 +20,7 @@ public sealed class NetworkCutTests
             Assert.Skip("Only a Linux Docker host routes to a container at its address on its network.");
         }
 
-        await using var server = await PostgreSqlContainer.StartAsync(ownNetwork: true);
+        await using var server = await PostgreSqlContainer.StartAsync(ownNetwork: true, published: false);
         var first = await LatticeDatabase.OpenAsync(Options(Bounded(server.ConnectionString), "cut", Recovery));
         var cut = false;
         try
