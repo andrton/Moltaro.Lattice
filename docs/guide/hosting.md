@@ -307,22 +307,21 @@ has one deadline of that length, its wait included, and returns `Unknown` when i
 time. On a network that has gone silent, ending a call takes longer
 ([connection settings](#connection-settings)).
 
-**Known limit: a very slow network.** This concerns you if the network to PostgreSQL carries less
-than 2 MiB in `PersistenceAttemptTimeout`, about 3.4 Mbit/s with the default of five seconds. Small
-writes work there. But a write that takes longer to send than the timeout never succeeds, whatever
-its size: a larger one goes in parts of up to 2 MiB, and each of them is too slow. Writes made at the
-same moment go to PostgreSQL together and count as one.
+**Known limit: a very slow network.** This concerns you if your network to PostgreSQL is slower than
+about 3.4 Mbit/s with the default timeouts. Small writes work there. But do not count on a write that
+takes longer to send than `PersistenceAttemptTimeout`. One of up to 2 MiB can still succeed late. A
+larger one goes in parts of that size, and each of them is too slow. Writes made at the same moment go
+to PostgreSQL together and count as one.
 
-The master sends such a write again and again until `PersistenceRecoveryTimeout` has passed. Then its
-caller gets `IndeterminateOutcome` and the master becomes Faulted, although PostgreSQL works: after 37
-to 40 seconds in our measurement with the default timeouts. The other waiting writes end as they do when
-the server cannot be reached ([when storage fails](#keeping-data-in-postgresql)), and no confirmed write
-is lost.
+The master tries such a write again until `PersistenceRecoveryTimeout` has passed. Then its caller gets
+`IndeterminateOutcome` and the master becomes Faulted, although PostgreSQL works: after 35 to 50 seconds in
+our measurement. Other waiting writes end as when the server cannot be reached
+([when storage fails](#keeping-data-in-postgresql)), and no confirmed write is lost.
 
-Close the master and open the store again with a longer `PersistenceAttemptTimeout`; with the old value
-the same write fails again. Set it to the time your network needs for 4 MiB, since a background save can
-run beside a write: by calculation about 34 seconds at 1 Mbit/s. On such a network, set it before you see
-a failure. The cost is that a failure is noticed that much later.
+Close the master and open the store again with a longer `PersistenceAttemptTimeout`. If the open says that
+another master owns the store, the rest of the old write may still be arriving: try again later. Set the
+timeout to the time your network needs for 4 MiB, since a background save can run beside a write, and a
+margin: 40 seconds at 1 Mbit/s, where both took 33 in our measurement. Better set it before you see a failure.
 
 A background save of the base can fail for the same reason, even if all your writes are small. The
 master stays Ready, but `CheckpointFailures` goes on counting and the journal grows. The longer timeout
@@ -355,25 +354,24 @@ tie up several sockets.
 session in about 11 seconds, and another master can open the store. On a
 PostgreSQL server that runs on Windows, which has no `tcp_user_timeout` and always sends ten
 probes, it takes about 25 seconds. The master itself waits for this only when the path dropped in the middle
-of a write. Otherwise it ends its old session when it connects again, if its role may, as described below.
+of a write. Otherwise it ends its old session when it connects again, if its role may (see below).
 
 A value you give in the connection string is kept. Leave these alone unless your network
 regularly goes silent for longer than ten seconds and recovers. Then raise them together, for
 example `Options=-c tcp_keepalives_idle=15 -c tcp_user_timeout=20000` (seconds, then
-milliseconds). The cost: after a master is lost, the store stays locked that much longer, and no other
-master can open it. On a PostgreSQL server that runs on Linux,
-`tcp_user_timeout` takes precedence over the count of probes, so raising the count alone changes
-nothing.
+milliseconds). PostgreSQL then notices after about 20 seconds, on Windows after 35, and no other master can
+open the store before. A master that waits for this longer than `PersistenceRecoveryTimeout`, 30 seconds by
+default, becomes Faulted: with PostgreSQL on Windows, raise that too, for example to 45 seconds. On Linux
+`tcp_user_timeout` takes precedence over the count of probes, so raising the count alone changes nothing.
 
 **When the login role switches to another one,** as after `ALTER ROLE app SET role = 'owner'`, give
 that other role two rights: `GRANT pg_read_all_stats, pg_signal_backend TO owner`. A lost connection
 can leave a session on the server that still holds the store. The master ends that session when it
-connects again, or once no part of a write can arrive there any more. Without the rights it cannot. It stays
-`Ready` and waits until the server ends the session:
-for the times above after a path dropped, while a synchronous standby is away until that standby is
-back or taken out, and after a large write timed out on [a very slow network](#how-long-a-call-may-take)
-until the server has received what was on its way, up to 4 MiB on Linux. An open says meanwhile that
-another master owns the store. Skip this if your role switches to no other one.
+connects again, or once no part of a write can arrive there any more. Without the rights it stays `Ready`
+and waits until the server ends the session: for the times above after a path dropped, while a synchronous
+standby is away until that standby is back or taken out, and after PostgreSQL refused a large write on
+[a very slow network](#how-long-a-call-may-take) until it has received the rest, up to 4 MiB on Linux. An
+open says meanwhile that another master owns the store.
 
 **When PostgreSQL is far away.** Skip this unless `ping` from the master's machine to PostgreSQL shows
 several milliseconds or more, and your application writes tens of MiB per second for minutes at a time.

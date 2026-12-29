@@ -2829,7 +2829,8 @@ provider cancels the batch itself when the token fires: a refused call that make
 ends as any other does. An ordinary group or save has one synchronization at its end. It reports no
 progress, and the driver gives the provider its refusal only at that end. So on a path that does
 not carry one of up to 2 MiB within `PersistenceAttemptTimeout` its outcome is unknown, refused
-or not; the group is sent again, and the master is Faulted when the recovery ends.
+or not. The group can still commit late, when the system had taken all of it from the driver. Otherwise
+it is sent again, and the master is Faulted when the recovery ends.
 
 The end of an answer is a message of its own, a few bytes, and the driver reads it without the token
 when it disposes of a reader, and keeps a failure there to itself. A network that falls silent
