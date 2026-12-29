@@ -185,7 +185,7 @@ A new connection does not carry on what was under way when the old one ended:
   is back in time. If it is not back in time, the write ends in `SynchronizationTimeout` with a
   `CommittedPosition`: it is saved, so do not repeat it.
 - **A lock.** It is lost, and connecting again does not bring it back.
-  [Take it again](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent) before you go on.
+  [Take it again](advisory-locks.md#after-the-loss-of-a-lock) before you go on.
 
 ### When a child loads again
 

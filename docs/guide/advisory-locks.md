@@ -177,51 +177,6 @@ While it holds the lock:
    holds it. Otherwise keep the revision that [`TryGet`](reading.md#owned-copies)
    gives you with the copy.
 
-You notice the loss when `LockLostToken` is signalled: the work or the write then
-usually ends in `OperationCanceledException`, although your caller cancelled
-nothing. After the loss:
-
-1. Take the exclusive lock again before you write anything, and read the data
-   again under it, on the same node. The child
-   [connects again by itself](replication.md#when-a-child-falls-behind-or-disconnects);
-   until then a lock request fails with `Unavailable`. It takes longer when the
-   child [has to load the database again](replication.md#when-a-child-loads-again).
-   A write without the lock can overwrite the work of the next holder.
-2. If a write was in flight,
-   [look up its outcome](writes-and-outcomes.md#looking-up-a-write).
-   - `Committed`: it was saved. Do not repeat the edit, or the update at the top
-     of this page adds the increase twice.
-   - `Rejected` or `Pending`: it was not saved, and now that you hold
-     the exclusive lock again it no longer will be. Do not send it again, not
-     even with its ID, since it carries data you read under the old lock. Read
-     the data again and make the edit as a new write.
-   - `Unknown`: it may have been saved or not. Compare the data first, as
-     described below.
-   - `Expired`: you asked later than `OperationRetention` allows, 15 minutes by
-     default, for example after the machine was suspended. The write may have
-     been saved. Check the data itself before you make the edit again.
-
-   If the lookup fails with `HistoryMismatch`, a `MemoryOnly` master was opened
-   again, and the write is gone with its database.
-
-**When the lookup answers `Unknown`,** the write is not there, or nobody could tell:
-the child was disconnected again, or PostgreSQL was unavailable or did not confirm.
-The answer does not say which, but the data can. You got the lock again only once the
-write had settled, so what you read under it contains the write, or the write will never
-be there. Compare every entity that it would have changed with what the entity was before:
-
-- **All are as they were:** each still has the version you kept, and one that you
-  wanted to insert is still absent. The write changed nothing and no longer will. Make
-  the edit again as a new write, from the data you have just read.
-- **Any is different,** or you kept no version: it can be your write or the work of
-  another holder. Ask again. If the answer stays `Unknown`, check the data itself before
-  you make the edit again, as for `Expired`. An entity that you wanted to delete and that
-  is gone needs nothing more.
-
-One case looks like the first and is not: your insert was saved, and another holder has
-deleted the entity since. If that can happen in your application, treat an insert whose
-entity is absent as the second case.
-
 A caller that waits for the lock of a silent child can give up before the lock
 is handed on, because `LockAcquisitionTimeout` is 30 seconds by default too. A
 second attempt with the same wait normally gets it. If the first attempt should
@@ -237,6 +192,54 @@ already get it, do one of these:
   well. See
   [how to choose the value](replication.md#when-the-other-end-goes-quiet).
 
+### After the loss of a lock
+
+You notice the loss when `LockLostToken` is signalled: the work or the write then
+usually ends in `OperationCanceledException`, although your caller cancelled
+nothing. Then:
+
+1. Take the exclusive lock again before you write anything, and read the data
+   again under it, on the same node. The child
+   [connects again by itself](replication.md#when-a-child-falls-behind-or-disconnects);
+   until then a lock request fails with `Unavailable`. It takes longer when the
+   child [has to load the database again](replication.md#when-a-child-loads-again).
+   A write without the lock can overwrite the work of the next holder.
+2. If a write was in flight,
+   [look up its outcome](writes-and-outcomes.md#looking-up-a-write).
+   - `Committed`: it was saved. Do not repeat the edit, or the update at the top
+     of this page adds the increase twice.
+   - `Rejected` or `Pending`: it was not saved, and now that you hold
+     the exclusive lock again it no longer will be. Do not send it again, not
+     even with its ID, since it carries data you read under the old lock. Read
+     the data again and make the edit as a new write.
+   - `Unknown` or `Expired`: it may have been saved or not. Do not send it again
+     with its ID: it carries data you read under the old lock. Compare the data
+     first, as described below. `Expired` means that you asked later than
+     `OperationRetention` allows, 15 minutes by default.
+
+   If the lookup fails with `HistoryMismatch`, a `MemoryOnly` master was opened
+   again, and the write is gone with its database.
+
+**When the lookup answers `Unknown` or `Expired`,** the answer does not say whether the
+write is there, but the data can. You got the lock again only once the write had settled,
+so what you read under it contains the write, or the write will never be there. Compare
+every entity that it would have changed with what the entity was before, and take the
+first case that fits:
+
+- **The write was a batch, and an entity that it would have replaced, updated or deleted
+  still has the version you kept:** the batch is not there, because a batch is saved whole
+  or not at all. Make the whole edit again as a new write, from the data you have just
+  read. (An update that may change nothing, such as removing a Map key that can be absent,
+  does not count.)
+- **All are as they were:** each still has the version you kept, and one that you
+  wanted to insert is still absent. (If another holder may have deleted it since, absence
+  proves nothing: go on as in the next case.) The write changed nothing and no longer will.
+  Make the edit again as a new write, from the data you have just read.
+- **Any is different,** or you kept no version: it can be your write or the work of
+  another holder. After `Unknown`, ask again. If you get no other answer, check in the data
+  itself whether your change is there before you make the edit again. If the write was only
+  a delete, and the entity is gone, you need nothing more.
+
 ## While PostgreSQL does not confirm
 
 Suppose an editor holds `department:42` and sends its write, and just then the synchronous standby
@@ -249,7 +252,7 @@ name taken until it knows whether PostgreSQL has the write:
 - On the master, disposing the handle waits for `SlowPeerTimeout`, 30 seconds by default, and then returns
   and signals `LockLostToken`.
 - On a child, the connection usually ends with that error, and every lock of the child is lost with it
-  ([a write through a child](hosting.md#when-the-standby-is-away)).
+  ([when the standby is away](hosting.md#when-the-standby-is-away), under "A write through a child").
 - Nobody else gets the lock for as long as the standby is away, also if the holder was a child that has lost
   its connection meanwhile. A request for it ends as for any lock that is taken: with `null` or
   `LockAcquisitionTimeout`.
@@ -261,7 +264,7 @@ name taken until it knows whether PostgreSQL has the write:
 
 You have nothing to release. Once the standby is back or taken out, the master settles the write and hands
 the lock on. The new holder then reads the outcome of that write, whatever it is. Before you make the edit
-again, dispose your handle and do as [after the loss of a lock](#when-the-child-that-holds-a-lock-goes-silent).
+again, dispose your handle and do as [after the loss of a lock](#after-the-loss-of-a-lock).
 
 ## Names
 

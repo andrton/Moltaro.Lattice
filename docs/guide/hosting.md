@@ -48,7 +48,7 @@ When an open fails, the message of the exception says which of these causes it w
 | `InvalidConfiguration` | The store was created under another `DatabaseName`. | Correct the schema name of the provider or `DatabaseName`, as above. |
 | `InvalidConfiguration` or `Unavailable` | The master cannot listen at its `ListenUri`; the message says so. | See [where a master listens](#where-a-master-listens). |
 | `InvalidConfiguration` | The connection string, or the `PGOPTIONS` environment variable, sets a server setting the provider fixes. | Remove the setting there ([connection settings](#connection-settings)). |
-| `Unavailable` | Another master holds the store. | Stop that master first. After its machine was lost, try again for a short while. If none runs and the error stays, see [when the standby is away](#when-the-standby-is-away). |
+| `Unavailable` | Another master holds the store. | Stop that master first. After its machine was lost, try again for a short while. If none runs and the error stays, the session of a killed master may still wait for an absent standby: see [when the standby is away](#when-the-standby-is-away). |
 | `Unavailable` | PostgreSQL did not confirm a commit: a synchronous standby may be away. The inner exception can be the one that says so. | See [when the standby is away](#when-the-standby-is-away). |
 | `Unavailable` | The server is a standby that is not promoted. | Name every server in the connection string and ask for the primary, as described [below](#promoting-the-standby). Only if the primary is lost, promote the standby, in the order given there. |
 | `Unavailable` | The server could not be reached or refused the connection. | Read the driver's reason in `InnerException`, and check the connection string. |
@@ -145,7 +145,7 @@ apply the change twice ([writes and outcomes](writes-and-outcomes.md#when-the-re
 Do it within `OperationRetention`, 15 minutes after the write by default: later the lookup answers
 `Expired`, and only your data show whether the change is there. A write that got `Unavailable` never
 executed: submit it again as a new write, unless it was
-[itself a repeat](writes-and-outcomes.md#when-a-write-is-unavailable).
+[itself a repeat or its ID was repeated elsewhere](writes-and-outcomes.md#when-a-write-is-unavailable).
 You need not close a faulted master first for another one to open the store: it releases the
 store once its calls to PostgreSQL in progress, a background save of the base among them, end.
 
@@ -178,8 +178,7 @@ maintenance, take it out of the list as described below.
 
 Writes wait and reads go on. If the standby comes back within `PersistenceRecoveryTimeout`, 30 seconds by
 default, the waiting writes complete and you have nothing to do. If it stays away longer, no write succeeds,
-but the master stays `Ready` and serves reads for as long as the server it writes to answers. Once the standby
-is back, the master goes on by itself.
+but the master stays `Ready` and serves reads for as long as the server it writes to answers.
 
 **How you notice it.** On the master, `GetLocalStatus()` gives the `State` `Ready` with the `Reason`
 `StoreNotConfirming` until PostgreSQL confirms again. An idle master notices within about a minute that the
@@ -196,11 +195,9 @@ network the row can still be there for about a minute. If a standby does confirm
 cause: PostgreSQL refused the commit, as on a full disk, another session holds the store, or an instance is
 opening it.
 
-**What to do.** Do not close, restart or deploy the master meanwhile, because no open succeeds: it fails with
-`Unavailable`, and the exception or its inner exception says that a synchronous standby may be away. Stop an
-instance that keeps trying to open the store, too: if it is still trying when the standby returns, it can become
-the new master, and the running one becomes Faulted. Do one of these. A master that is `Ready` then goes on by
-itself:
+**What to do.** Do not close, restart or deploy the master meanwhile, because no open succeeds. Stop an instance
+that keeps trying to open the store, too: if it is still trying when the standby returns, it can become the new
+master, and the running one becomes Faulted. Do one of these. A master that is `Ready` then goes on by itself:
 
 - Bring the standby back.
 - Take it out of `synchronous_standby_names` and reload the configuration of PostgreSQL. This is a
@@ -209,35 +206,27 @@ itself:
   until it has caught up. It is safe to promote again once its `sync_state` is `sync` or `quorum` and a
   write begun after that has succeeded.
 
-If the master was killed, an open can also say that another master owns the store, although none runs: on the
-server, the session of the killed one still waits for the standby. Either of the two frees the store as well.
-
 **What a failed write means.** Until the standby is back, each write waits for up to about 35 seconds by default
 (`PersistenceAttemptTimeout` and `PersistenceRecoveryTimeout` together), often less, and ends with one of two
 errors:
 
 - **`Unavailable`**: this call was not executed and will not be. Send it again once the standby is back, as a new
-  write. Only if the call was itself a repeat with `repeatOf`, the call before it may have run: send it with the
-  same ID again.
+  write. Only if it was itself a repeat with `repeatOf`, or
+  [its ID was repeated elsewhere](writes-and-outcomes.md#when-a-write-is-unavailable), the other call may have
+  run: send it with the same ID again.
 - **`IndeterminateOutcome`**: the write had been sent, and PostgreSQL may have it. The master finds out once
   the standby is back. If PostgreSQL has the write, it then appears, also on the children, before any later
-  write; if not, it never will. Until then a lookup of its `OperationId` answers `Unknown`, and a repeat with
-  `repeatOf` waits: on the master for `OperationAdmissionTimeout` at most, 20 minutes by default, through a
-  child for as long as any write there (below).
+  write; if not, it never will. Until then a repeat with `repeatOf` only waits.
 
-Once the standby is back, send a write that ended with `IndeterminateOutcome` again with `repeatOf`: the same
-request with its ID. You get the outcome of the first call if PostgreSQL has the write, and otherwise the write
-runs now, once. If you only look the ID up, `Committed` and `Rejected` are final. `Unknown` is not: PostgreSQL
-may not have the write, or nobody could answer. Then repeat it with `repeatOf`, never as a new write. If you made
-the write under an advisory lock, do as
-[after the loss of a lock](advisory-locks.md#when-the-child-that-holds-a-lock-goes-silent) instead.
+Once the standby is back, send a write that ended with `IndeterminateOutcome` again with `repeatOf`, never as a
+new write: the same request with its ID. You get the outcome of the first call if PostgreSQL has the write, and
+otherwise the write runs now, once. If you made the write under an advisory lock, do as
+[after the loss of a lock](advisory-locks.md#after-the-loss-of-a-lock) instead.
 
 Do so within `OperationRetention`, 15 minutes after the write by default: later the ID
 [has expired](writes-and-outcomes.md#how-long-outcomes-are-kept), and only your data show whether the change is
 there. If you must know the outcome of every write over a longer absence, open the master with a longer
-`OperationRetention` beforehand, up to one day. PostgreSQL then keeps the outcome of each write for that long.
-After so long an absence a new write through a child can also end with `OperationExpired`, although it never ran:
-see [writes through a child](writes-and-outcomes.md#writes-through-a-child).
+`OperationRetention` beforehand, up to one day.
 
 **A write through a child.** A child waits for the answer to its write for its own `SlowPeerTimeout`, 30
 seconds by default, which is less than the 35 seconds its master can take. So while the standby is away, the
@@ -256,12 +245,10 @@ the promotion the master goes on there by itself, if it lost nothing and the pro
 `PersistenceRecoveryTimeout`. The driver accepts `Target Session Attributes=primary` for several hosts only. If
 one address follows the primary instead, name that address alone.
 
-Keep both settings. A master never leads on a standby that is not promoted yet: it tries again, for
-`PersistenceRecoveryTimeout` at most. But without `Target Session Attributes=primary` the driver takes the
-first server that answers, and can stay with a standby while another server leads. With a longer `Timeout` a
-server that goes silent, as after a power loss, keeps the master from the promoted one: the driver has to
-give up on the silent server and try the next before `PersistenceAttemptTimeout`, five seconds by default,
-ends the attempt. Otherwise the master becomes Faulted although the promotion was quick.
+Keep both settings. Without `Target Session Attributes=primary` the driver takes the first server that answers,
+and can stay with a standby while another server leads. With a longer `Timeout` a server that goes silent, as
+after a power loss, keeps the master from the promoted one: the driver has to give up on the silent server and
+try the next before `PersistenceAttemptTimeout`, five seconds by default, ends the attempt.
 
 **When the first server is lost,** promote the standby in the order below. But if you had taken the standby
 out and it is not safe to promote again, [as said above](#when-the-standby-is-away), bring the first server back
@@ -282,10 +269,9 @@ instead: the standby lacks writes that your callers saw succeed.
    `synchronous_standby_names` there, with `ALTER SYSTEM` as in step 2, and reload the configuration.
    Until its `sync_state` is `sync` or `quorum`, your writes are on one server alone.
 
-If the old server is started as it was, beside the promoted one, it still calls itself the primary. While it
-names a standby in `synchronous_standby_names` and none confirms, no master opens a store there or takes one
-back. The master of the promoted server can still meet it when it has to connect again. It then serves reads and
-confirms no write, as while a standby is away: stop the old server, and the master goes on with the promoted one.
+If the old server is started as it was, beside the promoted one, it still calls itself the primary. The master
+of the promoted server can meet it when it has to connect again. It then serves reads and confirms no write, as
+while a standby is away: stop the old server, and the master goes on with the promoted one.
 
 **An old master beside a promoted server.** Suppose the standby was promoted and another master works
 there, while the old master still reaches only the old server. To the old master this looks as if its standby
@@ -308,11 +294,6 @@ them goes on from where it was if nobody wrote before it was back. A wait for th
 a lost write then fails instead of returning other data
 ([reading your own writes](reading.md#reading-your-own-writes)); positions from before the loss
 stay valid. Read what the database holds now, and decide whether to make the writes again.
-
-A failover can also lose only what the master does in the background: a checkpoint, or the room
-it prepares for further writes. No write is lost then, yet the master becomes Faulted, because
-its next checkpoint would build on work that is no longer there. Close the master and open it
-again: everything is back.
 
 ### How long a call may take
 

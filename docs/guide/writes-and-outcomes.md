@@ -167,10 +167,18 @@ before your next read.
 ### When a write is `Unavailable`
 
 Suppose PostgreSQL rolls back a commit, or a child's write waits in its queue past its
-deadline. The write did not run, and Lattice does not send it again. Send it again yourself:
+deadline. The write did not run, and Lattice does not send it again.
+
+If you made the write under an advisory lock, first make sure that you still hold it. If you lost
+it, do not send the write again, neither as a new write nor with its ID: do as
+[after the loss of a lock](advisory-locks.md#after-the-loss-of-a-lock).
+
+Otherwise send it again yourself:
 
 - **A first call**, one without `repeatOf`, goes again as a new write. It never executed, whether
-  its exception has an `OperationId` or not.
+  its exception has an `OperationId` or not. One exception: if your application has already
+  repeated its ID elsewhere, for example from an ID that `OperationSubmitting` saved, that repeat
+  may have run. Then send it with the same ID, not as a new write.
 - **A call that was itself a repeat** goes again with the same ID, as
   [repeating the original request](#repeating-the-original-request) shows, and within
   `OperationRetention` ([how long outcomes are kept](#how-long-outcomes-are-kept)). An earlier
@@ -208,7 +216,7 @@ does not prove that a child has applied the write.
 | `Committed` | `Result` holds the original write result, and `CommandChanges` each update command's outcome in order, even across a batch. For a dependent read, wait for the result's position with `WaitForPositionAsync`. |
 | `Rejected` | `Error` gives the original refusal, with `OperationIndex` and `IndexName` when they apply. A repeat will not check the condition again. |
 | `Pending` | A MemoryOnly master admitted the write. It may still be running or need an explicit repeat to finish. A durable master answers `Unknown` until the write commits. |
-| `Unknown` | No answer is available, for example on a disconnected child, after a lost status reply or while PostgreSQL does not confirm. The write may have committed. Ask again on a connected node, or once PostgreSQL confirms again. A durable master also answers so for a write that PostgreSQL does not have: if the answer stays, [repeat the request](#repeating-the-original-request). |
+| `Unknown` | No answer is available, for example on a disconnected child, after a lost status reply or while PostgreSQL does not confirm. The write may have committed. Ask again on a connected node, or once PostgreSQL confirms again. A durable master also answers so for a write that PostgreSQL does not have: if the answer stays, [repeat the request](#repeating-the-original-request). For a write made under an advisory lock that you have lost, see [after the loss of a lock](advisory-locks.md#after-the-loss-of-a-lock) instead. |
 | `Expired` | The ID can no longer resolve the outcome. Check your application's state before a new write. |
 
 ### Repeating the original request
