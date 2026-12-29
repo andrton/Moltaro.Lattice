@@ -175,6 +175,12 @@ away. Do one of these first, then close the master and open it again:
   decision: from then on your writes are on one server alone. Put the standby back once it follows
   again.
 
+If the role that logs in switches to another one, as after `ALTER ROLE app SET role = 'owner'`, give
+that other role two rights: `GRANT pg_read_all_stats, pg_signal_backend TO owner`. A connection lost
+while the standby is away can leave a session on the server that waits for the standby and keeps the
+store. The master ends that session and connects again. Without the rights it cannot, and the store
+stays taken until the standby is back.
+
 **Let the master find the promoted standby.** Name every server that may lead in the connection
 string and ask for the primary: `Host=db1,db2;Target Session Attributes=primary;Timeout=3`. After
 the promotion the master goes on there by itself, if it lost nothing and the promotion comes within
@@ -197,8 +203,7 @@ promoted one, it still calls itself the primary. While it names a standby in
 `synchronous_standby_names` and none confirms, no master opens a store there or takes one back. The
 master of the promoted server can still meet it when it has to connect again. It then tries until
 `PersistenceRecoveryTimeout` is over: stop the old server before that, and the master goes on with the
-promoted one. But if another master has only tried to open the store on the old server, although that
-open failed, the master that meets it becomes Faulted at once.
+promoted one.
 
 **Known limit:** without a standby that it has to wait for, nothing keeps a master off such an old
 primary. A master that opens the store there gets it without the writes made since the promotion. One

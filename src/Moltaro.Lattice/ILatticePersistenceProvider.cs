@@ -35,11 +35,16 @@ public interface ILatticePersistenceProvider
     /// <para>
     /// The leadership number is one 64-bit value. Its high 32 bits are those of the number before
     /// it plus one, 1 in a new store, and its low 32 bits are <paramref name="leadershipNonce"/>.
-    /// Advance it and store its <see cref="LatticePersistenceLeadership"/> in the one transaction
-    /// of the open. Read the last committed sequence, where the leadership starts, only after the
+    /// Advance it and store its <see cref="LatticePersistenceLeadership"/> in one transaction.
+    /// Read the last committed sequence, where the leadership starts, only after the
     /// advance has waited for a commit of the earlier master: read before it, the start could
     /// miss that commit. Replace an entry with the same start, and keep the last 1,000 entries, the
     /// one of this open among them.
+    /// </para>
+    /// <para>
+    /// If a commit can stay unconfirmed and stand all the same, as while a standby is away, have
+    /// the store confirm one that changes nothing before you advance the number. A later number
+    /// ends the master that may still run on the store, also when the open is then refused.
     /// </para>
     /// <para>
     /// Return a session only once the store has confirmed every commit of the open, as durably as

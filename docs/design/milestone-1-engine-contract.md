@@ -2521,7 +2521,8 @@ or of another schema ends the open there: the provider's transaction rolls back,
 lock is released, and the error reaches the caller unchanged. The leadership number is
 the one it was, so a master running on the store, or taking its leadership back after
 its session ended, keeps leading. The PostgreSQL provider reads the catalog alone, after
-the check of the layout, and enters the leadership and reads the head after the advance.
+the check of the layout. It then has PostgreSQL confirm a commit that changes no value (What
+an open has confirmed, below), and enters the leadership and reads the head after the advance.
 
 The number has two halves of 32 bits. The high one advances at each open, from 1 in a new
 store. The low one is random, drawn by the engine for the open, so that a leadership lost by a
@@ -2695,10 +2696,6 @@ fewer commits, or can lack the last open. While it waits for a standby that nobo
 master whose store is whole on the promoted server. The commit of step 3 changes no value, so it harms no
 store that turns out to have lost something.
 
-One case remains: an open that was refused on the old primary because no standby confirmed it has still
-advanced the number there. That number is a later one, so the server ends the leadership of a master that
-meets it.
-
 Only after step 4 is the connection the session's own, and only then does the session take over the counters
 it read. So while that connection is open, no commit sent before it is in doubt, and every receipt
 read over it is on the synchronous standby. The commit runs on every new connection, also when nothing
@@ -2710,11 +2707,27 @@ The provider refuses a server in recovery with `Unavailable` wherever it makes a
 server answers reads and gives the lock, and may not show everything it has received: a receipt missing
 there proves nothing.
 
-An open leads only once each of its commits is confirmed; otherwise it fails with `Unavailable`. When
-its own token fired while a commit waited, the open of the provider ends as cancelled, and the engine
-tells an open that ran out of time as `Unavailable`. Both name the standby that may be away, the engine
-by the inner exception. A new connection of the base counts only once the transaction by which it
-advances the count is confirmed.
+A new connection of the base counts only once the transaction by which it advances the count is
+confirmed.
+
+**What an open has confirmed.** An open leads only once each of its commits is confirmed; otherwise it
+fails with `Unavailable`. When its own token fired while a commit waited, the open of the provider ends as
+cancelled, and the engine tells an open that ran out of time as `Unavailable`. Both name the standby that
+may be away, the engine by the inner exception.
+
+The first of these commits is the one of step 3, once at each open, after the check of the catalog and
+before the leadership number advances. It needs no check of the number, which nobody advances without the
+lock that the open holds. A server that does not confirm it keeps its number, so an open that is refused
+there ends no master: not the one that runs while a second instance tries to open, nor the one that later
+meets an old primary on which an open was tried.
+
+One gap stays. The standby can confirm that commit and leave before it has confirmed the rest of the open,
+which advances the number. The open is refused then, the server has a later count of opens, and a master
+that still runs on the store becomes Faulted. Nothing is lost, and the application opens the store again.
+
+A new store has no row for that commit, and no master runs on it. While the standby is away the transaction
+that creates it is not confirmed, and the open is refused. The store can exist by then, and a later open
+with the same schema finds it and goes on.
 
 The provider sends every command without a command timeout of the driver, which counts from
 the send of a group that gets no reply before its end; the token of the engine bounds each
