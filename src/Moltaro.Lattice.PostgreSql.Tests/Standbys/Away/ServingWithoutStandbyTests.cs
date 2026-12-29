@@ -1,5 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Persistence;
+using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Standbys.Away;
@@ -16,8 +18,9 @@ public sealed class ServingWithoutStandbyTests(SharedPair shared)
     [PostgreSqlFact]
     public async Task A_master_serves_reads_and_confirms_no_write_while_the_standby_is_away_and_goes_on_when_it_is_back()
     {
+        const string Store = "serving_return";
         await using var standby = await RequiredStandby.OfAsync(shared);
-        await using var master = await LatticeDatabase.OpenAsync(Options(standby.Pair.First.ConnectionString, "serving_return",
+        await using var master = await LatticeDatabase.OpenAsync(Options(standby.Pair.First.ConnectionString, Store,
             recovery: TimeSpan.FromSeconds(5), capture: _ids.Add, attempt: Attempt));
         var items = master.Set("Item");
         await items.InsertAsync(Item(items, 1, 1));
@@ -34,18 +37,64 @@ public sealed class ServingWithoutStandbyTests(SharedPair shared)
         Assert.Equal(doubted, (await repeat.WaitAsync(TestWait.Bound)).OperationId);
         Assert.Equal(2, items.Get(Key(2))!.Get<int>("Quantity"));
         Assert.Equal(LatticeOperationStateEnum.Committed, (await master.GetOperationStatusAsync(doubted)).State);
-        await ExpectGoesOnAsync(master);
+        await ExpectGoesOnAsync(master, standby.Pair.First.ConnectionString, Store);
+    }
+
+    // The other open holds the store while it waits for the standby, longer than the storage recovery wait of the master.
+    [PostgreSqlFact]
+    public async Task A_master_serves_while_another_instance_waits_for_the_standby_with_its_open_and_goes_on_once_that_open_has_given_up()
+    {
+        const string Store = "beside_gives_up";
+        await using var standby = await RequiredStandby.OfAsync(shared);
+        await using var master = await LatticeDatabase.OpenAsync(Options(standby.Pair.First.ConnectionString, Store,
+            recovery: TimeSpan.FromSeconds(5), attempt: Attempt));
+        var items = master.Set("Item");
+        await items.InsertAsync(Item(items, 1, 1));
+        var opening = await OpenBesideAsync(standby, Store, TimeSpan.FromSeconds(20));
+
+        await ExpectAsync(LatticeErrorEnum.Unavailable, items.InsertAsync(Item(items, 4, 4)).AsTask());
+        Assert.False(opening.IsCompleted, "The open ended before the storage recovery wait of the master.");
+        ExpectServing(master);
+
+        await ExpectAsync(LatticeErrorEnum.Unavailable, opening);
+        await standby.ReturnAsync();
+        await items.InsertAsync(Item(items, 2, 2)).AsTask().WaitAsync(TestWait.Bound);
+        await ExpectGoesOnAsync(master, standby.Pair.First.ConnectionString, Store);
+    }
+
+    [PostgreSqlFact]
+    public async Task A_master_serves_until_another_instance_that_waited_for_the_standby_with_its_open_leads_the_store()
+    {
+        const string Store = "beside_leads";
+        await using var standby = await RequiredStandby.OfAsync(shared);
+        await using var master = await LatticeDatabase.OpenAsync(Options(standby.Pair.First.ConnectionString, Store,
+            recovery: TimeSpan.FromSeconds(5), attempt: Attempt));
+        var items = master.Set("Item");
+        await items.InsertAsync(Item(items, 1, 1));
+        var opening = await OpenBesideAsync(standby, Store, TestWait.Bound);
+        await ExpectAsync(LatticeErrorEnum.Unavailable, items.InsertAsync(Item(items, 3, 3)).AsTask());
+        ExpectServing(master);
+
+        await standby.ReturnAsync();
+        await using var second = await opening.WaitAsync(TestWait.Bound);
+        await ExpectAsync(LatticeErrorEnum.Unavailable, items.InsertAsync(Item(items, 4, 4)).AsTask());
+        Assert.Equal(LatticeDatabaseStateEnum.Faulted, master.State);
+
+        var taken = second.Set("Item");
+        await taken.InsertAsync(Item(taken, 2, 2)).AsTask().WaitAsync(TestWait.Bound);
+        Assert.Equal([1, 2], taken.Enumerate().Select(item => item.Get<int>("Quantity")).Order());
     }
 
     [PostgreSqlFact]
     public async Task A_master_serves_reads_and_confirms_no_write_while_the_standby_is_away_and_goes_on_there_after_its_promotion()
     {
+        const string Store = "serving_promotion";
         await using var pair = await StreamingPair.StartAsync();
         await pair.RequireAsync(StreamingPair.StandbyName);
         await pair.UntilSynchronousAsync();
 
         // The first server ends right after one storage recovery wait has ended, so the promotion has the next one.
-        await using var master = await LatticeDatabase.OpenAsync(Options(pair.ConnectionString(primary: true), "serving_promotion",
+        await using var master = await LatticeDatabase.OpenAsync(Options(pair.ConnectionString(primary: true), Store,
             recovery: TimeSpan.FromSeconds(15), capture: _ids.Add, attempt: Attempt));
         var items = master.Set("Item");
         await items.InsertAsync(Item(items, 1, 1));
@@ -59,7 +108,35 @@ public sealed class ServingWithoutStandbyTests(SharedPair shared)
         Assert.Null(items.Get(Key(2)));
         Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(doubted)).State);
         Assert.Equal(doubted, (await items.InsertAsync(Item(items, 2, 2), doubted).AsTask().WaitAsync(TestWait.Bound)).OperationId);
-        await ExpectGoesOnAsync(master);
+        await ExpectGoesOnAsync(master, pair.ConnectionString(primary: true), Store);
+    }
+
+    // The standby leaves, the idle master loses its connection, and another instance opens the store: returns that open once it
+    // waits for the standby. It finds the store held when the master commits something of its own just then.
+    private static async Task<Task<ILatticeDatabase>> OpenBesideAsync(RequiredStandby standby, string store, TimeSpan timeout)
+    {
+        var first = standby.Pair.First;
+        var name = $"{store}_second";
+        var second = new NpgsqlConnectionStringBuilder(first.ConnectionString) { ApplicationName = name };
+        await standby.LeaveAsync();
+        Assert.True(await PostgreSqlDatabase.EndLeadershipAsync(first.ConnectionString, store));
+        Task<ILatticeDatabase>? opening = null;
+        await Eventually.HoldsAsync(async _ =>
+        {
+            if (opening is not { IsCompleted: false })
+            {
+                opening = LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+                {
+                    DatabaseName = TestOptions.DatabaseName,
+                    PersistenceProvider = new LatticePostgreSqlProvider(second.ConnectionString, store),
+                    OpenTimeout = timeout,
+                }).AsTask();
+            }
+
+            return await first.AskAsync<bool>(
+                $"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = '{name}' AND wait_event = 'SyncRep')");
+        }, "The other open does not wait for the standby.");
+        return opening!;
     }
 
     // Item 1 is stored, and the standby has just left. Item 2 is sent, item 3 waits behind it, and both are told at the end of
@@ -96,8 +173,8 @@ public sealed class ServingWithoutStandbyTests(SharedPair shared)
         Assert.Null(items.Get(Key(2)));
     }
 
-    // The refused writes never ran, and the same instance writes again.
-    private static async Task ExpectGoesOnAsync(ILatticeDatabase master)
+    // The refused writes never ran, and the same instance writes again. The store holds what the master shows once it is closed.
+    private static async Task ExpectGoesOnAsync(ILatticeDatabase master, string connectionString, string store)
     {
         var items = master.Set("Item");
         Assert.Null(items.Get(Key(3)));
@@ -105,5 +182,9 @@ public sealed class ServingWithoutStandbyTests(SharedPair shared)
         await items.InsertAsync(Item(items, 3, 5)).AsTask().WaitAsync(TestWait.Bound);
         Assert.Equal([1, 2, 5], items.Enumerate().Select(item => item.Get<int>("Quantity")).Order());
         Assert.Equal(LatticeStatusReasonEnum.None, master.GetLocalStatus().Reason);
+
+        await master.DisposeAsync();
+        var stored = await StoredAsync(connectionString, store);
+        Assert.Equal([(1, 1), (2, 2), (3, 5)], stored.Select(item => (item.Key, item.Value)).Order());
     }
 }
