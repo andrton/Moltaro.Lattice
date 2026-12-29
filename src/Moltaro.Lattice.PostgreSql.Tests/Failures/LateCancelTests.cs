@@ -92,15 +92,17 @@ public sealed class LateCancelTests(PostgreSqlDatabase database) : IClassFixture
     }
 
     // Whichever call comes next, a late cancel finds nobody: the connection goes with the call, also when the call succeeded. The
-    // proxy holds the answer until the driver has sent its request, so that the call can end well after its token has fired.
+    // proxy holds the answer until the driver has sent its request, so that the call can end well after its token has fired. A
+    // move goes on after its own transaction: its second answer is the search for old partitions.
     [PostgreSqlTheory]
-    [InlineData("leadership", false)]
-    [InlineData("removal", false)]
-    [InlineData("move", true)]
-    [InlineData("journal", true)]
-    public async Task A_call_whose_token_fired_takes_its_connection_with_it(string call, bool ofBase)
+    [InlineData("leadership", false, 1)]
+    [InlineData("removal", false, 1)]
+    [InlineData("move", true, 1)]
+    [InlineData("move", true, 2)]
+    [InlineData("journal", true, 1)]
+    public async Task A_call_whose_token_fired_takes_its_connection_with_it(string call, bool ofBase, int answer)
     {
-        var store = $"dropped_{call}";
+        var store = $"dropped_{call}_{answer}";
         await using var proxy = new NetworkProxy(database.ConnectionString);
         var connection = new NpgsqlConnectionStringBuilder(ConnectionString(proxy)) { ApplicationName = store };
         await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(connection.ConnectionString, store), async (session, token) =>
@@ -111,7 +113,15 @@ public sealed class LateCancelTests(PostgreSqlDatabase database) : IClassFixture
             var process = await ProcessAsync(store, ofBase);
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
 
-            proxy.HoldReplies();
+            if (answer == 1)
+            {
+                proxy.HoldReplies();
+            }
+            else
+            {
+                proxy.HoldEndOfAnswer(answer);
+            }
+
             var called = SendAsync(session, call, attempt.Token);
             await Eventually.HoldsAsync(() => proxy.HeldReplies == 1, "The store did not answer the call.");
             proxy.HoldNext();
