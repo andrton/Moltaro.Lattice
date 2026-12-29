@@ -14,7 +14,7 @@ internal static class Acknowledged
             .Select(frame => BinaryPrimitives.ReadUInt64LittleEndian(frame.Payload))];
 
     // The master has taken in the first Applied of every load. Until then neither the age of a change nor the time of a
-    // send counts against the child: a test that moves the master's clock of delivery waits for this first.
+    // send after LoadEnd counts against the child: a test that moves the master's clock of delivery waits for this first.
     public static Task FirstAsync(EngineDatabase master) =>
         Eventually.HoldsAsync(() => !ConnectionProbe.AnyLoads(master), "The master did not take in the first Applied of a load.");
 }

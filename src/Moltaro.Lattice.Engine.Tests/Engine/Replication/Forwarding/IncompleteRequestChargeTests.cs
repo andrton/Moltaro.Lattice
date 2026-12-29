@@ -41,6 +41,9 @@ public sealed class IncompleteRequestChargeTests
         }, new EngineTestInputs
         {
             DeliveryTime = time,
+
+            // Stands still, so that no silence ends the hand-made child in place of what the case names.
+            ChildSilenceTime = new ControlledTime(),
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
             ObserveMasterRequestFrame = _ => Interlocked.Increment(ref requestFrames),
