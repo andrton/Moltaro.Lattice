@@ -66,6 +66,30 @@ public sealed class TakingBackTests(SharedPair shared)
         }, create: true);
     }
 
+    // The store holds less than the session saw confirmed. That counts, as what it holds does, once the standby has confirmed it:
+    // until then the server could be one that a failover left behind.
+    [PostgreSqlTheory]
+    [InlineData("less_commits", "control SET commits = commits - 1")]
+    [InlineData("less_number", "leadership SET number = number - (1::bigint << 32)")]
+    public async Task A_session_whose_store_lost_something_is_told_so_only_once_the_standby_is_back(string store, string loss)
+    {
+        await using var standby = await RequiredStandby.OfAsync(shared);
+        var first = standby.Pair.First;
+        var provider = new LatticePostgreSqlProvider(first.ConnectionString, store);
+        await ProviderWrites.InSessionAsync(provider, (session, token) => StoreChange.SendAsync(session, "commit", 1, token), create: true);
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            Assert.True(await PostgreSqlDatabase.EndLeadershipAsync(first.ConnectionString, store));
+            await first.ExecuteAsync($"UPDATE {store}.{loss}");
+            await standby.LeaveAsync();
+
+            await WaitingCall.ExpectNotLeadingAsync(standby.Pair, session, [ProviderWrites.Admission(1).OperationId], token);
+
+            await standby.ReturnAsync();
+            Assert.False(await ProviderFailures.ConfirmAsync(session, token));
+        });
+    }
+
     // The network keeps the server's side of the connection open, so nothing tells the process that its client is gone. It would
     // hold the store for as long as the standby is away.
     [PostgreSqlTheory]

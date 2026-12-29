@@ -115,6 +115,25 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
         }, create: true);
     }
 
+    // The store fails over to a standby that lacks the open of the session, so that it carries an earlier number.
+    [PostgreSqlFact]
+    public async Task A_session_whose_store_lost_its_open_does_not_lead()
+    {
+        const string Store = "lost_open";
+        await using var standby = new Standby(database.ConnectionString, Store);
+        var provider = new LatticePostgreSqlProvider(standby.ConnectionString, Store);
+        await ProviderWrites.InSessionAsync(provider, (session, token) => CommitAsync(session, 1, token), create: true);
+        await standby.KeepAsync();
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            await standby.FailOverAsync();
+
+            Assert.False(await ProviderFailures.ConfirmAsync(session, token));
+            var lost = await Assert.ThrowsAsync<LatticeException>(() => CommitAsync(session, 2, token));
+            Assert.Equal(LatticeErrorEnum.LeadershipLost, lost.Error);
+        });
+    }
+
     // The other open holds the lock and has not advanced the number yet, so the store is still that of this session.
     [PostgreSqlFact]
     public async Task A_session_that_returns_while_another_master_opens_leaves_the_process_of_that_master_alone()
