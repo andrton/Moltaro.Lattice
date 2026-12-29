@@ -23,6 +23,9 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
     // Far above what a close takes here, and below every timeout of the child that could end it instead.
     private static readonly TimeSpan CloseBound = TimeSpan.FromSeconds(20);
 
+    // The last round written. None is written twice, whichever child is there to see it: they all have one master.
+    private long _round;
+
     // The loads of the children that take no read any more.
     private int _endedLoads;
 
@@ -40,7 +43,7 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             ListenUri = MasterAndChild.Loopback,
             PendingDeliveryByteLimit = KeptForAChild,
         }, new EngineTestInputs());
-        await ReloadSchema.WriteRoundAsync(master, 1);
+        await ReloadSchema.WriteRoundAsync(master, ++_round);
         var states = new SortedDictionary<string, int>();
         var steps = new SortedDictionary<string, int>();
         try
@@ -183,10 +186,11 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         }
     }
 
-    // A round is one write. So a read between two readings of one entry that find the same round finds that round, whole. Any
-    // other may find entries of several rounds, and a search through ByArea may miss those that a round, which changes their
-    // indexed values, moved while it ran (ILatticeIndex). A read that begins while the child loads waits for the load, and has
-    // no reading before it.
+    // A round is one write, and none comes twice. So every round that a read finds lies between those of two readings of one
+    // entry, one before it and one after it; where these are the same, the read finds that round, whole. Otherwise it may find
+    // entries of several rounds, and a search through ByArea may miss those that a round, which changes their indexed values,
+    // moved while it ran (ILatticeIndex). A read that begins while the child loads waits for the load, and has no reading
+    // before it.
     private void Read(EngineDatabase child, EntryReads reads, string kind)
     {
         long? before = child.State == LatticeDatabaseStateEnum.Ready ? RoundOfOne(reads) : null;
@@ -197,11 +201,22 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         // Before the second reading, which a child that has closed since refuses.
         Assert.True(isShort || found.Length == count, $"The read '{kind}' found {found.Length} entries of the rounds {string.Join(' ', found.Distinct())}, not {count}.");
 
-        if (before is { } round && RoundOfOne(reads) == round)
+        if (before is { } first)
         {
-            EntryReads.ExpectRound(kind, round, found);
+            var last = RoundOfOne(reads);
+
+            if (first == last)
+            {
+                EntryReads.ExpectRound(kind, first, found);
+            }
+            else
+            {
+                Assert.True(first < last && found.All(round => round >= first && round <= last),
+                    $"The read '{kind}' found entries of the rounds {string.Join(' ', found.Distinct())}, between a reading of the round {first} and one of the round {last}.");
+            }
         }
-        else if (isShort)
+
+        if (isShort)
         {
             Interlocked.Increment(ref _shortSearches);
         }
@@ -235,11 +250,11 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         return [.. found];
     }
 
-    private static async Task WriteAsync(EngineDatabase master, CancellationToken stopped)
+    private async Task WriteAsync(EngineDatabase master, CancellationToken stopped)
     {
-        for (var round = 2L; !stopped.IsCancellationRequested; round++)
+        while (!stopped.IsCancellationRequested)
         {
-            await ReloadSchema.WriteRoundAsync(master, round);
+            await ReloadSchema.WriteRoundAsync(master, ++_round);
             await Task.Delay(8, CancellationToken.None);
         }
     }
