@@ -1,8 +1,8 @@
 namespace Moltaro.Lattice;
 
 /// <summary>
-/// The local reason for a pause, a lost connection or a fault. A confirmed loss
-/// takes precedence over a pause and a local fault takes precedence over both.
+/// The local reason for a pause, a lost connection, a store that does not confirm or a fault. A
+/// confirmed loss takes precedence over a pause, and a local fault over every other reason.
 /// </summary>
 public enum LatticeStatusReasonEnum
 {
@@ -157,4 +157,29 @@ public enum LatticeStatusReasonEnum
     /// </para>
     /// </remarks>
     ReloadFailed = 13,
+
+    /// <summary>
+    /// The store of this Durable master answers and does not confirm: it requires a synchronous
+    /// standby, and none confirms. The master stays
+    /// <see cref="LatticeDatabaseStateEnum.Ready"/> and serves reads. It confirms no write until the
+    /// store confirms again: a write waits for at most
+    /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/> and then reports
+    /// <see cref="LatticeErrorEnum.Unavailable"/>, or <see cref="LatticeErrorEnum.IndeterminateOutcome"/>
+    /// if it may be in the store.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Bring the standby back, or take it out of <c>synchronous_standby_names</c> on purpose, which
+    /// gives up its copy of every later write. The master then goes on by itself, and the reason goes
+    /// away. A master that nobody writes to notices within about a minute that its store stopped
+    /// confirming.
+    /// </para>
+    /// <para>
+    /// The database may have moved on without this master. If the standby was promoted and another
+    /// master works there, this one stays ready with this reason, and it and its children serve old
+    /// data until somebody closes it. So close the old master before a promotion or right after it. An
+    /// application that must not serve such reads takes the node out of service on this reason.
+    /// </para>
+    /// </remarks>
+    StoreNotConfirming = 14,
 }
