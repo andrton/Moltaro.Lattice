@@ -19,9 +19,9 @@ public sealed class IncompleteRequestChargeTests
     // The structures of a connection on a master that report arrays (HeldInventory.Structures).
     private static readonly string[] ConnectionStructures = ["FrameConnection", "MessageAssembler", "BlockImport", "RootFramer", "TransferBuffer"];
 
-    // The claim expires on the master's clock of delivery: a write the hand-made child never acknowledges,
-    // made before the healthy child connects, so that only the hand-made child has a claim when the clock
-    // moves. The healthy child goes on writing.
+    // The claim expires on the master's clock of delivery: a write the hand-made child, which has confirmed its
+    // load, never acknowledges, made before the healthy child connects, so that only the hand-made child has a
+    // claim when the clock moves. The healthy child goes on writing.
     [Theory]
     [InlineData("reset")]
     [InlineData("claim expiry")]
@@ -41,6 +41,9 @@ public sealed class IncompleteRequestChargeTests
         }, new EngineTestInputs
         {
             DeliveryTime = time,
+
+            // Stands still, so that no silence ends the hand-made child in place of what the case names.
+            ChildSilenceTime = new ControlledTime(),
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
             ObserveMasterRequestFrame = _ => Interlocked.Increment(ref requestFrames),
@@ -55,6 +58,7 @@ public sealed class IncompleteRequestChargeTests
             if (end == "claim expiry")
             {
                 using var loaded = await LoadedPeer.ConnectAsync(master, handshake);
+                await loaded.ConfirmLoadAsync(master);
                 await master.Set("Marked").InsertAsync(MarkedRoot.RecordOf(master.Set("Marked").EntityType, "claimed"));
                 var alone = ConnectionArrays(master);
                 healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!);

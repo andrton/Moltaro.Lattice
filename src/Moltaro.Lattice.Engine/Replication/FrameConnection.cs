@@ -277,6 +277,11 @@ internal sealed class FrameConnection : IDisposable
         _outgoing.ResetWrittenCount();
     }
 
+    // For a master: the deadline of its sends does not count while its child, which has its load, is not Ready.
+    public void SuspendSendDeadline() => _sendDeadline!.Suspend();
+
+    public void ResumeSendDeadline() => _sendDeadline!.Resume();
+
     // Receives the next frame. With a reading, TimeoutException once the time of its wait is up (ReadProgress);
     // without one, it waits until the peer sends or ends the connection. IOException when the peer
     // ended the connection before a whole frame came; LatticeException with ValidationFailed for a frame that is not

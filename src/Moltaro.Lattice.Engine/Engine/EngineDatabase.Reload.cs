@@ -39,13 +39,7 @@ internal sealed partial class EngineDatabase
 
         try
         {
-            var (follower, report) = await LoadAsync(following, parts, master, counts, closing).ConfigureAwait(false);
-            Reach(ReloadStepEnum.CaughtUp);
-
-            PublishLoad(instance, parts, report);
-            Reach(ReloadStepEnum.Published);
-
-            ServeLoad(following, follower, closing);
+            await LoadAsync(following, parts, master, counts, Serve, closing).ConfigureAwait(false);
         }
         catch
         {
@@ -64,6 +58,16 @@ internal sealed partial class EngineDatabase
         // The reads that waited for the load, and then the waits for a position.
         _reloads.End();
         clock.WakeAll();
+
+        void Serve(Follower follower, CatchUpReport report)
+        {
+            Reach(ReloadStepEnum.CaughtUp);
+
+            PublishLoad(instance, parts, report);
+            Reach(ReloadStepEnum.Published);
+
+            ServeLoad(following, follower);
+        }
     }
 
     // From here on no read and no write begins, and the waits for a position go on with the clock of the new load, which
@@ -157,11 +161,11 @@ internal sealed partial class EngineDatabase
     }
 
     // The follower runs also for a child that has closed: it is what ends its connection.
-    private void ServeLoad(FollowingLoop following, Follower follower, CancellationToken closing)
+    private void ServeLoad(FollowingLoop following, Follower follower)
     {
         lock (_stateLock)
         {
-            following.Follow(follower, closing);
+            following.Follow(follower);
 
             if (!_lifecycle.Read().IsClosed)
             {

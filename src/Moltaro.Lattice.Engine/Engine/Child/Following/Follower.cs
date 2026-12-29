@@ -82,8 +82,15 @@ internal sealed class Follower
     // it.
     private ulong _applied;
 
+    // The end of either side of the connection ends the other: the sender cancels it when it ends. So does the close.
+    private readonly CancellationTokenSource _ending;
+
+    // The task of the sender: from LoadEnd on after a load, and from the start of FollowAsync for a child that came back.
+    private Task? _sending;
+
     public Follower(MasterLink link, LoadEndBody end, Forwarder forwarder, InstanceLifecycle lifecycle, PositionClock clock,
-        ReceivedChanges changes, Suspensions suspensions, MemoryBudget budget, LatticeDatabaseOptions options, EngineTestInputs? inputs)
+        ReceivedChanges changes, Suspensions suspensions, MemoryBudget budget, LatticeDatabaseOptions options, EngineTestInputs? inputs,
+        CancellationToken closing)
     {
         _link = link;
         _end = end;
@@ -101,6 +108,7 @@ internal sealed class Follower
         _silenceTimeout = options.PeerSilenceTimeoutInForce;
         _budget = budget;
         _inputs = inputs;
+        _ending = CancellationTokenSource.CreateLinkedTokenSource(closing);
     }
 
     // For the inspection of the tests (EngineDatabase.InspectHeld), between two applications: what the
@@ -113,8 +121,9 @@ internal sealed class Follower
     }
 
     // After a load: applies the transactions after S up to R, which LoadEnd announced
-    // (docs/design/milestone-1-engine-contract.md, "Following the master"), and reports what it applied. A
-    // failure passes through, and the load fails.
+    // (docs/design/milestone-1-engine-contract.md, "Following the master"), and reports what it applied. The
+    // sender gives signs of life meanwhile, and a connection lost for it alone ends the follower once it follows.
+    // A failure passes through, and the load fails: the caller abandons the follower.
     public async Task<CatchUpReport> CatchUpAsync(CancellationToken cancellationToken)
     {
         var started = Stopwatch.GetTimestamp();
@@ -122,30 +131,36 @@ internal sealed class Follower
         var skipped = _changes.SkippedStates;
 
         _forwarder.Generation = _end.Generation;
+        _sending = InstanceWorker.StartHere(() => _sender.RunAsync(_ending, afterLoad: true));
         await using var reading = _link.OpenReading(cancellationToken);
 
-        try
+        while (_applied < _end.Readiness)
         {
-            while (_applied < _end.Readiness)
+            if (!await ApplyNextAsync(reading, ready: false, cancellationToken).ConfigureAwait(false))
             {
-                if (!await ApplyNextAsync(reading, ready: false, cancellationToken).ConfigureAwait(false))
-                {
-                    throw new LatticeException(LatticeErrorEnum.Unavailable, "The master closed before this child had applied the transactions up to its readiness position.");
-                }
+                throw new LatticeException(LatticeErrorEnum.Unavailable, "The master closed before this child had applied the transactions up to its readiness position.");
             }
+        }
 
-            _changes.BuildIndexes();
-        }
-        catch
-        {
-            _changes.DropMissingUpdates();
-            _budget.KeepIdle(null);
-            _assembler.Dispose();
-            _changes.ReleaseTransferBacking();
-            throw;
-        }
+        _changes.BuildIndexes();
 
         return new CatchUpReport(_end.CaptureStart, _end.Readiness, _end.Roots, Stopwatch.GetElapsedTime(started), _changes.AppliedStates - applied, _changes.SkippedStates - skipped);
+    }
+
+    // Instead of FollowAsync, when the load of the child failed or the child closed before it was Ready: the sender ends
+    // first, since it uses what goes after it. The link is left to its owner.
+    public async Task AbandonAsync()
+    {
+        _pending.End();
+        await _ending.CancelAsync().ConfigureAwait(false);
+        await (_sending ?? Task.CompletedTask).ConfigureAwait(false);
+        await _pending.DisposeTimerAsync().ConfigureAwait(false);
+        _ending.Dispose();
+
+        _changes.DropMissingUpdates();
+        _budget.KeepIdle(null);
+        _assembler.Dispose();
+        _changes.ReleaseTransferBacking();
     }
 
     // The writes of the child go to the queue of this connection, before its task has begun (FollowAsync).
@@ -155,14 +170,13 @@ internal sealed class Follower
     // until the child stops following or closes (docs/design/milestone-1-engine-contract.md, "Following the
     // master"). The task ends after everything of the connection. The child keeps its applied position, and a
     // checked live divergence faults it.
-    public async Task FollowAsync(CancellationToken closing)
+    public async Task FollowAsync()
     {
-        // The end of either side of the connection ends the other: the sender cancels it when it ends.
-        using var ending = CancellationTokenSource.CreateLinkedTokenSource(closing);
+        using var ending = _ending;
         await using var reading = new ReadProgress(_inputs?.SilenceTime ?? TimeProvider.System, _silenceTimeout, ending.Token,
             _inputs?.BeforeChildSocketRead, _inputs?.BeforeChildReceiveCompletion, _inputs?.BeforeChildReceiveDecision);
         _inputs?.BeforeChildFollowing?.Invoke();
-        var sending = _sender.RunAsync(ending);
+        var sending = _sending ??= _sender.RunAsync(ending, afterLoad: false);
 
         try
         {

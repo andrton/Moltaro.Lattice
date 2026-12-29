@@ -17,7 +17,7 @@ internal static class Returning
     // the bound: a request that ends within the bound did not end because its time was up.
     public static LatticeDatabaseOptions ChildOptions(Uri address, TimeSpan? shortest = null, TimeSpan? longest = null,
         TimeSpan? openTimeout = null, TimeSpan? synchronization = null, Action<LatticeOperationId>? submitting = null, long? memoryLimit = null,
-        TimeSpan? reloadRead = null) => new()
+        TimeSpan? reloadRead = null, TimeSpan? silence = null) => new()
         {
             DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
@@ -31,6 +31,7 @@ internal static class Returning
             OperationSubmitting = submitting,
             MemoryLimit = memoryLimit,
             ReloadReadTimeout = reloadRead ?? new LatticeDatabaseOptions().ReloadReadTimeout,
+            PeerSilenceTimeout = silence,
         };
 
     public static Task<EngineDatabase> OpenChildAsync(ReturningLink link, EngineTestInputs? inputs = null, TimeSpan? synchronization = null,
@@ -114,6 +115,13 @@ internal static class Returning
     {
         await Eventually.HoldsAsync(() => pass.FromChild.Any(frame => frame.Kind == FrameKindEnum.Applied && TransactionPayload.AppliedOf(frame) >= position.Sequence),
             () => $"The child did not acknowledge the change {position.Sequence}.");
+        await AnsweredAsync(child);
+    }
+
+    // The master took in what the child sent before it asked for this lock, and that its load is applied if it has just
+    // opened: a child says so before it asks for anything.
+    public static async Task AnsweredAsync(ILatticeDatabase child)
+    {
         await using var answered = await child.Locks.AcquireExclusiveAsync("answered").AsTask().WaitAsync(Bound);
     }
 

@@ -31,7 +31,7 @@ public sealed class ChildHeartbeatTests
             SilenceTime = new ControlledTime(),
             BeforeChildSendAdmission = signs.Sending,
         });
-        await PassAnIntervalAsync(silence, signs, relay);
+        await PassAnIntervalAsync(master, silence, signs, relay);
         await signs.CountFromTheLastSendAsync();
         var sent = relay.FromChild;
 
@@ -60,7 +60,7 @@ public sealed class ChildHeartbeatTests
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { ChildSilenceTime = silence });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address), Inputs(signs));
-        await PassAnIntervalAsync(silence, signs, relay);
+        await PassAnIntervalAsync(master, silence, signs, relay);
         await signs.CountFromTheLastSendAsync();
         var sent = relay.FromChild.Count;
         signs.Time.Advance(Interval - Tick);
@@ -131,14 +131,14 @@ public sealed class ChildHeartbeatTests
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { ChildSilenceTime = silence });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address), Inputs(signs));
-        await MasterWaitsAsync(silence);
+        await Acknowledged.FirstAsync(master);
         var acknowledged = Assert.Single(Acknowledged.By(relay));
         await using var held = await child.Locks.AcquireExclusiveAsync(LockWire.Team).AsTask().WaitAsync(Bound);
         var position = master.Position;
 
         for (var interval = 1; interval <= 15; interval++)
         {
-            await PassAnIntervalAsync(silence, signs, relay);
+            await PassAnIntervalAsync(master, silence, signs, relay);
             Assert.Equal(interval, Heartbeats(relay));
         }
 
@@ -178,7 +178,7 @@ public sealed class ChildHeartbeatTests
 
         for (var interval = 1; interval <= 6; interval++)
         {
-            await PassAnIntervalAsync(silence, signs, relay);
+            await PassAnIntervalAsync(master, silence, signs, relay);
         }
 
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
@@ -202,13 +202,13 @@ public sealed class ChildHeartbeatTests
         await MasterWaitsAsync(silence);
         using var stopped = child.SuspendApplying();
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
-        await PassAnIntervalAsync(silence, signs, relay);
+        await PassAnIntervalAsync(master, silence, signs, relay);
         await Eventually.HoldsAsync(() => delivery.TimersDueIn(options.SlowPeerTimeout) == 1 && delivery.ArmedTimers == 1,
             "The master does not count the age of the change alone.");
 
         delivery.Advance(options.SlowPeerTimeout - Tick);
         delivery.DeliverDueTimers();
-        await PassAnIntervalAsync(silence, signs, relay);
+        await PassAnIntervalAsync(master, silence, signs, relay);
         Assert.True(master.Counters.PendingDeliveryBytes > 0);
 
         delivery.Advance(Tick);

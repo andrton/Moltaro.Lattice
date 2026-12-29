@@ -4,7 +4,7 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Child.Forwarding;
 
-// The only writer to the child's socket once it is following. Send the
+// The only writer to the child's socket once it has its load or came back. Send the
 // newest Applied before each request frame or on its own when idle, and a
 // Heartbeat once nothing was sent for the interval the master asked for.
 // PendingRequests owns queue order, reply matching and the deadlines, that of each send included.
@@ -52,7 +52,8 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
 
     // Either loop can end the link. End pending requests before waiting
     // for the other loop, which may be paused for memory or application.
-    public async Task RunAsync(CancellationTokenSource ending)
+    // After a load it begins with a sign of life, for which the master waits from then on.
+    public async Task RunAsync(CancellationTokenSource ending, bool afterLoad)
     {
         var token = ending.Token;
         try
@@ -63,10 +64,15 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
             await using var timer = PeerDeadline.CreateTimer(_time, static state => ((PendingRequests)state!).Wake(), pending);
             _lastSent = _time.GetTimestamp();
             pending.Start(ending);
+            if (afterLoad)
+            {
+                await SendHeartbeatAsync(token).ConfigureAwait(false);
+            }
+
             while (!token.IsCancellationRequested)
             {
                 var signal = pending.Signal();
-                if (pending.TakeNext(out var request) is { } call)
+                if (TakeNext(out var request) is { } call)
                 {
                     try
                     {
@@ -97,8 +103,7 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
                     }
                     else
                     {
-                        link.Connection.Add(FrameKindEnum.Heartbeat, 0, []);
-                        await FlushAsync(final: false, token).ConfigureAwait(false);
+                        await SendHeartbeatAsync(token).ConfigureAwait(false);
                     }
                 }
             }
@@ -112,6 +117,19 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
             pending.End();
             await ending.CancelAsync().ConfigureAwait(false);
         }
+    }
+
+    // Null also until the child has said that it is Ready: no request goes to the master before that.
+    private ForwardedCall? TakeNext(out LockRequest? request)
+    {
+        request = null;
+        return Volatile.Read(ref _applied) < 0 ? null : pending.TakeNext(out request);
+    }
+
+    private ValueTask SendHeartbeatAsync(CancellationToken cancellationToken)
+    {
+        link.Connection.Add(FrameKindEnum.Heartbeat, 0, []);
+        return FlushAsync(final: false, cancellationToken);
     }
 
     private async ValueTask SendAsync(ForwardedCall call, CancellationToken cancellationToken)

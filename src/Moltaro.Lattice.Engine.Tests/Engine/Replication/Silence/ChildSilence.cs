@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -42,13 +43,32 @@ internal static class ChildSilence
         SynchronizationTimeout = Bound,
     };
 
-    // The master waits for the next byte of so many children, each wait begun at the present time of its clock. A child
-    // that has just opened owes an Applied, which begins the first wait: wait here before its first request too, or that
-    // Applied can come after the request. The wait before a send of a child stands until the master has taken it: call
-    // this once a reply or the like shows that it has, or after a send at a later time than the one before it.
+    // The master waits for the next byte of so many children, each wait begun at the present time of its clock; the first
+    // begins at the end of the load of a child. The wait before a send of a child stands until the master has taken it:
+    // call this once a reply or the like shows that it has, or after a send at a later time than the one before it. A
+    // child that has just opened owes an Applied, which it sends before any request.
     internal static Task MasterWaitsAsync(ControlledTime silence, int children = 1) =>
         Eventually.HoldsAsync(() => silence.TimersDueIn(SilenceTimeout) == children,
             () => $"The master waits with a deadline {SilenceTimeout} from now for the next byte of {silence.TimersDueIn(SilenceTimeout)} children, not of {children}.");
+
+    // The same, once the master has taken so many frames from all its children, from their Hello on.
+    internal static async Task MasterHasReadAsync(EngineDatabase master, ControlledTime silence, ulong frames, int children = 1)
+    {
+        await Eventually.HoldsAsync(() => ConnectionProbe.Taken(master) == frames, () => $"The master took {ConnectionProbe.Taken(master)} frames of its children, not {frames}.");
+        await MasterWaitsAsync(silence, children);
+    }
+
+    // The master has read the first Applied of each of these children, which are made by hand and all it serves.
+    internal static async Task ConfirmTheirLoadsAsync(EngineDatabase master, ControlledTime silence, params LoadedPeer[] children)
+    {
+        foreach (var child in children)
+        {
+            await child.Peer.SendAppliedAsync(master.Position.Sequence);
+        }
+
+        await Acknowledged.FirstAsync(master);
+        await MasterHasReadAsync(master, silence, children.Aggregate(0UL, (sum, child) => sum + child.Peer.NextStreamSequence - 1), children.Length);
+    }
 
     // The time a wait of the master has left passes but for a tick, and the wait goes on.
     internal static void PassAllButATick(ControlledTime silence, TimeSpan left)
@@ -64,10 +84,11 @@ internal static class ChildSilence
         silence.DeliverDueTimers();
     }
 
-    // An interval passes on the master and then on its one child, which has sent the master all it owes: the child sends
-    // one heartbeat, and the wait of the master begins again with it.
-    internal static async Task PassAnIntervalAsync(ControlledTime masterSilence, SignsOfLife child, FrameRelay relay)
+    // An interval passes on the master and then on its one child, which is ready and has sent the master all it owes, or
+    // sends its first Applied now: the child sends one heartbeat, and the wait of the master begins again with it.
+    internal static async Task PassAnIntervalAsync(EngineDatabase master, ControlledTime masterSilence, SignsOfLife child, FrameRelay relay)
     {
+        await Acknowledged.FirstAsync(master);
         await MasterWaitsAsync(masterSilence);
         await child.CountFromTheLastSendAsync();
         var sent = relay.FromChild.Count;
@@ -80,7 +101,9 @@ internal static class ChildSilence
         Assert.Equal(FrameKindEnum.Heartbeat, Assert.Single(relay.FromChild.Skip(sent)).Kind);
     }
 
-    internal static int Heartbeats(FrameRelay relay) => relay.FromChild.Count(frame => frame.Kind == FrameKindEnum.Heartbeat);
+    // Those of the ready child: what comes before its first Applied is of its load.
+    internal static int Heartbeats(FrameRelay relay) =>
+        relay.FromChild.SkipWhile(frame => frame.Kind != FrameKindEnum.Applied).Count(frame => frame.Kind == FrameKindEnum.Heartbeat);
 
     // The master runs so many connections: every other one has ended.
     internal static Task MasterServesAsync(EngineDatabase master, int children) =>

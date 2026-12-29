@@ -163,6 +163,8 @@ internal static class ReplicationNodes
     // because disconnecting also releases the pending bytes.
     public static async Task WaitForAcknowledgementAsync(EngineDatabase master, ControlledTime? childDelivery = null)
     {
+        // Right after a load nothing is pending although the child has confirmed nothing.
+        await Acknowledged.FirstAsync(master);
         var delivery = master.Parts!.Delivery;
         await Eventually.HoldsAsync(() =>
         {

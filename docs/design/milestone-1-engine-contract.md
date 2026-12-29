@@ -739,7 +739,8 @@ buffer under protection against reclamation and releases that protection
 before any network wait. The master never waits for a child's acknowledgement
 to publish a write. A child that loses its connection keeps its claim within
 the same limits and goes on from its position once it is back. A child that exceeds the
-byte or age limit loses its claim and needs a full load. An already open child can serve local reads at
+byte or age limit loses its claim and needs a full load; while a child loads, no age counts
+against it. An already open child can serve local reads at
 its last applied position. A wait for a later position cannot succeed
 there until it catches up. PostgreSQL is never a child catch-up source.
 See [the tail of the children](#the-tail-of-the-children) for ownership
@@ -1054,7 +1055,7 @@ or the master closes. What it leaves depends on how it ended:
   closes, and by a reset when it lost its master and will come back.
 - After every other end, a reset, a silence or a failure, the child may come back. In the
   hold that ends the registration its cursor becomes its claim on the changes it has not
-  confirmed. A child that was still loading leaves none.
+  confirmed. A child to which the load was not yet sent whole leaves none.
 - Linux tells a process of a lost connection once, through the send or the receive that asks
   first, and the other one then finds the end of the stream or a closed connection. There a send
   that failed by a loss outweighs the end the receiver read; after an end in order it fails only
@@ -1114,15 +1115,21 @@ would give a silent connection as long. OpenTimeout bounds the wait for a turn a
 for the memory of a load (step 3). SlowPeerTimeout bounds a
 master's stalled send, including a refusal, schema, base data or a reply
 when no change is pending. A positive socket send restarts that interval.
-It cannot extend the time to confirm application. `PeerSilenceTimeout`
+It cannot extend the time to confirm application. A child that builds its
+indexes reads nothing, so a send to it can stand still for as long as that
+takes. Therefore the bound rests from LoadEnd until the first Applied of a
+child that loads (PeerDeadline.Suspend); a send that stands still then has the
+whole interval again. The bound of a close counts on.
+
+`PeerSilenceTimeout`
 bounds each wait for the next byte of a child in the stream (ReadProgress, by
 the rules of [the child's own wait](#following-the-master)): every byte starts
 it again, and only the time in which the master waits for bytes counts, not a
-pause of the reading and not the work on what was read. For a child that loads, the first wait it
-bounds is the one after the child's first frame; for one that comes back, whose indexes are
-built, it is the first wait of the stream. A child sends nothing while it
-builds its indexes and catches up; until that frame it holds no lock and no
-request, and the first change it does not confirm ends it. While a request of the child is not
+pause of the reading and not the work on what was read. The first wait begins with
+the stream; for a child that loads that is when the system has taken LoadEnd. The
+child gives its first sign of life when it has read LoadEnd, so what the sockets still
+hold of the load, up to several MiB, has to reach it within that time. A path below about
+1 Mbit/s needs more than the default of 30 seconds. While a request of the child is not
 whole, the end of [the time its call has left](#the-requests-of-a-child-on-the-master) bounds
 the same wait, whichever comes first. At the timeout the
 connection is reset, and everything follows as on any loss. The child has its
@@ -1136,8 +1143,11 @@ wake. A reply for another child can wake the shared signal but cannot
 restart this connection's interval. A timed wait detaches from that signal
 on timeout or cancellation. Send and shutdown deadlines apply as usual.
 
-The sender of a Ready child does the same for its master, between whole
-requests (ChildSender). It waits neither for the application of a change nor
+The sender of a child does the same for its master, between whole requests
+(ChildSender). After a load it starts at LoadEnd with a heartbeat at once, so
+that the child gives signs of life while it catches up and builds its indexes,
+however long that takes; it sends no request before the child is Ready. It waits
+neither for the application of a change nor
 for memory, so a child that pauses there still gives its signs of life. One
 timer for the connection wakes it. The sender sets it before each wait, for
 what is left of the interval since the last send, so no wait makes a timer.
@@ -1461,12 +1471,14 @@ The sender cannot prolong retention by sending more bytes. Interrupt
 evicted connections after releasing the writes lock. No write waits for
 a peer. Such a child comes back by [loading again](#loading-again).
 
-A child that loads confirms nothing before it is Ready. Everything published since its start
-position S therefore counts against both limits for the whole load, which ends with the build of
-its indexes, and a load that takes longer than SlowPeerTimeout while the application writes is
-given up although it goes on. The child could confirm the changes it has applied before it builds
-its indexes, which would leave only that build under the limits. That is a possible later step
-and is not built.
+**A child that loads** can confirm nothing before it is Ready, and how long that takes depends on
+the database and not on the child's health. So from the registration of its capture until its first
+Applied no age counts against it (DeliveryCursor.Loading), and the timer does not watch it. The
+bytes published since its start position S count all the time, and PendingDeliveryByteLimit alone
+bounds them. A child that has died or stands still is ended by the deadline of a send while the roots
+are sent, and by its [silence](#a-connection-on-the-master) from LoadEnd on. The first
+Applied starts the age of everything it has not confirmed. So a child for which far more than the
+default limit was held has to receive and apply all of that within SlowPeerTimeout after it is Ready.
 
 To make a load shorter, look at the build of the indexes first: about four fifths of a load passed
 between the end of the data and Ready, 0.43 of 0.56 s with 121,000 entities and 4.3 of 5.4 s with
@@ -1482,7 +1494,8 @@ confirmed, and holds the changes after it as any child does, within the same two
 age is that of the oldest change it lacks, as long as it lacks one: when a write comes after
 the loss, the claim ends SlowPeerTimeout after that write. A claim that lacks nothing ends
 SlowPeerTimeout after its loss, so that a master nobody writes to does not keep it for
-good. The claim is made and the child taken out of the group in one hold of the lock of the
+good. For a child lost between LoadEnd and its first Applied the age counts from the loss. The
+claim is made and the child taken out of the group in one hold of the lock of the
 writes: no write is published between the two.
 
 A claim belongs to the instance that left it, which says its number in its Hello. An
@@ -1648,7 +1661,7 @@ after take ends the link. Further sends stop, even retries after a short
 send. Ending the link also interrupts the follower's waits for capacity
 and permission to apply.
 
-**The send deadline.** Every send of a Ready child, including a lock
+**The send deadline.** Every send of a child that has its load, including a lock
 request or a standalone Applied, has the child's `SlowPeerTimeout` from the start of each part
 the socket is given, so each part the socket takes starts it again. When
 it passes, the link ends with `ConnectionLost`, or `WriteTimeout` when a
@@ -1691,12 +1704,14 @@ sends it over the new one.
 `Engine/Child/Following/Follower.cs`: how a child receives the transactions after
 `LoadEnd`, applies them and tells the master what it has applied.
 
-**Before Ready (CatchUpAsync).** The transactions of (S, R] are applied in their order, each
+**Before Ready (CatchUpAsync).** The sender of the child starts first, for the signs of life the
+master waits for from LoadEnd on. The transactions of (S, R] are applied in their order, each
 received within OpenTimeout, as every part of a load is: the open of the child waits for
 them. At R, ReceivedChanges checks that committed Deletes resolved all missing update
 targets and checks the unique indexes. Then the child becomes Ready at R. Before R the
 mixed state of the copy and the stream is private to the load, so nothing has been
-acknowledged.
+acknowledged. A load that ends in between ends the sender and waits for it, and only then
+gives back the buffers and the connection the sender uses (AbandonAsync).
 
 **After Ready (FollowAsync).** The child acknowledges R, then applies every transaction as it
 comes and, whenever no more of the stream has arrived whole and it is about to read more,
@@ -2380,8 +2395,8 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
 | Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps the pieces of the buffer of transactions of several frames, as many as the largest transaction it applied took, charged to the child until it needs memory for its stream or for a write, a lookup or a lock request of its own (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
-| Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, stalled sends and shutdown on the master, a third of it the Hello of a new connection there, and each forwarded write and every send of a Ready child, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
-| Silence of a peer | Each node uses its own `PeerSilenceTimeout`, by default 30 s on a master and 20 s on a child, three milliseconds through one day inclusive: a Ready child for its master, a master for each child from its first frame after the load. The peer sends a `Heartbeat` after a third of it without a send. |
+| Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, except that of a child that loads, stalled sends and shutdown on the master, a third of it the Hello of a new connection there, and each forwarded write and every send of a child that has its load, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
+| Silence of a peer | Each node uses its own `PeerSilenceTimeout`, by default 30 s on a master and 20 s on a child, three milliseconds through one day inclusive: a Ready child for its master, a master for each child from the end of its load on. The peer sends a `Heartbeat` after a third of it without a send. |
 | Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |
 | Pauses between the attempts of a child to reach its master | `ShortestReconnectPause`, 100 ms by default, doubled after each attempt up to `LongestReconnectPause`, 5 s by default. An open tries until `OpenTimeout` has passed, a child that has been Ready until it closes. After an answer that a person has to mend every pause is the longest |
 | Pauses of a child that waits for memory | 100 ms doubled up to 5 s, constants; freed memory ends a pause. A master accepts again 100 ms after its listening socket failed, a constant |

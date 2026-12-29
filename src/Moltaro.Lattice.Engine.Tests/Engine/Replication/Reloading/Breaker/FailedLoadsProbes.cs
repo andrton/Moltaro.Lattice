@@ -9,7 +9,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.Breaker;
 
 // Probes against "a load that failed leaves nothing behind", over hundreds of them that fail by a defect of the child, a wrong
-// byte or a lost connection, while the application keeps what it began before the first of them.
+// byte or a lost connection, while the application keeps what it began before the first of them. The defect comes at the
+// beginning of the loads, or after the build, when the child already gives signs of life.
 public sealed class FailedLoadsProbes(ITestOutputHelper output)
 {
     // Raised by hand for a long run.
@@ -23,10 +24,12 @@ public sealed class FailedLoadsProbes(ITestOutputHelper output)
 
     [Fact]
     public async Task Hundreds_of_loads_that_failed_leave_nothing_in_the_child_or_in_its_master() => output.WriteLine(await TestApplication.RunAloneAsync(
-        $"{typeof(FailedLoadsProbes).FullName}.{nameof(Hundreds_of_loads_that_failed_leave_nothing_in_a_process_where_nothing_else_runs)}", cases: 1, TimeSpan.FromMinutes(10)));
+        $"{typeof(FailedLoadsProbes).FullName}.{nameof(Hundreds_of_loads_that_failed_leave_nothing_in_a_process_where_nothing_else_runs)}", cases: 2, TimeSpan.FromMinutes(10 + (Loads / 100))));
 
-    [Fact(Explicit = true)]
-    public async Task Hundreds_of_loads_that_failed_leave_nothing_in_a_process_where_nothing_else_runs()
+    [Theory(Explicit = true)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Hundreds_of_loads_that_failed_leave_nothing_in_a_process_where_nothing_else_runs(bool afterTheBuild)
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
         {
@@ -39,7 +42,7 @@ public sealed class FailedLoadsProbes(ITestOutputHelper output)
         }, new EngineTestInputs { IndexSeed = IndexSeeds.Fixed });
         await ReloadSchema.WriteRoundAsync(master, 1);
         await WriteAsync(master);
-        var memory = new FailingRequests(new Random(Seed));
+        var memory = new FailingRequests(new Random(Seed), afterTheBuild);
         await using var link = FailingLink.Start(master.ListenUri!, Seed, TimeSpan.FromMilliseconds(30), damages: true);
         await using var child = await ReplicationNodes.OpenChildAsync(
             Returning.ChildOptions(link.Address, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(2)),
@@ -56,7 +59,7 @@ public sealed class FailedLoadsProbes(ITestOutputHelper output)
         var few = await FailAsync(WarmUp);
         var many = await FailAsync(Loads);
 
-        output.WriteLine($"Seed {Seed}: {memory.Failures} loads failed by a defect, {link.Connections} connections; after the first {WarmUp} {few}, and after {Loads} more {many}.");
+        output.WriteLine($"Seed {Seed}: {memory.Failures} loads failed by a defect {(afterTheBuild ? "after the build" : "at their beginning")}, {link.Connections} connections; after the first {WarmUp} {few}, and after {Loads} more {many}.");
         Assert.Equal((few.Native, few.Child, few.Master), (many.Native, many.Child, many.Master));
 
         // The runtime makes and drops some of its own, and what a load leaves is there for each of them: 80 loads added 11 handles

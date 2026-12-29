@@ -128,11 +128,11 @@ public sealed class LatticeDatabaseOptions
     /// while it loads, to receive the next byte of the database: the load ends when the child waits
     /// this long and no byte arrives. A load that keeps arriving is not ended by this timeout, however
     /// slowly or long it arrives; the cancellation token of the open call bounds the whole open. The
-    /// master has a limit of its own for a long load, as the remarks say. Time the child spends on
-    /// what it has received is not part of the wait, and a byte has arrived once it reaches the
-    /// child's machine, even when the child is too busy to read it in time. 30 seconds by default;
-    /// finite and positive. A child that waits for a turn to load starts this time again each time a
-    /// turn frees (<see cref="ConcurrentChildLoadLimit"/>).
+    /// master sets no time for the whole load either: it limits how much is written meanwhile, as the
+    /// remarks say. Time the child spends on what it has received is not part of the wait, and a byte
+    /// has arrived once it reaches the child's machine, even when the child is too busy to read it in
+    /// time. 30 seconds by default; finite and positive. A child that waits for a turn to load starts
+    /// this time again each time a turn frees (<see cref="ConcurrentChildLoadLimit"/>).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -154,10 +154,8 @@ public sealed class LatticeDatabaseOptions
     /// fail its open.
     /// </para>
     /// <para>
-    /// If a load takes longer than the <see cref="SlowPeerTimeout"/> of the master while the application
-    /// writes, the master ends it, because the child confirms no change before it is ready. Raise
-    /// <see cref="SlowPeerTimeout"/> on the master for such a database, and
-    /// <see cref="OperationRetention"/> with it.
+    /// The whole load may take longer than this, however long, also while the application writes. What is
+    /// written meanwhile has to fit within the <see cref="PendingDeliveryByteLimit"/> of the master.
     /// </para>
     /// <para>
     /// Ending a call to the store of a Durable master can take the provider longer than this time; its
@@ -301,7 +299,14 @@ public sealed class LatticeDatabaseOptions
     /// keeps nothing more for it. The child still serves local reads that may be stale, and
     /// reports <see cref="LatticeStatusReasonEnum.ReloadRequired"/> once its master has told it. It
     /// then loads the database again by itself. The time limit in <see cref="SlowPeerTimeout"/>
-    /// still applies.
+    /// applies too, but not while a child loads: what is kept for it then has only this limit.
+    /// </para>
+    /// <para>
+    /// If you raise the limit far, a child can have that much to receive and apply when it becomes ready.
+    /// It has to manage that within the <see cref="SlowPeerTimeout"/> of the master, or it is disconnected
+    /// and may have to load again: 1 GiB in 30 seconds takes about 300 Mbit/s. If your network is slower
+    /// than that, but still carries more than your application writes, raise <see cref="SlowPeerTimeout"/>
+    /// on the master too.
     /// </para>
     /// <para>
     /// A child that lost its connection keeps its place within the same two limits, so it can go on
@@ -367,14 +372,19 @@ public sealed class LatticeDatabaseOptions
     /// time if it leaves a change unconfirmed, whichever comes first.
     /// </para>
     /// <para>
+    /// A child that loads the database can confirm no change before it is ready, so until then no change
+    /// is too old for it, however long the load takes. <see cref="PendingDeliveryByteLimit"/> bounds what
+    /// is kept for it, and the master still gives it up when it takes no data or falls silent. Once it is
+    /// ready, it has this time to confirm everything that was published meanwhile.
+    /// </para>
+    /// <para>
     /// A child introduces itself to its master as soon as it is connected. The master disconnects
     /// a new connection that has not done so within a third of this time, 10 seconds by default.
     /// </para>
     /// <para>
-    /// Allow more time if children regularly need longer to apply a large write, or to load the
-    /// database while the application writes: a child confirms no change before it is ready. This
-    /// can delay shutdown and keep changes in memory longer. The byte limit in
-    /// <see cref="PendingDeliveryByteLimit"/> still applies.
+    /// Allow more time if children regularly need longer to apply a large write, or to receive and
+    /// apply what was kept for them while they loaded. This can delay shutdown and keep changes in
+    /// memory longer. The byte limit in <see cref="PendingDeliveryByteLimit"/> still applies.
     /// </para>
     /// <para>
     /// The master keeps the changes of a child that lost its connection for this long too, counted
@@ -389,8 +399,9 @@ public sealed class LatticeDatabaseOptions
     /// behind its master the stream of a child can be; and the child's value, how long its write
     /// can take to reach the master. Keep that sum within the master's
     /// <see cref="OperationRetention"/>: three minutes against fifteen with the defaults. Raise
-    /// <see cref="OperationRetention"/> with either value. Beyond it, a write through a child can
-    /// reach the master after the window of its ID has ended; it is then refused with
+    /// <see cref="OperationRetention"/> when the two values together are longer than the 13 minutes
+    /// that its default leaves them. Beyond it, a write through a child can reach the master after
+    /// the window of its ID has ended; it is then refused with
     /// <see cref="LatticeErrorEnum.OperationExpired"/> and never executed.
     /// </para>
     /// <para>
@@ -547,6 +558,11 @@ public sealed class LatticeDatabaseOptions
     /// <see cref="ILatticeDatabase.WaitForPositionAsync"/> before it reads, which holds no thread.
     /// </para>
     /// <para>
+    /// Keep the value well below both timeouts of the master, its <see cref="PeerSilenceTimeout"/> and its
+    /// <see cref="SlowPeerTimeout"/>: reads that hold every thread hold back the load and its heartbeats too,
+    /// and the master can then give the child up, so that it loads again and again.
+    /// </para>
+    /// <para>
     /// <see cref="Validate"/> and opening refuse a negative value and one above one day with
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> on either role.
     /// </para>
@@ -567,10 +583,16 @@ public sealed class LatticeDatabaseOptions
     /// need not agree. Every byte that arrives starts the wait again, even in the middle of a
     /// message. A byte has arrived once it reaches this machine, even when this instance is too busy
     /// to read it. Time in which this instance does not read, because it applies changes or waits
-    /// for memory, is not part of the wait. The wait begins once the child is ready; opening uses
-    /// <see cref="OpenTimeout"/>. A heartbeat does not extend the time a child has to confirm a
+    /// for memory, is not part of the wait. A heartbeat does not extend the time a child has to confirm a
     /// change or a write under <see cref="SlowPeerTimeout"/>, nor a wait under
     /// <see cref="SynchronizationTimeout"/>.
+    /// </para>
+    /// <para>
+    /// A child waits in this way once it is ready; its load uses <see cref="OpenTimeout"/>. A master begins
+    /// once it has sent the last of the data that a child loads, and the child gives signs of life from
+    /// then on while it builds its indexes. Up to several MiB of that data can still be on their way at
+    /// that moment and have to arrive within this time. Raise it on a master whose children load over a
+    /// path slower than about 1 Mbit/s.
     /// </para>
     /// <para>
     /// When the time has passed, a child disconnects with
@@ -666,9 +688,16 @@ public sealed class LatticeDatabaseOptions
     /// that has been admitted is never refused as expired before its outcome, however long it
     /// waits. A write through a child is admitted within its deadlines while the sum of the child's
     /// <see cref="SlowPeerTimeout"/>, the master's and two minutes stays within this window, as
-    /// <see cref="SlowPeerTimeout"/> explains; raise this window with either. Beyond it, a write
-    /// that reaches the master after the window of its ID is refused with
+    /// <see cref="SlowPeerTimeout"/> explains; raise this window when the sum no longer fits. Beyond
+    /// it, a write that reaches the master after the window of its ID is refused with
     /// <see cref="LatticeErrorEnum.OperationExpired"/> and never executed.
+    /// </para>
+    /// <para>
+    /// The same can happen to a write through a child that has only just become ready, when it built its
+    /// indexes for longer than about 12 minutes with the defaults: until it has caught up, its new IDs are
+    /// as old as the data it loaded, also that of a write submitted again at once. Submit the write as a
+    /// new one after a short pause, or on the master. Raise this window well above that time if such
+    /// builds are usual.
     /// </para>
     /// <para>
     /// Extend this window when a caller needs more time to recover a lost reply. A longer

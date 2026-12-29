@@ -13,6 +13,7 @@ internal sealed class PeerDeadline(TimeProvider time, TimeSpan interval, Action 
     private ITimer? _timer;
     private long _start;
     private bool _pending;
+    private bool _suspended;
 
     // The delay of a timer, a timed wait or a token for the time left to a deadline: zero once the deadline has passed,
     // otherwise the time left and at least a millisecond. A timer may still wake early, by up to a millisecond on the
@@ -50,9 +51,38 @@ internal sealed class PeerDeadline(TimeProvider time, TimeSpan interval, Action 
         }
     }
 
+    // No time counts against a send, one that is pending or one that begins meanwhile, until Resume. The grace of the owner
+    // counts on.
+    public void Suspend()
+    {
+        lock (_gate)
+        {
+            _suspended = true;
+        }
+    }
+
+    // A pending send has the whole interval from here on.
+    public void Resume()
+    {
+        lock (_gate)
+        {
+            _suspended = false;
+            if (_pending)
+            {
+                _start = time.GetTimestamp();
+                Arm();
+            }
+        }
+    }
+
     // Timer creation or registration itself can consume the interval.
     private void Arm()
     {
+        if (_suspended)
+        {
+            return;
+        }
+
         var left = interval - time.GetElapsedTime(_start);
         _timer!.Change(TimerDelay(left), Timeout.InfiniteTimeSpan);
     }
@@ -68,7 +98,7 @@ internal sealed class PeerDeadline(TimeProvider time, TimeSpan interval, Action 
         lock (_gate)
         {
             var now = time.GetTimestamp();
-            if (_pending && time.GetElapsedTime(_start, now) < interval && graceExpired?.Invoke(now) != true)
+            if (_pending && (_suspended || time.GetElapsedTime(_start, now) < interval) && graceExpired?.Invoke(now) != true)
             {
                 if (progress)
                 {
@@ -98,7 +128,7 @@ internal sealed class PeerDeadline(TimeProvider time, TimeSpan interval, Action 
     {
         lock (_gate)
         {
-            if (!_pending)
+            if (!_pending || _suspended)
             {
                 return;
             }

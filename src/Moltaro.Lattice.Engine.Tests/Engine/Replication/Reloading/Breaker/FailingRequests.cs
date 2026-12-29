@@ -3,10 +3,10 @@ using Moltaro.Lattice.Storage.Allocation;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading.Breaker;
 
-// The native memory of a child each of whose loads fails by a defect at one of its first requests, from its first reload
-// until it is stopped. The segments of the child have to be small, so that each load asks more often. The child asks under its
-// lock of the writes.
-internal sealed class FailingRequests(Random random) : NativeAllocator
+// The native memory of a child each of whose loads fails by a defect, from its first reload until it is stopped: at one of the
+// first requests of the load, or once it has the whole database and says already that it lives. The segments of the child have
+// to be small, so that each load asks more often. The child asks under its lock of the writes.
+internal sealed class FailingRequests(Random random, bool afterTheBuild = false) : NativeAllocator
 {
     private const int LatestRequest = 3;
 
@@ -40,21 +40,28 @@ internal sealed class FailingRequests(Random random) : NativeAllocator
         return held;
     }
 
-    public void Reach(ReloadStepEnum step) => _isLoading = step switch
+    public void Reach(ReloadStepEnum step)
     {
-        ReloadStepEnum.Freed => true,
-        ReloadStepEnum.Published => false,
-        _ => _isLoading,
-    };
+        switch (step)
+        {
+            case ReloadStepEnum.Freed:
+                _isLoading = true;
+                break;
+            case ReloadStepEnum.CaughtUp when _failing && afterTheBuild:
+                Fail();
+                break;
+            case ReloadStepEnum.Published:
+                _isLoading = false;
+                break;
+        }
+    }
 
     public override nint Allocate(int size)
     {
-        if (_failing && _isLoading && --_untilFailure < 0)
+        if (_failing && _isLoading && !afterTheBuild && --_untilFailure < 0)
         {
             _untilFailure = random.Next(LatestRequest);
-            Interlocked.Increment(ref _failures);
-            Interlocked.Exchange(ref _hold, null)?.Hold();
-            throw new InvalidOperationException("A defect of the child.");
+            Fail();
         }
 
         var memory = base.Allocate(size);
@@ -66,5 +73,12 @@ internal sealed class FailingRequests(Random random) : NativeAllocator
     {
         Interlocked.Decrement(ref _outstanding);
         base.Free(memory);
+    }
+
+    private void Fail()
+    {
+        Interlocked.Increment(ref _failures);
+        Interlocked.Exchange(ref _hold, null)?.Hold();
+        throw new InvalidOperationException("A defect of the child.");
     }
 }

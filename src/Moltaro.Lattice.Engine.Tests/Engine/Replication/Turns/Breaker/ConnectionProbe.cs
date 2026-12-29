@@ -55,6 +55,10 @@ internal static class ConnectionProbe
 
     public static int Unread(FrameConnection frames) => PlaceOf(frames, "_end") - PlaceOf(frames, "_start");
 
+    // How many frames the master has taken, over every connection the listener runs.
+    public static ulong Taken(EngineDatabase master) =>
+        Connections(master).Aggregate(0UL, (sum, connection) => sum + (ulong)typeof(FrameConnection).GetField("_expected", Private)!.GetValue(Frames(connection))! - 1);
+
     // Whether some connection of the listener has ended (ChildConnection._ended).
     public static bool AnyEnded(EngineDatabase master) =>
         Connections(master).Any(connection => (bool)typeof(ChildConnection).GetField("_ended", Private)!.GetValue(connection)!);
@@ -84,9 +88,36 @@ internal static class ConnectionProbe
         var tail = master.Parts!.Delivery!;
         lock (tail.Writes)
         {
-            return ((List<DeliveryCursor>)typeof(DeliveryTail).GetField("_cursors", Private)!.GetValue(tail)!).Any(cursor => cursor.UnreadSince is not null);
+            return CursorsOf(tail).Any(cursor => cursor.UnreadSince is not null);
         }
     }
+
+    // What the tail holds for each child, connected or lost: how far the child has confirmed, and how far it was sent.
+    public static IReadOnlyList<(ulong Acknowledged, ulong Sent, bool Loads, bool IsLost)> Places(EngineDatabase master)
+    {
+        var tail = master.Parts!.Delivery!;
+        lock (tail.Writes)
+        {
+            return [.. CursorsOf(tail).Select(cursor => (cursor.Acknowledged, cursor.Sent, cursor.Loading, cursor.LostAt is not null))];
+        }
+    }
+
+    // Whether some child still loads for the master: no age counts against it, or the deadline of its sends rests, which
+    // goes on just after the age does (ChildConnection.Acknowledge).
+    public static bool AnyLoads(EngineDatabase master) =>
+        Places(master).Any(place => place.Loads) || Connections(master).Any(connection => Rests(DeadlineOf(Frames(connection))));
+
+    // Under the lock of the deadline, which holds it until its timer is armed again.
+    private static bool Rests(PeerDeadline deadline)
+    {
+        lock ((Lock)typeof(PeerDeadline).GetField("_gate", Private)!.GetValue(deadline)!)
+        {
+            return (bool)typeof(PeerDeadline).GetField("_suspended", Private)!.GetValue(deadline)!;
+        }
+    }
+
+    private static PeerDeadline DeadlineOf(FrameConnection frames) =>
+        (PeerDeadline)typeof(FrameConnection).GetField("_sendDeadline", Private)!.GetValue(frames)!;
 
     // Every weak reference is dead after a full collection.
     public static void ExpectCollected(List<WeakReference> weak, TimeSpan? bound = null)
@@ -104,6 +135,10 @@ internal static class ConnectionProbe
 
         Assert.All(weak, reference => Assert.False(reference.IsAlive, $"A {reference.Target?.GetType().Name} of an ended connection is still reachable."));
     }
+
+    // Under the lock of the writes.
+    private static List<DeliveryCursor> CursorsOf(DeliveryTail tail) =>
+        (List<DeliveryCursor>)typeof(DeliveryTail).GetField("_cursors", Private)!.GetValue(tail)!;
 
     private static int PlaceOf(FrameConnection frames, string field) =>
         (int)typeof(FrameConnection).GetField(field, Private)!.GetValue(frames)!;

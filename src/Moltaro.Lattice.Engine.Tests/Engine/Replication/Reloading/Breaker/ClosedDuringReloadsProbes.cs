@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Child.Following;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites.Breaker;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.TestSupport.Lanes;
@@ -23,6 +24,9 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
     // Far above what a close takes here, and below every timeout of the child that could end it instead.
     private static readonly TimeSpan CloseBound = TimeSpan.FromSeconds(20);
 
+    // Of the master, for a child that follows, where a load stops for longer.
+    private static readonly TimeSpan ShortTimeout = TimeSpan.FromMilliseconds(100);
+
     // The last round written. None is written twice, whichever child is there to see it: they all have one master.
     private long _round;
 
@@ -32,8 +36,12 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
     // The searches that missed entries a round moved while they ran.
     private int _shortSearches;
 
-    [Fact]
-    public async Task A_child_closed_at_any_moment_of_its_reloads_by_several_callers_ends_with_everything_it_began_and_holds_nothing()
+    // A child stops at the steps between the end of its base and its first confirmation in half of the cases, so that most of
+    // its closes come there.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_child_closed_at_any_moment_of_its_reloads_by_several_callers_ends_with_everything_it_began_and_holds_nothing(bool stops)
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
         {
@@ -42,6 +50,7 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             Schema = ReloadSchema.Schema,
             ListenUri = MasterAndChild.Loopback,
             PendingDeliveryByteLimit = KeptForAChild,
+            SlowPeerTimeout = stops ? ShortTimeout : new LatticeDatabaseOptions().SlowPeerTimeout,
         }, new EngineTestInputs());
         await ReloadSchema.WriteRoundAsync(master, ++_round);
         var states = new SortedDictionary<string, int>();
@@ -52,7 +61,7 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             {
                 try
                 {
-                    await CloseAsync(master, seed, states, steps);
+                    await CloseAsync(master, seed, stops, states, steps);
                 }
                 catch (Exception exception)
                 {
@@ -69,12 +78,13 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         Assert.True(Rounds < 10 || steps.Count > 1, "Every close met the same step of a reload.");
     }
 
-    private async Task CloseAsync(EngineDatabase master, int seed, SortedDictionary<string, int> states, SortedDictionary<string, int> steps)
+    private async Task CloseAsync(EngineDatabase master, int seed, bool stops, SortedDictionary<string, int> states, SortedDictionary<string, int> steps)
     {
         var random = new Random(seed);
         var memory = new CountingNativeAllocator();
         var last = "no step";
         var begins = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pause = stops ? new LoadPauses(new Random(HashCode.Combine(seed, 2)), 2 * ShortTimeout) : null;
         await using var link = FailingLink.Start(master.ListenUri!, seed, TimeSpan.FromMilliseconds(30), damages: true);
 
         // Not disposed when the round fails: that would wait for the close that hangs. Its reads wait for a load beyond every bound.
@@ -92,7 +102,11 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
                 }
 
                 begins.TrySetResult();
+                pause?.Reach(step);
             },
+            BeforeChildPreparationMember = _ => pause?.Step(),
+            BeforeChildSendAdmission = _ => pause?.Step(),
+            BeforeChildFollowing = pause is null ? null : pause.BeforeFollowing,
         });
         link.Fail();
         // Not disposed: the loops of a round that failed may still be ending by it.

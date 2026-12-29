@@ -104,7 +104,7 @@ public sealed class LostClaimTests
         await using var otherLink = ReturningLink.Start(nodes.Master.ListenUri!);
         await using var other = await OpenChildAsync(otherLink);
         await MasterServesAsync(nodes.Master, 2);
-        await Eventually.HoldsAsync(() => nodes.Kept == 0, "The children did not acknowledge what they loaded.");
+        await Acknowledged.FirstAsync(nodes.Master);
         var silenced = true;
         nodes.Link.FromChild = (_, frame) =>
             ValueTask.FromResult<WireFrame?>(Volatile.Read(ref silenced) && frame.Kind == FrameKindEnum.Applied ? Heartbeat(frame) : frame);

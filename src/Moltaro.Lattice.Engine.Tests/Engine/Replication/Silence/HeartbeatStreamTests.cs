@@ -107,6 +107,7 @@ public sealed class HeartbeatStreamTests
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var idle = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
         await Eventually.HoldsAsync(() => sending.ArmedTimers == 2, "The connections never went idle.");
+        await Acknowledged.FirstAsync(master);
 
         // The timer of the tail is not delivered: only the write that holds the lock could revoke the late claim.
         await ExpectHeartbeatWhileAWriteHoldsTheLockAsync(master, relay, sending, connections: 2,

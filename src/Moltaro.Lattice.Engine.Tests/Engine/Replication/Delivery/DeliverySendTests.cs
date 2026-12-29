@@ -22,6 +22,9 @@ public sealed class DeliverySendTests
         await using var master = await DeliveryMaster.OpenAsync(timeout: ReplicationNodes.BeyondTheBound,
             inputs: new EngineTestInputs { DeliveryTime = TimeProvider.System });
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+
+        // While the child loads, a write arms no deadline.
+        await Acknowledged.FirstAsync(master);
         using var pause = child.SuspendApplying();
         var request = await WriteInRequestAsync(master, suppressFlow);
         Assert.True(master.Counters.PendingDeliveryBytes > 0);
@@ -65,6 +68,8 @@ public sealed class DeliverySendTests
         using var peer = await Peer.ConnectAsync(master.ListenUri!);
         await peer.SendAsync(hello.Hello);
         await peer.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.LoadEnd);
+        await peer.SendAppliedAsync(master.Position.Sequence);
+        await Acknowledged.FirstAsync(master);
         await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "A connection stayed busy after the load.");
         time.Advance(TimeSpan.FromMinutes(2));
         time.DeliverDueTimers();
@@ -98,6 +103,7 @@ public sealed class DeliverySendTests
         await using var child = await ReplicationNodes.OpenChildAsync(
             ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.BeyondTheBound, 32L * Block),
             new EngineTestInputs { ObserveChildPressure = _ => paused.TrySetResult(), DisableBackgroundMaintenance = true });
+        await Acknowledged.FirstAsync(master);
         var position = child.Position;
         using var pressure = HeldInventory.LeaveAbout(child, 0, out _);
         await pieces.InsertAsync(PieceSchema.Of(2, 8)).AsTask().WaitAsync(Bound);
@@ -251,6 +257,7 @@ public sealed class DeliverySendTests
         });
         await using var link = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address);
+        await Acknowledged.FirstAsync(master);
         var position = child.Position;
         Task? closing = null;
 

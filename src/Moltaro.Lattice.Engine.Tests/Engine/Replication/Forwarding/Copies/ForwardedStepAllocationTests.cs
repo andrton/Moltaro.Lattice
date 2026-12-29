@@ -39,8 +39,8 @@ public sealed class ForwardedStepAllocationTests
     // 1,912 bytes, the call and its wait together, also on a loaded machine.
     private const long MostBytesOfWaitingCall = 1_940;
 
-    // 1,408 bytes, with the state of the catch-up, which no forwarded write takes.
-    private const long MostBytesOfWaitForTransaction = 1_460;
+    // 976 bytes, with the state of the catch-up, which no forwarded write takes.
+    private const long MostBytesOfWaitForTransaction = 1_016;
 
     // 1,353 to 1,368 bytes, the most on a loaded machine.
     private const long MostBytesOfMaster = 1_440;
@@ -116,9 +116,10 @@ public sealed class ForwardedStepAllocationTests
     }
 
     // It holds the states of a receive, of a transaction and of its frame, which a child makes for each wait of its stream.
-    // The catch-up of a load is the way to them on the thread of the test.
+    // The catch-up of a load is the way to them on the thread of the test. It counts from the first read of the socket: the
+    // reading and the start of the sender, which come before it, are made once for a load.
     [Fact(Skip = Optimized, SkipType = typeof(WriteUnitBaseTests), SkipUnless = nameof(WriteUnitBaseTests.Optimized))]
-    public async Task A_child_that_begins_to_wait_for_a_transaction_allocates_at_most_1460_bytes()
+    public async Task A_child_allocates_at_most_1016_bytes_to_begin_a_wait_for_a_transaction()
     {
         using var arena = new Arena(new ArenaOptions { MemoryLimit = RootArena.DefaultMemoryLimit }, new MemoryBudget());
         var schema = PieceSchema.Schema;
@@ -133,16 +134,19 @@ public sealed class ForwardedStepAllocationTests
         using var masterSocket = await listener.AcceptSocketAsync().WaitAsync(Bound);
         using var master = new FrameConnection(masterSocket, new MemoryBudget());
         using var connection = new FrameConnection(socket, budget);
-        var link = new MasterLink(connection, default, Bound, TimeProvider.System, budget, beforeRead: null);
+
+        // One sign of life goes out when a catch-up begins, and no other falls due during the test.
+        var hello = default(HelloBody) with { HeartbeatIntervalMilliseconds = (int)ReplicationNodes.BeyondTheBound.TotalMilliseconds };
+        long before = 0;
+        var link = new MasterLink(connection, hello, Bound, TimeProvider.System, budget, beforeRead: () => before = GC.GetAllocatedBytesForCurrentThread());
         var forwarder = new Forwarder(clock, lifecycle, Bound, Bound, budget, testInputs: null);
 
         var figures = new long[Runs];
         for (var run = 0; run < Runs; run++)
         {
             var follower = new Follower(link, new LoadEndBody(CaptureStart: 0, Readiness: 1, Roots: 0, Generation: 1), forwarder, lifecycle, clock,
-                changes, new Suspensions(), budget, Options(), inputs: null);
+                changes, new Suspensions(), budget, Options(), inputs: null, CancellationToken.None);
 
-            var before = GC.GetAllocatedBytesForCurrentThread();
             var catchingUp = follower.CatchUpAsync(CancellationToken.None);
             figures[run] = GC.GetAllocatedBytesForCurrentThread() - before;
 
@@ -153,9 +157,10 @@ public sealed class ForwardedStepAllocationTests
             await master.SendAsync(CancellationToken.None);
             var end = await Assert.ThrowsAsync<LatticeException>(() => catchingUp.WaitAsync(Bound));
             Assert.Equal(LatticeErrorEnum.Unavailable, end.Error);
+            await follower.AbandonAsync();
         }
 
-        AssertAtMost(MostBytesOfWaitForTransaction, Median(figures), "A child that begins to wait for a transaction");
+        AssertAtMost(MostBytesOfWaitForTransaction, Median(figures), "The begin of a wait for a transaction");
     }
 
     // The child is the thread of the test, which allocates nothing here, so the rest of the process is the master: it

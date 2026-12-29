@@ -7,9 +7,8 @@ using Moltaro.Lattice.Measurements.Scenarios.Timing;
 namespace Moltaro.Lattice.Measurements.Scenarios.Children;
 
 // The scenario child-reload-pressure: whether a child that has to load the database comes back while the application goes on
-// writing. The master keeps what is published during the load within PendingDeliveryByteLimit and SlowPeerTimeout. When the
-// writes fill the one or outlast the other before the child has confirmed anything, the master gives the child up, and its
-// load begins again.
+// writing. The master keeps what is published during the load within PendingDeliveryByteLimit. When the writes fill it before
+// the child has confirmed anything, the master gives the child up, and its load begins again.
 //
 // The master is the database of the read scenarios (UserDatabase) with the number of users given on the command line,
 // MemoryOnly, accepting children on the loopback interface. Its limits are the default ones, but it keeps the outcomes of

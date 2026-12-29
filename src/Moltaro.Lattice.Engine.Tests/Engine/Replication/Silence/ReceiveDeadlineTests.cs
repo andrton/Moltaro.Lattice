@@ -139,8 +139,8 @@ public sealed class ReceiveDeadlineTests
         var time = new ControlledTime();
         var delivery = new ControlledTime();
         var waits = new ControlledTime();
-        var reads = 0;
-        var afterPrefix = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var arrived = false;
+        var nextWait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allocator = new CountingNativeAllocator();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
         var original = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
@@ -168,39 +168,35 @@ public sealed class ReceiveDeadlineTests
             PositionWaitTime = waits,
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
+
+            // A whole frame may take several reads, and each starts the wait again: it has arrived once the child takes it.
             BeforeChildReceiveCompletion = _ =>
             {
-                Interlocked.Increment(ref reads);
+                arrived |= stall == "partial frame";
                 return ValueTask.CompletedTask;
             },
+            BeforeChildTransactionFrame = (_, _) => arrived = true,
             BeforeChildSocketRead = () =>
             {
-                if (Volatile.Read(ref reads) > 0)
+                if (arrived)
                 {
-                    afterPrefix.TrySetResult();
+                    nextWait.TrySetResult();
                 }
             },
         });
         await AwaitReceiveAsync(time);
-        var firstWait = time.ArmCount;
         time.Advance(DefaultTimeout / 2);
         var batch = master.CreateWriteBatch();
         batch.Insert(PieceSchema.Of(2, 8));
         batch.Insert(PieceSchema.Of(3, 8, data: 170_000));
         var later = await batch.CommitAsync().AsTask().WaitAsync(Bound);
         await Eventually.AtAsync(healthy, later.Position);
-        if (stall == "partial frame")
+        if (stall != "silence")
         {
-            // The prefix starts the wait again: the first deadline passes without a loss.
-            await afterPrefix.Task.WaitAsync(Bound);
+            // What came starts the wait again: the first deadline passes without a loss.
+            await nextWait.Task.WaitAsync(Bound);
             time.Advance(DefaultTimeout / 2);
             time.DeliverDueTimers();
-        }
-
-        if (stall == "partial transaction")
-        {
-            await AwaitReceiveAsync(time, firstWait);
-            time.Advance(DefaultTimeout / 2);
         }
 
         var local = child.Set<PieceSchema.Piece>();

@@ -133,9 +133,7 @@ public sealed class SilentChildEndProbes
         var handshake = await Handshake.RecordSettledAsync(master);
         using var silent = await LoadedPeer.ConnectAsync(master, handshake);
         using var other = await LoadedPeer.ConnectAsync(master, handshake);
-        await silent.Peer.SendAppliedAsync(master.Position.Sequence);
-        await other.Peer.SendAppliedAsync(master.Position.Sequence);
-        await MasterWaitsAsync(silence, children: 2);
+        await ConfirmTheirLoadsAsync(master, silence, silent, other);
         var frames = silent.RequestFrames(1, silent.UpsertOfCode(), framePayload: 8, firstPayload: ForwardPayload.FirstRequestPayload);
         foreach (var frame in frames.SkipLast(1))
         {

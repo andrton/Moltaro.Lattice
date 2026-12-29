@@ -20,8 +20,7 @@ public sealed class HeartbeatReceiptProbes
         await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema),
             new EngineTestInputs { ChildSilenceTime = silence, DisableBackgroundMaintenance = true });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
-        await loaded.Peer.SendAppliedAsync(master.Position.Sequence);
-        await MasterWaitsAsync(silence);
+        await ConfirmTheirLoadsAsync(master, silence, loaded);
 
         using (HeldWrites.Start(master.Parts!.Writes))
         {
@@ -46,8 +45,7 @@ public sealed class HeartbeatReceiptProbes
         try
         {
             using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
-            await loaded.Peer.SendAppliedAsync(master.Position.Sequence);
-            await MasterWaitsAsync(silence);
+            await ConfirmTheirLoadsAsync(master, silence, loaded);
             var closing = master.CloseAsync().AsTask();
             await loaded.Peer.ReceiveUntilAsync(frame => frame.Kind == ForwardPayload.Closed);
 
@@ -82,8 +80,7 @@ public sealed class HeartbeatReceiptProbes
             DisableBackgroundMaintenance = true,
         });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
-        await loaded.Peer.SendAppliedAsync(master.Position.Sequence);
-        await MasterWaitsAsync(silence);
+        await ConfirmTheirLoadsAsync(master, silence, loaded);
         Task beating;
 
         using (LoadRoom.Leave(master, 0))

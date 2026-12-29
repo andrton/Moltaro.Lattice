@@ -286,9 +286,14 @@ only while it waits in the queue.
   gives new IDs of one generation; the master's `SlowPeerTimeout`, how far behind its master
   the child's stream can be; and the child's `SlowPeerTimeout`, how long its write can take to
   reach the master. Keep that sum within the master's `OperationRetention`: three minutes
-  against fifteen by default. Raise `OperationRetention` with either timeout. Beyond it, a
-  write that reaches the master late can be refused with `OperationExpired`; it was never
-  executed.
+  against fifteen by default. Raise `OperationRetention` when the two timeouts together are
+  longer than 13 minutes. Beyond it, a write that reaches the master late can be refused with
+  `OperationExpired`; it was never executed.
+- With the default `OperationRetention`, a child that builds its indexes for more than about 12
+  minutes can meet the same refusal right after it is `Ready`, until it has caught up with its
+  master. The write was not executed. Submit it again as a new one after a short pause, or on the
+  master: at once, the child can meet the refusal again. If your builds take that long regularly,
+  raise `OperationRetention` on the master well above that time.
 
 After a confirmed commit the child waits separately for local application, up to
 `SynchronizationTimeout`, 10 seconds by default. Losing the master does not end this wait: the
@@ -297,6 +302,5 @@ first, the write ends in `SynchronizationTimeout` with its `CommittedPosition`. 
 write again; wait for that position on a node of the same history before a dependent read.
 
 Increase the child's `SlowPeerTimeout` (at most one day) if large batches routinely need more
-time; a stalled write is then detected later. Raise the master's `OperationRetention` with it,
-so that the sum above still fits; otherwise such a write can be refused with
-`OperationExpired`.
+time; a stalled write is then detected later. Keep the sum above within the master's
+`OperationRetention`; otherwise such a write can be refused with `OperationExpired`.

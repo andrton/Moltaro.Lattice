@@ -59,6 +59,9 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
     // Whether a connection that fails can also bring its side one wrong byte.
     public bool Damages { get; init; }
 
+    // How long the master waits for a child that confirms nothing.
+    public TimeSpan SlowPeerTimeout { get; init; } = new LatticeDatabaseOptions().SlowPeerTimeout;
+
     public static IReadOnlyList<string> Keys => [.. Enumerable.Range(0, Items).Select(KeyOf)];
 
     // A durable master where a store is given.
@@ -94,7 +97,10 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
     }
 
     // Writes on every node for the time given, while the links fail, and then until each write has an outcome.
-    public async Task RunAsync(TimeSpan time)
+    public Task RunAsync(TimeSpan time) => RunAsync(Task.Delay(time));
+
+    // The same until the task given ends. What it fails with is thrown once the writes have ended.
+    public async Task RunAsync(Task enough)
     {
         var writers = new List<Task> { Task.Run(() => WriteAsync(_master, new Random(seed))) };
         for (var child = 0; child < Children; child++)
@@ -108,13 +114,14 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         }
 
         _links.ForEach(link => link.Fail());
-        await Task.WhenAny(Task.WhenAll(writers), Task.Delay(time));
+        await Task.WhenAny(Task.WhenAll(writers), enough);
         _writing = false;
         _links.ForEach(link => link.Mend());
         var ending = Task.WhenAll(writers);
         await Task.WhenAny(ending, Task.Delay(2 * Bound));
         Assert.True(ending.IsCompleted, $"The writes over the losses did not end. {Describe()}");
         await ending;
+        await enough;
     }
 
     // Every node holds every write that ran once, in the order of the positions, and none that was refused; so does the store.
@@ -358,6 +365,7 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         Schema = UpdateSchema.Schema,
         ListenUri = MasterAndChild.Loopback,
         PendingDeliveryByteLimit = keptForAChild,
+        SlowPeerTimeout = SlowPeerTimeout,
     }));
 
     private static async Task<ILatticeDatabase> OpenAsync(ILatticeDatabase node)

@@ -93,17 +93,18 @@ internal sealed class FollowingLoop
     // The holds of the tests on the application.
     public Suspensions Suspensions { get; } = new();
 
-    // For a connection that leads into the load of the parts, from where the master said.
-    public Follower FollowerOf(DatabaseParts parts, MasterLink link, LoadEndBody end) =>
-        new(link, end, _instance.Forwarder!, _lifecycle, parts.Clock, parts.Received!, Suspensions, _budget, _options, _inputs);
+    // For a connection that leads into the load of the parts, from where the master said. It ends with Follower.FollowAsync
+    // or Follower.AbandonAsync.
+    public Follower FollowerOf(DatabaseParts parts, MasterLink link, LoadEndBody end, CancellationToken closing) =>
+        new(link, end, _instance.Forwarder!, _lifecycle, parts.Clock, parts.Received!, Suspensions, _budget, _options, _inputs, closing);
 
     // The child follows its master: from here on its writes and its lock requests go over the connection of the follower.
     // Before the child is Ready with a load, so that no write finds it without its master.
-    public void Follow(Follower follower, CancellationToken closing)
+    public void Follow(Follower follower)
     {
         _locks.Attach(follower.Locks);
         follower.AttachWrites();
-        _following = InstanceWorker.Start(() => follower.FollowAsync(closing));
+        _following = InstanceWorker.Start(follower.FollowAsync);
         _current = follower;
         Explain(LatticeStatusReasonEnum.None);
         _refusedLoads = 0;
@@ -213,7 +214,7 @@ internal sealed class FollowingLoop
         catch (Exception failure)
         {
             // The child follows nobody over this connection. A master keeps for the next attempt what a child lacks that
-            // comes back, and nothing for one that loads.
+            // comes back, and nothing for one that has not had its load whole.
             link?.Reset();
             link?.ReleaseBacking();
             Failed(failure, accepted: link is not null);
@@ -273,9 +274,9 @@ internal sealed class FollowingLoop
         parts.Arena.Budget.ChangeHeadroom(leaderships.Bytes - parts.Clock.Leaderships.Bytes);
         parts.Clock.Continue(leaderships);
 
-        var follower = FollowerOf(parts, link, end);
+        var follower = FollowerOf(parts, link, end, closing);
         _instance.Forwarder!.Generation = end.Generation;
-        Follow(follower, closing);
+        Follow(follower);
     }
 
     // No master gave a valid answer, or the load of one that accepted the child failed. A child that still serves its

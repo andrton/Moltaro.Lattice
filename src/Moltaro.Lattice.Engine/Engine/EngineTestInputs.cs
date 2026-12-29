@@ -136,7 +136,7 @@ internal sealed class EngineTestInputs
     // of the descriptor of the socket, in place of its handle.
     public Func<Socket, long>? DescriptorNumber { get; init; }
 
-    // Before either loop of the child starts, outside the state lock.
+    // Before a child begins to read as one that follows, outside the state lock. The sender of one that has loaded runs.
     public Action? BeforeChildFollowing { get; init; }
 
     // Outside all locks, just before deciding admission of each socket send on a

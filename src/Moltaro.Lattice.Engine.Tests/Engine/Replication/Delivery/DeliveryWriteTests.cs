@@ -23,8 +23,9 @@ public sealed class DeliveryWriteTests
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address,
             new EngineTestInputs { AfterMasterLost = () => lost.TrySetResult() });
+        await Acknowledged.FirstAsync(master);
         using var pause = child.SuspendApplying();
-        await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "The master still has a pending send from the load.");
+        await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "The master still has a pending send.");
 
         var point = afterPosition ? PublicationPointEnum.AfterPosition : PublicationPointEnum.BeforePosition;
         master.ArmPublicationSwitch(point, () => time.Advance(timeout));

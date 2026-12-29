@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -10,10 +11,11 @@ public sealed class DelayedSendTests
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
 
+    // The change expires for a child that follows. For one that loads its age does not count, and its load ends whole.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task No_further_frame_is_admitted_when_history_expires_during_a_pending_send(bool loading)
+    public async Task A_change_that_grows_too_old_during_a_pending_send_admits_no_further_frame_to_a_child_that_follows_and_every_one_to_a_child_that_loads(bool loading)
     {
         const int payload = 145_000;
         var time = new ControlledTime();
@@ -44,6 +46,7 @@ public sealed class DelayedSendTests
             if (!loading)
             {
                 await opening.WaitAsync(Bound);
+                await Acknowledged.FirstAsync(master);
                 await pieces.InsertAsync(PieceSchema.Of(1, 8, data: payload)).AsTask().WaitAsync(Bound);
             }
 
@@ -58,22 +61,25 @@ public sealed class DelayedSendTests
             time.Advance(2 * Interval);
         }
 
-        var failure = await Record.ExceptionAsync(() => opening.WaitAsync(Bound));
+        if (loading)
+        {
+            await opening.WaitAsync(Bound);
+            await Eventually.AtAsync(child, master.Position);
+            await ReplicationNodes.WaitForAcknowledgementAsync(master);
+            Assert.Equal(1, ConnectionProbe.Count(master));
+            return;
+        }
+
         await relay.ChildEndedAsync();
         var sent = Assert.Single(relay.FromMaster, frame => frame.Kind == kind);
         Assert.False(sent.EndsABody);
         Assert.DoesNotContain(relay.FromMaster, frame => frame.Kind == FrameKindEnum.Closed);
         Assert.Equal(0, master.Counters.PendingDeliveryBytes);
-        if (loading)
-        {
-            Assert.DoesNotContain(relay.FromMaster, frame => frame.Kind == FrameKindEnum.LoadEnd);
-            Assert.Equal(LatticeErrorEnum.Unavailable, Assert.IsType<LatticeException>(failure).Error);
-        }
 
         async ValueTask BeforeSendAsync(ReadOnlyMemory<byte> bytes, CancellationToken token)
         {
-            // HelloReply is sent after the capture registered. The insert now
-            // belongs to its history and predates the first frame of the load.
+            // HelloReply is sent after the capture registered. The insert is a
+            // change to the child, older than the first frame of its load.
             if (loading && WireFrame.TryTake(bytes.Span, out var first) && first.Kind == FrameKindEnum.HelloReply)
             {
                 await listening!.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8)).AsTask().WaitAsync(Bound, token);

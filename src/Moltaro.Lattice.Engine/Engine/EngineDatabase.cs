@@ -1042,22 +1042,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var (schema, counts) = await ChildLoad.ReceiveSchemaAsync(master, first, _budget.Limit, token).ConfigureAwait(false);
             var instance = Build(schema, master.Master.History, master.Master.Leaderships, child: true);
             var following = new FollowingLoop(this, instance, connector, hello, _locks, _lifecycle, _budget, _options, _testInputs);
-            var (follower, catchUp) = await LoadAsync(following, instance.Parts!, master, counts, token).ConfigureAwait(false);
-
-            lock (_stateLock)
-            {
-                if (_lifecycle.Read().IsClosed)
-                {
-                    throw new ObjectDisposedException(GetType().FullName);
-                }
-
-                CatchUp = catchUp;
-                _master = null;
-                following.Follow(follower, _closing.Token);
-                _followingLoop = following;
-                _following = InstanceWorker.Start(() => following.RunAsync(_closing.Token));
-                BecomeReady();
-            }
+            await LoadAsync(following, instance.Parts!, master, counts, (follower, catchUp) => ServeFirstLoad(following, follower, catchUp), token).ConfigureAwait(false);
         }
         finally
         {
@@ -1065,11 +1050,31 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
     }
 
+    // The first load becomes the database of the instance, and the child follows its master from now on. A close that came
+    // meanwhile wins.
+    private void ServeFirstLoad(FollowingLoop following, Follower follower, CatchUpReport catchUp)
+    {
+        lock (_stateLock)
+        {
+            if (_lifecycle.Read().IsClosed)
+            {
+                throw new ObjectDisposedException(GetType().FullName);
+            }
+
+            CatchUp = catchUp;
+            _master = null;
+            following.Follow(follower);
+            _followingLoop = following;
+            _following = InstanceWorker.Start(() => following.RunAsync(_closing.Token));
+            BecomeReady();
+        }
+    }
+
     // The rest of a load, the first one of the instance or a later one, into its parts: the roots, then the transactions of
-    // (S, R] that follow LoadEnd, during which the child is CatchingUp. Returns the follower that has applied R and what it
-    // applied; the caller makes the child Ready.
-    private async Task<(Follower Follower, CatchUpReport Report)> LoadAsync(FollowingLoop following, DatabaseParts parts, MasterLink master,
-        long[] counts, CancellationToken cancellationToken)
+    // (S, R] that follow LoadEnd, during which the child is CatchingUp. Serve gets the follower that has applied R and what
+    // it applied, and makes the child Ready. Whatever ends the load before that ends the follower first.
+    private async Task LoadAsync(FollowingLoop following, DatabaseParts parts, MasterLink master, long[] counts,
+        Action<Follower, CatchUpReport> serve, CancellationToken cancellationToken)
     {
         var end = await ChildLoad.ReceiveRootsAsync(master, parts, counts, _budget, cancellationToken).ConfigureAwait(false);
         CheckAgainstLastVisible(parts.Clock, end);
@@ -1084,10 +1089,17 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _lifecycle.Enter(LatticeDatabaseStateEnum.CatchingUp);
         }
 
-        var follower = following.FollowerOf(parts, master, end);
-        var report = await follower.CatchUpAsync(cancellationToken).ConfigureAwait(false);
+        var follower = following.FollowerOf(parts, master, end, _closing.Token);
 
-        return (follower, report);
+        try
+        {
+            serve(follower, await follower.CatchUpAsync(cancellationToken).ConfigureAwait(false));
+        }
+        catch
+        {
+            await follower.AbandonAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     // Under the state lock: publish Ready and register its asynchronous worker before close can

@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Child.Following;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites.Breaker;
 using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Replication;
 
@@ -18,6 +19,9 @@ public sealed class ReloadsUnderWritesProbes(ITestOutputHelper output)
 
     private static readonly int FirstSeed = LongRun.Number("LATTICE_BREAKER_SEED", 1);
 
+    // Of the master, for a child that follows, where a load stops for longer.
+    private static readonly TimeSpan ShortTimeout = TimeSpan.FromMilliseconds(100);
+
     public static TheoryData<int> Seeds => [.. Enumerable.Range(FirstSeed, Runs)];
 
     [Theory]
@@ -31,17 +35,31 @@ public sealed class ReloadsUnderWritesProbes(ITestOutputHelper output)
     public Task The_same_holds_when_loads_fail_for_every_other_cause_as_well(int seed) =>
         RunAsync(unchecked(seed + 500_000), damages: true, memoryFails: true);
 
-    private async Task RunAsync(int seed, bool damages, bool memoryFails)
+    // The master keeps enough for some of these loads to become Ready, and gives the others up in their build.
+    [Theory]
+    [MemberData(nameof(Seeds))]
+    public Task The_same_holds_when_loads_stop_for_longer_than_the_master_waits_for_a_child_that_follows(int seed) =>
+        RunAsync(unchecked(seed + 900_000), damages: true, memoryFails: false, stops: true);
+
+    private async Task RunAsync(int seed, bool damages, bool memoryFails, bool stops = false)
     {
         var steps = new int[(int)ReloadStepEnum.Refused + 1];
         var memories = new List<FailingMemory>();
-        await using var world = new WritesOverLosses(seed, keptForAChild: 1)
+        var pauses = new List<LoadPauses>();
+        await using var world = new WritesOverLosses(seed, keptForAChild: stops ? 1 << new Random(seed).Next(12, 17) : 1)
         {
             Damages = damages,
+            SlowPeerTimeout = stops ? ShortTimeout : new LatticeDatabaseOptions().SlowPeerTimeout,
             CreateChild = (number, options) =>
             {
                 var memory = new FailingMemory(new Random(HashCode.Combine(seed, number)), memoryFails ? 4 : 0);
                 memories.Add(memory);
+                var pause = stops ? new LoadPauses(new Random(HashCode.Combine(seed, number, 2)), 2 * ShortTimeout) : null;
+                if (pause is not null)
+                {
+                    pauses.Add(pause);
+                }
+
                 return EngineDatabase.Create(options, new EngineTestInputs
                 {
                     Allocator = memory,
@@ -49,7 +67,11 @@ public sealed class ReloadsUnderWritesProbes(ITestOutputHelper output)
                     {
                         Interlocked.Increment(ref steps[(int)step]);
                         memory.Reach(step);
+                        pause?.Reach(step);
                     },
+                    BeforeChildPreparationMember = _ => pause?.Step(),
+                    BeforeChildSendAdmission = _ => pause?.Step(),
+                    BeforeChildFollowing = pause is null ? null : pause.BeforeFollowing,
                 });
             },
         };
@@ -64,7 +86,9 @@ public sealed class ReloadsUnderWritesProbes(ITestOutputHelper output)
         }).ToList();
         try
         {
-            await world.RunAsync(TimeSpan.FromSeconds(Seconds));
+            // The loads the run is for come sooner or later: how many fall into its time is a matter of the machine.
+            var seen = Eventually.HoldsAsync(() => Missing() is null, () => $"{Missing()} {world.Describe()}", 2 * TestWait.Bound);
+            await world.RunAsync(Task.WhenAll(Task.Delay(TimeSpan.FromSeconds(Seconds)), seen));
             memories.ForEach(memory => memory.Stop());
             await world.ExpectAsync();
         }
@@ -72,17 +96,31 @@ public sealed class ReloadsUnderWritesProbes(ITestOutputHelper output)
         {
             memories.ForEach(memory => memory.Stop());
             readers.ForEach(reader => reader.Stop());
-            output.WriteLine($"{world.Describe()}; {steps[(int)ReloadStepEnum.Marked]} loads ended, {steps[(int)ReloadStepEnum.Published]} came, {steps[(int)ReloadStepEnum.Refused]} were refused memory; {string.Join("; ", readers.Select(reader => reader.Describe()))}.");
+            output.WriteLine($"{world.Describe()}; {steps[(int)ReloadStepEnum.Marked]} loads ended, {steps[(int)ReloadStepEnum.Published]} came, {steps[(int)ReloadStepEnum.Refused]} were refused memory, {pauses.Sum(pause => pause.Count)} times one stopped; {string.Join("; ", readers.Select(reader => reader.Describe()))}.");
         }
 
         await BoundedWait.ForAsync(Task.WhenAll(reading), "The reads of the children");
-        Assert.True(steps[(int)ReloadStepEnum.Published] > 0, "No child has loaded again.");
-        Assert.True(!memoryFails || steps[(int)ReloadStepEnum.Refused] > 0, "No load was refused memory.");
         foreach (var child in world.Nodes)
         {
             await child.CloseAsync().AsTask().WaitAsync(TestWait.Bound);
         }
 
         Assert.All(memories, memory => Assert.Equal(0, memory.Outstanding));
+
+        // What the run is for and has not met yet.
+        string? Missing()
+        {
+            if (Volatile.Read(ref steps[(int)ReloadStepEnum.Published]) == 0)
+            {
+                return "No child has loaded again.";
+            }
+
+            if (stops && pauses.Sum(pause => pause.Count) == 0)
+            {
+                return "No load stopped.";
+            }
+
+            return memoryFails && Volatile.Read(ref steps[(int)ReloadStepEnum.Refused]) == 0 ? "No load was refused memory." : null;
+        }
     }
 }
