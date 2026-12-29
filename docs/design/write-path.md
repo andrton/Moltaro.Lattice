@@ -61,7 +61,10 @@ The master serializes access to the provider session in one turn. A
 wait for the turn has a bound counted from the last progress of the call
 that holds it; when the bound passes, the writes that wait for it end with
 `Unavailable` and the master stays Ready (the engine contract, "How a
-failure of the store ends"). At most 32
+failure of the store ends"). A group whose callers were told that its outcome is
+unknown, while the store answers and does not confirm, keeps the turn until it is
+settled, so nothing else of the master is sent before ("A store that answers and does
+not confirm", there). At most 32
 durable operations are active from admission to commit. With no room,
 the submitting call waits outside admission using the admission
 deadline and the caller's cancellation token; a forwarded request waits
@@ -799,7 +802,9 @@ with ownership still outstanding, all its accepted attempts count.
 
 ### A fault
 
-A failure of the persistence step or of a publication faults the database: the coordinator
+A failure of the persistence step or of a publication faults the database, except a store
+that answers and does not confirm, which leaves the master Ready
+([engine contract](milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary)). The coordinator
 sets the mark of the fault in the lifecycle word under the lock of the writes
 (`FaultGroup`), so writes, reads and the public state see it at once. Reads are refused
 from then on, a read that retries on the mark of the publication that failed gives up, and

@@ -232,7 +232,22 @@ again. When the leadership is not back within the storage recovery wait, or anot
 master has taken the store, the commit reports `IndeterminateOutcome` and faults the
 master. Nothing more can commit through that leadership: the provider ends the session,
 and a new master takes the store only after it ended. After reopen the receipt alone
-decides, as above. A definite failure is known at once to have committed nothing, and
+decides, as above.
+
+A store that answered within that wait and does not confirm, as while a synchronous
+standby is away, leaves the master Ready
+([engine contract](milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary)). The commit reports `IndeterminateOutcome` once,
+and from then on the master never sends the group again, since its callers may have
+submitted the writes under new IDs. Until the store confirms, the outcome of these IDs is
+open: status answers `Unknown`, and a repeat joins the attempt and waits, at most
+`OperationAdmissionTimeout`. Then the receipt decides. Present: the group is published and
+the repeat returns its outcome. Absent: the repeat ends with `Unavailable`, and the ID can
+be sent again. A repeat that found no attempt to join and whose receipt cannot be looked up
+ends with `Unavailable` too: the earlier call may have run, so the same ID is to be sent
+again. None of this extends the retention of an ID, which counts from its admission: after
+a longer absence it is expired, whether the write committed or not.
+
+A definite failure is known at once to have committed nothing, and
 the master stays Ready ([engine contract](milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary)).
 
 Status waits only within configured deadlines and returns explicit uncertainty on
