@@ -65,7 +65,10 @@ public interface ILatticePersistenceProvider
     /// was not confirmed. Refuse a competitor immediately and identify the occupied store in
     /// the reason.
     /// </exception>
-    /// <exception cref="OperationCanceledException">Acquisition was cancelled.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// Acquisition was cancelled, also while a commit of the open waited to be confirmed; the
+    /// message then says that it was not.
+    /// </exception>
     ValueTask<ILatticePersistenceSession> OpenAsync(
         ReadOnlyMemory<byte>? initialCatalog, Action<ReadOnlyMemory<byte>> checkCatalog, uint leadershipNonce,
         CancellationToken cancellationToken);

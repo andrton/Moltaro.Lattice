@@ -2697,7 +2697,10 @@ The provider refuses a server in recovery with `Unavailable` wherever it makes a
 server answers reads and gives the lock, and may not show everything it has received: a receipt missing
 there proves nothing.
 
-An open leads only once each of its commits is confirmed; otherwise it fails with `Unavailable`. A new
+An open leads only once each of its commits is confirmed; otherwise it fails with `Unavailable`. When
+its own token fired while a commit waited, the open of the provider ends as cancelled, and the engine
+tells an open that ran out of time as `Unavailable`. Both name the standby that may be away, the engine
+by the inner exception. A new
 connection of the base counts only once the transaction by which it advances the count is confirmed.
 
 The provider sends every command without a command timeout of the driver, which counts from
