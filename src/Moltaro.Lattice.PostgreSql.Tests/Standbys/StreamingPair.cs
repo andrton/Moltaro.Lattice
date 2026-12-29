@@ -64,15 +64,8 @@ internal sealed class StreamingPair : IAsyncDisposable
         }.ConnectionString;
     }
 
-    // Makes every later commit of the first server wait for the standby of that name, which nobody may have, or for none when
-    // the name is empty. A commit goes by a flag that the checkpointer sets once it has loaded the configuration, which it
-    // does before it makes the checkpoint asked for here. The standby was copied earlier and requires none once promoted.
-    public async Task RequireAsync(string standbyName)
-    {
-        await First.ExecuteAsync($"ALTER SYSTEM SET synchronous_standby_names = '{standbyName}'");
-        await First.ReloadAsync();
-        await First.ExecuteAsync("CHECKPOINT");
-    }
+    // Of the first server alone: the standby was copied earlier and requires none once promoted.
+    public Task RequireAsync(string standbyName) => First.RequireStandbyAsync(standbyName);
 
     // Until the first server says that the standby streams and is the one its commits wait for.
     public Task UntilSynchronousAsync() => UntilStreamingAsync("AND sync_state = 'sync'");

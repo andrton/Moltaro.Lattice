@@ -96,6 +96,34 @@ public sealed class ReturnedPrimaryTests
         }, bound: 3 * TestWait.Bound);
     }
 
+    // As an instance does that knows the old address alone.
+    [PostgreSqlFact]
+    public async Task A_session_does_not_give_its_store_up_for_an_old_primary_on_which_another_open_was_refused()
+    {
+        const string Store = "refused_there";
+        await using var pair = await StreamingPair.StartAsync();
+        await pair.RequireAsync(StreamingPair.StandbyName);
+        await pair.UntilSynchronousAsync();
+        await using var proxy = new NetworkProxy(pair.Second.ConnectionString);
+        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(FirstThen(pair, proxy), Store), async (session, token) =>
+        {
+            await CommitAsync(session, 0, 1, token);
+            await pair.First.KillAsync();
+            await pair.PromoteAsync();
+            Assert.True(await ProviderFailures.ConfirmAsync(session, token));
+            await CommitAsync(session, 1, 2, token);
+
+            await pair.First.StartAgainAsync();
+            var number = await NumberAsync(pair.First, Store);
+            var refused = await WaitingCall.EndedAsync(pair, EndOfWaitEnum.ByAnAdministrator,
+                limit => new LatticePostgreSqlProvider(pair.First.ConnectionString, Store).OpenAsync(null, AnyCatalog.Accepted, 7, limit).AsTask(), token);
+            Assert.True(refused is LatticeException { Error: LatticeErrorEnum.Unavailable },
+                $"The open that no standby confirmed was told as {refused?.ToString() ?? "a success"}.");
+            Assert.Equal(number, await NumberAsync(pair.First, Store));
+            await ExpectGoesOnAsync(pair, proxy, session, committed: 2, token);
+        }, create: true, bound: 3 * TestWait.Bound);
+    }
+
     // The session meets the old primary alone, then the promoted server alone, and goes on there with its next write.
     private static async Task ExpectGoesOnAsync(StreamingPair pair, NetworkProxy proxy, ILatticePersistenceSession session, byte committed,
         CancellationToken token)
