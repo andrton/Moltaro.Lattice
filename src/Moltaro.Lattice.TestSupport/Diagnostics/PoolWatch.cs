@@ -39,9 +39,10 @@ internal sealed class PoolWatch : IThreadPoolWorkItem
             return now;
         }
 
+        // First: a wait that ends after it is among the longest by the time they are read.
+        var putIn = Volatile.Read(ref watch._putIn);
         var longest = new TimeSpan(Volatile.Read(ref watch._longestTicks));
         var until = new DateTime(Volatile.Read(ref watch._longestUntil), DateTimeKind.Utc);
-        var putIn = Volatile.Read(ref watch._putIn);
 
         if (putIn != 0 && Stopwatch.GetElapsedTime(putIn) is var waiting && waiting > longest)
         {
