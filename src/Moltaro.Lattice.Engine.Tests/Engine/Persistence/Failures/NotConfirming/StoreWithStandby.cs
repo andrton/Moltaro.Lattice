@@ -123,7 +123,7 @@ internal sealed class StoreWithStandby
     public int Sends(LatticeOperationId id) => Provider.Commits.Count(ids => ids.Contains(id));
 
     public async Task<EngineDatabase> OpenAsync(LatticeSchema? schema = null, bool listens = false, TimeSpan? admission = null,
-        TimeSpan? interval = null, bool fourSegments = false)
+        TimeSpan? interval = null, bool fourSegments = false, ulong? indexSeed = null)
     {
         _connected = true;
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
@@ -143,6 +143,7 @@ internal sealed class StoreWithStandby
         }, new EngineTestInputs
         {
             Arena = fourSegments ? new ArenaOptions { MemoryLimit = (4L * InstanceBudget.Segment) + (1024 * 1024), ReservedSegments = 0 } : null,
+            IndexSeed = indexSeed,
             OperationTime = Time,
             LeadershipTime = Leadership,
             WaitingForTurn = () => Interlocked.Increment(ref _turnWaits),
