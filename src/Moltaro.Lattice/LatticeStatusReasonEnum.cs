@@ -163,7 +163,8 @@ public enum LatticeStatusReasonEnum
     /// because it waits for a synchronous standby that is away. The master stays
     /// <see cref="LatticeDatabaseStateEnum.Ready"/> and serves reads. It confirms no write until the
     /// store confirms again: a write waits for at most
-    /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/> and then reports
+    /// <see cref="LatticeDatabaseOptions.PersistenceRecoveryTimeout"/> and one
+    /// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/>, and then reports
     /// <see cref="LatticeErrorEnum.Unavailable"/>, or <see cref="LatticeErrorEnum.IndeterminateOutcome"/>
     /// if it may be in the store.
     /// </summary>

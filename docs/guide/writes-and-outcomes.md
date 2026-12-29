@@ -161,38 +161,42 @@ before your next read.
 | `SynchronizationTimeout` with `CommittedPosition` | The master committed. Do not repeat the write. Wait for that position on a node of the same history before reading. |
 | `OperationConflict` | The repeat differs from the original request. Check the inputs kept for this ID. |
 | `OperationExpired` or `HistoryMismatch` on repeat | The ID cannot be used here. Reconcile what happened before deciding on a new write. |
-| `OperationExpired` on a new write | The write reached the master after the window of its new ID, as a write through a child can, also after a [long absence of the standby](hosting.md#keeping-data-in-postgresql), and did not run unless the ID was repeated elsewhere. Submit it again as a new write; if this recurs, widen `OperationRetention` ([writes through a child](#writes-through-a-child)). |
+| `OperationExpired` on a new write | The write reached the master after the window of its new ID, as a write through a child can, also after a [long absence of the standby](hosting.md#when-the-standby-is-away), and did not run unless the ID was repeated elsewhere. Submit it again as a new write, after a short pause: the child may need a moment before its new IDs are accepted. If this recurs, widen `OperationRetention` ([writes through a child](#writes-through-a-child)). |
 | `HistoryMismatch` on a new write | While the call was under way, the child loaded another database, for example because a `MemoryOnly` master was opened again. The write did not run. Read what the database holds now, and submit it as a new write if you still want it. |
 
 ### When a write is `Unavailable`
 
 Suppose PostgreSQL rolls back a commit, or a child's write waits in its queue past its
-deadline. The write did not run, and Lattice does not send it again. What you do next
-depends on the instance, so read `database.State`. An exception without an `OperationId` is a
-write refused before it got one: it never executed.
+deadline. The write did not run, and Lattice does not send it again. Send it again yourself:
+
+- **A first call**, one without `repeatOf`, goes again as a new write. It never executed, whether
+  its exception has an `OperationId` or not.
+- **A call that was itself a repeat** goes again with the same ID, as
+  [repeating the original request](#repeating-the-original-request) shows, and within
+  `OperationRetention` ([how long outcomes are kept](#how-long-outcomes-are-kept)). An earlier
+  attempt with that ID may have run. The repeat then returns its outcome instead of running it
+  twice.
+
+When you can send it depends on the instance, so read `database.State`:
 
 - **`Faulted`.** The instance has stopped and does not recover. Close it and open a new
   one. An application that takes the database from dependency injection cannot replace
-  that singleton, so it restarts. A durable master reopens the same store: once the cause
-  is fixed and the store is open again, send the write again with its operation ID, as
-  for `Ready`, within `OperationRetention` ([how long outcomes are
-  kept](#how-long-outcomes-are-kept)); a write without an ID is submitted again as a new
-  write. A MemoryOnly instance that faulted has lost its data.
-- **`Ready`.** Send the same request again with its operation ID, as
-  [repeating the original request](#repeating-the-original-request) shows. If an earlier
-  attempt with that ID did run, the repeat returns its outcome instead of running it
-  twice. Submit a write without an ID again as a new write. On a durable master, check
-  `GetLocalStatus()` first: with the `Reason` `StoreNotConfirming`, PostgreSQL confirms no write at
-  the moment, so repeat once that reason is gone
-  ([when the standby is away](hosting.md#keeping-data-in-postgresql)). On a child, check
-  `GetLocalStatus()` first: a `Disconnected` child connects again by itself, so repeat once it
+  that singleton, so it restarts. A durable master reopens the same store: send the write once
+  the cause is fixed and the store is open again. A MemoryOnly instance that faulted has lost
+  its data.
+- **`Ready`.** On a durable master, check `GetLocalStatus()` first: with the `Reason`
+  `StoreNotConfirming`, PostgreSQL confirms no write at the moment, so send it once that reason is
+  gone ([when the standby is away](hosting.md#when-the-standby-is-away)). On a child, check
+  `GetLocalStatus()` first: a `Disconnected` child connects again by itself, so send it once it
   is `Connected`. With the `Reason` `MasterRefused` or `SchemaChanged` it does not come back
   without you ([master and children](replication.md#when-the-master-refuses-the-child)).
-- **`Closed`.** The instance was closed while the write waited. Repeat on an open instance.
+  A child does not show that PostgreSQL does not confirm. If writes through a connected child keep
+  failing, look at the reason on the master, and wait until it is gone before you send them again.
+- **`Closed`.** The instance was closed while the write waited. Send it on an open instance.
 - **Any other state.** The instance is not open yet, or it is a child that was open and
   [loads the database again](replication.md#when-a-child-loads-again). For the first, call
-  `OpenAsync` or await the call already made. For the second, do nothing. Repeat once the state is
-  `Ready`.
+  `OpenAsync` or await the call already made. For the second, do nothing. Send the write once the
+  state is `Ready`.
 
 ### Looking up a write
 
@@ -204,7 +208,7 @@ does not prove that a child has applied the write.
 | `Committed` | `Result` holds the original write result, and `CommandChanges` each update command's outcome in order, even across a batch. For a dependent read, wait for the result's position with `WaitForPositionAsync`. |
 | `Rejected` | `Error` gives the original refusal, with `OperationIndex` and `IndexName` when they apply. A repeat will not check the condition again. |
 | `Pending` | A MemoryOnly master admitted the write. It may still be running or need an explicit repeat to finish. A durable master answers `Unknown` until the write commits. |
-| `Unknown` | No answer is available, for example on a disconnected child, after a lost status reply or while PostgreSQL does not confirm. The write may have committed. Ask again on a connected node, or once PostgreSQL confirms again. |
+| `Unknown` | No answer is available, for example on a disconnected child, after a lost status reply or while PostgreSQL does not confirm. The write may have committed. Ask again on a connected node, or once PostgreSQL confirms again. A durable master also answers so for a write that PostgreSQL does not have: if the answer stays, [repeat the request](#repeating-the-original-request). |
 | `Expired` | The ID can no longer resolve the outcome. Check your application's state before a new write. |
 
 ### Repeating the original request
@@ -297,6 +301,11 @@ only while it waits in the queue.
   master. The write was not executed. Submit it again as a new one after a short pause, or on the
   master: at once, the child can meet the refusal again. If your builds take that long regularly,
   raise `OperationRetention` on the master well above that time.
+- The same refusal can follow an [absence of the standby](hosting.md#when-the-standby-is-away) of about
+  `OperationRetention` or longer, although the sum fits. A child marks each new write with a time that
+  its master gave it last, and after such an absence that time is over. Here too the write was not
+  executed: submit it again as a new one after a short pause. An `OperationRetention` well above the length
+  of such an absence, up to one day, avoids it.
 
 After a confirmed commit the child waits separately for local application, up to
 `SynchronizationTimeout`, 10 seconds by default. Losing the master does not end this wait: the

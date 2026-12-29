@@ -226,10 +226,10 @@ public sealed class LatticeDatabaseOptions
     /// The store answered in that time and does not confirm, as PostgreSQL while a synchronous standby
     /// that it waits for is away. The master stays <see cref="LatticeDatabaseStateEnum.Ready"/> with the
     /// reason <see cref="LatticeStatusReasonEnum.StoreNotConfirming"/> and serves reads. It goes on
-    /// asking, and new writes wait for at most this long again. Once the store confirms, the master
-    /// publishes each write in doubt that the store holds, drops the others and goes on by itself. It
-    /// never sends a write again whose caller got an answer. Until then the status of a write in doubt is
-    /// <see cref="LatticeOperationStateEnum.Unknown"/>.
+    /// asking, and a new write waits for at most this and one <see cref="PersistenceAttemptTimeout"/>.
+    /// Once the store confirms, the master publishes each write in doubt that the store holds, drops the
+    /// others and goes on by itself. It never sends a write again whose caller got an answer. Until then
+    /// the status of a write in doubt is <see cref="LatticeOperationStateEnum.Unknown"/>.
     /// </description></item>
     /// </list>
     /// <para>
@@ -708,13 +708,13 @@ public sealed class LatticeDatabaseOptions
     /// <para>
     /// A new ID is admitted until this window has ended, also when its write reaches the master
     /// late. The window counts from the start of the ID's generation, a minute the master issued:
-    /// up to two minutes before the ID was made, more on a child that is behind its master. A write
-    /// that has been admitted is never refused as expired before its outcome, however long it
-    /// waits. A write through a child is admitted within its deadlines while the sum of the child's
-    /// <see cref="SlowPeerTimeout"/>, the master's and two minutes stays within this window, as
-    /// <see cref="SlowPeerTimeout"/> explains; raise this window when the sum no longer fits. Beyond
-    /// it, a write that reaches the master after the window of its ID is refused with
-    /// <see cref="LatticeErrorEnum.OperationExpired"/> and never executed.
+    /// up to two minutes before the ID was made, more on a child that is behind its master and in the
+    /// two cases below. A write that has been admitted is never refused as expired before its outcome,
+    /// however long it waits. Except in those two cases, a write through a child is admitted within its
+    /// deadlines while the sum of the child's <see cref="SlowPeerTimeout"/>, the master's and two minutes
+    /// stays within this window, as <see cref="SlowPeerTimeout"/> explains; raise this window when the
+    /// sum no longer fits. Beyond it, a write that reaches the master after the window of its ID is
+    /// refused with <see cref="LatticeErrorEnum.OperationExpired"/> and never executed.
     /// </para>
     /// <para>
     /// The same can happen to a write through a child that has only just become ready, when it built its
@@ -722,6 +722,13 @@ public sealed class LatticeDatabaseOptions
     /// as old as the data it loaded, also that of a write submitted again at once. Submit the write as a
     /// new one after a short pause, or on the master. Raise this window well above that time if such
     /// builds are usual.
+    /// </para>
+    /// <para>
+    /// It can also happen to a new write through a child after the store of its master did not confirm
+    /// (<see cref="LatticeStatusReasonEnum.StoreNotConfirming"/>) for about as long as this window or
+    /// longer, as while a synchronous standby of PostgreSQL is away: the master could issue no generation
+    /// meanwhile, so the child has one that is over. Submit the write as a new one after a short pause.
+    /// Raising this window well above the length of such an absence, up to its limit of one day, avoids it.
     /// </para>
     /// <para>
     /// Extend this window when a caller needs more time to recover a lost reply. A longer
