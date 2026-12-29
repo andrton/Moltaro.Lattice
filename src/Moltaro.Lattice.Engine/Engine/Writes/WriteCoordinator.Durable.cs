@@ -292,7 +292,8 @@ internal sealed partial class WriteCoordinator
         {
             try
             {
-                await store.Admissions.ReserveAsync(delete, started, _admissionTimeout, submission.Forwarded?.Deadline, cancellationToken).ConfigureAwait(false);
+                await store.Admissions.ReserveAsync(delete, id.IsValid, started, _admissionTimeout, submission.Forwarded?.Deadline, cancellationToken)
+                    .ConfigureAwait(false);
             }
             catch
             {
@@ -423,7 +424,8 @@ internal sealed partial class WriteCoordinator
 
     // Confirms at every LeadershipCheckInterval, under the turn, that this master still leads its store, so
     // that a master whose session ended notices it even when nobody writes: it takes the store back while it
-    // can and faults otherwise (DurableStore.CheckLeadershipAsync). Ends with the close or the fault.
+    // can, goes on while the store does not confirm and faults otherwise (DurableStore.CheckLeadershipAsync). Ends with the
+    // close or the fault.
     private async Task WatchLeadershipAsync()
     {
         var store = _store!;
@@ -431,7 +433,10 @@ internal sealed partial class WriteCoordinator
         {
             try
             {
-                await store.CheckLeadershipAsync().ConfigureAwait(false);
+                if (await store.CheckLeadershipAsync().ConfigureAwait(false))
+                {
+                    _delivery.Wake();
+                }
             }
             catch (Exception) when (store.Ended)
             {
@@ -530,7 +535,7 @@ internal sealed partial class WriteCoordinator
                 // Only a clock advance can fail here. No effect of these writes was dispatched.
                 foreach (var attempt in attempts)
                 {
-                    DecideFailure(attempt.Write, DurableStore.StorageFailure(error, dispatched: false), ref hold);
+                    DecideFailure(attempt.Write, store.LookupFailure(attempt, error), ref hold);
                 }
 
                 if (store.Ended)
@@ -725,10 +730,10 @@ internal sealed partial class WriteCoordinator
 
     // Runs work in a turn of the store. The token ends the wait for the turn and the caller's wait for the work, never
     // the work, which its attempts bound: a token that fires during a call ends the connection that holds the store. A
-    // turn not had in time gives Unavailable (StoreTurn).
+    // turn not had in time, or before a window ended in which the store did not confirm, gives Unavailable (StoreTurn).
     private async ValueTask<T> InTurnAsync<T>(DurableStore store, Func<ValueTask<T>> work, CancellationToken cancellationToken)
     {
-        await store.EnterAsync(cancellationToken).ConfigureAwait(false);
+        await store.EnterAsync(cancellationToken, endsWithWindow: true).ConfigureAwait(false);
 
         return await RunInTurnAsync(store, work).WaitOrLeaveAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -757,7 +762,7 @@ internal sealed partial class WriteCoordinator
                 }
             }
 
-            throw DurableStore.StorageFailure(exception, dispatched: false);
+            throw store.StorageFailure(exception, dispatched: false);
         }
         finally
         {

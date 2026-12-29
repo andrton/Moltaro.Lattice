@@ -105,17 +105,20 @@ internal sealed class ForwardedOrigin
     // message.
     public void Refuse(Exception exception)
     {
-        var refusal = RefusalOf(exception);
-
         try
         {
-            Replies.Refuse(CorrelationId, ReplyCharge, refusal, refusal.IndexName is null ? null : IndexId);
+            Tell(RefusalOf(exception));
         }
         finally
         {
             ReleaseInput();
         }
     }
+
+    // Outside the lock of the writes: records the failure as the one reply of the write. The write itself may go on, and
+    // what the request holds, its registration that covers the locks of the connection too, stays until ReleaseInput.
+    public void Tell(LatticeException failure) =>
+        Replies.Refuse(CorrelationId, ReplyCharge, failure, failure.IndexName is null ? null : IndexId);
 
     // The write has ended: what the request charged is released, once, and its deadline runs no more.
     public void ReleaseInput()

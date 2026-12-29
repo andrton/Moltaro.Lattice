@@ -76,7 +76,7 @@ internal sealed partial class WriteCoordinator
 
             try
             {
-                _epochs.WaitForReadsBefore(epoch, stopOnFault: true, stop);
+                _epochs.WaitForReadsBefore(epoch, _isFaulted, stop);
             }
             catch (OperationCanceledException)
             {
@@ -162,6 +162,11 @@ internal sealed partial class WriteCoordinator
     {
         private PendingWrite? _active;
         private WriteQueue _deferred;
+
+        // What refuses the write that waits for reads, set when the store does not confirm (RefuseWaitingForReads); its
+        // wait looks at it outside the lock.
+        private Exception? _refusal;
+        private Func<bool>? _givesUp;
 
         // Under the lock: first free what is already safe. An exhausted root table with
         // no slot that can be returned cannot benefit from a drain or a wait.
@@ -278,14 +283,25 @@ internal sealed partial class WriteCoordinator
 
         // Under the lock: the coordinator releases deferred writes after rejecting the other
         // waiters. A reader wait already handed off will observe the fault in Resolve.
-        public void RejectWaitingForPreparedWrites(ref Hold hold)
+        public void RejectWaitingForPreparedWrites(Func<Exception> refusal, ref Hold hold)
         {
             if (_active is { State: PendingWriteStateEnum.WaitingForPreparedWrites } write)
             {
                 _active = null;
-                coordinator.DecideFailure(write, InstanceLifecycle.FaultedRefusal(), ref hold);
+                coordinator.DecideFailure(write, refusal(), ref hold);
             }
         }
+
+        // Under the lock: Resolve, which alone may end a write that waits for reads, ends it with this refusal.
+        public void RefuseWaitingForReads(Exception refusal)
+        {
+            if (_active is { State: PendingWriteStateEnum.WaitingForReads })
+            {
+                Volatile.Write(ref _refusal, refusal);
+            }
+        }
+
+        private bool GivesUp() => coordinator._lifecycle.Read().IsFaulted || Volatile.Read(ref _refusal) is not null;
 
         // Under the lock: check after starting ready writes and dispatching any group.
         public void CheckPreparedWrites(ref Hold hold)
@@ -331,7 +347,7 @@ internal sealed partial class WriteCoordinator
                 {
                     // A protected view holds its slot until the application callback returns.
                     // This wait has no timeout (exception X6) but honors cancellation.
-                    epochs.WaitForReadsBefore(epoch, stopOnFault: true, write.Token);
+                    epochs.WaitForReadsBefore(epoch, _givesUp ??= GivesUp, write.Token);
                 }
                 catch (OperationCanceledException exception)
                 {
@@ -343,6 +359,8 @@ internal sealed partial class WriteCoordinator
             lock (coordinator._writes)
             {
                 _active = null;
+                var refusal = _refusal;
+                _refusal = null;
                 if (coordinator._lifecycle.Read().IsFaulted)
                 {
                     coordinator.DecideFailure(write, InstanceLifecycle.FaultedRefusal(), ref hold);
@@ -350,6 +368,10 @@ internal sealed partial class WriteCoordinator
                 else if (cancelled is not null)
                 {
                     coordinator.DecideFailure(write, cancelled, ref hold);
+                }
+                else if (refusal is not null)
+                {
+                    coordinator.DecideFailure(write, refusal, ref hold);
                 }
                 else
                 {

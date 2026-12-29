@@ -110,6 +110,7 @@ internal sealed partial class WriteCoordinator
     private readonly SortedSet<long> _readsEpochs = [];
     private int _piecesWaiting;
     private CancellationTokenSource? _readsWait;
+    private readonly Func<bool> _isFaulted;
 
     // The budget of the instance, which the estimates of ordinary writes are reserved in.
     private readonly MemoryBudget _budget;
@@ -166,7 +167,8 @@ internal sealed partial class WriteCoordinator
 
     // Attach once after replay and before listening. Writes protects the
     // active attempts and the dispatch flag. Leave the session before
-    // notifying callers, including one with a custom dispatcher.
+    // notifying callers, including one with a custom dispatcher; not those told or refused while the store does not
+    // confirm, since nothing else of this master may be sent before its group is settled (SettleAsync).
     private DurableStore? _store;
     private bool _running;
 
@@ -198,6 +200,7 @@ internal sealed partial class WriteCoordinator
         _budget = retired.Budget;
         _waitingEntities = new WaitingEntities(_budget);
         _lifecycle = epochs.Lifecycle;
+        _isFaulted = () => _lifecycle.Read().IsFaulted;
         _delivery = delivery;
         var durable = options.PersistenceMode == LatticePersistenceModeEnum.Durable;
         _persistence = persistence ?? (durable ? null : new MemoryOnlyPersistence(clock));
@@ -1266,19 +1269,37 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // Nothing here was dispatched. If retirement is uncertain, abandon the prepared
-    // storage to the final disposal of the arena instead of walking it to give it back.
-    private void RejectUndispatched(ref Hold hold)
+    // Under the lock, after a fault: the writes made ready start, and end with Unavailable (Start). If retirement is
+    // uncertain, abandon the prepared storage to the final disposal of the arena instead of walking it to give it back.
+    private void RejectUndispatched(ref Hold hold) =>
+        RejectUndispatched(InstanceLifecycle.FaultedRefusal, InstanceLifecycle.FaultedRefusal,
+            giveBack: !_lifecycle.Read().RetirementUncertain, ref hold);
+
+    // Under the lock: nothing here was dispatched. Refuses the writes that wait for the store or for memory, those that
+    // wait for the lookup of their receipt with a refusal of their own, and makes ready the deferred writes, the writes
+    // that wait for another write and the writes of every chain.
+    private void RejectUndispatched(Func<Exception> refusal, Func<Exception> lookupRefusal, bool giveBack, ref Hold hold)
     {
-        RejectAdmissions(InstanceLifecycle.FaultedRefusal, ref hold);
-        RejectPrepared(InstanceLifecycle.FaultedRefusal, giveBack: !_lifecycle.Read().RetirementUncertain, ref hold);
+        RejectAdmissions(lookupRefusal, ref hold);
 
-        _memory.RejectWaitingForPreparedWrites(ref hold);
-
+        // Before the others: none of these is the oldest that waits, so that no end below gives one the next turn for
+        // memory (MarkCompleted).
         for (var waiter = _oldestWaiter; waiter is not null;)
         {
             var newer = waiter.Newer;
+            if (waiter.State == PendingWriteStateEnum.WaitingForEarlier)
+            {
+                DecideFailure(waiter, refusal(), ref hold);
+            }
 
+            waiter = newer;
+        }
+
+        RejectPrepared(refusal, giveBack, ref hold);
+        _memory.RejectWaitingForPreparedWrites(refusal, ref hold);
+
+        for (var waiter = _oldestWaiter; waiter is not null; waiter = waiter.Newer)
+        {
             // A dispatched group and a write waiting for reads may still be outside
             // the lock. Refuse the writes behind them without waiting for their return.
             if (waiter.State is PendingWriteStateEnum.Dispatched or PendingWriteStateEnum.WaitingForReads)
@@ -1286,16 +1307,8 @@ internal sealed partial class WriteCoordinator
                 ReleaseWaitersOf(waiter, ref hold);
                 AdvanceChain(waiter, ref hold);
             }
-            else if (waiter.State == PendingWriteStateEnum.WaitingForEarlier)
-            {
-                DecideFailure(waiter, InstanceLifecycle.FaultedRefusal(), ref hold);
-            }
-
-            waiter = newer;
         }
 
-        // The deferred writes, the writes that wait for another write and the writes of every chain start, and
-        // end with Unavailable (Start).
         _memory.ReleaseDeferred(ref hold);
     }
 

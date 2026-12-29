@@ -12,7 +12,8 @@ internal sealed partial class WriteCoordinator
     // the group commit together. The group owns its unpublished roots while the provider borrows
     // the encoded records. No other group can reserve an ID or publish until this turn installs
     // the confirmed counter, gives the group back after a definite failure or faults the instance. A
-    // failure of another kind is recovered inside the store within the storage recovery wait (DurableStore).
+    // failure of another kind is recovered inside the store within its window (DurableStore), and a group that may be in a
+    // store that does not confirm is settled here, in as many windows as it takes (SettleAsync).
     private async ValueTask<Hold> CommitDurableAsync(DurableStore store)
     {
         var hold = default(Hold);
@@ -30,6 +31,8 @@ internal sealed partial class WriteCoordinator
         }
 
         var decisions = new LatticePersistenceDecision[_group.Writes.Count];
+        var count = 0;
+        var lastRoot = 0L;
         var dispatched = false;
 
         // Set once the store confirmed the group: a failure after it, in publication, is never definite.
@@ -37,7 +40,6 @@ internal sealed partial class WriteCoordinator
         try
         {
             AdmissionState state;
-            long lastRoot;
             ulong expected;
             lock (_writes)
             {
@@ -68,7 +70,7 @@ internal sealed partial class WriteCoordinator
                 }
             }
 
-            var count = _group.Writes.Count;
+            count = _group.Writes.Count;
             if (count != 0)
             {
                 dispatched = true;
@@ -91,9 +93,7 @@ internal sealed partial class WriteCoordinator
                 }
                 else
                 {
-                    store.LastRootId = lastRoot;
-                    wake = RecordUnsaved(store, decisions.AsSpan(0, count));
-                    PublishGroup(_clock.Sequence + 1, ref hold);
+                    wake = PublishConfirmed(store, lastRoot, decisions.AsSpan(0, count), ref hold);
                 }
 
                 StartReadyAndCommit(ref hold);
@@ -106,40 +106,67 @@ internal sealed partial class WriteCoordinator
 
             return hold;
         }
+        catch (UnsettledGroupException unsettled)
+        {
+            // What was withdrawn before the group was sent does not wait for it.
+            CarryOutDecisions(ref hold);
+            await SettleAsync(store, unsettled, lastRoot, decisions.AsMemory(0, count)).ConfigureAwait(false);
+            return default;
+        }
         catch (Exception error)
         {
-            lock (_writes)
-            {
-                // A definite failure while the store still leads changed nothing: the group gives back what
-                // it took, as a write withdrawn before dispatch does, and the master goes on.
-                var definite = !committed && !store.Ended && !_lifecycle.Read().IsFaulted && DurableStore.Definite(error);
-                _groupPending = false;
-                foreach (var prepared in _group.Writes)
-                {
-                    if (definite || !_lifecycle.Read().RetirementUncertain)
-                    {
-                        GiveBack(prepared);
-                    }
-
-                    DecideFailure(prepared.Write, DurableStore.StorageFailure(error, dispatched), ref hold);
-                }
-
-                _group.Clear();
-                if (definite)
-                {
-                    StartReadyAndCommit(ref hold);
-                }
-                else
-                {
-                    FaultStore(ref hold);
-                }
-            }
-
+            FailGroup(store, error, dispatched, committed, ref hold);
             return hold;
         }
         finally
         {
             ReleaseDecisions(decisions);
+        }
+    }
+
+    // Under the lock, for a group the store holds: publishes it. True when the checkpoint is to be woken.
+    private bool PublishConfirmed(DurableStore store, long lastRoot, ReadOnlySpan<LatticePersistenceDecision> decisions, ref Hold hold)
+    {
+        store.LastRootId = lastRoot;
+        var wake = RecordUnsaved(store, decisions);
+        PublishGroup(_clock.Sequence + 1, ref hold);
+        return wake;
+    }
+
+    // A definite failure while the store still leads changed nothing: the group gives back what it took, as a write
+    // withdrawn before dispatch does, and the master goes on. Any other one faults the master.
+    private void FailGroup(DurableStore store, Exception error, bool dispatched, bool committed, ref Hold hold)
+    {
+        lock (_writes)
+        {
+            var definite = !committed && !store.Ended && !_lifecycle.Read().IsFaulted && DurableStore.Definite(error);
+            EndUnpublished(() => store.StorageFailure(error, dispatched), definite, ref hold);
+        }
+    }
+
+    // Under the lock: the group ends without a publication, each write with a failure of its own. definite: nothing of it
+    // is in the store, and the master goes on; otherwise the master faults.
+    private void EndUnpublished(Func<Exception> failure, bool definite, ref Hold hold)
+    {
+        _groupPending = false;
+        foreach (var prepared in _group.Writes)
+        {
+            if (definite || !_lifecycle.Read().RetirementUncertain)
+            {
+                GiveBack(prepared);
+            }
+
+            DecideFailure(prepared.Write, failure(), ref hold);
+        }
+
+        _group.Clear();
+        if (definite)
+        {
+            StartReadyAndCommit(ref hold);
+        }
+        else
+        {
+            FaultStore(ref hold);
         }
     }
 

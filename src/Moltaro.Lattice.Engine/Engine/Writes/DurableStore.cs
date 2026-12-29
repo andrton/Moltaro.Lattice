@@ -8,9 +8,9 @@ namespace Moltaro.Lattice.Engine.Writes;
 // The provider session of a Durable master, used in one turn at a time (_turn), and the admission state its last
 // commit installed (docs/design/operation-retry-protocol.md#one-durable-transition). A failed transaction ends as
 // docs/design/milestone-1-engine-contract.md, "How a failure of the store ends", says; no attempt of the call starts
-// after its one deadline (StoreRecovery). EngineDatabase releases the session after the close barrier and the child
+// after its window (StoreRecovery). EngineDatabase releases the session after the close barrier and the child
 // senders. Lock order: the turn first, then the write lock (parts.Writes), never the reverse.
-internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
+internal sealed partial class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
     CancellationToken closing, UnsavedChanges unsaved, Action? waitingForTurn)
 {
@@ -28,10 +28,16 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     // admission state, and 0 at open, so that a retirement after an open removes what a crash left behind.
     private long _removedThrough;
 
-    // Set once the leadership could not be confirmed within the recovery wait, the close began during a
-    // recovery, or another master has taken the store: the master faults, and nothing is sent to the store
-    // any more.
+    // The last answer of the store that it does not confirm, from the first such answer to the next confirmation. Set
+    // under the turn.
+    private volatile Exception? _unconfirmed;
+
+    // Set once a window ended without an answer of the store (StoreRecovery), the close began during a recovery, or
+    // another master has taken the store: the master faults, and nothing is sent to the store any more.
     public bool Ended => _ended;
+
+    // Whether the store answers and does not confirm what it is sent, for the status of the master.
+    public bool IsNotConfirming => _unconfirmed is not null;
 
     // Ends with the close of the master.
     public CancellationToken Closing => closing;
@@ -80,8 +86,10 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         _state = initial;
     }
 
-    // Fails with Unavailable once the bound of the turn passes (StoreTurn); the token ends the wait.
-    public Task EnterAsync(CancellationToken cancellationToken) => _turn.EnterAsync(time, cancellationToken);
+    // Fails with Unavailable once the bound of the turn passes (StoreTurn), and with endsWithWindow also when a window ends
+    // in which the store did not confirm (RecoverAsync); the token ends the wait.
+    public Task EnterAsync(CancellationToken cancellationToken, bool endsWithWindow = false) =>
+        _turn.EnterAsync(time, cancellationToken, endsWithWindow);
 
     public void Leave() => _turn.Leave();
 
@@ -168,14 +176,19 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             catch (Exception error) when (!Definite(error))
             {
                 // The connection that held the leadership has ended, or the removal may have committed.
+                recovery.Fail(error);
             }
 
-            await RecoverAsync(recovery, uncertain: false).ConfigureAwait(false);
+            if (!await RecoverAsync(recovery, uncertain: false).ConfigureAwait(false))
+            {
+                throw NotConfirmingFailure.OfNewCall(recovery.Reason);
+            }
         }
     }
 
     // Under the turn: commits the transaction, through a recovery when it fails (see the class). A definite
-    // failure is thrown as the session gave it. Once the store has ended,
+    // failure is thrown as the session gave it, and Unavailable when the window ended, the store does not confirm and
+    // nothing can be in it. UnsettledGroupException for a group that can be in it. Once the store has ended,
     // IndeterminateOutcome when the transaction may have committed, otherwise Unavailable.
     public async ValueTask<ulong> CommitAsync(AdmissionState state, long lastRoot,
         ReadOnlyMemory<LatticePersistenceDecision> decisions)
@@ -214,6 +227,7 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
                     {
                         // A lost leadership sent nothing; any other failure may have committed.
                         uncertain = error is not LatticeException { Error: LatticeErrorEnum.LeadershipLost };
+                        recovery.Fail(error);
                         step = StoreStepEnum.Recover;
                     }
 
@@ -222,54 +236,47 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
                 case StoreStepEnum.Settle:
                     try
                     {
-                        var first = decisions.Span[0].Admission.OperationId;
-                        var receipts = await LookUpAsync(new[] { first }, recovery.Deadline).ConfigureAwait(false);
-                        if (receipts[0] is not null)
+                        if (await HoldsAsync(FirstOf(decisions), recovery).ConfigureAwait(false))
                         {
                             _state = state;
                             return expected + Successes(decisions.Span);
                         }
 
-                        // Absent once the leadership is confirmed: the transaction can no longer commit.
                         step = StoreStepEnum.Send;
                     }
-                    catch (Exception)
+                    catch (Exception error)
                     {
+                        recovery.Fail(error);
                         step = StoreStepEnum.Recover;
                     }
 
                     break;
 
                 default:
-                    await RecoverAsync(recovery, uncertain).ConfigureAwait(false);
-
                     // An empty transaction only replaces the admission state: sending it again is the same.
-                    step = uncertain && !decisions.IsEmpty ? StoreStepEnum.Settle : StoreStepEnum.Send;
+                    var settles = uncertain && !decisions.IsEmpty;
+                    if (!await RecoverAsync(recovery, uncertain).ConfigureAwait(false))
+                    {
+                        throw settles
+                            ? new UnsettledGroupException(state, FirstOf(decisions), recovery)
+                            : NotConfirmingFailure.OfNewCall(recovery.Reason);
+                    }
+
+                    step = settles ? StoreStepEnum.Settle : StoreStepEnum.Send;
                     break;
             }
         }
     }
 
-    // Under the turn, for the check of the leadership: returns while this session leads, also after taking
-    // the leadership back; throws when it did not within the recovery wait or the turn was not had in time.
-    public async ValueTask CheckLeadershipAsync()
+    private static LatticeOperationId FirstOf(ReadOnlyMemory<LatticePersistenceDecision> decisions) =>
+        decisions.Span[0].Admission.OperationId;
+
+    // Under the turn, once the leadership is confirmed: whether the store holds the transaction of the operation. One that
+    // is absent now can no longer commit. Only the presence of the receipt counts, however old the ID is.
+    private async ValueTask<bool> HoldsAsync(LatticeOperationId first, StoreRecovery recovery)
     {
-        await _turn.EnterAsync(leadershipTime, closing).ConfigureAwait(false);
-
-        try
-        {
-            if (_ended)
-            {
-                return;
-            }
-
-            using var recovery = new StoreRecovery(recoveryWait, leadershipTime);
-            await RecoverAsync(recovery, uncertain: false).ConfigureAwait(false);
-        }
-        finally
-        {
-            Leave();
-        }
+        var receipts = await LookUpAsync(new[] { first }, recovery.Deadline).ConfigureAwait(false);
+        return receipts[0] is not null;
     }
 
     // For the check of the leadership: waits for the next one; false once the close has begun.
@@ -304,47 +311,6 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         }
     }
 
-    // Under the turn: confirms the leadership until it holds, pausing between two attempts. Throws, and the
-    // store has ended, when another master has taken the store, the recovery wait has passed or the close has
-    // begun.
-    private async ValueTask RecoverAsync(StoreRecovery recovery, bool uncertain)
-    {
-        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(recovery.Begin(), closing);
-        try
-        {
-            while (true)
-            {
-                var pause = recovery.NextPause();
-                if (pause > TimeSpan.Zero)
-                {
-                    await Task.Delay(pause, leadershipTime, waiting.Token).ConfigureAwait(false);
-                }
-
-                bool leads;
-                try
-                {
-                    leads = await AttemptAsync(session.ConfirmLeadershipAsync, waiting.Token).ConfigureAwait(false);
-                }
-                catch (Exception) when (!waiting.IsCancellationRequested)
-                {
-                    // The store cannot be reached, or an earlier connection still holds the leadership.
-                    continue;
-                }
-
-                if (leads)
-                {
-                    return;
-                }
-
-                throw End(uncertain, "Another master has taken the store.");
-            }
-        }
-        catch (Exception) when (!_ended && waiting.IsCancellationRequested)
-        {
-            throw End(uncertain, "The store could not be reached within the storage recovery wait.");
-        }
-    }
-
     // One call to the session, with a deadline of its own, PersistenceAttemptTimeout from its last progress, inside the
     // bound given. No caller's token reaches it: a token that fires during a call ends the connection that holds the
     // store.
@@ -362,14 +328,6 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
         {
             throw new LatticeException(LatticeErrorEnum.Unavailable, "This master no longer leads its store.");
         }
-    }
-
-    private LatticeException End(bool uncertain, string reason)
-    {
-        _ended = true;
-        return uncertain
-            ? new LatticeException(LatticeErrorEnum.IndeterminateOutcome, $"{reason} The write may have committed.")
-            : new LatticeException(LatticeErrorEnum.Unavailable, reason);
     }
 
     // Nothing of the call took effect. The session still leads, or its next call reports that it does not.
@@ -413,9 +371,13 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             catch (Exception error) when (recovers && !Definite(error))
             {
                 // The connection that held the leadership has ended: take it back, then read again.
+                recovery.Fail(error);
             }
 
-            await RecoverAsync(recovery, uncertain: false).ConfigureAwait(false);
+            if (!await RecoverAsync(recovery, uncertain: false).ConfigureAwait(false))
+            {
+                throw NotConfirmingFailure.OfRepeat(recovery.Reason);
+            }
         }
     }
 
@@ -520,21 +482,30 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
     }
 
     // The write's token ended no query in flight; it is looked at here and in WriteCoordinator.FinishAdmission.
-    private static Exception LookupFailure(DurableAttempt attempt, Exception error)
+    public Exception LookupFailure(DurableAttempt attempt, Exception error)
     {
         var token = attempt.Write.Token;
-        return token.IsCancellationRequested
-            ? new OperationCanceledException(token)
-            : StorageFailure(error, dispatched: false);
+        if (token.IsCancellationRequested)
+        {
+            return new OperationCanceledException(token);
+        }
+
+        return EndsWindow(error) ? NotConfirmingFailure.OfRepeat(_unconfirmed) : StorageFailure(error, dispatched: false);
     }
 
-    // Before storage dispatch a failure has no effect. Once a mutation was
+    // Under the turn: whether the failure is the end of a window in which the store did not confirm.
+    private bool EndsWindow(Exception error) => _unconfirmed is { } answer && ReferenceEquals(error.InnerException, answer);
+
+    // Under the turn. Before storage dispatch a failure has no effect. Once a mutation was
     // handed over, only the provider can certify a rollback.
-    internal static LatticeException StorageFailure(Exception error, bool dispatched)
+    public LatticeException StorageFailure(Exception error, bool dispatched)
     {
-        var uncertain = dispatched && error is not OperationCanceledException
-            and not LatticeException { Error: LatticeErrorEnum.Unavailable };
-        return uncertain
+        if (EndsWindow(error))
+        {
+            return NotConfirmingFailure.OfNewCall(_unconfirmed);
+        }
+
+        return dispatched && !Definite(error)
             ? new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The provider could not confirm the write.", error)
             : new LatticeException(LatticeErrorEnum.Unavailable, "The provider could not complete the write.", error);
     }
