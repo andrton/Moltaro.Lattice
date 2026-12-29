@@ -184,7 +184,7 @@ public sealed class LyingChildrenProbes(ITestOutputHelper output)
                     await peer.EndedInOrderAsync();
                     return "LoadEnd, then an Applied it cannot have";
                 case 3:
-                    // It reads nothing and confirms nothing until its master gives it up.
+                    // It reads nothing and confirms nothing. Its master gives it up for that if it resumed, not if it loaded.
                     await Task.Delay(PeerTimeout + TimeSpan.FromSeconds(1));
                     return "LoadEnd, then silence";
                 case 4:

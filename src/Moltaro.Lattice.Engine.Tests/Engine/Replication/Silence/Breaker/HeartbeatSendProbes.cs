@@ -29,7 +29,7 @@ public sealed class HeartbeatSendProbes
         {
             for (var interval = 1; interval <= 6; interval++)
             {
-                await PassAnIntervalAsync(silence, signs, relay);
+                await PassAnIntervalAsync(master, silence, signs, relay);
             }
         }
 
@@ -46,18 +46,18 @@ public sealed class HeartbeatSendProbes
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { ChildSilenceTime = silence });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address), Inputs(signs));
-        await PassAnIntervalAsync(silence, signs, relay);
+        await PassAnIntervalAsync(master, silence, signs, relay);
         await signs.CountFromTheLastSendAsync();
         var stale = signs.Time.QueueNotification();
         signs.Time.OnNextTimestamp(stale);
 
-        await PassAnIntervalAsync(silence, signs, relay);
+        await PassAnIntervalAsync(master, silence, signs, relay);
         await signs.CountFromTheLastSendAsync();
         stale();
         await signs.CountFromTheLastSendAsync();
         Assert.Equal(2, Heartbeats(relay));
 
-        await PassAnIntervalAsync(silence, signs, relay);
+        await PassAnIntervalAsync(master, silence, signs, relay);
         await signs.CountFromTheLastSendAsync();
         Assert.Equal(3, Heartbeats(relay));
     }
@@ -71,7 +71,7 @@ public sealed class HeartbeatSendProbes
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { ChildSilenceTime = silence });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address), Inputs(signs));
-        await Acknowledged.FirstAsync(relay);
+        await Acknowledged.FirstAsync(master);
         await signs.CountFromTheLastSendAsync();
 
         LockWire.Advance(signs.Time, TimeSpan.FromDays(365));
@@ -84,7 +84,7 @@ public sealed class HeartbeatSendProbes
 
         await signs.CountFromTheLastSendAsync();
         Assert.Equal(1, Heartbeats(relay));
-        await PassAnIntervalAsync(silence, signs, relay);
+        await PassAnIntervalAsync(master, silence, signs, relay);
         Assert.Equal(2, Heartbeats(relay));
     }
 
@@ -117,7 +117,7 @@ public sealed class HeartbeatSendProbes
             BeforeChildSendAdmission = signs.Sending,
             ChildSocketSend = SendAsync,
         });
-        await Acknowledged.FirstAsync(relay);
+        await Acknowledged.FirstAsync(master);
         await signs.CountFromTheLastSendAsync();
         var following = child.FollowingTask!;
         LockWire.Advance(signs.Time, Interval);

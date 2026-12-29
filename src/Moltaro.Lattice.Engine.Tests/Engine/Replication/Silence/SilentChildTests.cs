@@ -152,7 +152,7 @@ public sealed class SilentChildTests
             ChildSilenceTime = signs.Time,
             BeforeChildSendAdmission = signs.Sending,
         });
-        await PassAnIntervalAsync(silence, signs, relay);
+        await PassAnIntervalAsync(master, silence, signs, relay);
         await signs.CountFromTheLastSendAsync();
         var following = child.FollowingTask!;
 

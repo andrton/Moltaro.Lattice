@@ -15,9 +15,9 @@ using Moltaro.Lattice.TestSupport.Replication;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies;
 
 // A master of MarkedRoot holding the record "code", on an operation clock and a delivery clock of its own, and a
-// peer made by hand (LoadedPeer) that has loaded it. It counts the request frames the master takes and the replies
-// that have left the master, and sends status requests, each a whole request in one frame whose body ends after its
-// kind (ForwardPayload.Status).
+// peer made by hand (LoadedPeer) that has loaded it and said so. It counts the request frames the master takes and
+// the replies that have left the master, and sends status requests, each a whole request in one frame whose body
+// ends after its kind (ForwardPayload.Status).
 internal sealed class ReplyNodes : IAsyncDisposable
 {
     public static readonly TimeSpan SlowPeerTimeout = TimeSpan.FromSeconds(10);
@@ -123,15 +123,18 @@ internal sealed class ReplyNodes : IAsyncDisposable
             },
         });
 
+        LoadedPeer? peer = null;
         try
         {
             var handshake = await Handshake.RecordSettledAsync(master);
             var unconnected = master.InspectHeld();
-            var peer = await LoadedPeer.ConnectAsync(master, handshake, PeerReceiveBuffer);
+            peer = await LoadedPeer.ConnectAsync(master, handshake, PeerReceiveBuffer);
+            await peer.ConfirmLoadAsync(master);
             return new ReplyNodes(master, peer, operations, delivery, accepted, sent, unconnected);
         }
         catch
         {
+            peer?.Dispose();
             await master.DisposeAsync();
             throw;
         }

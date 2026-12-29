@@ -9,9 +9,9 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 // A child made by hand (Peer) that has loaded a master of MarkedRoot holding the one record "code": it
 // sent the Hello of a real child (Handshake), received the whole load up to LoadEnd, and holds the root of
 // "code" as a child sends it in a request (ForwardPayload.RootOf). It sends requests in the shapes of
-// ForwardPayload and reads the replies of the master; it acknowledges nothing, which a master does not
-// require of a child. The wait for "nothing is registered any more" on such a master writes the record
-// "filler", so that the tests can state what became of "code".
+// ForwardPayload and reads the replies of the master; it acknowledges nothing unless a test says so, its
+// load neither (ConfirmLoadAsync). The wait for "nothing is registered any more" on such a master writes
+// the record "filler", so that the tests can state what became of "code".
 internal sealed class LoadedPeer : IDisposable
 {
     private readonly ulong _history;
@@ -65,6 +65,14 @@ internal sealed class LoadedPeer : IDisposable
             peer.Dispose();
             throw;
         }
+    }
+
+    // Says, as a real child does once it is Ready, that it holds what it loaded, and returns once the master counts the
+    // time against it. Nothing has been written since the load, and no other child of the master loads.
+    public async Task ConfirmLoadAsync(EngineDatabase master)
+    {
+        await Peer.SendAppliedAsync(master.Position.Sequence);
+        await Acknowledged.FirstAsync(master);
     }
 
     // The body of an Upsert of "code" with its root: valid, and it changes the revision of "code".

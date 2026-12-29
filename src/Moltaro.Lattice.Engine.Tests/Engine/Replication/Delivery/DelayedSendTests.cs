@@ -1,4 +1,3 @@
-using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
@@ -47,7 +46,7 @@ public sealed class DelayedSendTests
             if (!loading)
             {
                 await opening.WaitAsync(Bound);
-                await Returning.AnsweredAsync(child);
+                await Acknowledged.FirstAsync(master);
                 await pieces.InsertAsync(PieceSchema.Of(1, 8, data: payload)).AsTask().WaitAsync(Bound);
             }
 

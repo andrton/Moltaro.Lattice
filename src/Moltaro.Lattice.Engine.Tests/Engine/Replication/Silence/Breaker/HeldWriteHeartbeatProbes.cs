@@ -296,6 +296,7 @@ public sealed class HeldWriteHeartbeatProbes
                 nodes.Relay = FrameRelay.Start(master.ListenUri!);
                 nodes.Idle = await ReplicationNodes.OpenChildAsync(nodes.Relay.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
                 await Eventually.HoldsAsync(() => sending.ArmedTimers == 2, "The connections never went idle.");
+                await Acknowledged.FirstAsync(master);
                 return nodes;
             }
             catch

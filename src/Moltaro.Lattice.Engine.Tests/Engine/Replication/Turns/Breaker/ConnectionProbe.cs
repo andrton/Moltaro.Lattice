@@ -102,6 +102,23 @@ internal static class ConnectionProbe
         }
     }
 
+    // Whether some child still loads for the master: no age counts against it, or the deadline of its sends rests, which
+    // goes on just after the age does (ChildConnection.Acknowledge).
+    public static bool AnyLoads(EngineDatabase master) =>
+        Places(master).Any(place => place.Loads) || Connections(master).Any(connection => Rests(DeadlineOf(Frames(connection))));
+
+    // Under the lock of the deadline, which holds it until its timer is armed again.
+    private static bool Rests(PeerDeadline deadline)
+    {
+        lock ((Lock)typeof(PeerDeadline).GetField("_gate", Private)!.GetValue(deadline)!)
+        {
+            return (bool)typeof(PeerDeadline).GetField("_suspended", Private)!.GetValue(deadline)!;
+        }
+    }
+
+    private static PeerDeadline DeadlineOf(FrameConnection frames) =>
+        (PeerDeadline)typeof(FrameConnection).GetField("_sendDeadline", Private)!.GetValue(frames)!;
+
     // Every weak reference is dead after a full collection.
     public static void ExpectCollected(List<WeakReference> weak, TimeSpan? bound = null)
     {

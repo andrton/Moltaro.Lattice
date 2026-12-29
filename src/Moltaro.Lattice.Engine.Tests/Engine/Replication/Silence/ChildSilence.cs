@@ -66,6 +66,7 @@ internal static class ChildSilence
             await child.Peer.SendAppliedAsync(master.Position.Sequence);
         }
 
+        await Acknowledged.FirstAsync(master);
         await MasterHasReadAsync(master, silence, children.Aggregate(0UL, (sum, child) => sum + child.Peer.NextStreamSequence - 1), children.Length);
     }
 
@@ -85,9 +86,9 @@ internal static class ChildSilence
 
     // An interval passes on the master and then on its one child, which is ready and has sent the master all it owes, or
     // sends its first Applied now: the child sends one heartbeat, and the wait of the master begins again with it.
-    internal static async Task PassAnIntervalAsync(ControlledTime masterSilence, SignsOfLife child, FrameRelay relay)
+    internal static async Task PassAnIntervalAsync(EngineDatabase master, ControlledTime masterSilence, SignsOfLife child, FrameRelay relay)
     {
-        await Acknowledged.FirstAsync(relay);
+        await Acknowledged.FirstAsync(master);
         await MasterWaitsAsync(masterSilence);
         await child.CountFromTheLastSendAsync();
         var sent = relay.FromChild.Count;

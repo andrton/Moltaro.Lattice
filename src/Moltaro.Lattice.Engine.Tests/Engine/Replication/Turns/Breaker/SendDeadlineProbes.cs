@@ -38,7 +38,7 @@ public sealed class SendDeadlineProbes
                 return await socket.SendAsync(bytes, SocketFlags.None, token);
             },
         });
-        await NothingToSendAsync(master);
+        await ReplicationNodes.WaitForAcknowledgementAsync(master);
         Volatile.Write(ref holding, true);
 
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8));
@@ -88,7 +88,7 @@ public sealed class SendDeadlineProbes
                 return await socket.SendAsync(bytes, SocketFlags.None, token);
             },
         });
-        await NothingToSendAsync(master);
+        await ReplicationNodes.WaitForAcknowledgementAsync(master);
         Volatile.Write(ref holding, true);
 
         using (withheld)
@@ -169,7 +169,7 @@ public sealed class SendDeadlineProbes
                 return await socket.SendAsync(bytes, SocketFlags.None, token);
             },
         });
-        await NothingToSendAsync(master);
+        await ReplicationNodes.WaitForAcknowledgementAsync(master);
 
         using (withheld)
         using (reply)
@@ -231,15 +231,6 @@ public sealed class SendDeadlineProbes
             time.DeliverDueTimers();
             Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
         }
-    }
-
-    // An empty master has nothing to wait for while the child's first Applied, of its load, may still be on its
-    // way; once the master has the Applied of one write, the child has nothing left to send.
-    private static async Task NothingToSendAsync(EngineDatabase master)
-    {
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
-        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(9, name: 8));
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
     }
 
     private static bool IsApplied(ReadOnlyMemory<byte> bytes) =>

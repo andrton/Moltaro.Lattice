@@ -31,8 +31,7 @@ public sealed class PausesInARowTests
                 SilenceTime = new ControlledTime(),
             });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master), receiveBuffer: null);
-        await loaded.Peer.SendAppliedAsync(master.Position.Sequence);
-        await Eventually.HoldsAsync(() => master.Counters.PendingDeliveryBytes == 0, "The master did not read the first Applied.");
+        await loaded.ConfirmLoadAsync(master);
         var marked = master.Set("Marked");
         await marked.InsertAsync(MarkedRoot.RecordOf(marked.EntityType, "fresh"));
         await delivery.AdvanceOnceArmedAsync(SlowPeerTimeout, SlowPeerTimeout / 2);
