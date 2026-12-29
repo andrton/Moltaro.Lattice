@@ -350,7 +350,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
                 if (gone)
                 {
-                    pair.Server.Client.Shutdown(SocketShutdown.Send);
+                    pair.ServerSocket.Shutdown(SocketShutdown.Send);
                 }
             }
             catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException)
@@ -517,7 +517,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
         {
             try
             {
-                pair.Server.Client.Shutdown(SocketShutdown.Send);
+                pair.ServerSocket.Shutdown(SocketShutdown.Send);
             }
             catch (Exception error) when (error is SocketException or ObjectDisposedException)
             {
@@ -629,7 +629,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
         try
         {
-            pair.Client.Client.Shutdown(SocketShutdown.Send);
+            pair.ClientSocket.Shutdown(SocketShutdown.Send);
         }
         catch (Exception error) when (error is SocketException or ObjectDisposedException)
         {
@@ -662,6 +662,10 @@ internal sealed class NetworkProxy : IAsyncDisposable
         // had sent before still passes on, with its end.
         public NetworkStream ClientStream { get; } = client.GetStream();
         public NetworkStream ServerStream { get; } = server.GetStream();
+
+        // Taken once as well: a TcpClient that was disposed gives null in place of its socket.
+        public Socket ClientSocket { get; } = client.Client;
+        public Socket ServerSocket { get; } = server.Client;
 
         public MemoryStream Pending { get; } = new();
         public bool Held { get; set; }
