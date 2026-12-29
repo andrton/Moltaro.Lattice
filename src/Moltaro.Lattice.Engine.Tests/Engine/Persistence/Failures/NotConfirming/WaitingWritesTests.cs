@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
+using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
@@ -163,6 +164,73 @@ public sealed class WaitingWritesTests
         Assert.Null(pieces.Get(2L));
         Assert.Null(pieces.Get(3L));
         Assert.Equal(2UL, (await pieces.InsertAsync(PieceSchema.Patterned(2, 100_000)).AsTask().WaitAsync(Bound)).Position.Sequence);
+    }
+
+    // No other write is under way: the window is one of the master's own transaction, and only the read holds the write up.
+    [Fact]
+    public async Task A_write_that_waits_for_a_read_to_release_memory_is_refused_while_the_read_goes_on()
+    {
+        await using var master = await _store.OpenAsync(fourSegments: true);
+        var pieces = master.Set<PieceSchema.Piece>();
+        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        using var read = await HeldRead.StartAsync(master, () => pieces.Get(1L)?.Id);
+
+        // The index grows under the read, which holds the tables it retires.
+        using var batch = master.CreateWriteBatch();
+        for (var key = 2; key <= 200; key++)
+        {
+            batch.Insert(PieceSchema.Of(key, 4));
+        }
+
+        await batch.CommitAsync().AsTask().WaitAsync(Bound);
+        Assert.True(master.Counters.RetiredIndexBytes >= UnitEstimate(1) + 1024, "The read holds too little for an insert to wait for.");
+
+        using (LeaveAbout(master, 1024, out _))
+        {
+            var waits = RefusedWriteWait.Begins(master);
+            var write = pieces.InsertAsync(PieceSchema.Of(300, 4)).AsTask();
+            var id = _store.LastId;
+            await RefusedWriteWait.ExpectWaitingAsync(waits, write);
+            _store.LoseStandby();
+            _store.Time.Advance(WriteCoordinator.GenerationDuration);
+            _store.Time.DeliverDueTimers();
+
+            await _store.DriveToFailureAsync(write, LatticeErrorEnum.Unavailable, id);
+            Assert.False(read.HasLeft, "The read ended before the write was refused.");
+        }
+
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        Assert.Equal(1L, await read.ReleaseAsync());
+        _store.ReturnStandby();
+        Assert.Equal(3UL, (await _store.DriveToResultAsync(pieces.InsertAsync(PieceSchema.Of(300, 4)).AsTask())).Position.Sequence);
+    }
+
+    // One delete at a time may take the memory the master keeps for deletes; the one that was sent has it until it is settled.
+    [Fact]
+    public async Task A_delete_that_waits_for_the_memory_kept_for_deletes_is_refused_and_a_later_one_gets_it_once_the_first_is_settled()
+    {
+        await using var master = await _store.OpenAsync(fourSegments: true);
+        var pieces = master.Set<PieceSchema.Piece>();
+        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        await pieces.InsertAsync(PieceSchema.Of(2, 4));
+        using var held = LeaveAbout(master, UnitEstimate(1) - 8, out _);
+        _store.LoseStandby();
+        var told = pieces.DeleteAsync(1L).AsTask();
+        var toldId = _store.LastId;
+        await _store.NotConfirmedAsync();
+        var given = _store.WritesWithId;
+        var waiting = pieces.DeleteAsync(2L).AsTask();
+        Assert.Equal(given, _store.WritesWithId);
+
+        await _store.DriveToFailureAsync(told, LatticeErrorEnum.IndeterminateOutcome, toldId);
+        await FailureAsync(waiting, LatticeErrorEnum.Unavailable, id: default);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+
+        _store.ReturnStandby();
+        var again = await _store.DriveToResultAsync(pieces.DeleteAsync(2L).AsTask());
+        Assert.True(again.Changed);
+        Assert.Equal(4UL, again.Position.Sequence);
+        Assert.Null(pieces.Get(1L));
     }
 
     // A new write waits for the transaction with which the master begins a new minute of operation IDs. Nobody else waits, or

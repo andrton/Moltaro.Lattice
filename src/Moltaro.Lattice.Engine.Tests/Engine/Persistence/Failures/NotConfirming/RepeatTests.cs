@@ -104,6 +104,106 @@ public sealed class RepeatTests
         Assert.Single(_store.Provider.Journal);
     }
 
+    // The child that sent the write is the one that repeats it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_child_that_was_told_repeats_its_own_write_and_gets_the_outcome_of_the_store(bool reaches)
+    {
+        await using var nodes = await OpenAsync(throughAChild: true);
+        _store.LoseStandby(reaches);
+        var id = await _store.TellAsync(nodes.Master, nodes.Node.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask());
+        var repeat = Repeat(nodes.Node, id);
+        await _store.PassWindowsAsync(nodes.Node, windows: 2);
+        Assert.False(repeat.IsCompleted, "The repeat ended with a window.");
+
+        _store.ReturnStandby();
+        if (!reaches)
+        {
+            await _store.DriveToFailureAsync(repeat, LatticeErrorEnum.Unavailable, id);
+            Assert.Equal(0UL, nodes.Master.Position.Sequence);
+            repeat = Repeat(nodes.Node, id);
+        }
+
+        var result = await _store.DriveToResultAsync(repeat);
+        Assert.Equal(id, result.OperationId);
+        Assert.Equal(1UL, result.Position.Sequence);
+        Assert.Equal(4, nodes.Node.Set<PieceSchema.Piece>().Get(1L)?.Name.Length);
+        Assert.Equal(reaches ? 1 : 2, _store.Sends(id));
+    }
+
+    [Fact]
+    public async Task A_repeat_of_an_older_ID_that_waits_behind_a_told_write_is_told_that_the_earlier_call_may_have_run()
+    {
+        await using var master = await _store.OpenAsync();
+        var original = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+        _store.LoseStandby();
+        await _store.TellAsync(master, master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4)).AsTask());
+
+        var refused = await _store.DriveToFailureAsync(Repeat(master, original.OperationId), LatticeErrorEnum.Unavailable, original.OperationId);
+        Assert.Contains("earlier call may have run", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("same ID", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("nothing", refused.Message, StringComparison.OrdinalIgnoreCase);
+        _store.ExpectAnswerNamed(refused);
+
+        _store.ReturnStandby();
+        Assert.Equal(original.Position, (await _store.DriveToResultAsync(Repeat(master, original.OperationId))).Position);
+        Assert.Equal(2UL, master.Position.Sequence);
+    }
+
+    // The connection had ended before the write was sent, so nothing of it can be in the store.
+    [Fact]
+    public async Task A_repeat_that_joined_a_write_of_which_nothing_was_sent_is_refused_with_it_and_the_same_ID_then_runs()
+    {
+        await using var master = await _store.OpenAsync();
+        _store.LoseStandby();
+        _store.Disconnect();
+        var write = master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask();
+        var id = _store.LastId;
+        await _store.NotConfirmedAsync();
+        var repeat = Repeat(master, id);
+
+        await _store.DriveToFailureAsync(write, LatticeErrorEnum.Unavailable, id);
+        await FailureAsync(repeat, LatticeErrorEnum.Unavailable, id);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        Assert.Empty(_store.Provider.Receipts);
+
+        _store.ReturnStandby();
+        var again = await _store.DriveToResultAsync(Repeat(master, id));
+        Assert.Equal(id, again.OperationId);
+        Assert.Equal(1UL, again.Position.Sequence);
+        Assert.Single(_store.Provider.Journal);
+    }
+
+    // It waits as a repeat does, and is judged once the store says what became of the first request.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_different_request_under_the_ID_of_a_told_write_conflicts_with_it_when_it_is_in_the_store_and_runs_when_it_is_not(bool reaches)
+    {
+        await using var master = await _store.OpenAsync();
+        var pieces = master.Set<PieceSchema.Piece>();
+        _store.LoseStandby(reaches);
+        var id = await _store.TellAsync(master, pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask());
+        var different = pieces.InsertAsync(PieceSchema.Of(2, 5), id).AsTask();
+        await _store.PassWindowsAsync(master, windows: 2);
+        Assert.False(different.IsCompleted, "The different request ended with a window.");
+
+        _store.ReturnStandby();
+        if (reaches)
+        {
+            await _store.DriveToFailureAsync(different, LatticeErrorEnum.OperationConflict, id);
+        }
+        else
+        {
+            Assert.Equal(id, (await _store.DriveToResultAsync(different)).OperationId);
+        }
+
+        Assert.Equal(1UL, master.Position.Sequence);
+        Assert.Equal(reaches ? 4 : null, pieces.Get(1L)?.Name.Length);
+        Assert.Equal(reaches ? null : 5, pieces.Get(2L)?.Name.Length);
+    }
+
     // Sends the insert of piece 1, repeats it before and after its caller was told, and lets two more windows end: the
     // repeats still wait then.
     private async Task<(LatticeOperationId Id, Task<LatticeWriteResult>[] Repeats)> RepeatOverWindowsAsync(Nodes nodes, bool reaches)

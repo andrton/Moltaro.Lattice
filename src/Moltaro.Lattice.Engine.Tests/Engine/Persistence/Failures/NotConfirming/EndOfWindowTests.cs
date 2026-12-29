@@ -149,8 +149,10 @@ public sealed class EndOfWindowTests
         await _store.NotConfirmedAsync();
         _store.BecomeUnreachable();
 
-        await _store.DriveToFailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, _store.LastId);
+        // What the caller gets says why the window ended so, not that the store could not be reached after it had answered.
+        var told = await _store.DriveToFailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, _store.LastId);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        _store.ExpectAnswerNamed(told);
     }
 
     private static Task<LatticeWriteResult> Upsert(EngineDatabase node, long id, int name) =>

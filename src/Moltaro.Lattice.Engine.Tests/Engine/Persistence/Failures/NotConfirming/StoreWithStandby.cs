@@ -30,10 +30,12 @@ internal sealed class StoreWithStandby
     private volatile bool _reaches;
     private volatile TaskCompletionSource? _back;
     private volatile Exception? _lastFailure;
+    private volatile Exception? _lastAnswer;
     private HeldEngineCallback? _held;
     private Action? _afterCommit;
     private int _answers;
     private int _arms;
+    private int _turnWaits;
     private long _marks;
 
     public StoreWithStandby()
@@ -71,6 +73,12 @@ internal sealed class StoreWithStandby
 
     // What the last call to the store that failed threw.
     public Exception LastFailure => _lastFailure ?? throw new InvalidOperationException("No call to the store has failed.");
+
+    // The last answer that the store does not confirm, whatever a call to it threw after that.
+    public Exception LastAnswer => _lastAnswer ?? throw new InvalidOperationException("The store has not answered that it does not confirm.");
+
+    // How often something of the master began to wait while something else of it used the store.
+    public int TurnWaits => Volatile.Read(ref _turnWaits);
 
     // The standby goes away. A commit made from now on stands in the store, or never reaches it. An attempt to take the
     // store back is answered at once, or, as a server does it, only when the standby is back or the attempt is cancelled.
@@ -136,6 +144,7 @@ internal sealed class StoreWithStandby
             Arena = fourSegments ? new ArenaOptions { MemoryLimit = (4L * InstanceBudget.Segment) + (1024 * 1024), ReservedSegments = 0 } : null,
             OperationTime = Time,
             LeadershipTime = Leadership,
+            WaitingForTurn = () => Interlocked.Increment(ref _turnWaits),
             DisableBackgroundMaintenance = true,
         });
 
@@ -146,17 +155,19 @@ internal sealed class StoreWithStandby
         return master;
     }
 
-    // A child whose forwarded writes wait as long as a test needs.
-    public Task<EngineDatabase> OpenChildAsync(EngineDatabase master) => ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
-    {
-        DatabaseName = TestOptions.DatabaseName,
-        Role = LatticeRoleEnum.Child,
-        PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-        MasterUri = master.ListenUri,
-        SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
-        SynchronizationTimeout = Bound,
-        OperationSubmitting = _ids.Enqueue,
-    }, new EngineTestInputs());
+    // A child of the master, or of the address of a link to it, whose forwarded writes wait as long as a test needs, or for
+    // the time given on a clock of the test.
+    public Task<EngineDatabase> OpenChildAsync(EngineDatabase master, Uri? address = null, TimeSpan? slowPeer = null, ControlledTime? delivery = null) =>
+        ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
+        {
+            DatabaseName = TestOptions.DatabaseName,
+            Role = LatticeRoleEnum.Child,
+            PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
+            MasterUri = address ?? master.ListenUri,
+            SlowPeerTimeout = slowPeer ?? ReplicationNodes.BeyondTheBound,
+            SynchronizationTimeout = Bound,
+            OperationSubmitting = _ids.Enqueue,
+        }, new EngineTestInputs { DeliveryTime = delivery });
 
     // Waits until the store answered once more that it does not confirm: the group in question was sent, and what is
     // written from now on waits behind it.
@@ -199,6 +210,16 @@ internal sealed class StoreWithStandby
         return await FailureAsync(write, error, id);
     }
 
+    // Lets the write that took the last new ID, and was sent to the store that does not confirm, end: its caller is told
+    // that the outcome is unknown, and the master goes on. Returns the ID.
+    public async Task<LatticeOperationId> TellAsync(EngineDatabase master, Task write)
+    {
+        var id = LastId;
+        await DriveToFailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, id);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        return id;
+    }
+
     public async Task<T> DriveToResultAsync<T>(Task<T> write)
     {
         await DriveAsync(write);
@@ -219,17 +240,22 @@ internal sealed class StoreWithStandby
     }
 
     // The failure names what the store threw last, itself or as an inner exception at any depth.
-    public void ExpectNamed(Exception failure)
+    public void ExpectNamed(Exception failure) => ExpectNamed(failure, LastFailure);
+
+    // As above, for the last answer of the store that it does not confirm.
+    public void ExpectAnswerNamed(Exception failure) => ExpectNamed(failure, LastAnswer);
+
+    private static void ExpectNamed(Exception failure, Exception named)
     {
         for (var inner = failure; inner is not null; inner = inner.InnerException)
         {
-            if (ReferenceEquals(inner, LastFailure))
+            if (ReferenceEquals(inner, named))
             {
                 return;
             }
         }
 
-        Assert.Fail($"The last failure of the store, '{LastFailure.Message}', is not in: {failure}");
+        Assert.Fail($"What the store threw, '{named.Message}', is not in: {failure}");
     }
 
     private static LatticeException ConnectionEnded() => new(LatticeErrorEnum.LeadershipLost, "The connection that held the store had ended.");
@@ -316,8 +342,9 @@ internal sealed class StoreWithStandby
             // The server ends the wait of a cancelled commit without a confirmation.
         }
 
-        Fail(Unconfirmed());
+        var answer = Fail(Unconfirmed());
+        _lastAnswer = answer;
         Interlocked.Increment(ref _answers);
-        throw _lastFailure!;
+        throw answer;
     }
 }

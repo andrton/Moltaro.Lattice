@@ -153,6 +153,68 @@ public sealed class ToldGroupTests
         Assert.Equal([2L], UniqueSchema.OwnersOf(accounts, "ann"));
     }
 
+    // One group holds every place the master has for writes.
+    [Fact]
+    public async Task Writes_that_are_in_the_store_give_back_their_memory_and_their_places_once_when_they_are_published()
+    {
+        const int Count = CommitGroup.MaxOperations;
+        await using var master = await _store.OpenAsync();
+        for (var key = 1; key <= Count; key++)
+        {
+            await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(key, 8));
+        }
+
+        // Replaces of the same size: what the structures need for one such group they have after the first.
+        await Task.WhenAll(await ReplaceTogetherAsync(master, count: 1)).WaitAsync(Bound);
+        master.DrainRetired();
+        var charged = master.Budget.Charged;
+
+        var told = await ReplaceTogetherAsync(master, count: 2, sending: () => _store.LoseStandby());
+        var id = _store.LastId;
+        await _store.DriveAsync(Task.WhenAll(told));
+        foreach (var write in told)
+        {
+            var failure = await Assert.ThrowsAsync<LatticeException>(() => write);
+            Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, failure.Error);
+        }
+
+        Assert.Equal(Count, master.Counters.QueuedWrites);
+        Assert.Equal(Count, _store.Provider.Commits.Single(ids => ids.Contains(id)).Length);
+
+        _store.ReturnStandby();
+        await _store.DriveAsync(() => master.Counters.QueuedWrites == 0, "The told writes did not leave the master.");
+        Assert.Equal(3UL * Count, master.Position.Sequence);
+        Assert.All(Enumerable.Range(1, Count), key => Assert.Equal(2, master.Set<PieceSchema.Piece>().Get((long)key)?.Count));
+
+        await Task.WhenAll(await ReplaceTogetherAsync(master, count: 3)).WaitAsync(Bound);
+        master.DrainRetired();
+        Assert.Equal(charged, master.Budget.Charged);
+        Assert.Equal(1, _store.Sends(id));
+    }
+
+    // Replaces every piece while a status request holds the store, so that all of them go to the store as one group.
+    private async Task<Task<LatticeWriteResult>[]> ReplaceTogetherAsync(EngineDatabase master, int count, Action? sending = null)
+    {
+        using var held = new HeldEngineCallback();
+        var looking = _store.Provider.LookingUp;
+        _store.Provider.LookingUp = _ => held.HoldAsync();
+        var status = master.GetOperationStatusAsync(_store.LastId).AsTask();
+        await held.ReachedAsync(status);
+        var writes = Enumerable.Range(1, CommitGroup.MaxOperations).Select(key =>
+        {
+            var piece = PieceSchema.Of(key, 8);
+            piece.Count = count;
+            return master.Set<PieceSchema.Piece>().ReplaceAsync(piece).AsTask();
+        }).ToArray();
+        Assert.Equal(CommitGroup.MaxOperations, master.Counters.QueuedWrites);
+
+        _store.Provider.LookingUp = looking;
+        sending?.Invoke();
+        held.Release();
+        await status.WaitAsync(Bound);
+        return writes;
+    }
+
     // The store keeps the refusal of a write by its own condition as the outcome of its ID.
     [Fact]
     public async Task A_refusal_the_store_did_not_confirm_is_told_as_uncertain_and_answers_the_repeat_once_the_standby_is_back()
