@@ -24,9 +24,8 @@ public sealed class BaseInDoubtTests(SharedPair shared)
             var confirmed = await first.AskAsync<long>($"SELECT generation FROM {store}.base_position");
             await standby.LeaveAsync();
 
-            var told = await WaitingCall.EndedAsync(standby.Pair, end, limit => StoreChange.SendAsync(session, "save", 1, limit), token);
-
-            Assert.True(told is not null, "The save was told as a success.");
+            WaitingCall.ExpectInDoubt("save",
+                await WaitingCall.EndedAsync(standby.Pair, end, limit => StoreChange.SendAsync(session, "save", 1, limit), token));
             Assert.Equal(0, await first.AskAsync<long>($"SELECT count(*) FROM {store}.base"));
 
             // The store as a promoted standby would hold it, without the transaction it never confirmed.
