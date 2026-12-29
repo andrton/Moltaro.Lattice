@@ -46,7 +46,7 @@ public sealed class ReadPrecedenceTests
         {
             held.Fail();
             fault.ReachedAsync().GetAwaiter().GetResult();
-            closing = OwnThread.Run(() => master.CloseAsync().AsTask()).Unwrap();
+            closing = OwnThread.Run(() => master.CloseAsync().AsTask());
             Assert.True(SpinWait.SpinUntil(() => master.State == LatticeDatabaseStateEnum.Closed, Bound));
         });
 

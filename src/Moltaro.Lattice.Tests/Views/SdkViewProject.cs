@@ -130,7 +130,9 @@ internal sealed class SdkViewProject : IDisposable
         {
             var standard = new StringBuilder();
             var errors = new StringBuilder();
-            var reading = Task.WhenAll(ReadIntoAsync(process.StandardOutput, standard), ReadIntoAsync(process.StandardError, errors));
+            var reading = Task.WhenAll(
+                OwnThread.Run(() => ReadInto(process.StandardOutput, standard)),
+                OwnThread.Run(() => ReadInto(process.StandardError, errors)));
             using var bound = new CancellationTokenSource(CommandBound);
             try
             {
@@ -169,12 +171,12 @@ internal sealed class SdkViewProject : IDisposable
 
     // Copies a stream of the command into the text as it comes, so that what was read is there to report also
     // when the stream does not end. The text is locked: the copy appends while a report may read it.
-    private static async Task ReadIntoAsync(StreamReader reader, StringBuilder text)
+    private static void ReadInto(StreamReader reader, StringBuilder text)
     {
         var buffer = new char[4096];
         int count;
 
-        while ((count = await reader.ReadAsync(buffer)) > 0)
+        while ((count = reader.Read(buffer)) > 0)
         {
             lock (text)
             {

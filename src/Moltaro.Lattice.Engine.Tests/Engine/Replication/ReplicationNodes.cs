@@ -11,9 +11,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 // a child is given the address its master reports in its ListenUri. Either takes the inputs a test gives (EngineTestInputs),
 // such as an allocator that counts the native memory or the seed of the hashes; inputs left empty are
 // what an instance made without them uses. A master or a child whose socket the system refuses fails its
-// open with the state of the system in the message (ListenFailure), and an open that does not end within
-// the bound of the tests, or within the bound a test gives the open of its child, says which open it was
-// (BoundedWait).
+// open with the state of the system in the message (ListenFailure), an open that does not end within the
+// bound of the tests, or within the bound a test gives the open of its child, says which open it was
+// (BoundedWait), and a child its master did not let through says what the master has of it.
 internal static class ReplicationNodes
 {
     // An open timeout far beyond the bound of a wait of a test (TestWait.Bound): an open given it that ends
@@ -50,8 +50,16 @@ internal static class ReplicationNodes
     {
         var master = EngineDatabase.Create(options, inputs);
 
-        await ListenFailure.ExplainAsync(BoundedWait.ForAsync(master.OpenAsync().AsTask(), "The open of the master"));
+        await OpenListeningAsync(master);
         return master;
+    }
+
+    // Opens a master a test made itself, as OpenMasterAsync does. The failed open of a child finds it by its address
+    // (ListeningMasters).
+    public static async Task OpenListeningAsync(EngineDatabase master)
+    {
+        await ListenFailure.ExplainAsync(BoundedWait.ForAsync(master.OpenAsync().AsTask(), "The open of the master"));
+        ListeningMasters.Add(master);
     }
 
     // A master whose SlowPeerTimeout, a third of which a node that connects to it has to introduce itself, lies so far
@@ -68,7 +76,7 @@ internal static class ReplicationNodes
         };
         var master = (EngineDatabase)LatticeDatabase.Create(options);
 
-        await ListenFailure.ExplainAsync(BoundedWait.ForAsync(master.OpenAsync().AsTask(), "The open of the master"));
+        await OpenListeningAsync(master);
         return master;
     }
 
@@ -97,7 +105,8 @@ internal static class ReplicationNodes
     {
         var child = EngineDatabase.Create(options, inputs);
 
-        await ListenFailure.ExplainAsync(BoundedWait.ForAsync(child.OpenAsync().AsTask(), "The open of the child", bound));
+        await ListenFailure.ExplainChildAsync(BoundedWait.ForAsync(child.OpenAsync().AsTask(), "The open of the child", bound),
+            () => ListeningMasters.DescribeAsync(options.MasterUri!));
         return child;
     }
 

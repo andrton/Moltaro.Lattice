@@ -12,7 +12,7 @@ namespace Moltaro.Lattice.TestSupport.Diagnostics;
 //
 // The state is read when the failure has reached the test, not at the moment it happened, and it covers
 // the whole machine where the system reports it: the commit charge and its limit, the physical memory
-// available and the TCP listeners and connections, beside the handles and threads of this process.
+// available and the TCP listeners and connections, beside the handles, the threads and the pool of this process.
 internal static class SystemState
 {
     private const long Mebibyte = 1024 * 1024;
@@ -31,6 +31,7 @@ internal static class SystemState
             return "The state of the system after the failure: "
                 + $"commit charge {commitCharge / Mebibyte} of {commitLimit / Mebibyte} MiB; available physical memory {availablePhysical / Mebibyte} MiB; "
                 + $"this process holds {process.HandleCount} handles and {process.Threads.Count} threads; "
+                + $"{PoolWatch.Describe()}; "
                 + $"the machine has {tcp.GetActiveTcpListeners().Length} TCP listeners and {tcp.GetActiveTcpConnections().Length} TCP connections.";
         }
         catch (Exception exception)

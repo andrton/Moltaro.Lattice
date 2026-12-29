@@ -233,15 +233,15 @@ public sealed class ResumeDecisionTests
         await using var link = ReturningLink.Start(master.ListenUri!);
         await using var child = await OpenChildAsync(link);
         using var stop = new CancellationTokenSource();
-        var writing = Task.Run(async () =>
+        var writing = OwnThread.Run(() =>
         {
             var key = 0L;
             while (!stop.IsCancellationRequested)
             {
-                await InsertAsync(master, ++key);
+                InsertAsync(master, ++key).GetAwaiter().GetResult();
                 while (master.Counters.PendingDeliveryBytes > 1024 * 1024 && !stop.IsCancellationRequested)
                 {
-                    await Task.Yield();
+                    Thread.Yield();
                 }
             }
         });

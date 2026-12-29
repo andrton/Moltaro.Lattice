@@ -136,10 +136,10 @@ public sealed class SilenceTeardownProbes
         return Task.CompletedTask;
     });
 
-    private static Task At(Barrier start, int spins, Func<Task> action) => Task.Factory.StartNew(() =>
+    private static Task At(Barrier start, int spins, Func<Task> action) => OwnThread.Run(() =>
     {
         start.SignalAndWait(Bound);
         Thread.SpinWait(spins);
         return action();
-    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+    });
 }

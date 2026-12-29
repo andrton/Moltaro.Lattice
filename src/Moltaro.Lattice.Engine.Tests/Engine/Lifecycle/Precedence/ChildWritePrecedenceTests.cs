@@ -110,7 +110,7 @@ public sealed class ChildWritePrecedenceTests
         closing = child;
         using var full = HeldInventory.LeaveAbout(child, room: 0, out _);
 
-        var writing = OwnThread.Run(() => child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask()).Unwrap();
+        var writing = OwnThread.Run(() => child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask());
 
         await Assert.ThrowsAsync<ObjectDisposedException>(() => writing.WaitAsync(Bound));
         Assert.True(closedThere);
@@ -143,7 +143,7 @@ public sealed class ChildWritePrecedenceTests
                 if (closing is null)
                 {
                     full = HeldInventory.LeaveAbout(accepting!, room: 0, out _);
-                    closing = OwnThread.Run(() => accepting!.CloseAsync().AsTask()).Unwrap();
+                    closing = OwnThread.Run(() => accepting!.CloseAsync().AsTask());
                     held.ReachedAsync(closing).GetAwaiter().GetResult();
                 }
             },
@@ -277,7 +277,7 @@ public sealed class ChildWritePrecedenceTests
             "The child did not send the whole write.");
         await cancellation.CancelAsync();
         Assert.False(sent.IsCompleted);
-        var closing = OwnThread.Run(() => master.CloseAsync().AsTask()).Unwrap();
+        var closing = OwnThread.Run(() => master.CloseAsync().AsTask());
 
         try
         {
@@ -311,7 +311,7 @@ public sealed class ChildWritePrecedenceTests
         // The wait for the application arms its timer only once the reply of the master has come.
         await timerArmed.Task.WaitAsync(Bound);
         var committed = master.Position;
-        var closing = OwnThread.Run(() => child.CloseAsync().AsTask()).Unwrap();
+        var closing = OwnThread.Run(() => child.CloseAsync().AsTask());
 
         try
         {
@@ -357,7 +357,7 @@ public sealed class ChildWritePrecedenceTests
             await storage.NextAsync();
             var second = pieces.InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
             await Eventually.HoldsAsync(() => master.Counters.QueuedWrites == 2, "The master did not admit the second insert behind the first.");
-            var closing = OwnThread.Run(() => child.CloseAsync().AsTask()).Unwrap();
+            var closing = OwnThread.Run(() => child.CloseAsync().AsTask());
 
             try
             {
@@ -412,8 +412,16 @@ public sealed class ChildWritePrecedenceTests
         await link.HeldAsync();
         using var cancellation = new CancellationTokenSource();
         using var publication = end == EndEnum.Faulted ? HeldPublication.Arm(child, PublicationPointEnum.BeforePosition) : null;
-        var submitting = OwnThread.Run(() => pieces.InsertAsync(PieceSchema.Of(2, name: 8), cancellation.Token).AsTask());
-        await admission.ReachedAsync(submitting);
+
+        // What the queue holds as the call returns, whenever the write itself ends; null when the call threw.
+        int? queued = null;
+        var refused = OwnThread.Run(() =>
+        {
+            var writing = pieces.InsertAsync(PieceSchema.Of(2, name: 8), cancellation.Token).AsTask();
+            queued = sender!.QueuedCount;
+            return writing;
+        });
+        await admission.ReachedAsync(refused);
 
         // A master's Closed frame ends pending sends before the loss notification.
         // Check the effect of the late token while the connection is still live.
@@ -430,23 +438,22 @@ public sealed class ChildWritePrecedenceTests
 
             Assert.False(admission.HasContinued);
             admission.Release();
-            var writing = await submitting.WaitAsync(Bound);
-            Assert.Equal(0, sender!.QueuedCount);
             if (cancel)
             {
-                var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writing.WaitAsync(Bound));
+                var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refused.WaitAsync(Bound));
                 Assert.Equal(cancellation.Token, cancelled.CancellationToken);
             }
             else if (end == EndEnum.Closed)
             {
-                await Assert.ThrowsAsync<ObjectDisposedException>(() => writing.WaitAsync(Bound));
+                await Assert.ThrowsAsync<ObjectDisposedException>(() => refused.WaitAsync(Bound));
             }
             else
             {
-                var refused = await Assert.ThrowsAsync<LatticeException>(() => writing.WaitAsync(Bound));
-                Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+                var refusal = await Assert.ThrowsAsync<LatticeException>(() => refused.WaitAsync(Bound));
+                Assert.Equal(LatticeErrorEnum.Unavailable, refusal.Error);
             }
 
+            Assert.Equal(0, queued);
             Assert.False(marked.HasContinued);
         }
         finally
@@ -575,9 +582,9 @@ public sealed class ChildWritePrecedenceTests
     // once that has run its course.
     private static Task Begin(EndEnum end, EngineDatabase master, EngineDatabase child, HeldPublication? publication) => end switch
     {
-        EndEnum.Closed => OwnThread.Run(() => child.CloseAsync().AsTask()).Unwrap(),
+        EndEnum.Closed => OwnThread.Run(() => child.CloseAsync().AsTask()),
         EndEnum.Faulted => FailPublicationAsync(master, publication!),
-        _ => OwnThread.Run(() => master.CloseAsync().AsTask()).Unwrap(),
+        _ => OwnThread.Run(() => master.CloseAsync().AsTask()),
     };
 
     private static async Task FailPublicationAsync(EngineDatabase master, HeldPublication publication)

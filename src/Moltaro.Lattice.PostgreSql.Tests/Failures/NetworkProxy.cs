@@ -24,6 +24,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private readonly CancellationTokenSource _stopping = new();
     private readonly Task _accepting;
     private bool _refusing;
+    private bool _holdingNew;
     private bool _receiving = true;
     private bool _droppingReplies;
     private byte[]? _heldFrom;
@@ -251,6 +252,15 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
+    // Holds what the clients of the connections opened from now on send, until ReleaseAsync. Those that are open pass on.
+    public void HoldNew()
+    {
+        lock (_gate)
+        {
+            _holdingNew = true;
+        }
+    }
+
     // New connections pass again, those held without an answer are closed, and the clients are read again.
     public void Restore()
     {
@@ -294,12 +304,13 @@ internal sealed class NetworkProxy : IAsyncDisposable
         End(pairs);
     }
 
-    // Delivers what Stall held, and ends the connections whose client has left.
+    // Delivers what Stall or HoldNew held, and ends the connections whose client has left.
     public async Task ReleaseAsync()
     {
         List<Pair> held;
         lock (_gate)
         {
+            _holdingNew = false;
             held = _pairs.Where(pair => pair.Held).ToList();
         }
 
@@ -414,6 +425,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
             refused = _refusing;
             if (!refused)
             {
+                pair.Held = _holdingNew;
                 _pairs.Add(pair);
             }
         }

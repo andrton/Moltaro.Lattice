@@ -97,6 +97,8 @@ internal static class ReloadSchema
         _ => throw new ArgumentOutOfRangeException(nameof(entity), entity, "It is no entry."),
     };
 
+    public static long IdOf(object entity) => entity is Entry entry ? entry.Id : ((LatticeRecord)entity).Get<long>("Id");
+
     // The same for a view, which gives its data in parts; a test gives the first of them.
     public static long Checked(long id, long round, string? login, string? text, ReadOnlySpan<byte> data, int length)
     {

@@ -23,6 +23,15 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
     // Far above what a close takes here, and below every timeout of the child that could end it instead.
     private static readonly TimeSpan CloseBound = TimeSpan.FromSeconds(20);
 
+    // The last round written. None is written twice, whichever child is there to see it: they all have one master.
+    private long _round;
+
+    // The loads of the children that take no read any more.
+    private int _endedLoads;
+
+    // The searches that missed entries a round moved while they ran.
+    private int _shortSearches;
+
     [Fact]
     public async Task A_child_closed_at_any_moment_of_its_reloads_by_several_callers_ends_with_everything_it_began_and_holds_nothing()
     {
@@ -34,26 +43,33 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             ListenUri = MasterAndChild.Loopback,
             PendingDeliveryByteLimit = KeptForAChild,
         }, new EngineTestInputs());
-        await ReloadSchema.WriteRoundAsync(master, 1);
+        await ReloadSchema.WriteRoundAsync(master, ++_round);
         var states = new SortedDictionary<string, int>();
         var steps = new SortedDictionary<string, int>();
         try
         {
             for (var seed = FirstSeed; seed < FirstSeed + Rounds; seed++)
             {
-                await CloseAsync(master, seed, states, steps);
+                try
+                {
+                    await CloseAsync(master, seed, states, steps);
+                }
+                catch (Exception exception)
+                {
+                    throw new InvalidOperationException($"Seed {seed}: {exception.Message}", exception);
+                }
             }
         }
         finally
         {
-            output.WriteLine($"Closed in {Told(states)}, after {Told(steps)}.");
+            output.WriteLine($"Closed in {Told(states)}, after {Told(steps)}; {_shortSearches} searches missed entries a round moved.");
         }
 
         await Returning.MasterServesAsync(master, 0);
         Assert.True(Rounds < 10 || steps.Count > 1, "Every close met the same step of a reload.");
     }
 
-    private static async Task CloseAsync(EngineDatabase master, int seed, SortedDictionary<string, int> states, SortedDictionary<string, int> steps)
+    private async Task CloseAsync(EngineDatabase master, int seed, SortedDictionary<string, int> states, SortedDictionary<string, int> steps)
     {
         var random = new Random(seed);
         var memory = new CountingNativeAllocator();
@@ -69,91 +85,182 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             AtReloadStep = step =>
             {
                 Volatile.Write(ref last, step.ToString());
+
+                if (step == ReloadStepEnum.Marked)
+                {
+                    Interlocked.Increment(ref _endedLoads);
+                }
+
                 begins.TrySetResult();
             },
         });
         link.Fail();
-        using var stopped = new CancellationTokenSource();
+        // Not disposed: the loops of a round that failed may still be ending by it.
+        var stopped = new CancellationTokenSource();
         var writing = WriteAsync(master, stopped.Token);
         var reads = new EntryReads(child);
-        var begun = Enumerable.Range(0, 14).Select(number => OwnThread.Run(() => OperateAsync(child, reads, new Random(HashCode.Combine(seed, number)), number))).ToArray();
-        await begins.Task.WaitAsync(Bound);
-        await Task.Delay(TimeSpan.FromMicroseconds(random.Next(0, 60_000)));
+        var begun = Enumerable.Range(0, 14).Select(number => OwnThread.Run(() => Operate(child, reads, new Random(HashCode.Combine(seed, number)), number, stopped.Token))).ToArray();
 
-        Add(states, child.State.ToString());
-        Add(steps, Volatile.Read(ref last));
-        var closing = Enumerable.Range(0, 3).Select(_ => Task.Run(() => child.CloseAsync().AsTask())).ToList();
-        if (random.Next(2) == 0)
+        try
         {
-            // It gives up the wait and not the close.
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-            {
-                await child.CloseAsync(new CancellationToken(canceled: true));
-                Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
-                throw new OperationCanceledException("The child had closed.");
-            });
-        }
+            await begins.Task.WaitAsync(Bound);
+            await Task.Delay(TimeSpan.FromMicroseconds(random.Next(0, 60_000)));
 
-        await BoundedWait.ForAsync(Task.WhenAll(closing), $"Seed {seed}: the close of a child in {child.State} after {last}", CloseBound);
-        await BoundedWait.ForAsync(Task.WhenAll(begun), $"Seed {seed}: what the closed child had begun", CloseBound);
-        await stopped.CancelAsync();
-        await writing;
-        Assert.True(child.FollowingTask is null or { IsCompleted: true }, $"Seed {seed}: the closed child follows its master.");
-        Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
-        memory.ExpectEverythingReturned();
-        Assert.Equal(0, child.Budget.Charged);
+            Add(states, child.State.ToString());
+            Add(steps, Volatile.Read(ref last));
+            var closing = Enumerable.Range(0, 3).Select(_ => Task.Run(() => child.CloseAsync().AsTask())).ToList();
+            if (random.Next(2) == 0)
+            {
+                // It gives up the wait and not the close. A child that has closed already leaves it nothing to give up.
+                try
+                {
+                    await BoundedWait.ForAsync(OwnThread.Run(() => child.CloseAsync(new CancellationToken(canceled: true))), "A close that gives up its wait", CloseBound);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+
+                Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
+            }
+
+            await BoundedWait.ForAsync(Task.WhenAll(closing), $"The close of a child in {child.State} after {last}", CloseBound);
+            await BoundedWait.ForAsync(Task.WhenAll(begun), "What the closed child had begun", CloseBound);
+            await stopped.CancelAsync();
+            await writing;
+            Assert.True(child.FollowingTask is null or { IsCompleted: true }, "The closed child follows its master.");
+            Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
+            memory.ExpectEverythingReturned();
+            Assert.Equal(0, child.Budget.Charged);
+        }
+        catch
+        {
+            // A round that failed leaves no loop behind: the token ends their waits, and the close, which may hang, their reads.
+            // Either may wait for a lock of the child, so neither runs on this thread or is awaited: the failure is told first.
+            _ = stopped.CancelAsync();
+            _ = OwnThread.Run(() => child.CloseAsync());
+            throw;
+        }
     }
 
-    // Goes on until the child is closed, over everything it is refused meanwhile. A read finds one load.
-    private static async Task OperateAsync(EngineDatabase child, EntryReads reads, Random random, int number)
+    // Goes on until the child is closed, over everything it is refused meanwhile, or until a round that failed is stopped.
+    private void Operate(EngineDatabase child, EntryReads reads, Random random, int number, CancellationToken stopped)
     {
-        while (true)
+        while (!stopped.IsCancellationRequested)
         {
             try
             {
-                await OperateOnceAsync(child, reads, random, number);
+                OperateOnce(child, reads, random, number, stopped);
             }
             catch (ObjectDisposedException)
             {
                 return;
             }
+            catch (LatticeException exception) when (exception is { Error: LatticeErrorEnum.SynchronizationTimeout, CommittedPosition: not null })
+            {
+                // The master has the note, and the close of the child ended its wait to confirm it. Only a fault or the bound of
+                // the tests could end it otherwise.
+                Assert.True(child.State == LatticeDatabaseStateEnum.Closed, $"The child is {child.State} and could not confirm a write: {exception.Message}");
+            }
             catch (LatticeException exception) when (exception.Error is LatticeErrorEnum.Unavailable or LatticeErrorEnum.IndeterminateOutcome)
             {
                 // Its load has ended, or the child has lost its master or closes.
-                await Task.Delay(1);
+                Thread.Sleep(1);
             }
         }
     }
 
-    private static async Task OperateOnceAsync(EngineDatabase child, EntryReads reads, Random random, int number)
+    private void OperateOnce(EngineDatabase child, EntryReads reads, Random random, int number, CancellationToken stopped)
     {
         switch (number)
         {
             case 0:
-                await child.Locks.AcquireExclusiveAsync("one for all");
+                OwnThread.Wait(child.Locks.AcquireExclusiveAsync("one for all", stopped));
                 break;
             case 1:
-                await child.WaitForPositionAsync(Returning.Ahead(child.Position, 1_000_000), ReplicationNodes.BeyondTheBound);
+                OwnThread.Wait(child.WaitForPositionAsync(Returning.Ahead(child.Position, 1_000_000), ReplicationNodes.BeyondTheBound, stopped));
                 break;
             case 2 or 3:
                 // The reload waits for the callback, and so does the close.
-                await reads.BeginView(byName: number == 3, () => Thread.Sleep(random.Next(8)));
+                reads.BeginView(byName: number == 3, () => Thread.Sleep(random.Next(8))).GetAwaiter().GetResult();
                 break;
             case 4:
-                await ReloadSchema.WriteNoteAsync(child, random.NextInt64(1_000, long.MaxValue));
+                ReloadSchema.WriteNoteAsync(child, random.NextInt64(1_000, long.MaxValue), stopped).GetAwaiter().GetResult();
                 break;
             default:
-                var kind = EntryReads.Kinds.ElementAt(random.Next(EntryReads.Kinds.Count()));
-                EntryReads.OneRound(kind, reads.Read(kind));
+                Read(child, reads, EntryReads.Kinds.ElementAt(random.Next(EntryReads.Kinds.Count())));
                 break;
         }
     }
 
-    private static async Task WriteAsync(EngineDatabase master, CancellationToken stopped)
+    // A round is one write, and none comes twice. So every round that a read finds lies between those of two readings of one
+    // entry, one before it and one after it; where these are the same, the read finds that round, whole. Otherwise it may find
+    // entries of several rounds, and a search through ByArea may miss those that a round, which changes their indexed values,
+    // moved while it ran (ILatticeIndex). A read that begins while the child loads waits for the load, and has no reading
+    // before it.
+    private void Read(EngineDatabase child, EntryReads reads, string kind)
     {
-        for (var round = 2L; !stopped.IsCancellationRequested; round++)
+        long? before = child.State == LatticeDatabaseStateEnum.Ready ? RoundOfOne(reads) : null;
+        var found = EntryReads.LazyKinds.Contains(kind) ? ReadByStep(reads, kind) : reads.Read(kind);
+        var count = EntryReads.CountOf(kind);
+        var isShort = EntryReads.IsByArea(kind) && found.Length < count;
+
+        // Before the second reading, which a child that has closed since refuses.
+        Assert.True(isShort || found.Length == count, $"The read '{kind}' found {found.Length} entries of the rounds {string.Join(' ', found.Distinct())}, not {count}.");
+
+        if (before is { } first)
         {
-            await ReloadSchema.WriteRoundAsync(master, round);
+            var last = RoundOfOne(reads);
+
+            if (first == last)
+            {
+                EntryReads.ExpectRound(kind, first, found);
+            }
+            else
+            {
+                Assert.True(first < last && found.All(round => round >= first && round <= last),
+                    $"The read '{kind}' found entries of the rounds {string.Join(' ', found.Distinct())}, between a reading of the round {first} and one of the round {last}.");
+            }
+        }
+
+        if (isShort)
+        {
+            Interlocked.Increment(ref _shortSearches);
+        }
+    }
+
+    private static long RoundOfOne(EntryReads reads) => reads.Read("get by class")[0];
+
+    // No step of a lazy read goes on over the end of its load. The first may wait for a load, so the ends count from there on.
+    // An end is told a moment after the load takes no read any more, and a step between the two is not judged here.
+    // Find with options is one call, and EndOfALoadTests and ReadsOverAReloadTests hold it to the end of its load.
+    private long[] ReadByStep(EntryReads reads, string kind)
+    {
+        using var steps = reads.Start(kind);
+        var moved = steps.MoveNext();
+        var endedAtFirst = Volatile.Read(ref _endedLoads);
+        var found = new List<long>();
+        var returned = new HashSet<long>();
+
+        while (moved)
+        {
+            found.Add(EntryReads.RoundOnce(kind, returned, steps.Current));
+            var ended = Volatile.Read(ref _endedLoads);
+            moved = steps.MoveNext();
+
+            if (ended != endedAtFirst)
+            {
+                Assert.Fail($"The read '{kind}' went on over the end of its load: it had found {found.Count} entries, and its next step {(moved ? "returned another" : "said there is no more")}. {endedAtFirst} loads had ended after its first step and {ended} before this one.");
+            }
+        }
+
+        return [.. found];
+    }
+
+    private async Task WriteAsync(EngineDatabase master, CancellationToken stopped)
+    {
+        while (!stopped.IsCancellationRequested)
+        {
+            await ReloadSchema.WriteRoundAsync(master, ++_round);
             await Task.Delay(8, CancellationToken.None);
         }
     }

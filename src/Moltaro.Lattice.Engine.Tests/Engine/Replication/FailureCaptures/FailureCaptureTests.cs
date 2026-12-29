@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -12,6 +14,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.FailureCaptures;
 // of the system was read (TestSupport.Diagnostics.SystemState).
 // - A master whose socket the system refuses (ListenFailure), with an address in use: the error of the
 //   socket.
+// - A child whose master does not answer it (ListenFailure): what the master has of it, or that no master the
+//   tests know listens at the address.
 // - A write through a child that the child did not apply within its SynchronizationTimeout
 //   (ApplicationWait), with the application of the child suspended: the committed position, and the
 //   position the child has applied.
@@ -22,6 +26,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.FailureCaptures;
 public sealed class FailureCaptureTests
 {
     private static readonly TimeSpan ShortBound = TimeSpan.FromMilliseconds(100);
+
+    // At least one thread of the pool runs while a test does.
+    private const string Pool = @"the pool has [1-9]\d* threads and \d+ items waiting for one, and one waited at most \d+\.\d s, until \d\d:\d\d:\d\d UTC";
 
     [Fact]
     public async Task Master_a_test_cannot_open_because_the_system_refused_its_socket_says_what_the_system_had_left()
@@ -36,6 +43,73 @@ public sealed class FailureCaptureTests
         var original = Assert.IsType<LatticeException>(exception.InnerException);
         Assert.StartsWith(original.Message, exception.Message, StringComparison.Ordinal);
         Assert.Matches(@" The socket error is AddressAlreadyInUse \(native \d+\)\. ", exception.Message);
+        ExpectStateOfTheSystem(exception.Message);
+    }
+
+    [Fact]
+    public async Task Child_a_test_cannot_open_says_what_its_master_has_of_it_and_what_the_system_had_left()
+    {
+        var time = new ControlledTime();
+        using var reply = new HeldMasterSend(FrameKindEnum.HelloReply);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { BeforeMasterSend = reply.WaitAsync });
+        var opening = ReplicationNodes.OpenChildAsync(
+            ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.ShortOpenTimeout), new EngineTestInputs { DeliveryTime = time });
+        await reply.EnteredAsync();
+
+        time.Advance(ReplicationNodes.ShortOpenTimeout);
+        time.DeliverDueTimers();
+        var exception = await Assert.ThrowsAsync<LatticeException>(() => opening);
+
+        // The held send keeps the connection on the master; a close waits for it.
+        reply.Dispose();
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
+        var original = Assert.IsType<LatticeException>(exception.InnerException);
+        Assert.StartsWith(original.Message, exception.Message, StringComparison.Ordinal);
+        Assert.Contains($" Its master at {master.ListenUri} is Ready. Read after the failure, when a child whose open has ended may be gone already, it has 1 connections of children: "
+            + "0 before a turn to load or its memory, 1 in a load and 0 past it. 0 wait for a turn, and 1 of ", exception.Message, StringComparison.Ordinal);
+        Assert.Matches(@" turns are held\. Their buffers hold [1-9]\d* bytes, and [1-9]\d* of [1-9]\d* bytes of the memory of the master are charged\. ", exception.Message);
+        ExpectStateOfTheSystem(exception.Message);
+    }
+
+    [Fact]
+    public async Task Child_a_test_cannot_open_at_an_address_where_the_tests_opened_no_master_says_so()
+    {
+        using var port = new ClosedPort();
+
+        var exception = await Assert.ThrowsAsync<LatticeException>(
+            () => ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildOptions(port.Address, ShortBound), new EngineTestInputs()));
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
+        Assert.Contains($" No master the tests know listens at {port.Address}: ", exception.Message, StringComparison.Ordinal);
+        ExpectStateOfTheSystem(exception.Message);
+    }
+
+    // The master listens at an address of its own, so that no other master of the tests can have come to its port.
+    [Fact]
+    public async Task Master_that_has_closed_is_not_known_at_its_address_any_more()
+    {
+        var master = await ReplicationNodes.OpenMasterAsync(ReplicationNodes.MasterOptions(PieceSchema.Schema, new Uri("lattice://127.0.0.7:0")), new EngineTestInputs());
+        var address = master.ListenUri!;
+        await master.DisposeAsync();
+
+        var told = await ListeningMasters.DescribeAsync(address);
+
+        Assert.StartsWith($"No master the tests know listens at {address}: ", told, StringComparison.Ordinal);
+        Assert.EndsWith("or its master has closed.", told, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Open_of_a_child_that_the_bound_of_the_test_ends_says_how_the_pool_stood_at_the_bound_and_what_its_master_has_of_it()
+    {
+        var opening = BoundedWait.ForAsync(new TaskCompletionSource().Task, "The open of the child", ShortBound);
+
+        var exception = await Assert.ThrowsAsync<TimeoutException>(
+            () => ListenFailure.ExplainChildAsync(opening, () => Task.FromResult("Its master has nothing of it.")));
+
+        var original = Assert.IsType<TimeoutException>(exception.InnerException);
+        Assert.Matches($@"^The open of the child did not end within the bound of 00:00:00\.1000000\. At the bound: {Pool}\.$", original.Message);
+        Assert.StartsWith($"{original.Message} Its master has nothing of it. The state of the system ", exception.Message, StringComparison.Ordinal);
         ExpectStateOfTheSystem(exception.Message);
     }
 
@@ -97,6 +171,7 @@ public sealed class FailureCaptureTests
     {
         Assert.Matches(@" The state of the system after the failure: commit charge \d+ of [1-9]\d* MiB; available physical memory \d+ MiB; ", message);
         Assert.Matches(@"this process holds [1-9]\d* handles and [1-9]\d* threads; ", message);
+        Assert.Matches($" threads; {Pool}; the machine ", message);
         Assert.Matches(@"the machine has [1-9]\d* TCP listeners and \d+ TCP connections\.$", message);
     }
 }

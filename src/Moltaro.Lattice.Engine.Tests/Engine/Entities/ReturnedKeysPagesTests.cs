@@ -136,7 +136,7 @@ public sealed class ReturnedKeysPagesTests
         var progress = KeyPass(time);
         var work = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         time.Advance(Bound - TimeSpan.FromTicks(1));
-        var watching = OwnThread.Run(() => progress.ForAsync(work.Task)).Unwrap();
+        var watching = OwnThread.Run(() => progress.ForAsync(work.Task));
 
         try
         {

@@ -162,7 +162,7 @@ public sealed class AppliedBatchProbes
     private static async Task LosesItsClaimUnderSixteenWritersAsync(EngineDatabase master)
     {
         using var stop = new CancellationTokenSource();
-        var writers = Enumerable.Range(0, 16).Select(writer => WriteUntilAsync(master, writer, stop.Token)).ToArray();
+        var writers = Enumerable.Range(0, 16).Select(writer => OwnThread.Run(() => WriteUntil(master, writer, stop.Token))).ToArray();
         var delivery = master.Parts!.Delivery;
 
         try
@@ -237,17 +237,17 @@ public sealed class AppliedBatchProbes
     private static byte[] AppliedBytes(LoadedPeer child, ulong[] sequences) =>
         [.. sequences.SelectMany((sequence, index) => Peer.AppliedFrame(sequence, child.Peer.NextStreamSequence + (ulong)index).Bytes)];
 
-    // On a thread of the pool, since a write of the master may complete at once: at most 2,000 writes of 4 KiB, 8 MiB,
-    // far beyond the pending limit, so that a claim kept too long does not fill the budget of the master.
-    private static Task WriteUntilAsync(EngineDatabase master, int writer, CancellationToken stop) => Task.Run(async () =>
+    // At most 2,000 writes of 4 KiB, 8 MiB, far beyond the pending limit, so that a claim kept too long does not fill the
+    // budget of the master.
+    private static void WriteUntil(EngineDatabase master, int writer, CancellationToken stop)
     {
         var pieces = master.Set<PieceSchema.Piece>();
 
         for (var id = (writer * 1_000_000L) + 1; id <= (writer * 1_000_000L) + 2_000 && !stop.IsCancellationRequested; id++)
         {
-            await pieces.UpsertAsync(PieceSchema.Of(id, name: 8, data: 4 * 1024)).AsTask().WaitAsync(Bound);
+            pieces.UpsertAsync(PieceSchema.Of(id, name: 8, data: 4 * 1024)).AsTask().WaitAsync(Bound).GetAwaiter().GetResult();
         }
-    });
+    }
 
     // Sends batches of Applied of the readiness position until the master ends the connection or the token ends.
     private static async Task AcknowledgeUntilTheEndAsync(Peer child, ulong readiness, CancellationToken stop)
