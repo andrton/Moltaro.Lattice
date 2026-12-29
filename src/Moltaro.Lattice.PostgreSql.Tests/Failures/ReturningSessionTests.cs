@@ -4,28 +4,79 @@ using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 
-// What a session that takes its leadership back on a new connection writes, and whom it leaves alone.
+// A session that takes its store back on a new connection: the transaction with which it does, what it leaves alone, and that
+// a commit after it is as ordinary as before.
 public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     [PostgreSqlFact]
-    public async Task A_session_with_nothing_in_doubt_writes_nothing_when_it_returns_and_each_commit_is_one_transaction()
+    public async Task A_commit_of_a_session_that_took_its_store_back_is_one_transaction()
     {
-        const string Store = "nothing_in_doubt";
+        const string Store = "one_transaction";
         await ProviderWrites.InSessionAsync(database.Provider(Store), async (session, token) =>
         {
             await CommitAsync(session, 1, token);
-            var written = await ControlRowAsync(Store);
             Assert.True(await database.EndLeadershipAsync(Store));
-
             Assert.True(await ProviderFailures.ConfirmAsync(session, token));
-            Assert.Equal(written, await ControlRowAsync(Store));
 
-            // The transaction that wrote the receipt is the last one that wrote the row.
+            // The transaction that wrote the receipt is the last one that wrote the control row.
             await CommitAsync(session, 2, token);
-            Assert.True(await AskAsync<bool>($"""
+            Assert.True(await database.AskAsync<bool>($"""
                 SELECT c.xmin = r.xmin AND j.xmin = r.xmin
                 FROM {Store}.control c, {Store}.receipts r JOIN {Store}.journal_0 j USING (operation_id) WHERE r.sequence = 2
                 """));
+        }, create: true);
+    }
+
+    // The store answers and is still the session's own, and has not taken the transaction that would confirm what it holds. The
+    // driver ends the connection with the error of a full disk, and leaves it open with the other.
+    [PostgreSqlTheory]
+    [InlineData("refused_full", PostgresErrorCodes.DiskFull)]
+    [InlineData("refused_other", PostgresErrorCodes.RaiseException)]
+    public async Task A_session_whose_store_refuses_the_transaction_that_takes_it_back_is_in_doubt_until_the_store_accepts_it(string store, string code)
+    {
+        await ProviderWrites.InSessionAsync(database.Provider(store), async (session, token) =>
+        {
+            await CommitAsync(session, 1, token);
+            var refusal = await StoreRefusal.OfAsync(database.ConnectionString, store, "commit", RefusedAtEnum.ControlRow, code: code);
+            Assert.True(await database.EndLeadershipAsync(store));
+
+            for (var question = 0; question < 3; question++)
+            {
+                var told = await Record.ExceptionAsync(() => ProviderFailures.ConfirmAsync(session, token));
+                Assert.True(told is LatticeException { Error: LatticeErrorEnum.IndeterminateOutcome },
+                    $"The leadership that the store refused to confirm was told as {told?.ToString() ?? "an answer"}.");
+            }
+
+            await refusal.LiftAsync();
+            Assert.True(await ProviderFailures.ConfirmAsync(session, token));
+            Assert.NotNull(await session.FindReceiptAsync(ProviderWrites.Admission(1).OperationId, token));
+            await CommitAsync(session, 2, token);
+        }, create: true);
+    }
+
+    // The number is raised, as another master does, once the session has found it unchanged and before its transaction reads it.
+    // Another master has the store then, and nothing is in doubt.
+    [PostgreSqlFact]
+    public async Task A_session_whose_store_another_master_takes_while_it_takes_it_back_has_lost_it_and_writes_nothing_there()
+    {
+        const string Store = "taken_meanwhile";
+        await using var gate = await StoreGate.OpenAsync(database.ConnectionString);
+        await ProviderWrites.InSessionAsync(database.Provider(Store), async (session, token) =>
+        {
+            await CommitAsync(session, 1, token);
+            Assert.True(await database.EndLeadershipAsync(Store));
+            var written = await ControlRowAsync(Store);
+
+            await gate.ChangeAsync($"UPDATE {Store}.leadership SET number = number + 1");
+            var question = session.ConfirmLeadershipAsync(token).AsTask();
+            await gate.UntilHeldAsync(question);
+            await gate.CommitAsync();
+
+            Assert.False(await question);
+            Assert.False(await ProviderFailures.ConfirmAsync(session, token));
+            Assert.Equal(written, await ControlRowAsync(Store));
+            var lost = await Assert.ThrowsAsync<LatticeException>(() => CommitAsync(session, 2, token));
+            Assert.Equal(LatticeErrorEnum.LeadershipLost, lost.Error);
         }, create: true);
     }
 
@@ -46,7 +97,8 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
             proxy.DropRepliesOfLast();
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
             var unheard = CommitAsync(session, 3, attempt.Token);
-            await Eventually.HoldsAsync(async _ => await AskAsync<long>($"SELECT count(*) FROM {Store}.receipts") == 3, "The commit did not reach the store.");
+            await Eventually.HoldsAsync(async _ => await database.AskAsync<long>($"SELECT count(*) FROM {Store}.receipts") == 3,
+                "The commit did not reach the store.");
             await attempt.CancelAsync();
             var told = await Assert.ThrowsAsync<LatticeException>(() => unheard);
             Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, told.Error);
@@ -69,21 +121,18 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
     {
         const string Store = "foreign_open";
         var provider = database.Provider(Store);
+        await using var gate = await StoreGate.OpenAsync(database.ConnectionString);
         await ProviderWrites.InSessionAsync(provider, async (session, token) =>
         {
             await CommitAsync(session, 1, token);
             Assert.True(await database.EndLeadershipAsync(Store));
 
-            using var checking = new ManualResetEventSlim();
-            using var release = new ManualResetEventSlim();
-            var opening = OwnThread.Run(() => provider.OpenAsync(null, _ =>
-            {
-                checking.Set();
-                release.Wait(token);
-            }, 0, token));
+            // The open reads the catalog between the two, and no question of a session does.
+            await gate.HoldAsync($"{Store}.catalog");
+            var opening = provider.OpenAsync(null, AnyCatalog.Accepted, 0, token).AsTask();
             try
             {
-                Assert.True(checking.Wait(TestWait.Bound, token));
+                await gate.UntilHeldAsync(opening);
                 for (var question = 0; question < 3; question++)
                 {
                     var told = await Assert.ThrowsAsync<LatticeException>(() => session.ConfirmLeadershipAsync(token).AsTask());
@@ -92,7 +141,8 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
             }
             finally
             {
-                release.Set();
+                await gate.ReleaseAsync();
+                await Record.ExceptionAsync(() => opening);
             }
 
             var other = await opening;
@@ -107,13 +157,5 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
             new[] { ProviderWrites.Success(ProviderWrites.Admission(write)) }, ProgressReports.Ignored, token));
 
     // The version of the row that every commit writes: the transaction that wrote it, and its place.
-    private Task<string> ControlRowAsync(string store) => AskAsync<string>($"SELECT concat(xmin, ' ', ctid) FROM {store}.control");
-
-    private async Task<T> AskAsync<T>(string sql)
-    {
-        await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
-        await using var ask = new NpgsqlCommand(sql, connection);
-        return (T)(await ask.ExecuteScalarAsync())!;
-    }
+    private Task<string> ControlRowAsync(string store) => database.AskAsync<string>($"SELECT concat(xmin, ' ', ctid) FROM {store}.control");
 }

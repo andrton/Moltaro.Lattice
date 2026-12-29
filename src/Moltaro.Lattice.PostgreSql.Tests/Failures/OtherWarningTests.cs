@@ -37,8 +37,7 @@ public sealed class OtherWarningTests(PostgreSqlDatabase database) : IClassFixtu
             }
 
             Assert.Equal(leader, await database.LeadershipBackendAsync(Store));
-            await using var warned = new NpgsqlCommand("SELECT count(*) FROM public.warned", connection);
-            Assert.Equal(2L, await warned.ExecuteScalarAsync(token));
+            Assert.Equal(2, await database.AskAsync<long>("SELECT count(*) FROM public.warned"));
         }, create: true);
     }
 }

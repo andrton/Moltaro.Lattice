@@ -26,14 +26,14 @@ public sealed class LateCancelTests(PostgreSqlDatabase database) : IClassFixture
         await using (var master = await LatticeDatabase.OpenAsync(Options(connection, Store, attempt: TestWait.Bound, provider: provider)))
         {
             var items = master.Set("Item");
-            await using var gate = await GateAsync();
+            await using var gate = await StoreGate.OpenAsync(database.ConnectionString);
 
             // The task of a write is wrapped, so that awaiting this does not await it.
             async Task<Task> HeldInsertAsync(int product)
             {
-                await HoldAsync(gate, Store);
+                await gate.HoldAsync($"{Store}.receipts");
                 var insert = items.InsertAsync(Item(items, product, product)).AsTask();
-                await UntilHeldAsync(gate);
+                await gate.UntilHeldAsync(insert);
                 return insert;
             }
 
@@ -41,12 +41,12 @@ public sealed class LateCancelTests(PostgreSqlDatabase database) : IClassFixture
             proxy.HoldNext();
             provider.FireTokens();
             await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
-            await ExecuteAsync(gate, "ROLLBACK");
+            await gate.ReleaseAsync();
             await fired;
 
             var behind = await HeldInsertAsync(2);
             await proxy.ReleaseNextAsync();
-            await ExecuteAsync(gate, "ROLLBACK");
+            await gate.ReleaseAsync();
             await behind;
 
             Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
@@ -62,33 +62,88 @@ public sealed class LateCancelTests(PostgreSqlDatabase database) : IClassFixture
     {
         const string Store = "commit_behind";
         await using var proxy = new NetworkProxy(database.ConnectionString);
-        await using var gate = await GateAsync();
+        await using var gate = await StoreGate.OpenAsync(database.ConnectionString);
         await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(ConnectionString(proxy), Store), async (session, token) =>
         {
             var admission = ProviderWrites.Admission(1);
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
-            await HoldAsync(gate, Store);
+            await gate.HoldAsync($"{Store}.receipts");
             var lookup = session.FindReceiptAsync(admission.OperationId, attempt.Token).AsTask();
-            await UntilHeldAsync(gate);
+            await gate.UntilHeldAsync(lookup);
             proxy.HoldNext();
             var cancelling = OwnThread.Run(attempt.Cancel);
             await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
-            await ExecuteAsync(gate, "ROLLBACK");
+            await gate.ReleaseAsync();
 
             // However it ended, the session leads after it.
             await Record.ExceptionAsync(() => lookup);
             await cancelling;
             Assert.True(await ProviderFailures.ConfirmAsync(session, token));
 
-            await HoldAsync(gate, Store);
+            await gate.HoldAsync($"{Store}.receipts");
             var commit = session.CommitAsync(0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(admission) }, ProgressReports.Ignored, token).AsTask();
-            await UntilHeldAsync(gate);
+            await gate.UntilHeldAsync(commit);
             await proxy.ReleaseNextAsync();
-            await ExecuteAsync(gate, "ROLLBACK");
+            await gate.ReleaseAsync();
 
             Assert.Equal(1UL, await commit);
             Assert.NotNull(await session.FindReceiptAsync(admission.OperationId, token));
         }, create: true);
+    }
+
+    // Whichever call comes next, a late cancel finds nobody: the connection goes with the call, also when the call succeeded. The
+    // proxy holds the answer until the driver has sent its request, so that the call can end well after its token has fired.
+    [PostgreSqlTheory]
+    [InlineData("leadership", false)]
+    [InlineData("removal", false)]
+    [InlineData("move", true)]
+    [InlineData("journal", true)]
+    public async Task A_call_whose_token_fired_takes_its_connection_with_it(string call, bool ofBase)
+    {
+        var store = $"dropped_{call}";
+        await using var proxy = new NetworkProxy(database.ConnectionString);
+        var connection = new NpgsqlConnectionStringBuilder(ConnectionString(proxy)) { ApplicationName = store };
+        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(connection.ConnectionString, store), async (session, token) =>
+        {
+            // The commit is what a move and a read of the journal need. The save opens the connection of the base.
+            await StoreChange.SendAsync(session, "commit", 1, token);
+            await session.SaveBaseAsync(default, default, ProgressReports.Ignored, token);
+            var process = await ProcessAsync(store, ofBase);
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+
+            proxy.HoldReplies();
+            var called = SendAsync(session, call, attempt.Token);
+            await Eventually.HoldsAsync(() => proxy.HeldReplies == 1, "The store did not answer the call.");
+            proxy.HoldNext();
+            var cancelling = OwnThread.Run(attempt.Cancel);
+            await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
+            proxy.ReleaseReplies();
+            await Record.ExceptionAsync(() => called);
+            await cancelling;
+
+            await Eventually.HoldsAsync(async _ => !await database.AskAsync<bool>($"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = {process})"),
+                $"The connection of the {call} is still there after the call.");
+        }, create: true);
+    }
+
+    private static async Task SendAsync(ILatticePersistenceSession session, string call, CancellationToken token)
+    {
+        switch (call)
+        {
+            case "leadership":
+                await session.ConfirmLeadershipAsync(token);
+                break;
+            case "journal":
+                await foreach (var entry in session.ReadJournalAsync(0, 1, token))
+                {
+                    Assert.Equal(1UL, entry.Sequence);
+                }
+
+                break;
+            default:
+                await StoreChange.SendAsync(session, call, 1, token);
+                break;
+        }
     }
 
     // Encrypted, the held connection would wait for the answer to its negotiation and never send the cancel request.
@@ -99,27 +154,9 @@ public sealed class LateCancelTests(PostgreSqlDatabase database) : IClassFixture
         GssEncryptionMode = GssEncryptionMode.Disable,
     }.ConnectionString;
 
-    private async Task<NpgsqlConnection> GateAsync()
-    {
-        var gate = new NpgsqlConnection(database.ConnectionString);
-        await gate.OpenAsync();
-        return gate;
-    }
-
-    // From now until a ROLLBACK every read and write of the receipts waits for the gate.
-    private static Task HoldAsync(NpgsqlConnection gate, string store) =>
-        ExecuteAsync(gate, $"BEGIN; LOCK TABLE {store}.receipts IN ACCESS EXCLUSIVE MODE");
-
-    private static async Task UntilHeldAsync(NpgsqlConnection gate)
-    {
-        await using var held = new NpgsqlCommand(
-            "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))", gate);
-        await Eventually.HoldsAsync(async token => await held.ExecuteScalarAsync(token) is true, "The call did not wait for the lock.");
-    }
-
-    private static async Task ExecuteAsync(NpgsqlConnection gate, string sql)
-    {
-        await using var command = new NpgsqlCommand(sql, gate);
-        await command.ExecuteNonQueryAsync();
-    }
+    // The process of the store that leads it, or the one of its base.
+    private Task<int> ProcessAsync(string store, bool ofBase) => database.AskAsync<int>($"""
+        SELECT pid FROM pg_stat_activity
+        WHERE application_name = '{store}' AND EXISTS (SELECT FROM pg_locks WHERE pg_locks.pid = pg_stat_activity.pid AND locktype = 'advisory') <> {ofBase}
+        """);
 }

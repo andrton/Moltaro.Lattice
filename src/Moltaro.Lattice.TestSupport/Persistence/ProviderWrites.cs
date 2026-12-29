@@ -263,13 +263,15 @@ internal static class ProviderWrites
     public static LatticePersistenceDecision Success(LatticePersistenceAdmission admission) =>
         new(admission, new byte[] { 1 }, new ReadOnlySequence<byte>(new byte[] { 2 }));
 
+    // The action has the bound of these tests, unless a test that itself waits for much gives it a longer one.
     public static async Task InSessionAsync(
         ILatticePersistenceProvider provider,
         Func<ILatticePersistenceSession, CancellationToken, Task> action,
         bool create = false,
-        uint nonce = 0)
+        uint nonce = 0,
+        TimeSpan? bound = null)
     {
-        using var limit = new CancellationTokenSource(TestWait.Bound);
+        using var limit = new CancellationTokenSource(bound ?? TestWait.Bound);
         ReadOnlyMemory<byte>? catalog = create ? new ReadOnlyMemory<byte>(new byte[] { 1 }) : null;
         var session = await provider.OpenAsync(catalog, AnyCatalog.Accepted, nonce, limit.Token);
         try
