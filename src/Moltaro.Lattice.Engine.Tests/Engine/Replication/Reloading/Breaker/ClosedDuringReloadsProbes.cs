@@ -198,6 +198,7 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
     }
 
     // No step of a lazy read goes on over the end of its load. The first may wait for a load, so the ends count from there on.
+    // An end is told a moment after the load takes no read any more, and a step between the two is not judged here.
     private long[] ReadByStep(EntryReads reads, string kind)
     {
         using var steps = reads.Start(kind);
