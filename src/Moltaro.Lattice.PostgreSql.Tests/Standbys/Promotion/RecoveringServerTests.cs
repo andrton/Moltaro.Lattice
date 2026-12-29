@@ -72,11 +72,12 @@ public sealed class RecoveringServerTests
             Assert.Equal([1, 2], _items.Enumerate().Select(item => item.Get<int>("Product")).Order());
         }
 
+        // Neither end may replace the failure of the test: a release over a connection to the killed server fails.
         public async ValueTask DisposeAsync()
         {
             using var closing = new CancellationTokenSource(TestWait.Bound);
-            await master.DisposeAsync();
-            await session.CloseAsync(closing.Token);
+            await Record.ExceptionAsync(() => master.DisposeAsync().AsTask());
+            await Record.ExceptionAsync(() => session.CloseAsync(closing.Token).AsTask());
         }
 
         private async Task CommitAsync(byte write, CancellationToken token) =>
