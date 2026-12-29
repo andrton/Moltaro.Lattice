@@ -61,7 +61,8 @@ internal sealed partial class PostgreSqlSession
     // close after the creation in the background has ended and the engine has made its last save or move.
     private StoreConnection? _maintenance;
 
-    // The committed sequence: written after each commit, read by the creation of partitions ahead.
+    // The committed sequence: written after each confirmed commit, read by the creation of partitions ahead. A group settled
+    // after its reply was lost shows with the next commit; the partitions reach far past it (PartitionLead).
     private ulong _committed = head.Sequence;
 
     // The creation of partitions in the background. Started only after a commit, which the engine makes
@@ -116,7 +117,7 @@ internal sealed partial class PostgreSqlSession
         }
         finally
         {
-            await StoreConnection.FinishReadAsync(rows, cancellationToken).ConfigureAwait(false);
+            await connection.FinishReadAsync(rows, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -463,7 +464,8 @@ internal sealed partial class PostgreSqlSession
         }
         catch (Exception)
         {
-            // The connection failed or the move was cancelled after its commit: the next use connects again.
+            // The connection failed, or the move was cancelled after its commit, or a synchronous standby did not confirm a
+            // removal: the next use connects again.
             await DropMaintenanceAsync().ConfigureAwait(false);
         }
 
@@ -521,8 +523,9 @@ internal sealed partial class PostgreSqlSession
                 throw;
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            throw Unavailable("Could not count the new connection for the PostgreSQL base.", error);
+            throw error is PostgresException { InvariantSeverity: "ERROR" }
+                ? Unavailable("Could not count the new connection for the PostgreSQL base.", error)
+                : StoreConnection.Unconfirmed(error);
         }
     }
 
@@ -552,7 +555,7 @@ internal sealed partial class PostgreSqlSession
             await DropMaintenanceAsync().ConfigureAwait(false);
             if (rejected is null)
             {
-                throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, failure, error);
+                throw StoreConnection.Unconfirmed(error);
             }
 
             throw FailedCheck(rejected, leader) ? LeadershipLost(error) : Unavailable(failure, error);

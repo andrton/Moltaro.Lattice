@@ -42,6 +42,13 @@ public interface ILatticePersistenceProvider
     /// one of this open among them.
     /// </para>
     /// <para>
+    /// Return a session only once the store has confirmed every commit of the open, as durably as
+    /// it is configured to (<see cref="ILatticePersistenceSession"/>). Otherwise fail with
+    /// <see cref="LatticeErrorEnum.Unavailable"/> and say so in the reason, never with
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>: no write of the application is in
+    /// question, and the open can be repeated.
+    /// </para>
+    /// <para>
     /// Release acquired resources before reporting failure or cancellation. A lost
     /// reply to initialization may leave a complete store for a later open.
     /// Only initial connection negotiation may outlive cancellation, up to a finite
@@ -54,8 +61,9 @@ public interface ILatticePersistenceProvider
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.InvalidConfiguration"/> if a new store needs a catalog.
     /// <see cref="LatticeErrorEnum.Unavailable"/> if the store cannot be opened, including
-    /// damage and competing leadership. Refuse a competitor immediately and identify
-    /// the occupied store in the reason.
+    /// damage, competing leadership, a server that only follows another one and a commit that
+    /// was not confirmed. Refuse a competitor immediately and identify the occupied store in
+    /// the reason.
     /// </exception>
     /// <exception cref="OperationCanceledException">Acquisition was cancelled.</exception>
     ValueTask<ILatticePersistenceSession> OpenAsync(

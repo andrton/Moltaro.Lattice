@@ -1,15 +1,29 @@
 using System.Data;
+using System.Runtime.ExceptionServices;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql;
 
-// One connection of a store. Every command goes to PostgreSQL through it, so that one place decides how a call ends. The
-// caller makes the command without a connection and disposes it.
+// One connection of a store. Every command goes to PostgreSQL through it, so that one place decides what the end of a call
+// is worth (EndAsync). The caller makes the command without a connection and disposes it.
 internal sealed class StoreConnection : IAsyncDisposable
 {
     private readonly NpgsqlConnection _driver;
 
-    private StoreConnection(NpgsqlConnection driver) => _driver = driver;
+    // PostgreSQL warned that it gave up waiting for a synchronous standby. Never reset: the connection goes with the call.
+    private bool _standbyMissed;
+
+    // The source file is what tells that warning: its text is translated, and its code stands for other warnings too. Some
+    // builds for Windows name the file with its folders.
+    private StoreConnection(NpgsqlConnection driver)
+    {
+        _driver = driver;
+        driver.Notice += (_, warning) => _standbyMissed |= warning.Notice.File?.EndsWith("syncrep.c", StringComparison.Ordinal) == true;
+    }
+
+    // The server process of this connection. A process ID alone comes again after a restart, or on a standby that was
+    // promoted, and could name a process of another master. The time is null when the role may not read it.
+    public (int Id, DateTime? Started) Process { get; private set; }
 
     // Whether it can take a call: a connection that ended is known as such once a call has met its end.
     public bool IsOpen => _driver.FullState == ConnectionState.Open;
@@ -28,11 +42,28 @@ internal sealed class StoreConnection : IAsyncDisposable
             await negotiation.WaitAsync(token).ConfigureAwait(false);
             negotiation = null;
             var opened = new StoreConnection(driver);
-            await using var command = new NpgsqlCommand($"{setup} {SessionSettings.Apply}");
-            var conflict = await opened.ReadAnswerAsync(command, async conflicts => await conflicts.ReadAsync(token).ConfigureAwait(false)
-                ? SessionSettings.Refusal(conflicts.GetString(0), conflicts.GetString(1), conflicts.GetString(2))
-                : null, token).ConfigureAwait(false);
-            return conflict is null ? opened : throw conflict;
+            await using var command = new NpgsqlCommand($"""
+                SELECT pg_catalog.pg_is_in_recovery(), pid, backend_start
+                FROM pg_catalog.pg_stat_get_activity(pg_catalog.pg_backend_pid());
+                {setup} {SessionSettings.Apply}
+                """);
+            opened.Process = await opened.ReadAnswerAsync(command, async reader =>
+            {
+                await reader.ReadAsync(token).ConfigureAwait(false);
+                if (reader.GetBoolean(0))
+                {
+                    // It answers reads and gives the lock of a store, and may not show everything it has received.
+                    throw new LatticeException(LatticeErrorEnum.Unavailable,
+                        "The PostgreSQL server is in recovery, as a standby that is not promoted. A master leads only on a primary.");
+                }
+
+                (int, DateTime?) process = (reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetDateTime(2));
+                await reader.NextResultAsync(token).ConfigureAwait(false);
+                return await reader.ReadAsync(token).ConfigureAwait(false)
+                    ? throw SessionSettings.Refusal(reader.GetString(0), reader.GetString(1), reader.GetString(2))
+                    : process;
+            }, token).ConfigureAwait(false);
+            return opened;
         }
         catch
         {
@@ -50,47 +81,26 @@ internal sealed class StoreConnection : IAsyncDisposable
     }
 
     // A command whose answer has no rows to read.
-    public async ValueTask ExecuteAsync(NpgsqlCommand command, CancellationToken token)
+    public ValueTask ExecuteAsync(NpgsqlCommand command, CancellationToken token)
     {
         command.Connection = _driver;
-        await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        return EndAsync(command.ExecuteNonQueryAsync(token), token);
     }
 
-    // Sends a batch in one round trip. With reportProgress the reader stops at each statement that returns rows, as every
-    // statement that carries data does, and reports progress. Npgsql reads the failures behind an error barrier without a
-    // word to the caller and cannot stop sending; the streams of the payload go on reporting meanwhile (ProgressStream).
-    public async ValueTask ExecuteAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
+    // Sends a batch in one round trip, and with reportProgress reports each statement that completed (ReadEachAsync).
+    public ValueTask ExecuteAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
     {
         batch.Connection = _driver;
-        if (reportProgress is null)
-        {
-            await batch.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            return;
-        }
-
-        // The registration of Npgsql on the token ends once it has read an error, although it reads on after it.
-        await using var ending = token.Register(batch.Cancel);
-        await using var reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false);
-        do
-        {
-            reportProgress();
-        }
-        while (await reader.NextResultAsync(token).ConfigureAwait(false));
+        return EndAsync(reportProgress is null ? batch.ExecuteNonQueryAsync(token) : ReadEachAsync(batch, reportProgress, token), token);
     }
 
-    // Reads the whole answer of a statement under the token of its call. Its last message says that the server is done, which
-    // for a statement alone is its commit. Npgsql would read it when the reader is disposed, without the token, and would keep
-    // a failure there to itself.
+    // Reads the whole answer of a statement (ReadAsync).
     public async Task<T> ReadAnswerAsync<T>(NpgsqlCommand command, Func<NpgsqlDataReader, Task<T>> read, CancellationToken token)
     {
         command.Connection = _driver;
-
-        // For a read that fails before the end: the disposal of the reader then reads what is left.
-        await using var ending = token.Register(command.Cancel);
-        await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
-        var answer = await read(reader).ConfigureAwait(false);
-        await reader.NextResultAsync(token).ConfigureAwait(false);
-        return answer;
+        var answer = ReadAsync(command, read, token);
+        await EndAsync(answer, token).ConfigureAwait(false);
+        return await answer.ConfigureAwait(false);
     }
 
     // The first value of the first row; null without a row.
@@ -101,19 +111,16 @@ internal sealed class StoreConnection : IAsyncDisposable
     public async ValueTask<NpgsqlDataReader> StartReadAsync(NpgsqlCommand command, CancellationToken token)
     {
         command.Connection = _driver;
-        return await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+        var started = command.ExecuteReaderAsync(token);
+        await EndAsync(started, token).ConfigureAwait(false);
+        return await started.ConfigureAwait(false);
     }
 
-    // The end of a read that may be left with much unread: reads the rest under the token first, which the disposal of
-    // the reader would do without one, for as long as a silent network lasts.
-    public static async ValueTask FinishReadAsync(NpgsqlDataReader reader, CancellationToken token)
+    public async ValueTask FinishReadAsync(NpgsqlDataReader reader, CancellationToken token)
     {
         try
         {
-            await using (reader.ConfigureAwait(false))
-            {
-                await reader.NextResultAsync(token).ConfigureAwait(false);
-            }
+            await EndAsync(ReadRestAsync(reader, token), token).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -158,6 +165,73 @@ internal sealed class StoreConnection : IAsyncDisposable
     }
 
     public ValueTask DisposeAsync() => _driver.DisposeAsync();
+
+    // The outcome of a commit that is not confirmed and that PostgreSQL did not roll back either.
+    public static LatticeException Unconfirmed(Exception? cause) => new(LatticeErrorEnum.IndeterminateOutcome,
+        "PostgreSQL did not confirm a commit. A synchronous standby that it waits for may be away.", cause);
+
+    // The end of every call. An answer counts only when the token has not fired and PostgreSQL did not give up waiting for a
+    // synchronous standby. Otherwise the connection is dropped: the cancel request of a token that fired can reach the server
+    // later and end what runs there then, and a commit whose wait was given up stands on this server alone.
+    private async ValueTask EndAsync(Task call, CancellationToken token)
+    {
+        Exception? failure = null;
+        try
+        {
+            await call.ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            failure = error;
+        }
+
+        if (_standbyMissed || token.IsCancellationRequested)
+        {
+            await DisposeAsync().ConfigureAwait(false);
+            failure = _standbyMissed ? Unconfirmed(failure) : failure ?? new OperationCanceledException(token);
+        }
+
+        if (failure is not null)
+        {
+            ExceptionDispatchInfo.Throw(failure);
+        }
+    }
+
+    // The reader stops at each statement that returns rows, as every statement that carries data does. Npgsql reads the
+    // failures behind an error barrier without a word to the caller and cannot stop sending; the streams of the payload go on
+    // reporting meanwhile (ProgressStream).
+    private static async Task ReadEachAsync(NpgsqlBatch batch, Action reportProgress, CancellationToken token)
+    {
+        // The registration of Npgsql on the token ends once it has read an error, although it reads on after it.
+        await using var ending = token.Register(batch.Cancel);
+        await using var reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false);
+        do
+        {
+            reportProgress();
+        }
+        while (await reader.NextResultAsync(token).ConfigureAwait(false));
+    }
+
+    // The last message of an answer says that the server is done, which for a statement alone is its commit. Npgsql would read
+    // it when the reader is disposed, without the token, and would keep a failure there to itself.
+    private static async Task<T> ReadAsync<T>(NpgsqlCommand command, Func<NpgsqlDataReader, Task<T>> read, CancellationToken token)
+    {
+        // For a read that fails before the end: the disposal of the reader then reads what is left.
+        await using var ending = token.Register(command.Cancel);
+        await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+        var answer = await read(reader).ConfigureAwait(false);
+        await reader.NextResultAsync(token).ConfigureAwait(false);
+        return answer;
+    }
+
+    // Much may be unread. The disposal of the reader would read it without the token, for as long as a silent network lasts.
+    private static async Task ReadRestAsync(NpgsqlDataReader reader, CancellationToken token)
+    {
+        await using (reader.ConfigureAwait(false))
+        {
+            await reader.NextResultAsync(token).ConfigureAwait(false);
+        }
+    }
 
     private static async Task DisposeAfterNegotiationAsync(Task negotiation, NpgsqlConnection driver)
     {

@@ -16,6 +16,12 @@ namespace Moltaro.Lattice.PostgreSql;
 /// pools connections per transaction cannot provide this guarantee. The server must be
 /// PostgreSQL 14 or later, built with lz4.
 /// <para>
+/// A write succeeds once PostgreSQL has confirmed its commit. With a standby named in
+/// <c>synchronous_standby_names</c> that is once the standby has it: while none confirms, no
+/// write succeeds and no master opens. A server in recovery, as a standby that is not promoted,
+/// is refused.
+/// </para>
+/// <para>
 /// If opening is cancelled during connection negotiation, Npgsql may retain the socket
 /// until the server replies or the finite driver connection timeout expires. The provider
 /// disposes any late connection without issuing store commands or taking leadership.
@@ -122,14 +128,11 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         Exception? refusal = null;
         try
         {
-            // The transaction names its modes, since it starts before the settings that pin the defaults of a role
-            // (SessionSettings).
-            connection = await StoreConnection.ConnectAsync(_connectionString,
-                "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE;", cancellationToken).ConfigureAwait(false);
+            connection = await StoreConnection.ConnectAsync(_connectionString, "", cancellationToken).ConfigureAwait(false);
+            await using var begin = new NpgsqlCommand("BEGIN");
+            await connection.ExecuteAsync(begin, cancellationToken).ConfigureAwait(false);
             var session = await AcquireAsync(connection, initialCatalog, Check, leadershipNonce, cancellationToken).ConfigureAwait(false);
-            await using var commit = new NpgsqlCommand("COMMIT");
-            await connection.ExecuteAsync(commit, cancellationToken).ConfigureAwait(false);
-            await session.CreateAheadAtOpenAsync(cancellationToken).ConfigureAwait(false);
+            await CommitAsync(connection, session, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return session;
         }
@@ -142,18 +145,22 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                 await ReleaseAsync(connection, cancellationToken).ConfigureAwait(false);
             }
 
-            if (error is LatticeException or OperationCanceledException || ReferenceEquals(error, refusal))
+            // A commit in doubt is a failed open: no write of the application is in question, and the open can be repeated.
+            var unconfirmed = error is LatticeException { Error: LatticeErrorEnum.IndeterminateOutcome };
+            if (!unconfirmed && error is LatticeException or OperationCanceledException || ReferenceEquals(error, refusal))
             {
                 throw;
             }
 
-            if (cancelled)
+            var reason = $"Could not open the PostgreSQL store '{_schemaName}'.";
+            if (unconfirmed)
             {
-                throw new OperationCanceledException(cancellationToken);
+                reason += $" {error.Message}";
             }
 
-            throw new LatticeException(LatticeErrorEnum.Unavailable,
-                $"Could not open the PostgreSQL store '{_schemaName}'.", error);
+            throw cancelled
+                ? new OperationCanceledException(reason, error, cancellationToken)
+                : new LatticeException(LatticeErrorEnum.Unavailable, reason, error);
         }
 
         // What the check throws is the engine's refusal, which reaches the caller unchanged.
@@ -168,6 +175,21 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                 refusal = error;
                 throw;
             }
+        }
+    }
+
+    // The transaction of the open, and those of the partitions it creates ahead.
+    private static async ValueTask CommitAsync(StoreConnection connection, PostgreSqlSession session, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var commit = new NpgsqlCommand("COMMIT");
+            await connection.ExecuteAsync(commit, cancellationToken).ConfigureAwait(false);
+            await session.CreateAheadAtOpenAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not PostgresException { InvariantSeverity: "ERROR" })
+        {
+            throw StoreConnection.Unconfirmed(error);
         }
     }
 

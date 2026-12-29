@@ -154,33 +154,49 @@ a commit before a standby has it. If the server then fails and the standby takes
 writes your callers saw succeed are gone. To prevent that, name the standby in PostgreSQL's
 `synchronous_standby_names`: a commit is then confirmed only once the standby has it.
 
-The cost: while no listed standby confirms, your writes wait. Listing two, as
+The cost: while no listed standby confirms, no write succeeds. Listing two, as
 `ANY 1 (standby1, standby2)`, keeps commits going while one of them is down. A commit is then
 certain to be on only one of the two, so promote the one that has received more:
 `pg_last_wal_receive_lsn()` on each of them tells.
+
+**When the standby is away**, writes wait and reads go on. If it comes back within
+`PersistenceRecoveryTimeout`, 30 seconds by default, the waiting writes complete and you have
+nothing to do. Otherwise the master ends as with a server that cannot be reached, although the
+server answers: a write that may have committed gets `IndeterminateOutcome`, every other waiting
+write gets `Unavailable`, and the master becomes Faulted. An idle master notices nothing until the
+next write, or until its connection ends and it has to take its store back.
+
+Do not restart or deploy a master meanwhile, because no open succeeds: it fails with
+`Unavailable`, and the exception or its inner exception says that a synchronous standby may be
+away. Do one of these first, then close the master and open it again:
+
+- Bring the standby back.
+- Take it out of `synchronous_standby_names` and reload the configuration of PostgreSQL. This is a
+  decision: from then on your writes are on one server alone. Put the standby back once it follows
+  again.
 
 **Let the master find the promoted standby.** Name every server that may lead in the connection
 string and ask for the primary: `Host=db1,db2;Target Session Attributes=primary;Timeout=3`. After
 the promotion the master goes on there by itself, if it lost nothing and the promotion comes within
 `PersistenceRecoveryTimeout`.
 
-Keep both settings. Without `Target Session Attributes=primary` the master can take its store back
-on a standby that is not promoted yet, and a write whose reply was lost can then be reported as
-`Unavailable`, although it is there after the promotion. With a longer `Timeout` a server that goes
-silent, as after a power loss, keeps the master from the promoted one: the driver has to give up on
-the silent server and try the next before `PersistenceAttemptTimeout`, five seconds by default,
+Keep both settings. A master never leads on a standby that is not promoted yet: it tries again until
+the promotion. But without `Target Session Attributes=primary` the driver takes the first server that
+answers, and can stay with a standby while another server leads. With a longer `Timeout` a server that
+goes silent, as after a power loss, keeps the master from the promoted one: the driver has to give up
+on the silent server and try the next before `PersistenceAttemptTimeout`, five seconds by default,
 ends the attempt. Otherwise the master becomes Faulted although the promotion was quick.
 
-Before the old server runs again, rebuild it as a standby of the new one. Started as it was, it
-still calls itself the primary. A master that opens the store there gets it without the writes made
-since, and no error says so.
+Before the old server runs again, rebuild it as a standby of the new one. Started as it was, beside the
+promoted one, it still calls itself the primary. While it names a standby in
+`synchronous_standby_names` and none confirms, no master opens a store there or takes one back.
+
+**Known limit:** without a standby that it has to wait for, nothing keeps a master off such an old
+primary. A master that opens the store there gets it without the writes made since the promotion. One
+that connects again can go on there too, when both servers have counted as many writes. No error says so.
 
 When one address follows the primary instead, move it only after the promotion; the driver accepts
 `Target Session Attributes=primary` for several hosts only.
-
-**Known limit:** today a write can be reported as successful after `PersistenceAttemptTimeout`,
-five seconds by default, although no standby has it. So do not promote a standby that was away
-until it has caught up.
 
 If a failover lost writes all the same, nothing brings them back. Close the master and open it
 again. The children come back by themselves: one that still holds the lost writes
@@ -301,6 +317,8 @@ overrides what a role or a database sets, on its own sessions only: `search_path
 `idle_in_transaction_session_timeout`, `statement_timeout` and, on PostgreSQL 17 and later,
 `transaction_timeout` to `0`. A server timeout would cancel a write that is still making progress,
 or end the session that holds the store. `PersistenceAttemptTimeout` limits the calls instead.
+`client_min_messages` is fixed to `warning`: PostgreSQL says by a warning, and in no other way, that
+it stopped waiting for a standby and that a commit is on one server alone.
 
 If the connection string, or the `PGOPTIONS` environment variable, sets one of these to another
 value, such as `Options=-c statement_timeout=5000` or `Search Path=public`, the open fails with

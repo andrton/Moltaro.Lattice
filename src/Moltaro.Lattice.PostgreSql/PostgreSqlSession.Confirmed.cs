@@ -30,19 +30,11 @@ internal sealed partial class PostgreSqlSession
         _sent = null;
     }
 
-    // Whether the session leads the store it committed to. When the store holds the commit whose outcome is unknown, the
-    // engine then settles it by its operation ID. The number of commits finds a lost commit that changed neither the sequence
+    // Whether the store is the one the session committed to. It may hold the commit whose outcome is unknown, which the
+    // engine then settles by its operation ID. The number of commits finds a lost commit that changed neither the sequence
     // nor the last root ID, such as one of refusals or of the admission state alone.
-    private bool Holds((long Number, Counters Counters, bool Base) held)
-    {
-        if (held.Number != leadershipNumber || !held.Base || (held.Counters != _stored && held.Counters != _sent))
-        {
-            return false;
-        }
-
-        Confirmed(held.Counters);
-        return true;
-    }
+    private bool Holds((long Number, Counters Counters, bool Base) held) =>
+        held.Number == leadershipNumber && held.Base && (held.Counters == _stored || held.Counters == _sent);
 
     // After the check of the control row failed, which checks the leadership number as well: true when the number is still the
     // session's own and the store holds what this session last committed, so that the check refused the request itself.

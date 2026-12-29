@@ -39,7 +39,8 @@ public static class LatticeDatabase
     /// <see cref="LatticeErrorEnum.InvalidSchema"/> for a supplied schema with an unsupported
     /// layout or one that differs from the saved schema.
     /// <see cref="LatticeErrorEnum.Unavailable"/> for an occupied, unreachable or damaged
-    /// store, insufficient capacity to load its catalog, an expired Durable open deadline
+    /// store, one that did not confirm the open, as while a synchronous standby is away,
+    /// insufficient capacity to load its catalog, an expired Durable open deadline
     /// or a failed child load.
     /// </exception>
     /// <exception cref="OperationCanceledException">Opening was cancelled.</exception>

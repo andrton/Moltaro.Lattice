@@ -83,7 +83,9 @@ a set of changed roots writes only what changed, which suits hot data changed no
    nothing lost is no reason to refuse. When the driver noticed the end before the next call,
    the checkpoint goes on over a new connection and repeats no save. Otherwise the call that
    meets the ended connection fails, and the next checkpoint saves again what changed since
-   the last confirmed position.
+   the last confirmed position. A new connection counts only once PostgreSQL has confirmed the
+   transaction by which it advances the count, which lies behind every earlier one of the base.
+   While a synchronous standby is away it has not, and the checkpoint fails and is started again.
    Saves and moves take effect in the order the checkpoint makes them: once a save or a
    move that follows one whose reply was lost has succeeded or changed anything, that earlier
    transaction can no longer commit, even when the network delivers it to the store later, so

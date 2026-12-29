@@ -67,10 +67,11 @@ internal sealed class DurableStore(ILatticePersistenceSession session, DatabaseP
             await session.CommitAsync(head.Sequence, head.LastRootId, initial.Encode(),
                 ReadOnlyMemory<LatticePersistenceDecision>.Empty, static () => { }, cancellationToken).ConfigureAwait(false);
         }
-        catch (LatticeException error) when (error.Error == LatticeErrorEnum.LeadershipLost)
+        catch (LatticeException error) when (error.Error is LatticeErrorEnum.LeadershipLost or LatticeErrorEnum.IndeterminateOutcome)
         {
-            // The open fails as a refused open does; the application never receives this code.
-            throw new LatticeException(LatticeErrorEnum.Unavailable, "The master lost its store while it opened.", error);
+            // The open fails as a refused open does; the application never receives these codes. No write of its own is in
+            // question, and the open can be repeated.
+            throw new LatticeException(LatticeErrorEnum.Unavailable, $"The master could not store its first state. {error.Message}", error);
         }
 
         _state = initial;

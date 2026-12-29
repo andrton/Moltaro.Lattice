@@ -34,6 +34,11 @@ namespace Moltaro.Lattice;
 /// saves again what changed since the last confirmed position.
 /// </para>
 /// <para>
+/// Report a success only for what the store has confirmed as durably as it is configured to.
+/// PostgreSQL that waits for a synchronous standby can give up that wait and still answer with a
+/// success: the commit is then on one server alone, and its outcome is unknown.
+/// </para>
+/// <para>
 /// A call that changes the store reports its failure as one of three kinds, and the engine
 /// alone decides what each means for a write:
 /// </para>
@@ -51,7 +56,7 @@ namespace Moltaro.Lattice;
 /// <see cref="ConfirmLeadershipAsync"/> has taken the leadership back.</description></item>
 /// <item><description>An unknown outcome, <see cref="LatticeErrorEnum.IndeterminateOutcome"/>:
 /// the transaction may have committed, for example when the connection ended or the deadline
-/// passed after it was sent. The engine settles it by its operation ID once
+/// passed after it was sent, or the store did not confirm it. The engine settles it by its operation ID once
 /// <see cref="ConfirmLeadershipAsync"/> has succeeded.</description></item>
 /// <item><description>The loss of leadership, <see cref="LatticeErrorEnum.LeadershipLost"/>:
 /// nothing of the call took effect, and the session no longer leads the store, because its
@@ -169,7 +174,8 @@ public interface ILatticePersistenceSession
     /// <see cref="LatticeErrorEnum.Unavailable"/> if the interval cannot be read in full.
     /// <see cref="LatticeErrorEnum.LeadershipLost"/> if a connection opened for the read finds
     /// that the session no longer leads the store, or that the store no longer holds everything
-    /// this session saw confirmed.
+    /// this session saw confirmed. <see cref="LatticeErrorEnum.IndeterminateOutcome"/> if the store
+    /// did not confirm what such a connection changes first (<see cref="SaveBaseAsync"/>).
     /// </exception>
     /// <exception cref="OperationCanceledException">Reading was cancelled.</exception>
     IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
@@ -206,7 +212,9 @@ public interface ILatticePersistenceSession
     /// the store is not enough: the store has to refuse one it receives later. A count of the
     /// transactions of the base keeps this rule and finds a lost one: a new connection for the
     /// base requires at least the count the session last saw confirmed and advances it, and
-    /// every save and move requires that very count and advances it.
+    /// every save and move requires that very count and advances it. The new connection counts
+    /// only once the store has confirmed that; otherwise the call it was opened for ends with
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>.
     /// </remarks>
     /// <param name="removedRootIds">Stored root IDs whose rows are removed. An ID without a row is ignored.</param>
     /// <param name="roots">Roots to store, with distinct root IDs, none of them among the removed ones.</param>
@@ -288,6 +296,15 @@ public interface ILatticePersistenceSession
     /// the commit whose outcome is unknown, and every transaction of the base. The base is saved
     /// beside this call: take what was confirmed before the store is read, since a save confirmed
     /// after the store answered is not lost.
+    /// <para>
+    /// Over a new connection return true only once the store has confirmed, as durably as it is
+    /// configured to, a commit that follows everything this session sent. Equal counters do not
+    /// prove equal contents: an old primary that is started again beside the promoted standby can
+    /// have counted as many commits. So while the connection that holds the leadership is open,
+    /// the outcome of nothing sent before is unknown, and what is read over it is stored as
+    /// durably as a confirmed commit. Refuse a server that only follows another one, with
+    /// <see cref="LatticeErrorEnum.Unavailable"/>.
+    /// </para>
     /// </remarks>
     /// <param name="cancellationToken">Bounds this attempt.</param>
     /// <returns>
@@ -299,8 +316,11 @@ public interface ILatticePersistenceSession
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> when the store cannot be reached or another
     /// connection still holds the leadership, so that a later attempt may succeed.
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> when the store answers and is still this
+    /// session's own, and did not confirm that commit: a synchronous standby is away, the store
+    /// refused the commit, or the attempt was cancelled during it. A later attempt may succeed.
     /// </exception>
-    /// <exception cref="OperationCanceledException">The attempt was cancelled.</exception>
+    /// <exception cref="OperationCanceledException">The attempt was cancelled before that commit was sent.</exception>
     ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken);
 
     /// <summary>

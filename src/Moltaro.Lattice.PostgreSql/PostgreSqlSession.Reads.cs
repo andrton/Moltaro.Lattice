@@ -157,7 +157,7 @@ internal sealed partial class PostgreSqlSession
         }
         finally
         {
-            await StoreConnection.FinishReadAsync(reader, cancellationToken).ConfigureAwait(false);
+            await source.FinishReadAsync(reader, cancellationToken).ConfigureAwait(false);
         }
     }
 
