@@ -95,7 +95,8 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             },
         });
         link.Fail();
-        using var stopped = new CancellationTokenSource();
+        // Not disposed: the loops of a round that failed may still be ending by it.
+        var stopped = new CancellationTokenSource();
         var writing = WriteAsync(master, stopped.Token);
         var reads = new EntryReads(child);
         var begun = Enumerable.Range(0, 14).Select(number => OwnThread.Run(() => Operate(child, reads, new Random(HashCode.Combine(seed, number)), number, stopped.Token))).ToArray();
@@ -110,13 +111,16 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             var closing = Enumerable.Range(0, 3).Select(_ => Task.Run(() => child.CloseAsync().AsTask())).ToList();
             if (random.Next(2) == 0)
             {
-                // It gives up the wait and not the close.
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+                // It gives up the wait and not the close. A child that has closed already leaves it nothing to give up.
+                try
                 {
-                    await child.CloseAsync(new CancellationToken(canceled: true));
-                    Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
-                    throw new OperationCanceledException("The child had closed.");
-                });
+                    await BoundedWait.ForAsync(OwnThread.Run(() => child.CloseAsync(new CancellationToken(canceled: true))), "A close that gives up its wait", CloseBound);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+
+                Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);
             }
 
             await BoundedWait.ForAsync(Task.WhenAll(closing), $"The close of a child in {child.State} after {last}", CloseBound);
@@ -128,11 +132,13 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             memory.ExpectEverythingReturned();
             Assert.Equal(0, child.Budget.Charged);
         }
-        finally
+        catch
         {
             // A round that failed leaves no loop behind: the token ends their waits, and the close, which may hang, their reads.
-            await stopped.CancelAsync();
-            _ = child.CloseAsync().AsTask();
+            // Either may wait for a lock of the child, so neither runs on this thread or is awaited: the failure is told first.
+            _ = stopped.CancelAsync();
+            _ = OwnThread.Run(() => child.CloseAsync());
+            throw;
         }
     }
 
