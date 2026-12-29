@@ -307,8 +307,7 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
             }
 
             Interlocked.Increment(ref _reads);
-            if (kind.StartsWith("find by a range", StringComparison.Ordinal) || kind.StartsWith("find by an ordered", StringComparison.Ordinal)
-                || kind.StartsWith("find by a whole", StringComparison.Ordinal) || kind.StartsWith("find with options", StringComparison.Ordinal))
+            if (EntryReads.IsByArea(kind))
             {
                 // The round is a part of its key, so a step can miss an entry that a write moves, and meet it twice.
                 if (found.Length == 0)

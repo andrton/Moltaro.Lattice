@@ -58,6 +58,9 @@ internal sealed class EntryReads
     // How many entries the read finds.
     public static int CountOf(string kind) => SingleKinds.Contains(kind) || kind.StartsWith("find by a unique index", StringComparison.Ordinal) ? 1 : Entries;
 
+    // Whether it searches ByArea, whose key holds the round, so that a round applied meanwhile can move an entry past it.
+    public static bool IsByArea(string kind) => kind.StartsWith("find", StringComparison.Ordinal) && CountOf(kind) > 1;
+
     // The whole read on a thread of its own, for a test that expects it to end without a wait for the clock of the reload.
     public Task<long[]> ReadAsync(string kind) => Begin(kind).WaitAsync(TestWait.Bound);
 

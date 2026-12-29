@@ -23,6 +23,12 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
     // Far above what a close takes here, and below every timeout of the child that could end it instead.
     private static readonly TimeSpan CloseBound = TimeSpan.FromSeconds(20);
 
+    // The loads of the children that take no read any more.
+    private int _endedLoads;
+
+    // The searches that missed entries a round moved while they ran.
+    private int _shortSearches;
+
     [Fact]
     public async Task A_child_closed_at_any_moment_of_its_reloads_by_several_callers_ends_with_everything_it_began_and_holds_nothing()
     {
@@ -53,14 +59,14 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         }
         finally
         {
-            output.WriteLine($"Closed in {Told(states)}, after {Told(steps)}.");
+            output.WriteLine($"Closed in {Told(states)}, after {Told(steps)}; {_shortSearches} searches missed entries a round moved.");
         }
 
         await Returning.MasterServesAsync(master, 0);
         Assert.True(Rounds < 10 || steps.Count > 1, "Every close met the same step of a reload.");
     }
 
-    private static async Task CloseAsync(EngineDatabase master, int seed, SortedDictionary<string, int> states, SortedDictionary<string, int> steps)
+    private async Task CloseAsync(EngineDatabase master, int seed, SortedDictionary<string, int> states, SortedDictionary<string, int> steps)
     {
         var random = new Random(seed);
         var memory = new CountingNativeAllocator();
@@ -76,6 +82,12 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             AtReloadStep = step =>
             {
                 Volatile.Write(ref last, step.ToString());
+
+                if (step == ReloadStepEnum.Marked)
+                {
+                    Interlocked.Increment(ref _endedLoads);
+                }
+
                 begins.TrySetResult();
             },
         });
@@ -111,8 +123,8 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         Assert.Equal(0, child.Budget.Charged);
     }
 
-    // Goes on until the child is closed, over everything it is refused meanwhile. A read finds one load.
-    private static void Operate(EngineDatabase child, EntryReads reads, Random random, int number)
+    // Goes on until the child is closed, over everything it is refused meanwhile.
+    private void Operate(EngineDatabase child, EntryReads reads, Random random, int number)
     {
         while (true)
         {
@@ -132,7 +144,7 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
         }
     }
 
-    private static void OperateOnce(EngineDatabase child, EntryReads reads, Random random, int number)
+    private void OperateOnce(EngineDatabase child, EntryReads reads, Random random, int number)
     {
         switch (number)
         {
@@ -150,10 +162,58 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
                 ReloadSchema.WriteNoteAsync(child, random.NextInt64(1_000, long.MaxValue)).GetAwaiter().GetResult();
                 break;
             default:
-                var kind = EntryReads.Kinds.ElementAt(random.Next(EntryReads.Kinds.Count()));
-                EntryReads.OneRound(kind, reads.Read(kind));
+                Read(child, reads, EntryReads.Kinds.ElementAt(random.Next(EntryReads.Kinds.Count())));
                 break;
         }
+    }
+
+    // A read beside which nothing was applied finds one round, whole. Another may find entries of several rounds, and a search
+    // through ByArea may miss those that a round, which changes their indexed values, moved while it ran (ILatticeIndex). The
+    // position is unknown while the child loads: a read that begins then waits for the load, and is one of the others.
+    private void Read(EngineDatabase child, EntryReads reads, string kind)
+    {
+        var before = child.GetLocalStatus().Position;
+        var found = EntryReads.LazyKinds.Contains(kind) ? ReadByStep(reads, kind) : reads.Read(kind);
+        var after = child.GetLocalStatus().Position;
+
+        if (before is not null && after == before)
+        {
+            EntryReads.ExpectRound(kind, found.FirstOrDefault(), found);
+            return;
+        }
+
+        var count = EntryReads.CountOf(kind);
+
+        if (EntryReads.IsByArea(kind) && found.Length < count)
+        {
+            Interlocked.Increment(ref _shortSearches);
+            return;
+        }
+
+        Assert.True(found.Length == count, $"The read '{kind}' found {found.Length} entries of the rounds {string.Join(' ', found.Distinct())}, not {count}, between the positions '{before}' and '{after}'.");
+    }
+
+    // No step of a lazy read goes on over the end of its load. The first may wait for a load, so the ends count from there on.
+    private long[] ReadByStep(EntryReads reads, string kind)
+    {
+        using var steps = reads.Start(kind);
+        var moved = steps.MoveNext();
+        var endedAtFirst = Volatile.Read(ref _endedLoads);
+        var found = new List<long>();
+
+        while (moved)
+        {
+            found.Add(ReloadSchema.RoundOf(steps.Current));
+            var ended = Volatile.Read(ref _endedLoads);
+            moved = steps.MoveNext();
+
+            if (ended != endedAtFirst)
+            {
+                Assert.Fail($"The read '{kind}' went on over the end of its load: it had found {found.Count} entries, and its next step {(moved ? "returned another" : "said there is no more")}. {endedAtFirst} loads had ended after its first step and {ended} before this one.");
+            }
+        }
+
+        return [.. found];
     }
 
     private static async Task WriteAsync(EngineDatabase master, CancellationToken stopped)
