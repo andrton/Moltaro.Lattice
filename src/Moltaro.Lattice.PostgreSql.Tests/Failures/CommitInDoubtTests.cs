@@ -134,6 +134,43 @@ public sealed class CommitInDoubtTests(PostgreSqlDatabase database) : IClassFixt
         Assert.Equal(1L, await database.AskAsync<long>($"SELECT count(*) FROM {store}.receipts"));
     }
 
+    // The driver was still sending, so the end of the write never arrives. The process receives what the system had taken, meets
+    // the end of the connection behind it and rolls back.
+    [PostgreSqlFact]
+    public async Task A_write_whose_attempt_ended_while_it_was_still_being_sent_is_sent_a_second_time_and_stored_once()
+    {
+        const string Store = "cut_short";
+        await using var proxy = new NetworkProxy(database.ConnectionString, buffer: 64 * 1024);
+        var attempts = new AttemptProvider(new LatticePostgreSqlProvider(proxy.ConnectionString, Store));
+        await using (var master = await LatticeDatabase.OpenAsync(Blobs.Options(attempts, TestWait.Bound)))
+        {
+            var blobs = master.Set("Blob");
+            var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            proxy.AtByte(Bytes / 2, () =>
+            {
+                proxy.Refuse();
+                proxy.StopReceiving();
+                stopped.SetResult();
+            });
+            var write = blobs.InsertAsync(Blobs.Blob(blobs, 1, Bytes)).AsTask();
+            await stopped.Task.WaitAsync(TestWait.Bound);
+            await attempts.EndCommitAsync();
+
+            proxy.StallLast();
+            proxy.Restore();
+            await Eventually.HoldsAsync(() => proxy.Abandoned == 1, "The proxy did not come to the end of what was sent.");
+            Assert.False(proxy.HoldsCommit, "The system had taken the whole write from the driver.");
+            await UntilAskedAsync(write, attempts);
+
+            await proxy.ReleaseAsync();
+            Assert.True((await write.WaitAsync(TestWait.Bound)).Changed);
+            Assert.Equal(2, attempts.Commits);
+            Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        }
+
+        Assert.Equal(1L, await database.AskAsync<long>($"SELECT count(*) FROM {Store}.receipts"));
+    }
+
     // What the process does is looked at anew with every question: it receives the write at first, and waits for as long as the
     // standby is away once the rest has arrived.
     [PostgreSqlFact]

@@ -40,11 +40,19 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private long _actionAt;
     private Action? _action;
 
-    public NetworkProxy(string connectionString)
+    // The buffer, in bytes, bounds what the system takes from a client ahead of the proxy: about twice as much on each side.
+    // Without one the system decides, and can take several megabytes.
+    public NetworkProxy(string connectionString, int? buffer = null)
     {
         var settings = new NpgsqlConnectionStringBuilder(connectionString);
         _host = settings.Host!;
         _port = settings.Port;
+        if (buffer is { } size)
+        {
+            _listener.Server.ReceiveBufferSize = size;
+            settings.SocketSendBufferSize = size;
+        }
+
         _listener.Start();
         settings.Host = "127.0.0.1";
         settings.Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
