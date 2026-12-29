@@ -13,6 +13,9 @@ public sealed class ServingWithoutStandbyTests(SharedPair shared)
 {
     private static readonly TimeSpan Attempt = TimeSpan.FromSeconds(1);
 
+    // How soon an idle master notices that its connection was ended.
+    private static readonly TimeSpan Check = TimeSpan.FromSeconds(1);
+
     private readonly List<LatticeOperationId> _ids = [];
 
     [PostgreSqlFact]
@@ -47,10 +50,10 @@ public sealed class ServingWithoutStandbyTests(SharedPair shared)
         const string Store = "beside_gives_up";
         await using var standby = await RequiredStandby.OfAsync(shared);
         await using var master = await LatticeDatabase.OpenAsync(Options(standby.Pair.First.ConnectionString, Store,
-            recovery: TimeSpan.FromSeconds(5), attempt: Attempt));
+            recovery: TimeSpan.FromSeconds(5), interval: Check, attempt: Attempt));
         var items = master.Set("Item");
         await items.InsertAsync(Item(items, 1, 1));
-        var opening = await OpenBesideAsync(standby, Store, TimeSpan.FromSeconds(20));
+        var opening = await OpenBesideAsync(standby, master, Store, TimeSpan.FromSeconds(20));
 
         await ExpectAsync(LatticeErrorEnum.Unavailable, items.InsertAsync(Item(items, 4, 4)).AsTask());
         Assert.False(opening.IsCompleted, "The open ended before the storage recovery wait of the master.");
@@ -68,15 +71,17 @@ public sealed class ServingWithoutStandbyTests(SharedPair shared)
         const string Store = "beside_leads";
         await using var standby = await RequiredStandby.OfAsync(shared);
         await using var master = await LatticeDatabase.OpenAsync(Options(standby.Pair.First.ConnectionString, Store,
-            recovery: TimeSpan.FromSeconds(5), attempt: Attempt));
+            recovery: TimeSpan.FromSeconds(5), interval: Check, attempt: Attempt));
         var items = master.Set("Item");
         await items.InsertAsync(Item(items, 1, 1));
-        var opening = await OpenBesideAsync(standby, Store, TestWait.Bound);
+        var opening = await OpenBesideAsync(standby, master, Store, TestWait.Bound);
         await ExpectAsync(LatticeErrorEnum.Unavailable, items.InsertAsync(Item(items, 3, 3)).AsTask());
         ExpectServing(master);
 
         await standby.ReturnAsync();
         await using var second = await opening.WaitAsync(TestWait.Bound);
+
+        // The master finds its store taken by its check or by this write, whichever is first. The write is not sent either way.
         await ExpectAsync(LatticeErrorEnum.Unavailable, items.InsertAsync(Item(items, 4, 4)).AsTask());
         Assert.Equal(LatticeDatabaseStateEnum.Faulted, master.State);
 
@@ -112,8 +117,10 @@ public sealed class ServingWithoutStandbyTests(SharedPair shared)
     }
 
     // The standby leaves, the idle master loses its connection, and another instance opens the store: returns that open once it
-    // waits for the standby. It finds the store held when the master commits something of its own just then.
-    private static async Task<Task<ILatticeDatabase>> OpenBesideAsync(RequiredStandby standby, string store, TimeSpan timeout)
+    // waits for the standby and the check of the master has noticed. A write before that would be sent over the lost connection
+    // and be in doubt. The open finds the store held while the master tries to take it back, and is then made again.
+    private static async Task<Task<ILatticeDatabase>> OpenBesideAsync(RequiredStandby standby, ILatticeDatabase master, string store,
+        TimeSpan timeout)
     {
         var first = standby.Pair.First;
         var name = $"{store}_second";
@@ -136,6 +143,8 @@ public sealed class ServingWithoutStandbyTests(SharedPair shared)
             return await first.AskAsync<bool>(
                 $"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = '{name}' AND wait_event = 'SyncRep')");
         }, "The other open does not wait for the standby.");
+        await Eventually.HoldsAsync(() => master.GetLocalStatus().Reason == LatticeStatusReasonEnum.StoreNotConfirming,
+            () => $"The master did not notice that it lost its connection: {master.State}, {master.GetLocalStatus().Reason}.");
         return opening!;
     }
 
