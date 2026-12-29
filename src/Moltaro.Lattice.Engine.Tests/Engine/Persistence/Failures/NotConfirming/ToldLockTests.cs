@@ -91,9 +91,10 @@ public sealed class ToldLockTests
     [Fact]
     public async Task Every_holder_of_a_child_learns_that_its_lock_is_lost_when_a_release_of_that_child_waits_too_long_for_a_told_write()
     {
-        var delivery = new ControlledTime();
+        // The locks of the child wait on a clock of their own, so its write, on one that stands still, does not end the link.
+        var operations = new ControlledTime();
         await using var master = await _store.OpenAsync(listens: true);
-        await using var child = await _store.OpenChildAsync(master, slowPeer: SlowPeer, delivery: delivery);
+        await using var child = await _store.OpenChildAsync(master, slowPeer: SlowPeer, delivery: new ControlledTime(), operations: operations);
         await using var other = await _store.OpenChildAsync(master);
         var given = await child.Locks.AcquireExclusiveAsync(Team);
         var kept = await child.Locks.AcquireExclusiveAsync("kept");
@@ -104,7 +105,7 @@ public sealed class ToldLockTests
         Assert.False(kept.LockLostToken.IsCancellationRequested, "A lock was lost before anything was released.");
 
         var release = given.DisposeAsync().AsTask();
-        await delivery.AdvanceOnceArmedAsync(SlowPeer, SlowPeer);
+        await operations.AdvanceOnceArmedAsync(SlowPeer, SlowPeer);
         await release.WaitAsync(Bound);
         await Eventually.HoldsAsync(() => kept.LockLostToken.IsCancellationRequested && shared.LockLostToken.IsCancellationRequested,
             "A holder of the child was not told that its lock is lost.");

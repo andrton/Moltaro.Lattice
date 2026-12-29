@@ -161,9 +161,10 @@ internal sealed class StoreWithStandby
         return master;
     }
 
-    // A child of the master, or of the address of a link to it, whose forwarded writes wait as long as a test needs, or for
-    // the time given on a clock of the test.
-    public Task<EngineDatabase> OpenChildAsync(EngineDatabase master, Uri? address = null, TimeSpan? slowPeer = null, ControlledTime? delivery = null) =>
+    // A child of the master, or of the address of a link to it, whose requests wait for the master as long as a test needs, or
+    // for the time given on a clock of the test: its writes on that of the delivery, its locks on that of the operations.
+    public Task<EngineDatabase> OpenChildAsync(EngineDatabase master, Uri? address = null, TimeSpan? slowPeer = null, ControlledTime? delivery = null,
+        ControlledTime? operations = null) =>
         ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -173,7 +174,7 @@ internal sealed class StoreWithStandby
             SlowPeerTimeout = slowPeer ?? ReplicationNodes.BeyondTheBound,
             SynchronizationTimeout = Bound,
             OperationSubmitting = _ids.Enqueue,
-        }, new EngineTestInputs { DeliveryTime = delivery });
+        }, new EngineTestInputs { DeliveryTime = delivery, OperationTime = operations });
 
     // Waits until the store answered once more that it does not confirm: the group in question was sent, and what is
     // written from now on waits behind it.

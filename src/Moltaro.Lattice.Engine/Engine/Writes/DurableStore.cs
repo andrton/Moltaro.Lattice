@@ -32,8 +32,8 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     // under the turn.
     private volatile Exception? _unconfirmed;
 
-    // Released under the turn when the store confirms and a rotation is due, which a store that was away has refused: the
-    // rotation then does not wait for its next time (WaitForRotationAsync).
+    // Released under the turn when a store that did not confirm does so again and a rotation is due, which then does not wait
+    // for its next time (WaitForRotationAsync). A rotation that the store refused for another reason waits for it.
     private readonly SemaphoreSlim _rotation = new(0, 1);
 
     // Set once a window ended without an answer of the store (StoreRecovery), the close began during a recovery, or
@@ -287,9 +287,9 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     public ValueTask<bool> WaitForCheckAsync() => WaitAsync(interval, leadershipTime);
 
     // For the rotation of the master's own work: waits until the current generation is due by the UTC clock, or a
-    // generation duration when it is due already or not within one, and no longer than until the store confirms with a
-    // rotation due (ConfirmAsync); false once the close has begun. The clock, not Now, which stands still while the clock
-    // is behind the confirmed floor; the bound measures again a clock that is far behind or is corrected.
+    // generation duration when it is due already or not within one, and no longer than until an absence of the store ends
+    // with a rotation due (ConfirmAsync); false once the close has begun. The clock, not Now, which stands still while the
+    // clock is behind the confirmed floor; the bound measures again a clock that is far behind or is corrected.
     public async ValueTask<bool> WaitForRotationAsync()
     {
         var left = _state.UntilDue(time.GetUtcNow().UtcTicks);

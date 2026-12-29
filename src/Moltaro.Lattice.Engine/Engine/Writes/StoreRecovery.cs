@@ -36,7 +36,6 @@ internal sealed class StoreRecovery(TimeSpan wait, TimeProvider time, bool goesO
         }
     }
 
-
     // Asks whether the session leads until it does or the window ends, with a pause between two questions, doubled each
     // time. With untilAnAnswer the first answer that the store does not confirm ends the window as well.
     public async ValueTask<WindowEndEnum> AskAsync(Func<CancellationToken, ValueTask<bool>> leads, bool untilAnAnswer, CancellationToken closing)

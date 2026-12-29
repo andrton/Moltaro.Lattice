@@ -301,8 +301,8 @@ As built (`Engine/Writes/AdmissionState.cs`, `DurableStore`, `WriteCoordinator.D
 - The master rotates a generation as its own work when it is due, one generation
   duration after its start, whatever `LeadershipCheckInterval` is, and a write rotates
   one before it issues an ID. A rotation that does not commit is tried again a
-  generation duration later, or as soon as a call confirms the leadership with the
-  rotation still due, as after a store that was away
+  generation duration later. If the store answered and did not confirm, it is tried as
+  soon as the store confirms again
   ([engine contract](milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary)).
   The children are told of a new generation at once. The delivery to a child and its load
   read only the generation confirmed last, so a store that is away or refuses the advance never holds

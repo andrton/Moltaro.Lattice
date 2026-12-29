@@ -95,8 +95,8 @@ public sealed class ToldContentTests
 
         _store.ReturnStandby();
         await _store.DriveAsync(() => master.Counters.QueuedWrites == 0, "The told batch was not settled.");
-        await Eventually.HoldsAsync(() => master.Budget.Charged - before < Length / 2,
-            () => $"The settled batch still holds {master.Budget.Charged - before:N0} bytes.");
+        await Eventually.HoldsAsync(() => Math.Abs(master.Budget.Charged - before) < Length / 2,
+            () => $"After the batch was settled, {master.Budget.Charged - before:N0} bytes more are charged than before it.");
     }
 
     // An update of the item "ada", alone or in a batch behind the insert of "bob": one command that changes nothing, one that

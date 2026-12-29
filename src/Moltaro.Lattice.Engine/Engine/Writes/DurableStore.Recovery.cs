@@ -40,11 +40,12 @@ internal sealed partial class DurableStore
         try
         {
             var leads = await AttemptAsync(session.ConfirmLeadershipAsync, window).ConfigureAwait(false);
+            var wasAway = _unconfirmed is not null;
             _unconfirmed = null;
 
-            // Whichever call finds the store back. The rotation then waits for the turn, so behind a group that is settled in
-            // this one. Only the turn releases, so there is room.
-            if (leads && RotationDue && _rotation.CurrentCount == 0)
+            // At the end of an absence, whichever call finds it out. The rotation then waits for the turn, so behind a group that
+            // is settled in this one. Only the turn releases, so there is room.
+            if (wasAway && leads && RotationDue && _rotation.CurrentCount == 0)
             {
                 _rotation.Release();
             }
