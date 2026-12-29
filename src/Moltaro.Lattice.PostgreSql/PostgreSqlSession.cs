@@ -389,32 +389,22 @@ internal sealed partial class PostgreSqlSession(
                 WHERE EXISTS (SELECT FROM leader) AND ctid = ANY(ARRAY(
                     SELECT ctid FROM ONLY {schema}.receipts WHERE generation <= $2 LIMIT $3))
                 RETURNING 1)
-            SELECT (SELECT count(*) FROM leader), (SELECT count(*) FROM removed)
+            SELECT (SELECT count(*) FROM removed) FROM leader
             """);
         remove.Parameters.AddWithValue(leadershipNumber);
         remove.Parameters.AddWithValue(throughGeneration);
         remove.Parameters.AddWithValue((long)limit);
-        long leaders, removed;
         try
         {
-            (leaders, removed) = await connection.ReadAnswerAsync(remove, async reader =>
-            {
-                await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-                return (reader.GetInt64(0), reader.GetInt64(1));
-            }, cancellationToken).ConfigureAwait(false);
+            // In doubt, it is made again and removes the same receipts or none.
+            return await connection.ChangeAsync(remove, cancellationToken).ConfigureAwait(false) is long removed
+                ? (int)removed
+                : throw LeadershipLost();
         }
-        catch (PostgresException error) when (error.InvariantSeverity == "ERROR")
+        catch (PostgresException error)
         {
             throw Unavailable("PostgreSQL refused the removal of receipts.", error);
         }
-        catch (Exception error)
-        {
-            // The statement may have committed; removing again removes the same receipts or none.
-            await connection.DisposeAsync().ConfigureAwait(false);
-            throw StoreConnection.Unconfirmed(error);
-        }
-
-        return leaders == 0 ? throw LeadershipLost() : (int)removed;
     }
 
     // Under the engine's use of the session, as a commit. A connection that answers holds the advisory lock, which lasts as
@@ -537,10 +527,11 @@ internal sealed partial class PostgreSqlSession(
         nothing.Parameters.AddWithValue(leadershipNumber);
         try
         {
-            return await fresh.ReadScalarAsync(nothing, token).ConfigureAwait(false) is not null;
+            return await fresh.ChangeAsync(nothing, token).ConfigureAwait(false) is not null;
         }
-        catch (Exception error)
+        catch (PostgresException error)
         {
+            // Refused, as on a full disk: what the session sent before stays unconfirmed.
             throw StoreConnection.Unconfirmed(error);
         }
     }

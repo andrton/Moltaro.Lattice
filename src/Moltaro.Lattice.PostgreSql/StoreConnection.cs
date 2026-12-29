@@ -107,6 +107,21 @@ internal sealed class StoreConnection : IAsyncDisposable
     public Task<object?> ReadScalarAsync(NpgsqlCommand command, CancellationToken token) =>
         ReadAnswerAsync(command, async reader => await reader.ReadAsync(token).ConfigureAwait(false) ? reader.GetValue(0) : null, token);
 
+    // A statement or a COMMIT that changes the store and stands alone: the first value it returns, null without a row. An
+    // ERROR, by which PostgreSQL rolled the change back, reaches the caller. After every other end the change may have
+    // committed: the connection is dropped and the outcome is unknown. A caller that sends a change by another member has to
+    // decide that itself (RolledBackAsync).
+    public async Task<object?> ChangeAsync(NpgsqlCommand change, CancellationToken token)
+    {
+        var answer = ReadScalarAsync(change, token);
+        await EndChangeAsync(answer).ConfigureAwait(false);
+        return await answer.ConfigureAwait(false);
+    }
+
+    // The same for a whole transaction. After an ERROR the caller ends it, or drops the connection.
+    public Task ChangeAsync(NpgsqlBatch transaction, CancellationToken token) =>
+        EndChangeAsync(ExecuteAsync(transaction, reportProgress: null, token).AsTask());
+
     // For an answer that the caller of the session consumes row by row; FinishReadAsync ends it.
     public async ValueTask<NpgsqlDataReader> StartReadAsync(NpgsqlCommand command, CancellationToken token)
     {
@@ -166,9 +181,26 @@ internal sealed class StoreConnection : IAsyncDisposable
 
     public ValueTask DisposeAsync() => _driver.DisposeAsync();
 
-    // The outcome of a commit that is not confirmed and that PostgreSQL did not roll back either.
-    public static LatticeException Unconfirmed(Exception? cause) => new(LatticeErrorEnum.IndeterminateOutcome,
-        "PostgreSQL did not confirm a commit. A synchronous standby that it waits for may be away.", cause);
+    // The outcome of a commit that is not confirmed and that PostgreSQL did not roll back either; the cause itself when it
+    // says so already.
+    public static LatticeException Unconfirmed(Exception? cause) =>
+        cause is LatticeException { Error: LatticeErrorEnum.IndeterminateOutcome } unconfirmed
+            ? unconfirmed
+            : new(LatticeErrorEnum.IndeterminateOutcome,
+                "PostgreSQL did not confirm a commit. A synchronous standby that it waits for may be away.", cause);
+
+    private async Task EndChangeAsync(Task change)
+    {
+        try
+        {
+            await change.ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not PostgresException { InvariantSeverity: "ERROR" })
+        {
+            await DisposeAsync().ConfigureAwait(false);
+            throw Unconfirmed(error);
+        }
+    }
 
     // The end of every call. An answer counts only when the token has not fired and PostgreSQL did not give up waiting for a
     // synchronous standby. Otherwise the connection is dropped: the cancel request of a token that fired can reach the server

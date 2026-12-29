@@ -375,7 +375,7 @@ internal sealed partial class PostgreSqlSession
         batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
         try
         {
-            await target.ExecuteAsync(batch, reportProgress: null, cancellationToken).ConfigureAwait(false);
+            await target.ChangeAsync(batch, cancellationToken).ConfigureAwait(false);
             Counted();
             AddPartition(lower);
         }
@@ -518,14 +518,12 @@ internal sealed partial class PostgreSqlSession
         catch (Exception error)
         {
             await opened.DisposeAsync().ConfigureAwait(false);
-            if (error is LatticeException)
+            if (error is PostgresException)
             {
-                throw;
+                throw Unavailable("Could not count the new connection for the PostgreSQL base.", error);
             }
 
-            throw error is PostgresException { InvariantSeverity: "ERROR" }
-                ? Unavailable("Could not count the new connection for the PostgreSQL base.", error)
-                : StoreConnection.Unconfirmed(error);
+            throw;
         }
     }
 

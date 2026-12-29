@@ -122,7 +122,7 @@ internal sealed partial class PostgreSqlSession
             """);
         next.Parameters.AddWithValue(leadershipNumber);
         next.Parameters.AddWithValue(_confirmedBase);
-        if (await opened.ReadScalarAsync(next, token).ConfigureAwait(false) is not long counted)
+        if (await opened.ChangeAsync(next, token).ConfigureAwait(false) is not long counted)
         {
             throw LeadershipLost();
         }

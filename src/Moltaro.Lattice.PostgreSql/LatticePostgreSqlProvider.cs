@@ -132,7 +132,9 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             await using var begin = new NpgsqlCommand("BEGIN");
             await connection.ExecuteAsync(begin, cancellationToken).ConfigureAwait(false);
             var session = await AcquireAsync(connection, initialCatalog, Check, leadershipNonce, cancellationToken).ConfigureAwait(false);
-            await CommitAsync(connection, session, cancellationToken).ConfigureAwait(false);
+            await using var commit = new NpgsqlCommand("COMMIT");
+            await connection.ChangeAsync(commit, cancellationToken).ConfigureAwait(false);
+            await session.CreateAheadAtOpenAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return session;
         }
@@ -153,14 +155,16 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             }
 
             var reason = $"Could not open the PostgreSQL store '{_schemaName}'.";
+            var cause = error;
             if (unconfirmed)
             {
                 reason += $" {error.Message}";
+                cause = error.InnerException;
             }
 
             throw cancelled
-                ? new OperationCanceledException(reason, error, cancellationToken)
-                : new LatticeException(LatticeErrorEnum.Unavailable, reason, error);
+                ? new OperationCanceledException(reason, cause, cancellationToken)
+                : new LatticeException(LatticeErrorEnum.Unavailable, reason, cause);
         }
 
         // What the check throws is the engine's refusal, which reaches the caller unchanged.
@@ -178,20 +182,6 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         }
     }
 
-    // The transaction of the open, and those of the partitions it creates ahead.
-    private static async ValueTask CommitAsync(StoreConnection connection, PostgreSqlSession session, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await using var commit = new NpgsqlCommand("COMMIT");
-            await connection.ExecuteAsync(commit, cancellationToken).ConfigureAwait(false);
-            await session.CreateAheadAtOpenAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception error) when (error is not PostgresException { InvariantSeverity: "ERROR" })
-        {
-            throw StoreConnection.Unconfirmed(error);
-        }
-    }
 
     // The store of an open that failed is free when the open returns, as after a close, while the connection still answers.
     // Its transaction ends first: it may hold the row of the leadership. Once the open is cancelled or out of time,
