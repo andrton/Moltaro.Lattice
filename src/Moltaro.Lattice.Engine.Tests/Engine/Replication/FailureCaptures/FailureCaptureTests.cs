@@ -66,7 +66,7 @@ public sealed class FailureCaptureTests
         Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
         var original = Assert.IsType<LatticeException>(exception.InnerException);
         Assert.StartsWith(original.Message, exception.Message, StringComparison.Ordinal);
-        Assert.Contains($" Its master at {master.ListenUri} is Ready. After the failure, which ends the connection of the child, it has 1 connections of children: "
+        Assert.Contains($" Its master at {master.ListenUri} is Ready. Read after the failure, when a child whose open has ended may be gone already, it has 1 connections of children: "
             + "0 before a turn to load or its memory, 1 in a load and 0 past it. 0 wait for a turn, and 1 of ", exception.Message, StringComparison.Ordinal);
         Assert.Matches(@" turns are held\. Their buffers hold [1-9]\d* bytes, and [1-9]\d* of [1-9]\d* bytes of the memory of the master are charged\. ", exception.Message);
         ExpectStateOfTheSystem(exception.Message);
@@ -83,6 +83,20 @@ public sealed class FailureCaptureTests
         Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
         Assert.Contains($" No master the tests know listens at {port.Address}: ", exception.Message, StringComparison.Ordinal);
         ExpectStateOfTheSystem(exception.Message);
+    }
+
+    // The master listens at an address of its own, so that no other master of the tests can have come to its port.
+    [Fact]
+    public async Task Master_that_has_closed_is_not_known_at_its_address_any_more()
+    {
+        var master = await ReplicationNodes.OpenMasterAsync(ReplicationNodes.MasterOptions(PieceSchema.Schema, new Uri("lattice://127.0.0.7:0")), new EngineTestInputs());
+        var address = master.ListenUri!;
+        await master.DisposeAsync();
+
+        var told = await ListeningMasters.DescribeAsync(address);
+
+        Assert.StartsWith($"No master the tests know listens at {address}: ", told, StringComparison.Ordinal);
+        Assert.EndsWith("or its master has closed.", told, StringComparison.Ordinal);
     }
 
     [Fact]
