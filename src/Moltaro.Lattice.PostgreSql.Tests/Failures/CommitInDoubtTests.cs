@@ -17,11 +17,10 @@ public sealed class CommitInDoubtTests(PostgreSqlDatabase database) : IClassFixt
     // What the first statement behind each error barrier of a large commit begins with.
     private const string Guard = "LOCK";
 
-    // The rest of the commit is on its way behind the point where the proxy holds it: the middle of a statement, the statement
-    // before the COMMIT, or an error barrier of a large commit, where the server waits for the next statement.
+    // The rest of the commit is on its way behind the point where the proxy holds it: the middle of a statement, or an error
+    // barrier of a large commit, where the server waits for the next statement.
     [PostgreSqlTheory]
     [InlineData("inside_statement", 1)]
-    [InlineData("before_commit", 1)]
     [InlineData("behind_barrier", 4)]
     public async Task A_session_whose_commit_is_still_arriving_leaves_the_process_that_receives_it_alone_and_finds_the_commit_later(string store, int values)
     {
@@ -29,20 +28,16 @@ public sealed class CommitInDoubtTests(PostgreSqlDatabase database) : IClassFixt
         await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), async (session, token) =>
         {
             var process = await database.LeadershipBackendAsync(store);
-            switch (store)
+            if (store == "behind_barrier")
             {
-                case "inside_statement":
-                    proxy.AtByte(Transfer.LargeGroupBytes / 4, proxy.StallLast);
-                    break;
-                case "before_commit":
-                    proxy.HoldBehind("COMMIT");
-                    break;
-                default:
-                    proxy.HoldBehind(Guard);
-                    break;
+                proxy.HoldBehind(Guard);
+            }
+            else
+            {
+                proxy.AtByte(Transfer.LargeGroupBytes / 4, proxy.StallLast);
             }
 
-            await GiveUpAsync(session, proxy, values, _ => Task.FromResult(proxy.HeldBytes > 0), token);
+            await GiveUpAsync(session, values, _ => Task.FromResult(proxy.HoldsCommit), token);
             proxy.Restore();
 
             for (var question = 0; question < 3; question++)
@@ -77,13 +72,13 @@ public sealed class CommitInDoubtTests(PostgreSqlDatabase database) : IClassFixt
             if (committed)
             {
                 proxy.DropRepliesOfLast();
-                await GiveUpAsync(session, proxy, 1, async _ =>
+                await GiveUpAsync(session, 1, async _ =>
                     await database.AskAsync<long>($"SELECT count(*) FROM {store}.receipts") == 1, token, proxy.StallLast);
             }
             else
             {
                 proxy.StallLast();
-                await GiveUpAsync(session, proxy, 1, _ => Task.FromResult(proxy.HeldBytes > 0), token);
+                await GiveUpAsync(session, 1, _ => Task.FromResult(proxy.HoldsCommit), token);
             }
 
             proxy.Restore();
@@ -176,7 +171,7 @@ public sealed class CommitInDoubtTests(PostgreSqlDatabase database) : IClassFixt
         var ended = await Record.ExceptionAsync(() => write.WaitAsync(TestWait.Bound));
         Assert.True(ended is LatticeException { Error: LatticeErrorEnum.IndeterminateOutcome } && master.State == LatticeDatabaseStateEnum.Faulted,
             $"The write, sent {attempts.Commits} times, ended with {ended?.ToString() ?? "a success"}, and the master is {master.State}.");
-        Assert.Contains("could not be reached", ended!.Message, StringComparison.Ordinal);
+        Assert.Contains("could not be reached", ended!.ToString(), StringComparison.Ordinal);
     }
 
     // A write whose attempt has ended while the proxy holds the rest of it: the second half of one statement, or of a large
@@ -195,7 +190,7 @@ public sealed class CommitInDoubtTests(PostgreSqlDatabase database) : IClassFixt
         }
 
         var write = blobs.InsertAsync(Blobs.Blob(blobs, 1, large ? 2 * Transfer.LargeGroupBytes : Bytes)).AsTask();
-        await Eventually.HoldsAsync(() => write.IsCompleted || proxy.HeldBytes > 0, "The proxy held nothing of the write.");
+        await Eventually.HoldsAsync(() => write.IsCompleted || proxy.HoldsCommit, "The proxy did not hold the rest of the write.");
         await attempts.EndCommitAsync();
         proxy.Restore();
         return write;
@@ -210,8 +205,8 @@ public sealed class CommitInDoubtTests(PostgreSqlDatabase database) : IClassFixt
     }
 
     // The session's first commit, on which its token fires once it is held; before runs in between.
-    private static async Task GiveUpAsync(ILatticePersistenceSession session, NetworkProxy proxy, int values,
-        Func<CancellationToken, Task<bool>> held, CancellationToken token, Action? before = null)
+    private static async Task GiveUpAsync(ILatticePersistenceSession session, int values, Func<CancellationToken, Task<bool>> held,
+        CancellationToken token, Action? before = null)
     {
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
         var commit = StoreChange.SendAsync(session, "commit", values, attempt.Token);

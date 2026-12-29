@@ -15,6 +15,10 @@ internal sealed class NetworkProxy : IAsyncDisposable
     // ReadyForQuery, the message that ends an answer of the server, without its last byte, the state of the transaction.
     private static readonly byte[] _ready = [(byte)'Z', 0, 0, 0, 5];
 
+    // Sync, the message that ends a commit, behind its last statement and a few short messages.
+    private static readonly byte[] _sync = [(byte)'S', 0, 0, 0, 4];
+    private const int CommitEndBytes = 128;
+
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly string _host;
     private readonly int _port;
@@ -82,6 +86,18 @@ internal sealed class NetworkProxy : IAsyncDisposable
             lock (_gate)
             {
                 return _pairs.Sum(pair => pair.Pending.Length);
+            }
+        }
+    }
+
+    // Whether a commit is held to its end, so that its client has nothing of it left to send.
+    public bool HoldsCommit
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _pairs.Any(pair => pair.Held && EndsCommit(pair.Pending.GetBuffer().AsSpan(0, (int)pair.Pending.Length)));
             }
         }
     }
@@ -691,6 +707,9 @@ internal sealed class NetworkProxy : IAsyncDisposable
             // Already ended.
         }
     }
+
+    private static bool EndsCommit(ReadOnlySpan<byte> held) =>
+        held.EndsWith(_sync) && held[^Math.Min(held.Length, CommitEndBytes)..].IndexOf("COMMIT"u8) >= 0;
 
     // The server sends a short answer at once, so that its end is the end of what is read.
     private static bool EndsAnswer(ReadOnlySpan<byte> answer) =>
