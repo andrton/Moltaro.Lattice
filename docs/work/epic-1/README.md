@@ -1,6 +1,6 @@
 # Epic 1: Core
 
-**State of `main` · 29 December 2026.** Done through [S34](sprints/s34.md#record): a durable
+**State of `main` · 29 December 2026.** Done through [S34](sprints/s34.md#record) and part 1 of [S34D](sprints/s34d.md#record): a durable
 master in PostgreSQL that starts fast from a saved base and recovers under failure
 ([S29](sprints/s29.md#record)), bounded delivery to children ([S33](sprints/s33.md#record)),
 advisory locks ([S34A](sprints/s34a.md#record)), the refactoring after them, and the fixes of the review of
@@ -25,12 +25,14 @@ a slow or failing transfer to PostgreSQL that ends with the true outcome
 the data of one load held as one object ([S34, part 3](sprints/s34.md#part-3--moves-only)), a child that
 connects again by itself and goes on while its master holds what it lacks
 ([S34, part 4A](sprints/s34.md#part-4a--a-child-connects-again-and-goes-on)), one that otherwise loads again
-in place, while its reads wait ([S34, part 4B](sprints/s34.md#part-4b--a-child-reloads-in-place)), and a load that may take
-as long as it needs while the application writes ([S34, part 4C](sprints/s34.md#part-4c--a-load-may-take-as-long-as-it-needs)).
+in place, while its reads wait ([S34, part 4B](sprints/s34.md#part-4b--a-child-reloads-in-place)), a load that may take
+as long as it needs while the application writes ([S34, part 4C](sprints/s34.md#part-4c--a-load-may-take-as-long-as-it-needs)), and a
+write that is reported as successful only once the synchronous standby has it, where PostgreSQL requires one
+([S34D, part 1](sprints/s34d.md#record)).
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. Next, in the order the owner approved
 after [the review of 21 December 2026](decisions.md#the-review-of-21-december-2026):
-[S34D](sprints/s34d.md), which the planner added on 24 December 2026, and [S34T](sprints/s34t.md).
+part 2 of [S34D](sprints/s34d.md), which the planner added on 24 December 2026, and [S34T](sprints/s34t.md).
 
 ## Goal
 
@@ -266,7 +268,7 @@ Why this order:
 | [S34B](sprints/s34b.md) | A write's deadline decides its admission ([Q94](../open-questions-answered.md)); re-armed timers; receive deadlines | Full, critical | Done on 23 December 2026. [Record](sprints/s34b.md#record) |
 | [S34L](sprints/s34l.md) | The listener and the deadline of a handshake | Full | Done on 23 December 2026. [Record](sprints/s34l.md#record) |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | Done on 29 December 2026. [Record](sprints/s34.md#record). The owner answered its questions and approved its Acceptance on 21 December 2026 |
-| [S34D](sprints/s34d.md) | A successful write is on the synchronous standby | Full, critical | Not started. Two gaps found in [S34, part 2](sprints/s34.md#record) |
+| [S34D](sprints/s34d.md) | A successful write is on the synchronous standby | Full, critical | Part 1, the provider, done on 29 December 2026. [Record](sprints/s34d.md#record). Part 2, what the master does while the standby is away, follows |
 | [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Not started |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |

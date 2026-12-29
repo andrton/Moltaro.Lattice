@@ -71,6 +71,7 @@ public sealed class TakingBackTests(SharedPair shared)
     [PostgreSqlTheory]
     [InlineData("less_commits", "control SET commits = commits - 1")]
     [InlineData("less_number", "leadership SET number = number - (1::bigint << 32)")]
+    [InlineData("less_base", "base_position SET generation = generation - 1")]
     public async Task A_session_whose_store_lost_something_is_told_so_only_once_the_standby_is_back(string store, string loss)
     {
         await using var standby = await RequiredStandby.OfAsync(shared);

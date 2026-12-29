@@ -119,6 +119,16 @@ internal sealed class PostgreSqlContainer : IAsyncDisposable
         await Eventually.HoldsAsync(async _ => await AskAsync<DateTime>(LoadTime) > earlier, "The server did not load its configuration.");
     }
 
+    // Makes every later commit of the server wait for the standby of that name, which nobody may have, or for none when the
+    // name is empty. A commit goes by a flag that the checkpointer sets once it has loaded the configuration, which it does
+    // before it makes the checkpoint asked for here.
+    public async Task RequireStandbyAsync(string name)
+    {
+        await ExecuteAsync($"ALTER SYSTEM SET synchronous_standby_names = '{name}'");
+        await ReloadAsync();
+        await ExecuteAsync("CHECKPOINT");
+    }
+
     // One statement over a connection of its own, which nothing that a test does to other connections touches.
     public Task ExecuteAsync(string sql) => OnOwnConnectionAsync(sql, command => command.ExecuteNonQueryAsync());
 

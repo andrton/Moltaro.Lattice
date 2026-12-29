@@ -325,8 +325,8 @@ public interface ILatticePersistenceSession
     /// <para>
     /// The same commit comes before the answer that the store lost something: that old primary can
     /// also have fewer commits, or lack the open of this session, while the promoted standby lost
-    /// nothing. Only another master that opened the store after this session, or in its place, is
-    /// told without it.
+    /// nothing. Only one answer needs no such commit: that another master opened the store after
+    /// this session, or in its place.
     /// </para>
     /// </remarks>
     /// <param name="cancellationToken">Bounds this attempt.</param>

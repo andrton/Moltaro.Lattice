@@ -380,10 +380,16 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
 
         checkCatalog(catalog);
 
+        // A server that confirms nothing keeps its number: a later one would end the master that may still run on this store.
+        // What came before only read, so this ends the first transaction of the open. The lock of the store outlasts it, and
+        // without that lock nobody advances the number, so there is none to check.
+        await using var nothing = new NpgsqlCommand($"UPDATE ONLY {_quotedSchema}.control SET commits = commits; COMMIT; BEGIN");
+        await connection.ChangeAsync(nothing, cancellationToken).ConfigureAwait(false);
+
         // Scalar subqueries reject duplicate rows and report a missing row as NULL.
         // ONLY confines the single-row tables to this store even if inheritance changes
         // after validation; the journal is read with its partitions. Any failure rolls
-        // back the advance, also when the high half of the number runs out: the open is one transaction.
+        // back the advance, also when the high half of the number runs out: from here on the open is one transaction.
         // The advance waits for every transaction of an earlier master that still holds
         // the leadership, a move of the base among them. The head is read by a later
         // statement, whose snapshot holds what that transaction committed; a snapshot

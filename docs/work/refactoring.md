@@ -50,7 +50,10 @@ Named by the implementer of [S34, part 2](epic-1/sprints/s34.md#record) as the p
 - **B23, open.** `LatticePostgreSqlProvider.ReopenAsync` is right only by the order of its statements: the stored catalog is
   checked before the number of the leadership advances, so that a refused open changes nothing, and the head is read in a
   statement after that advance, which waits for an earlier master. Each step gives its own reason, spread over 140 lines
-  of SQL; no place states the order as a whole.
+  of SQL; no place states the order as a whole. Since [S34D](epic-1/sprints/s34d.md) the transactions of an open are spread over two
+  methods too: `OpenAsync` sends the BEGIN and the last COMMIT, `ReopenAsync` a COMMIT and a BEGIN between them, and the first of
+  the two transactions protects nothing. Plainer, for as many round trips: the small commit as one statement of its own, and the BEGIN
+  only before what has to be one transaction. Named by the last review of that sprint; not tried.
 
 ## Found in S34B, 23 December 2026
 

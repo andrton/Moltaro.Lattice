@@ -513,7 +513,13 @@ internal sealed partial class PostgreSqlSession(
             }
         }
 
-        if (!await CommitNothingAsync(fresh, held.Number, token).ConfigureAwait(false) || !Holds(held))
+        if (!await CommitNothingAsync(fresh, held.Number, token).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        // Only now does it count what the server holds.
+        if (!Holds(held))
         {
             return false;
         }
@@ -542,7 +548,7 @@ internal sealed partial class PostgreSqlSession(
     }
 
     // Another number whose high half, the count of the opens, is not an earlier one. The low half is random and orders
-    // nothing. With an earlier count the server lacks the open of this session, and nobody else has taken its store.
+    // nothing. With an earlier count the server lacks the open of this session.
     private bool IsOfAnotherMaster(long number) => number != leadershipNumber && number >> 32 >= leadershipNumber >> 32;
 
     // A server process that waits for a synchronous standby does not notice that its client is gone, and keeps the lock. It

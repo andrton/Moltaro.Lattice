@@ -54,30 +54,32 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
         }, create: true);
     }
 
-    // The number is raised, as another master does, once the session has found it unchanged and before its transaction reads it.
-    // Another master has the store then, and nothing is in doubt.
-    [PostgreSqlFact]
-    public async Task A_session_whose_store_another_master_takes_while_it_takes_it_back_has_lost_it_and_writes_nothing_there()
+    // The number becomes that of another master once the session has found it unchanged and before its transaction reads it. That
+    // master has the store then, and nothing is in doubt. With the same count of opens, the random half tells the two apart, and
+    // that of the other can be the lower one.
+    [PostgreSqlTheory]
+    [InlineData("taken_higher", 1)]
+    [InlineData("taken_lower", -1)]
+    public async Task A_session_whose_store_another_master_takes_while_it_takes_it_back_has_lost_it_and_writes_nothing_there(string store, int apart)
     {
-        const string Store = "taken_meanwhile";
         await using var gate = await StoreGate.OpenAsync(database.ConnectionString);
-        await ProviderWrites.InSessionAsync(database.Provider(Store), async (session, token) =>
+        await ProviderWrites.InSessionAsync(database.Provider(store), async (session, token) =>
         {
             await CommitAsync(session, 1, token);
-            Assert.True(await database.EndLeadershipAsync(Store));
-            var written = await ControlRowAsync(Store);
+            Assert.True(await database.EndLeadershipAsync(store));
+            var written = await ControlRowAsync(store);
 
-            await gate.ChangeAsync($"UPDATE {Store}.leadership SET number = number + 1");
+            await gate.ChangeAsync($"UPDATE {store}.leadership SET number = number + {apart}");
             var question = session.ConfirmLeadershipAsync(token).AsTask();
             await gate.UntilHeldAsync(question);
             await gate.CommitAsync();
 
             Assert.False(await question);
             Assert.False(await ProviderFailures.ConfirmAsync(session, token));
-            Assert.Equal(written, await ControlRowAsync(Store));
+            Assert.Equal(written, await ControlRowAsync(store));
             var lost = await Assert.ThrowsAsync<LatticeException>(() => CommitAsync(session, 2, token));
             Assert.Equal(LatticeErrorEnum.LeadershipLost, lost.Error);
-        }, create: true);
+        }, create: true, nonce: 5);
     }
 
     // The reply of the third commit is lost, and the store then fails over to a standby that lacks the second one, which the
