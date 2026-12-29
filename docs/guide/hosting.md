@@ -48,7 +48,9 @@ When an open fails, the message of the exception says which of these causes it w
 | `InvalidConfiguration` | The store was created under another `DatabaseName`. | Correct the schema name of the provider or `DatabaseName`, as above. |
 | `InvalidConfiguration` or `Unavailable` | The master cannot listen at its `ListenUri`; the message says so. | See [where a master listens](#where-a-master-listens). |
 | `InvalidConfiguration` | The connection string, or the `PGOPTIONS` environment variable, sets a server setting the provider fixes. | Remove the setting there ([connection settings](#connection-settings)). |
-| `Unavailable` | Another master holds the store. | Stop that master first. After its machine was lost, try again for a short while. |
+| `Unavailable` | Another master holds the store. | Stop that master first. After its machine was lost, try again for a short while. If none runs and the error stays, see "When the standby is away" [below](#keeping-data-in-postgresql). |
+| `Unavailable` | PostgreSQL did not confirm a commit: a synchronous standby may be away. The inner exception can be the one that says so. | See "When the standby is away" [below](#keeping-data-in-postgresql). |
+| `Unavailable` | The server is a standby that is not promoted. | Name every server in the connection string and ask for the primary, as described [below](#keeping-data-in-postgresql). Only if the primary is lost, promote the standby, in the order given there. |
 | `Unavailable` | The server could not be reached or refused the connection. | Read the driver's reason in `InnerException`, and check the connection string. |
 | `Unavailable` | The PostgreSQL schema exists but is incomplete. | Check the selected database and schema. |
 
@@ -136,6 +138,8 @@ and never got an ID: it never executed, so submit it again as a new write after 
 Close the master and reopen the same store once the server is back. Look the operation ID of
 an `IndeterminateOutcome` up after reopening instead of submitting a new write, which could
 apply the change twice ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)).
+Do it within `OperationRetention`, 15 minutes after the write by default: later the lookup answers
+`Expired`, and only your data show whether the change is there.
 You need not close a faulted master first for another one to open the store: it releases the
 store once its calls to PostgreSQL in progress, a background save of the base among them, end.
 
@@ -157,55 +161,85 @@ writes your callers saw succeed are gone. To prevent that, name the standby in P
 The cost: while no listed standby confirms, no write succeeds. Listing two, as
 `ANY 1 (standby1, standby2)`, keeps commits going while one of them is down. A commit is then
 certain to be on only one of the two, so promote the one that has received more:
-`pg_last_wal_receive_lsn()` on each of them tells.
+`pg_last_wal_receive_lsn()` on each of them tells. Before you stop the only standby on purpose, for
+maintenance, take it out of the list as described below.
 
 **When the standby is away**, writes wait and reads go on. If it comes back within
 `PersistenceRecoveryTimeout`, 30 seconds by default, the waiting writes complete and you have
 nothing to do. Otherwise the master ends as with a server that cannot be reached, although the
 server answers: a write that may have committed gets `IndeterminateOutcome`, every other waiting
-write gets `Unavailable`, and the master becomes Faulted. An idle master notices it too, within about a
-minute, because a durable master writes to its store once a minute by itself.
+write gets `Unavailable`, and the master becomes Faulted. It then answers no reads either, and it does not
+recover when the standby returns. An idle master notices within about a minute that the standby is away,
+because a durable master writes to its store once a minute by itself, and then waits in the same way.
+
+The exception of such a write says that the store could not be reached, although PostgreSQL answers your own
+queries. To see whether the standby is the cause, ask the primary as an administrator:
+
+```sql
+SELECT application_name, state, sync_state FROM pg_stat_replication
+```
+
+When no row has the `sync_state` `sync` or `quorum`, no standby confirms. Just after a loss of power or
+network the row can still be there for about a minute.
 
 Do not restart or deploy a master meanwhile, because no open succeeds: it fails with
 `Unavailable`, and the exception or its inner exception says that a synchronous standby may be
-away. Do one of these first, then close the master and open it again:
+away. After a master was killed, an open can also say that another master owns the store, although none
+runs: on the server, the session of the killed one still waits for the standby. Do one of these first,
+which frees the store too. Then, if the master is Faulted, close it and open it again:
 
 - Bring the standby back.
 - Take it out of `synchronous_standby_names` and reload the configuration of PostgreSQL. This is a
-  decision: from then on your writes are on one server alone. Put the standby back once it follows
-  again.
+  decision: from then on your writes are on one server alone, and promoting this standby would lose them.
+  Put it back once `pg_stat_replication` shows its `state` as `streaming`; earlier, writes would wait
+  until it has caught up. It is safe to promote again once its `sync_state` is `sync` or `quorum` and a
+  write begun after that has succeeded.
 
 **Let the master find the promoted standby.** Name every server that may lead in the connection
 string and ask for the primary: `Host=db1,db2;Target Session Attributes=primary;Timeout=3`. After
 the promotion the master goes on there by itself, if it lost nothing and the promotion comes within
 `PersistenceRecoveryTimeout`.
 
-Keep both settings. A master never leads on a standby that is not promoted yet: it tries again until
-the promotion. But without `Target Session Attributes=primary` the driver takes the first server that
-answers, and can stay with a standby while another server leads. With a longer `Timeout` a server that
-goes silent, as after a power loss, keeps the master from the promoted one: the driver has to give up
-on the silent server and try the next before `PersistenceAttemptTimeout`, five seconds by default,
+Keep both settings. A master never leads on a standby that is not promoted yet: it tries again, for
+`PersistenceRecoveryTimeout` at most. But without `Target Session Attributes=primary` the driver takes the
+first server that answers, and can stay with a standby while another server leads. With a longer `Timeout` a
+server that goes silent, as after a power loss, keeps the master from the promoted one: the driver has to
+give up on the silent server and try the next before `PersistenceAttemptTimeout`, five seconds by default,
 ends the attempt. Otherwise the master becomes Faulted although the promotion was quick.
 
-The promoted server must not wait for a standby that nobody runs. A base backup, from which a standby is
-made, also copies what `ALTER SYSTEM` wrote, `synchronous_standby_names` included. The promoted server
-would then confirm no write, and no master could lead there. So before the promotion or right after it,
-empty that setting there and reload the configuration, or attach a standby that it names.
+**When the first server is lost,** promote the standby in the order below. But if you had taken the standby
+out and it is not safe to promote again, as said above, bring the first server back instead: the standby
+lacks writes that your callers saw succeed.
 
-Before the old server runs again, rebuild it as a standby of the new one. Started as it was, beside the
-promoted one, it still calls itself the primary. While it names a standby in
-`synchronous_standby_names` and none confirms, no master opens a store there or takes one back. The
-master of the promoted server can still meet it when it has to connect again. It then tries until
+1. Make sure that the old server is off and does not start by itself, for example when the power
+   returns.
+2. On the standby, empty `synchronous_standby_names` with `ALTER SYSTEM` and reload the configuration,
+   unless a standby that it names follows it. A base backup, from which a standby is made, copies the
+   settings in the data directory too, this one included. The promoted server would then wait for a
+   standby that nobody runs: it would confirm no write, and no master could lead there.
+3. Promote it. If one address follows the primary, move that address now. A master that is still Ready goes
+   on by itself, if its connection string leads to the promoted server. Close one that is Faulted, and open
+   it again.
+4. Rebuild the old server as a standby of the new one before it runs again.
+5. Once `pg_stat_replication` on the new primary shows the rebuilt server as `streaming`, name it in
+   `synchronous_standby_names` there, with `ALTER SYSTEM` as in step 2, and reload the configuration.
+   Until its `sync_state` is `sync` or `quorum`, your writes are on one server alone.
+
+If the old server is started as it was, beside the promoted one, it still calls itself the primary. While it
+names a standby in `synchronous_standby_names` and none confirms, no master opens a store there or takes one
+back. The master of the promoted server can still meet it when it has to connect again. It then tries until
 `PersistenceRecoveryTimeout` is over: stop the old server before that, and the master goes on with the
-promoted one. But if another master has only tried to open the store on the old server, although that
-open failed, the master that meets it becomes Faulted at once.
+promoted one.
 
-**Known limit:** without a standby that it has to wait for, nothing keeps a master off such an old
-primary. A master that opens the store there gets it without the writes made since the promotion. One
-that connects again can go on there too, when both servers have counted as many writes. No error says so.
+**Known limit:** without a standby that it has to wait for, nothing keeps a master off such an old primary.
+A master that opens the store there gets it without the writes made since the promotion. One that connects
+again can go on there too, when both servers have counted as many writes. No error says so. If it happened,
+stop the old server, then close the master and open it again. What was written on the old server meanwhile
+is only there: save what you need of it before you rebuild that server.
 
-When one address follows the primary instead, move it only after the promotion; the driver accepts
-`Target Session Attributes=primary` for several hosts only.
+When one address follows the primary instead, move it only after the promotion: moved earlier, it leads the
+master to a server that refuses it. The driver accepts `Target Session Attributes=primary` for several hosts
+only.
 
 If a failover lost writes all the same, nothing brings them back. Close the master and open it
 again. The children come back by themselves: one that still holds the lost writes
