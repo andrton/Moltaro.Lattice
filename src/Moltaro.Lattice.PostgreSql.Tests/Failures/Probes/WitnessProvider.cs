@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
 
@@ -80,12 +81,13 @@ internal sealed class WitnessProvider(
     // the same connection.
     public bool MetLateCancel(Exception? told) => told?.InnerException is { } refusal && _lateCancels.ContainsKey(refusal);
 
-    // On threads of the pool, since a call may answer its token with a wait for the network.
+    // Each on a thread of its own: the driver sends its cancel request inside this call and waits there for the server to end
+    // that connection, for about the connect Timeout when no answer comes.
     public void FireTokens()
     {
         foreach (var call in _running.Keys)
         {
-            _ = Task.Run(call.Fire);
+            _ = OwnThread.Run(call.Fire);
         }
     }
 
@@ -140,7 +142,7 @@ internal sealed class WitnessProvider(
         error is OperationCanceledException or LatticeException { Error: LatticeErrorEnum.Unavailable };
 
     private async Task<T> WatchAsync<T>(string name, Action? reportProgress, CancellationToken token, Func<Action, CancellationToken, ValueTask<T>> send,
-        Func<Exception?, Task>? afterwards = null, bool ofBase = false)
+        Func<Exception?, bool, Task>? afterwards = null, bool ofBase = false)
     {
         using var call = new Call(name, reportProgress, token);
         _running.TryAdd(call, true);
@@ -156,6 +158,8 @@ internal sealed class WitnessProvider(
         }
         finally
         {
+            // Whether the token fired during the call. One that fires from here on sends no cancel request for it.
+            var fired = call.Token.IsCancellationRequested;
             var silent = Stopwatch.GetElapsedTime(call.LastProgress);
             var told = failure is LatticeException { Error: var error } ? error.ToString() : failure?.GetType().Name ?? "ok";
             Ended.Enqueue($"{name} {told} {Stopwatch.GetElapsedTime(call.Began).TotalMilliseconds:F0} ms");
@@ -170,7 +174,7 @@ internal sealed class WitnessProvider(
                 Interlocked.Increment(ref _unansweredLookups);
             }
 
-            if (call.Token.IsCancellationRequested || silent > attempt / 2)
+            if (fired || silent > attempt / 2)
             {
                 Interlocked.Increment(ref _outlasted);
             }
@@ -182,11 +186,11 @@ internal sealed class WitnessProvider(
 
             if (afterwards is not null)
             {
-                await afterwards(failure);
+                await afterwards(failure, fired);
             }
 
-            // After the look at the failure, which only an earlier call explains. The base has a connection of its own.
-            if (call.Token.IsCancellationRequested && !ofBase && await LeaderAsync() is { } leader)
+            // The base has a connection of its own.
+            if (fired && !ofBase && await LeaderAsync() is { } leader)
             {
                 _fired.TryAdd(leader, true);
             }
@@ -211,7 +215,7 @@ internal sealed class WitnessProvider(
             var before = provider.Sent;
             var bytes = decisions.ToArray().Sum(decision => decision.Effects?.Length ?? 0);
             return await provider.WatchAsync($"commit of {ids.Length} writes, {bytes} bytes", reportProgress, cancellationToken,
-                (report, token) => base.CommitAsync(expectedSequence, lastRootId, admissionState, decisions, report, token), async failure =>
+                (report, token) => base.CommitAsync(expectedSequence, lastRootId, admissionState, decisions, report, token), async (failure, fired) =>
                 {
                     if (failure is OperationCanceledException && provider.Sent == before)
                     {
@@ -233,7 +237,7 @@ internal sealed class WitnessProvider(
                     {
                         provider.Violations.Enqueue($"A group of {ids.Length} writes, {bytes} bytes, is in the store and was told as {failure}");
                     }
-                    else if (failure!.InnerException is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled } &&
+                    else if (!fired && failure!.InnerException is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled } &&
                         await provider.LeaderAsync() is { } leader && provider._fired.ContainsKey(leader))
                     {
                         provider._lateCancels.TryAdd(failure, true);
@@ -268,7 +272,7 @@ internal sealed class WitnessProvider(
             {
                 await change(report, attempt);
                 return true;
-            }, async failure =>
+            }, async (failure, _) =>
             {
                 if (failure is null)
                 {

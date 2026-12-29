@@ -572,7 +572,13 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
         Count(failure is null ? "success" : error?.ToString() ?? failure.GetType().Name);
 
         // Beside what the step allows, a write can meet the cancel request of an earlier call, which came late.
-        if (error == LatticeErrorEnum.Unavailable && (mayBeRefused || _provider.MetLateCancel(failure)))
+        if (!mayBeRefused && _provider.MetLateCancel(failure))
+        {
+            Count("late cancel");
+            mayBeRefused = true;
+        }
+
+        if (error == LatticeErrorEnum.Unavailable && mayBeRefused)
         {
             write.Told = write.Told is ToldEnum.Committed or ToldEnum.Rejected ? write.Told : ToldEnum.Refused;
             return;

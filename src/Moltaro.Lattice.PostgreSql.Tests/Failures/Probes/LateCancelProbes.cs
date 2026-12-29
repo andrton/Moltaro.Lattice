@@ -4,8 +4,10 @@ using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
 
-// The driver's cancel request for a call whose token fired can reach the server after that call has ended well, and then
-// cancels the next group on the same connection. The proxy holds the request, and a lock on the receipts holds each commit.
+// This states what happens today, not a promise. The driver's cancel request for a call whose token fired can reach the server
+// after that call has ended well, and then refuses an innocent write, the next one on the same connection. That is a weakness:
+// once a late cancel no longer reaches a later call, this test is to change on purpose. The proxy holds the request, and a
+// lock on the receipts holds each commit.
 public sealed class LateCancelProbes(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     private const string Store = "late_cancel";
@@ -17,6 +19,8 @@ public sealed class LateCancelProbes(PostgreSqlDatabase database) : IClassFixtur
     public async Task A_write_that_meets_the_late_cancel_of_an_earlier_call_is_refused_and_not_stored_and_the_next_one_is_stored()
     {
         await using var proxy = new NetworkProxy(database.ConnectionString);
+
+        // Encrypted, the held connection would wait for the answer to its negotiation and never send the cancel request.
         var connection = new NpgsqlConnectionStringBuilder(proxy.ConnectionString)
         {
             Timeout = CancelSeconds,
@@ -33,7 +37,8 @@ public sealed class LateCancelProbes(PostgreSqlDatabase database) : IClassFixtur
             await using var gate = new NpgsqlConnection(database.ConnectionString);
             await gate.OpenAsync();
 
-            // The cancel of an administrator refuses a write too, and is not taken for a late one.
+            // The cancel of an administrator refuses a write too. It is told from a late one only before a token has fired on
+            // the connection.
             var administered = await HeldInsertAsync(1);
             await ExecuteAsync($"SELECT pg_cancel_backend({leader.Pid})");
             Assert.False(provider.MetLateCancel(await RefusedAsync(administered)));
