@@ -21,10 +21,6 @@ internal sealed class StoreWithStandby
     // Covers every pause between two attempts of the master.
     public static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
 
-    // What a wait of a test may move the clock of the leadership by, hundreds of times what any of them needs: a step takes
-    // about two milliseconds, and a child may need some seconds on a busy machine.
-    private static readonly TimeSpan MostMoved = TimeSpan.FromHours(2);
-
     // The keys of the writes of PassWindowsAsync, which no test uses otherwise.
     private const long FirstMark = 1_000_000;
 
@@ -182,21 +178,26 @@ internal sealed class StoreWithStandby
         await Eventually.HoldsAsync(() => Answers > answers, "The master did not learn that its store does not confirm.");
 
     // Moves the clock of the leadership one step at a time, each once the master has armed a timer on it since the last
-    // step, until the task ends; returns the time moved. A master that goes on asking its store and never ends the task
-    // fails the test.
+    // step, until the task ends; returns the time moved. It goes no further than the end of the window under way: the master
+    // has told everyone whom that window concerns, and only the answer may still be on its way. A clock that went on would
+    // bring the next window near its end unseen, and the master would refuse what the test writes once the standby is back.
     public async Task<TimeSpan> DriveAsync(Task until)
     {
         var moved = TimeSpan.Zero;
+        TimeSpan? window = null;
         while (true)
         {
-            await Eventually.HoldsAsync(() => until.IsCompleted || Leadership.ArmCount > _arms,
-                () => $"The master armed no timer for its next attempt after {moved}. {Describe()}");
+            await Eventually.HoldsAsync(() =>
+            {
+                window ??= Leadership.LeftOf(Recovery);
+                return until.IsCompleted || (moved < window && Leadership.ArmCount > _arms);
+            }, () => $"What the test waits for did not end. The clock of the leadership moved by {moved}; at first there was " +
+                $"{window?.ToString() ?? "nothing"} left of a window. {Describe()}");
             if (until.IsCompleted)
             {
                 return moved;
             }
 
-            Assert.True(moved < MostMoved, $"What the test waits for did not end within {moved} on the clock of the leadership. {Describe()}");
             _arms = Leadership.ArmCount;
             Leadership.Advance(Step);
             moved += Step;
@@ -236,12 +237,20 @@ internal sealed class StoreWithStandby
     }
 
     // Lets so many windows end while the master has a group to settle. The mark of an end is a new write of an entity of its
-    // own through the node, which is refused then; what the node was given before has reached the master by then.
+    // own through the node, which is refused then. The clock moves once the mark of a child has reached the master, and with
+    // it what the child was given before.
     public async Task PassWindowsAsync(EngineDatabase node, int windows)
     {
         for (var window = 0; window < windows; window++)
         {
+            var queued = _master!.Counters.QueuedWrites;
             var mark = node.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(FirstMark + _marks++, 4)).AsTask();
+            if (node != _master)
+            {
+                await Eventually.HoldsAsync(() => _master.Counters.QueuedWrites > queued,
+                    () => $"The write that marks the end of a window did not reach the master. {Describe()}");
+            }
+
             await DriveAsync(mark);
             var refused = await Assert.ThrowsAsync<LatticeException>(() => mark);
             Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);

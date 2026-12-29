@@ -94,6 +94,17 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
         }
     }
 
+    // What is left of the wait that was armed for exactly the time given, however far the clock has moved since; null while
+    // none is armed.
+    public TimeSpan? LeftOf(TimeSpan dueTime)
+    {
+        lock (_gate)
+        {
+            var wait = _timers.FirstOrDefault(timer => timer.Armed && timer.ArmedFor == dueTime);
+            return wait is null ? null : TimeSpan.FromTicks(wait.DueAt - Volatile.Read(ref _timestamp));
+        }
+    }
+
     // Capture the scheduled notification separately from delivery. Once queued, an
     // old callback may run even after a subsequent Change or Dispose.
     public Action QueueNotification()
@@ -149,6 +160,8 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
 
         public long DueAt => _dueAt;
 
+        public TimeSpan ArmedFor { get; private set; }
+
         public void Notification() => Deliver(queued: true);
 
         public bool Deliver(bool queued = false)
@@ -196,6 +209,7 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
                     return false;
                 }
 
+                ArmedFor = dueTime;
                 _dueAt = dueTime == Timeout.InfiniteTimeSpan ? long.MaxValue : Volatile.Read(ref owner._timestamp) + dueTime.Ticks;
                 if (Armed)
                 {
