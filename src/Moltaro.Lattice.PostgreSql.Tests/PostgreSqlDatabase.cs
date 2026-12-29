@@ -49,6 +49,9 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
             AND n.nspname = $1 AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
         """;
 
+    // The backend whose session holds the lock of the store whose schema $1 names.
+    public const string StoreLockBackend = $"SELECT l.pid FROM {StoreLock}";
+
     // True while a session holds the lock of the store whose schema $1 names.
     public const string StoreLockHeld = $"SELECT EXISTS (SELECT FROM {StoreLock})";
 
@@ -82,7 +85,7 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
         await using var connection = new NpgsqlConnection(ConnectionString);
         await connection.OpenAsync();
         await using var backend = new NpgsqlCommand(
-            $"SELECT pid, backend_start FROM pg_stat_activity WHERE pid = (SELECT l.pid FROM {StoreLock})", connection);
+            $"SELECT pid, backend_start FROM pg_stat_activity WHERE pid = ({StoreLockBackend})", connection);
         backend.Parameters.AddWithValue(schemaName);
         await using var reader = await backend.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync(), $"No session holds the lock of the store {schemaName}.");

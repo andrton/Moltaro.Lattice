@@ -19,6 +19,10 @@ internal sealed class WitnessProvider(
 
     private readonly ConcurrentDictionary<Call, bool> _running = new();
     private readonly ConcurrentDictionary<LatticeOperationId, bool> _refused = new();
+
+    // The backends of the leader on which a token of a call has fired, and the refusals that a late cancel of theirs caused.
+    private readonly ConcurrentDictionary<int, bool> _fired = new();
+    private readonly ConcurrentDictionary<Exception, bool> _lateCancels = new();
     private int _looked;
     private int _unansweredLookups;
     private int _outlasted;
@@ -71,6 +75,11 @@ internal sealed class WitnessProvider(
         }
     }
 
+    // Whether a late cancel refused the write that was told this. The driver answers the token of a call with a cancel request
+    // on a connection of its own. That can reach the server after the call has ended well, and then cancels what runs next on
+    // the same connection.
+    public bool MetLateCancel(Exception? told) => told?.InnerException is { } refusal && _lateCancels.ContainsKey(refusal);
+
     // On threads of the pool, since a call may answer its token with a wait for the network.
     public void FireTokens()
     {
@@ -94,6 +103,16 @@ internal sealed class WitnessProvider(
         await using var find = new NpgsqlCommand($"SELECT EXISTS (SELECT FROM {schema}.receipts WHERE operation_id = ANY($1))", connection);
         find.Parameters.AddWithValue(ids.Select(id => id.ToString()).ToArray());
         return await find.ExecuteScalarAsync() is true;
+    }
+
+    // The backend that serves the leader now, or none.
+    private async Task<int?> LeaderAsync()
+    {
+        await using var connection = new NpgsqlConnection(direct);
+        await connection.OpenAsync();
+        await using var find = new NpgsqlCommand(PostgreSqlDatabase.StoreLockBackend, connection);
+        find.Parameters.AddWithValue(schema);
+        return await find.ExecuteScalarAsync() as int?;
     }
 
     // The base in the store: its position, and the hash of the image of each root.
@@ -121,7 +140,7 @@ internal sealed class WitnessProvider(
         error is OperationCanceledException or LatticeException { Error: LatticeErrorEnum.Unavailable };
 
     private async Task<T> WatchAsync<T>(string name, Action? reportProgress, CancellationToken token, Func<Action, CancellationToken, ValueTask<T>> send,
-        Func<Exception?, Task>? afterwards = null)
+        Func<Exception?, Task>? afterwards = null, bool ofBase = false)
     {
         using var call = new Call(name, reportProgress, token);
         _running.TryAdd(call, true);
@@ -166,6 +185,12 @@ internal sealed class WitnessProvider(
                 await afterwards(failure);
             }
 
+            // After the look at the failure, which only an earlier call explains. The base has a connection of its own.
+            if (call.Token.IsCancellationRequested && !ofBase && await LeaderAsync() is { } leader)
+            {
+                _fired.TryAdd(leader, true);
+            }
+
             _running.TryRemove(call, out _);
             call.Ended.SetResult();
         }
@@ -207,6 +232,11 @@ internal sealed class WitnessProvider(
                     if (await provider.IsStoredAsync(ids))
                     {
                         provider.Violations.Enqueue($"A group of {ids.Length} writes, {bytes} bytes, is in the store and was told as {failure}");
+                    }
+                    else if (failure!.InnerException is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled } &&
+                        await provider.LeaderAsync() is { } leader && provider._fired.ContainsKey(leader))
+                    {
+                        provider._lateCancels.TryAdd(failure, true);
                     }
                 });
         }
@@ -261,7 +291,7 @@ internal sealed class WitnessProvider(
                 {
                     provider.Violations.Enqueue($"The {name} changed {string.Join(", ", changed)} of the base and was told as {failure}");
                 }
-            });
+            }, ofBase: true);
         }
     }
 
