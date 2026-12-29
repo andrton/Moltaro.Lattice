@@ -1,4 +1,3 @@
-using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Standbys;
@@ -16,11 +15,11 @@ public sealed class StreamingPairTests
 
         await pair.StopReceivingAsync();
         await WaitsUntilAsync(pair, 1, pair.StartReceivingAsync);
-        await Eventually.HoldsAsync(async _ => await CountAsync(pair.Second) == 1, "The standby did not replay the commit.");
+        await pair.UntilShownAsync("written", 1);
 
         await pair.RequireAsync("nobody");
         await WaitsUntilAsync(pair, 2, () => pair.RequireAsync(""));
-        await Eventually.HoldsAsync(async _ => await CountAsync(pair.Second) == 2, "The standby did not replay the commit.");
+        await pair.UntilShownAsync("written", 2);
         Assert.Equal(pair.First.Endpoint.Port, await PortAsync(pair.ConnectionString(primary: false)));
 
         await pair.RequireAsync(StreamingPair.StandbyName);

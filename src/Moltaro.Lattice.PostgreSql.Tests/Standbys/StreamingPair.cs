@@ -108,8 +108,15 @@ internal sealed class StreamingPair : IAsyncDisposable
         await UntilStreamingAsync();
     }
 
+    // Until the standby shows that many rows of the table. It confirms a commit once it has received it, and shows it, as a
+    // table made before it, only once it has replayed it.
+    public Task UntilShownAsync(string table, long rows) => Eventually.HoldsAsync(
+        async _ => await Second.AskAsync<bool>($"SELECT to_regclass('{table}') IS NOT NULL")
+            && await Second.AskAsync<long>($"SELECT count(*) FROM {table}") == rows,
+        $"The standby did not show {rows} rows of {table}.");
+
     // The standby goes on receiving and storing, which is what a synchronous commit waits for, and applies nothing: a query
-    // there does not see what came later.
+    // there does not see what came later, nor what it had received and not replayed yet (UntilShownAsync).
     public async Task HoldReplayAsync()
     {
         await Second.ExecuteAsync("SELECT pg_wal_replay_pause()");

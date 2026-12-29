@@ -21,9 +21,13 @@ public sealed class TakingBackTests(SharedPair shared)
         await using var standby = await RequiredStandby.OfAsync(shared);
         var store = $"unconfirmed_{change}_{end}".ToLowerInvariant();
         var operation = ProviderWrites.Admission(1).OperationId;
+        var receipts = change == "commit" ? 1L : 0L;
         await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(standby.Pair.First.ConnectionString, store), async (session, token) =>
         {
             await WaitingCall.PrepareAsync(session, change, token);
+
+            // The store as it is before the change, so that what the standby shows at the end is the change.
+            await standby.Pair.UntilShownAsync($"{store}.receipts", 1 - receipts);
             await standby.LeaveAsync();
             WaitingCall.ExpectInDoubt(change,
                 await WaitingCall.EndedAsync(standby.Pair, end, limit => StoreChange.SendAsync(session, change, 1, limit), token));
@@ -33,10 +37,8 @@ public sealed class TakingBackTests(SharedPair shared)
             await standby.ReturnAsync();
             Assert.True(await ProviderFailures.ConfirmAsync(session, token));
 
-            var receipts = change == "commit" ? 1L : 0L;
             Assert.Equal(receipts == 1, await session.FindReceiptAsync(operation, token) is not null);
-            await Eventually.HoldsAsync(async _ => await standby.Pair.Second.AskAsync<long>($"SELECT count(*) FROM {store}.receipts") == receipts,
-                $"The standby does not hold the {change}.");
+            await standby.Pair.UntilShownAsync($"{store}.receipts", receipts);
             Assert.Equal(2UL, await session.CommitAsync(1, 2, new byte[] { 2 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(2)) },
                 ProgressReports.Ignored, token));
         }, create: true);

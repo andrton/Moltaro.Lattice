@@ -22,6 +22,7 @@ public sealed class UnreplayedWriteTests
         {
             var items = master.Set("Item");
             await items.InsertAsync(Item(items, 1, 1));
+            await pair.UntilShownAsync($"{Store}.receipts", 1);
             await pair.HoldReplayAsync();
             proxy.DropReplies();
             var write = items.InsertAsync(Item(items, 2, 2)).AsTask();
