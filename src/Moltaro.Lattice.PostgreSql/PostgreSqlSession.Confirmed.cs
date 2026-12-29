@@ -64,15 +64,15 @@ internal sealed partial class PostgreSqlSession
 
     // The leadership number, the counters of the control row, and whether the store holds every transaction of the base. A
     // missing row reads as the number 0, which no session holds: such a store is not the one the session led.
-    private async ValueTask<(long Number, Counters Counters, bool Base)> ReadHeldAsync(NpgsqlConnection target, CancellationToken token)
+    private async ValueTask<(long Number, Counters Counters, bool Base)> ReadHeldAsync(StoreConnection target, CancellationToken token)
     {
         await using var read = new NpgsqlCommand($"""
             SELECT (SELECT number FROM ONLY {schema}.leadership), (SELECT sequence FROM ONLY {schema}.control),
                 (SELECT last_root_id FROM ONLY {schema}.control), (SELECT commits FROM ONLY {schema}.control),
                 (SELECT generation FROM ONLY {schema}.base_position) >= $1
-            """, target);
+            """);
         read.Parameters.AddWithValue(Volatile.Read(ref _confirmedBase));
-        return await read.ReadAnswerAsync(async reader =>
+        return await target.ReadAnswerAsync(read, async reader =>
         {
             await reader.ReadAsync(token).ConfigureAwait(false);
             if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3) || reader.IsDBNull(4))
@@ -120,17 +120,17 @@ internal sealed partial class PostgreSqlSession
     // every transaction of the base: a checkpoint copies only what changed since what was confirmed and forgets what it saved,
     // so on a store that lost some of it, it would save too little. It writes no row of the base, so it does not check the
     // commits (Leader). It waits for a base transaction still open on the server, at most MaintenanceLockTimeout.
-    private async ValueTask CountConnectionAsync(NpgsqlConnection opened, CancellationToken token)
+    private async ValueTask CountConnectionAsync(StoreConnection opened, CancellationToken token)
     {
         await using var next = new NpgsqlCommand($"""
             WITH held AS (SELECT number FROM ONLY {schema}.leadership WHERE number = $1 FOR SHARE)
             UPDATE ONLY {schema}.base_position SET generation = generation + 1
             WHERE (SELECT count(*) FROM held) = 1 AND generation >= $2
             RETURNING generation
-            """, opened);
+            """);
         next.Parameters.AddWithValue(leadershipNumber);
         next.Parameters.AddWithValue(_confirmedBase);
-        if (await next.ReadScalarAsync(token).ConfigureAwait(false) is not long counted)
+        if (await opened.ReadScalarAsync(next, token).ConfigureAwait(false) is not long counted)
         {
             throw LeadershipLost();
         }

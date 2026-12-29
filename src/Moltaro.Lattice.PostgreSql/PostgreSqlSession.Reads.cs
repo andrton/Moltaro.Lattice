@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Data;
 using System.Runtime.CompilerServices;
 using Npgsql;
 
@@ -14,7 +13,7 @@ internal sealed partial class PostgreSqlSession
         ReadOnlyMemory<LatticeOperationId> operationIds, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (connection.FullState != ConnectionState.Open)
+        if (!connection.IsOpen)
         {
             throw LeadershipLost();
         }
@@ -28,17 +27,17 @@ internal sealed partial class PostgreSqlSession
         await using var find = new NpgsqlCommand($"""
             SELECT operation_id, fingerprint, admitted_at, expires_at, sequence, outcome
             FROM ONLY {schema}.receipts WHERE operation_id = ANY($1)
-            """, connection);
+            """);
         find.Parameters.AddWithValue(ids.Select(id => id.ToString()).ToArray());
         try
         {
-            var found = await find.ReadAnswerAsync(ReadReceiptsAsync, cancellationToken).ConfigureAwait(false);
+            var found = await connection.ReadAnswerAsync(find, ReadReceiptsAsync, cancellationToken).ConfigureAwait(false);
             return [.. ids.Select(id => found.TryGetValue(id, out var receipt) ? receipt : (LatticePersistenceReceipt?)null)];
         }
         catch (Exception error) when (error is not LatticeException)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (connection.FullState != ConnectionState.Open)
+            if (!connection.IsOpen)
             {
                 throw LeadershipLost(error);
             }
@@ -101,20 +100,20 @@ internal sealed partial class PostgreSqlSession
         }
     }
 
-    private async IAsyncEnumerable<LatticeJournalEntry> ReadEntriesAsync(NpgsqlConnection source,
+    private async IAsyncEnumerable<LatticeJournalEntry> ReadEntriesAsync(StoreConnection source,
         ulong afterSequence, ulong throughSequence, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await using var select = new NpgsqlCommand($"""
             SELECT sequence, ordinal, operation_id, length, effects
             FROM {schema}.journal
             WHERE sequence > $1 AND sequence <= $2 ORDER BY sequence, ordinal
-            """, source);
+            """);
         select.Parameters.AddWithValue((decimal)afterSequence);
         select.Parameters.AddWithValue((decimal)throughSequence);
         NpgsqlDataReader reader;
         try
         {
-            reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            reader = await source.StartReadAsync(select, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -158,25 +157,7 @@ internal sealed partial class PostgreSqlSession
         }
         finally
         {
-            await EndAsync(reader, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    // The end of a read that may be left with much unread: reads the rest under the token first, which the disposal of
-    // the reader would do without one, for as long as a silent network lasts.
-    private static async ValueTask EndAsync(NpgsqlDataReader reader, CancellationToken token)
-    {
-        try
-        {
-            await using (reader.ConfigureAwait(false))
-            {
-                await reader.NextResultAsync(token).ConfigureAwait(false);
-            }
-        }
-        catch (Exception)
-        {
-            // The caller has what it read, or a failure of its own. Npgsql closes the reader with a connection that ended,
-            // and a call on it then throws. A connection that ends here is found by its next use.
+            await StoreConnection.FinishReadAsync(reader, cancellationToken).ConfigureAwait(false);
         }
     }
 
