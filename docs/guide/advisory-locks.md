@@ -143,7 +143,8 @@ the master. Once it has heard nothing from the child for its
 `PeerSilenceTimeout`, 30 seconds by default on a master, it ends the connection of the
 child. The lock goes to the next caller when every write that the master had
 accepted from the child has taken effect or failed for good. That can take
-longer while PostgreSQL is unavailable.
+longer while PostgreSQL is unavailable, and as long as it takes
+[while PostgreSQL does not confirm](#while-postgresql-does-not-confirm).
 
 A child that still runs can lose its lock in the same way:
 
@@ -213,6 +214,26 @@ already get it, do one of these:
   child that pauses for more than about 6 seconds can then lose its locks as
   well. See
   [how to choose the value](replication.md#when-the-other-end-goes-quiet).
+
+## While PostgreSQL does not confirm
+
+Suppose an editor holds `department:42` and sends its write, and just then the synchronous standby
+of PostgreSQL goes away. The editor gets `IndeterminateOutcome`: the write may be in PostgreSQL, and then
+it appears once the standby is back
+([when the standby is away](hosting.md#keeping-data-in-postgresql)). If the next editor got the lock
+now, it would read the old budget, and the write would appear while it works. So the master keeps the
+name taken until it knows whether PostgreSQL has the write:
+
+- Disposing the handle waits for `SlowPeerTimeout`, 30 seconds by default, and then returns and signals
+  `LockLostToken`.
+- Nobody else gets the lock for as long as the standby is away, also if the holder was a child that has lost
+  its connection meanwhile. A request for it ends as for any lock that is taken: with `null` or
+  `LockAcquisitionTimeout`.
+- A holder that has no such write is not affected. But a write in doubt counts for every lock that
+  was taken over the same connection, or on the master itself.
+
+You have nothing to release. Once the standby is back or taken out, the master settles the write and hands
+the lock on. The new holder then reads the outcome of that write, whatever it is.
 
 ## Names
 

@@ -181,7 +181,10 @@ write refused before it got one: it never executed.
 - **`Ready`.** Send the same request again with its operation ID, as
   [repeating the original request](#repeating-the-original-request) shows. If an earlier
   attempt with that ID did run, the repeat returns its outcome instead of running it
-  twice. Submit a write without an ID again as a new write. On a child, check
+  twice. Submit a write without an ID again as a new write. On a durable master, check
+  `GetLocalStatus()` first: with the `Reason` `StoreNotConfirming`, PostgreSQL confirms no write at
+  the moment, so repeat once that reason is gone
+  ([when the standby is away](hosting.md#keeping-data-in-postgresql)). On a child, check
   `GetLocalStatus()` first: a `Disconnected` child connects again by itself, so repeat once it
   is `Connected`. With the `Reason` `MasterRefused` or `SchemaChanged` it does not come back
   without you ([master and children](replication.md#when-the-master-refuses-the-child)).
@@ -201,7 +204,7 @@ does not prove that a child has applied the write.
 | `Committed` | `Result` holds the original write result, and `CommandChanges` each update command's outcome in order, even across a batch. For a dependent read, wait for the result's position with `WaitForPositionAsync`. |
 | `Rejected` | `Error` gives the original refusal, with `OperationIndex` and `IndexName` when they apply. A repeat will not check the condition again. |
 | `Pending` | A MemoryOnly master admitted the write. It may still be running or need an explicit repeat to finish. A durable master answers `Unknown` until the write commits. |
-| `Unknown` | No answer is available, for example on a disconnected child or after a lost status reply. The write may have committed. Ask again on a connected node. |
+| `Unknown` | No answer is available, for example on a disconnected child, after a lost status reply or while PostgreSQL does not confirm. The write may have committed. Ask again on a connected node, or once PostgreSQL confirms again. |
 | `Expired` | The ID can no longer resolve the outcome. Check your application's state before a new write. |
 
 ### Repeating the original request

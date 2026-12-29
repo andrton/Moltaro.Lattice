@@ -500,6 +500,7 @@ new object: check on demand or on a timer, not in a busy loop.
 | `Loading` or `CatchingUp` on a child that was `Ready` | It [loads again](#when-a-child-loads-again). Reads wait during the first two seconds of the load, by default, and then fail until it is `Ready`. |
 | `Loading` with `ViewCallback` | The load waits for a `TryView` callback of your application. If this stays, look for a callback that waits, does I/O or calls the database. |
 | `Connecting` on a child that was `Ready` | Its load ended before it was complete, and it tries again. The reason says why. It has nothing to serve until then, so reads wait or fail as during the load. If it comes to `Loading` and falls back again and again with `ConnectionLost`, [the load needs more room](#when-a-load-cannot-keep-up-with-your-writes). |
+| `Ready` with `StoreNotConfirming` on a master | PostgreSQL answers and does not confirm, mostly because a synchronous standby is away. Reads go on, and no write succeeds until it confirms again. [What to do](hosting.md#keeping-data-in-postgresql). |
 | `Faulted` with `Memory` | The child has [too little memory](#a-child-with-too-little-memory) for the database. |
 | `Faulted` | The instance cannot serve further data operations. Resolve outstanding write outcomes and close it. |
 
