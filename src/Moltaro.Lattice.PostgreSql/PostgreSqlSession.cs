@@ -468,8 +468,10 @@ internal sealed partial class PostgreSqlSession(
     }
 
     // Over a new connection: the lock, which means that the server process of every earlier connection has ended, so that no
-    // transaction sent on one can still commit; the number and the counters; and last the commit that confirms what the
-    // store holds. False when the store is lost. Until the end nothing changes of what the session knows of its counters.
+    // transaction sent on one can still commit; the number; a commit that changes nothing; and only then what the store
+    // holds. A server counts only once it has confirmed that commit, also when it says that the store lost something: an old
+    // primary beside the promoted standby can be behind it. True when the session leads, false when its store is lost,
+    // Unavailable while the lock is held elsewhere, and IndeterminateOutcome when the commit is not confirmed.
     private async ValueTask<bool> TakeBackAsync(StoreConnection fresh, CancellationToken token)
     {
         await using var acquire = new NpgsqlCommand(
@@ -484,7 +486,7 @@ internal sealed partial class PostgreSqlSession(
         // A statement of its own, whose snapshot follows the lock: an advance by another master
         // committed before it and is read here, or waits for the lock this connection now holds.
         var held = await ReadHeldAsync(fresh, token).ConfigureAwait(false);
-        if (held.Number != leadershipNumber)
+        if (IsOfAnotherMaster(held.Number))
         {
             return false;
         }
@@ -496,7 +498,7 @@ internal sealed partial class PostgreSqlSession(
             throw Unavailable("Another session still holds the leadership of the PostgreSQL store.");
         }
 
-        if (!Holds(held) || !await CommitNothingAsync(fresh, token).ConfigureAwait(false))
+        if (!await CommitNothingAsync(fresh, held.Number, token).ConfigureAwait(false) || !Holds(held))
         {
             return false;
         }
@@ -504,6 +506,10 @@ internal sealed partial class PostgreSqlSession(
         Confirmed(held.Counters);
         return true;
     }
+
+    // Another number whose high half, the count of the opens, is not an earlier one. The low half is random and orders
+    // nothing. With an earlier count the server lacks the open of this session, and nobody else has taken its store.
+    private bool IsOfAnotherMaster(long number) => number != leadershipNumber && number >> 32 >= leadershipNumber >> 32;
 
     // A server process that waits for a synchronous standby does not notice that its client is gone, and keeps the lock. It
     // is ended here, and no other: the process of another master that is opening has another start time, whatever its ID.
@@ -517,14 +523,15 @@ internal sealed partial class PostgreSqlSession(
 
     // Lies in the log of PostgreSQL behind everything this session sent, so a synchronous standby that confirms it holds all
     // of that too. It runs with nothing in doubt as well: an old primary beside the promoted standby can have equal counters
-    // and other writes. False when another master has advanced the number since it was read.
-    private async ValueTask<bool> CommitNothingAsync(StoreConnection fresh, CancellationToken token)
+    // and other writes. It changes no value, so it harms no store that turns out to have lost something. False when another
+    // master has advanced the number since it was read.
+    private async ValueTask<bool> CommitNothingAsync(StoreConnection fresh, long number, CancellationToken token)
     {
         await using var nothing = new NpgsqlCommand($"""
             UPDATE ONLY {schema}.control SET commits = commits
             WHERE (SELECT number FROM ONLY {schema}.leadership FOR SHARE) = $1 RETURNING commits
             """);
-        nothing.Parameters.AddWithValue(leadershipNumber);
+        nothing.Parameters.AddWithValue(number);
         try
         {
             return await fresh.ChangeAsync(nothing, token).ConfigureAwait(false) is not null;
