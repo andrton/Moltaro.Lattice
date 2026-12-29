@@ -103,10 +103,11 @@ internal sealed class EntryReads
         }
 
         var rounds = new List<long>();
+        var returned = new HashSet<long>();
         using var steps = Start(kind);
         while (steps.MoveNext())
         {
-            rounds.Add(RoundOf(steps.Current));
+            rounds.Add(RoundOnce(kind, returned, steps.Current));
         }
 
         return [.. rounds];
@@ -127,6 +128,13 @@ internal sealed class EntryReads
         "find by a whole index" + ByName => _recordsByArea.Find(IndexKey.All).GetEnumerator(),
         _ => throw NoSuch(kind),
     };
+
+    // The round of an entry that a read of many steps returned. It returns none twice, which would hide one it missed.
+    public static long RoundOnce(string kind, HashSet<long> returned, object entity)
+    {
+        Assert.True(returned.Add(IdOf(entity)), $"The read '{kind}' returned the entry {IdOf(entity)} twice.");
+        return RoundOf(entity);
+    }
 
     // Every kind of read finds one load, whole.
     public async Task ExpectRoundAsync(long round)
@@ -194,17 +202,18 @@ internal sealed class EntryReads
     private long[] Find(string kind)
     {
         var options = new LatticeFindOptions { Reverse = true, Limit = Entries };
+        var returned = new HashSet<long>();
 
         if (kind.EndsWith(ByClass, StringComparison.Ordinal))
         {
             var found = _byArea.Find(IndexKey.Equal(Area), options);
             Assert.False(found.HasMore);
-            return [.. found.Items.Select(RoundOf)];
+            return [.. found.Items.Select(entry => RoundOnce(kind, returned, entry))];
         }
 
         var records = _recordsByArea.Find(IndexKey.Equal(Area), options);
         Assert.False(records.HasMore);
-        return [.. records.Items.Select(RoundOf)];
+        return [.. records.Items.Select(record => RoundOnce(kind, returned, record))];
     }
 
     private static long ViewedRound(scoped EntryView view) =>

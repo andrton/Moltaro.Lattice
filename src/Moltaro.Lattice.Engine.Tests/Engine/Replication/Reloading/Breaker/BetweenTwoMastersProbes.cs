@@ -309,7 +309,7 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
             Interlocked.Increment(ref _reads);
             if (EntryReads.IsByArea(kind))
             {
-                // The round is a part of its key, so a step can miss an entry that a write moves, and meet it twice.
+                // The round is a part of its key, so a step can miss an entry that a write moves.
                 if (found.Length == 0)
                 {
                     continue;
