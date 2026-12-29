@@ -251,7 +251,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// unsupported layout or differs from the saved one. The stored schema is never
     /// replaced by opening.
     /// <see cref="LatticeErrorEnum.Unavailable"/> if a Durable master cannot acquire
-    /// leadership, the store is damaged or unreachable, the saved layout cannot be
+    /// leadership, the store is damaged or unreachable or did not confirm the open, as while a
+    /// synchronous standby is away, the saved layout cannot be
     /// loaded within the instance's memory budget or the total
     /// <see cref="LatticeDatabaseOptions.OpenTimeout"/> expires. An occupied store is
     /// refused immediately. Cleanup uses the remaining time and preserves the original

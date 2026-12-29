@@ -42,9 +42,10 @@ public interface ILatticePersistenceProvider
     /// one of this open among them.
     /// </para>
     /// <para>
-    /// If a commit can stay unconfirmed and stand all the same, as while a standby is away, have
-    /// the store confirm one that changes nothing before you advance the number. A later number
-    /// ends the master that may still run on the store, also when the open is then refused.
+    /// If a commit can stay unconfirmed and stand all the same, as while a standby is away, make a
+    /// commit that changes nothing, and wait until the store has confirmed it, before you advance
+    /// the number. A later number ends the master that may still run on the store, also when the
+    /// open is then refused.
     /// </para>
     /// <para>
     /// Return a session only once the store has confirmed every commit of the open, as durably as
