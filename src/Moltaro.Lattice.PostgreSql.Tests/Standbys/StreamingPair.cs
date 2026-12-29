@@ -82,6 +82,9 @@ internal sealed class StreamingPair : IAsyncDisposable
         async _ => call.IsCompleted || await First.AskAsync<bool>($"SELECT EXISTS (SELECT {Waiting})"),
         "No commit waited for the standby that is not there.");
 
+    public Task UntilNobodyWaitsAsync() => Eventually.HoldsAsync(async _ => !await First.AskAsync<bool>($"SELECT EXISTS (SELECT {Waiting})"),
+        "A commit still waits for the standby.");
+
     public Task<int> WaitingProcessAsync() => First.AskAsync<int>($"SELECT pid {Waiting}");
 
     // As an administrator does: the commits stop waiting, and the server reports each as done, with a warning.

@@ -90,8 +90,9 @@ public sealed class CancelledWaitTests(SharedPair shared)
             await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
             await standby.ReturnAsync();
 
-            // However it ended, the session leads after it, and the store holds the change.
-            await Record.ExceptionAsync(() => first);
+            // The standby has confirmed the change, and the call was given up before: it is not told as a success. The session leads
+            // after it, and the store holds the change.
+            WaitingCall.ExpectInDoubt(change, await Record.ExceptionAsync(() => first));
             await cancelling;
             Assert.True(await ProviderFailures.ConfirmAsync(session, token));
 

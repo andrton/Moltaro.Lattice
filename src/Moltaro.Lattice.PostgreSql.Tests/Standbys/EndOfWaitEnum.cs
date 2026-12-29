@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.PostgreSql.Tests.Standbys.Away;
+namespace Moltaro.Lattice.PostgreSql.Tests.Standbys;
 
 // What ends the wait of a commit for the standby while the standby is still away (WaitingCall).
 public enum EndOfWaitEnum

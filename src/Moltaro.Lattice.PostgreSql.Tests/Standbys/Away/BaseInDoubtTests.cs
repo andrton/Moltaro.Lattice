@@ -37,6 +37,29 @@ public sealed class BaseInDoubtTests(SharedPair shared)
         }, create: true);
     }
 
+    // After a failover without the change the session is healthy: it was never told that the store has it.
+    [PostgreSqlTheory]
+    [InlineData("save")]
+    [InlineData("move")]
+    public async Task A_session_does_not_expect_a_change_of_the_base_in_the_store_that_the_standby_did_not_confirm(string change)
+    {
+        var store = $"unexpected_{change}";
+        await using var standby = await RequiredStandby.OfAsync(shared);
+        var first = standby.Pair.First;
+        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(first.ConnectionString, store), async (session, token) =>
+        {
+            await WaitingCall.PrepareAsync(session, change, token);
+            var confirmed = await first.AskAsync<long>($"SELECT generation FROM {store}.base_position");
+            await standby.LeaveAsync();
+            WaitingCall.ExpectInDoubt(change, await WaitingCall.EndedAsync(standby.Pair, EndOfWaitEnum.ByAnAdministrator,
+                limit => StoreChange.SendAsync(session, change, 1, limit), token));
+
+            await standby.ReturnAsync();
+            await first.ExecuteAsync($"UPDATE {store}.base_position SET generation = {confirmed}");
+            Assert.True(await ProviderFailures.ConfirmAsync(session, token), $"The session expects a {change} that was never confirmed.");
+        }, create: true);
+    }
+
     [PostgreSqlFact]
     public async Task A_checkpoint_fails_while_the_standby_is_away_and_the_next_one_of_the_same_master_succeeds_once_it_is_back()
     {

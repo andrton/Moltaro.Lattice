@@ -75,13 +75,15 @@ internal sealed class PostgreSqlContainer : IAsyncDisposable
     }
 
     // For a server on a network of its own: another on that network, made of a copy of this one, which it follows as a
-    // streaming standby under the application name given. Dispose it before this one, with which the network goes.
+    // streaming standby under the application name given. Dispose it before this one, with which the network goes. This one keeps
+    // what a standby that stops receiving has missed, which a checkpoint would otherwise remove.
     public async Task<PostgreSqlContainer> StartStandbyAsync(string applicationName)
     {
         // The image lets a client in from anywhere, and a standby from the server itself alone.
         await ExecuteAsync("""
             COPY (SELECT 'host replication all all scram-sha-256') TO PROGRAM 'cat >> "$PGDATA/pg_hba.conf"'
             """);
+        await ExecuteAsync("ALTER SYSTEM SET wal_keep_size = '512MB'");
         await ReloadAsync();
 
         var standby = new PostgreSqlContainer(this);
