@@ -167,6 +167,7 @@ public sealed class LateCancelTests(PostgreSqlDatabase database) : IClassFixture
     // The process of the store that leads it, or the one of its base.
     private Task<int> ProcessAsync(string store, bool ofBase) => database.AskAsync<int>($"""
         SELECT pid FROM pg_stat_activity
-        WHERE application_name = '{store}' AND EXISTS (SELECT FROM pg_locks WHERE pg_locks.pid = pg_stat_activity.pid AND locktype = 'advisory') <> {ofBase}
+        WHERE application_name = '{store}' AND datname = current_database()
+            AND EXISTS (SELECT FROM pg_locks WHERE pg_locks.pid = pg_stat_activity.pid AND locktype = 'advisory') <> {ofBase}
         """);
 }

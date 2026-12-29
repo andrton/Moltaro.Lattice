@@ -162,8 +162,10 @@ public sealed class RandomTokenProbes(PostgreSqlDatabase database) : IClassFixtu
     private static async Task LeadAsync(ILatticePersistenceSession session, CancellationToken token) =>
         Assert.True(await ProviderFailures.ConfirmAsync(session, token));
 
+    // In this database: the view shows the whole server, where another run of this class can be under way.
     private Task ExpectSessionsAsync(string store, int most) => Eventually.HoldsAsync(
-        async _ => await database.AskAsync<long>($"SELECT count(*) FROM pg_stat_activity WHERE application_name = '{store}'") <= most,
+        async _ => await database.AskAsync<long>(
+            $"SELECT count(*) FROM pg_stat_activity WHERE application_name = '{store}' AND datname = current_database()") <= most,
         $"More than {most} connections of the session are left.");
 
     private static string Told(Exception? told) => (told as LatticeException)?.Error.ToString() ?? told?.GetType().Name ?? "success";
