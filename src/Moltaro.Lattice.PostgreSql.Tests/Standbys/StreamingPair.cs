@@ -1,3 +1,4 @@
+using Moltaro.Lattice.PostgreSql.Tests.Failures;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
 
@@ -9,6 +10,13 @@ internal sealed class StreamingPair : IAsyncDisposable
 {
     // The application name under which the standby receives; synchronous_standby_names knows it by this name.
     public const string StandbyName = "standby";
+
+    // The processes of the first server whose commit waits for a standby that is not there. Every commit waits for a moment while
+    // the standby answers, so nobody counts as waiting then.
+    private const string Waiting = """
+        FROM pg_stat_activity WHERE wait_event = 'SyncRep'
+            AND NOT EXISTS (SELECT FROM pg_stat_replication WHERE sync_state = 'sync')
+        """;
 
     // Where the standby receives from, while it is told not to.
     private string? _source;
@@ -42,12 +50,19 @@ internal sealed class StreamingPair : IAsyncDisposable
     }
 
     // Of both servers: a connection goes to the first that answers or, when it has to be the primary, to the first that is
-    // not in recovery. The connection string of one server is its own.
-    public string ConnectionString(bool primary) => new NpgsqlConnectionStringBuilder(First.ConnectionString)
+    // not in recovery. The proxy, when one is given, stands before the first server. The driver believes what it found a server
+    // to be for a second, not for its default of ten, so that no test waits for that. The connection string of one server is
+    // its own.
+    public string ConnectionString(bool primary, NetworkProxy? proxy = null)
     {
-        Host = $"{First.Endpoint},{Second.Endpoint}",
-        TargetSessionAttributes = primary ? "primary" : null
-    }.ConnectionString;
+        var first = new NpgsqlConnectionStringBuilder(proxy?.ConnectionString ?? First.ConnectionString);
+        return new NpgsqlConnectionStringBuilder(First.ConnectionString)
+        {
+            Host = $"{first.Host}:{first.Port},{Second.Endpoint}",
+            TargetSessionAttributes = primary ? "primary" : null,
+            HostRecheckSeconds = 1
+        }.ConnectionString;
+    }
 
     // Makes every later commit of the first server wait for the standby of that name, which nobody may have, or for none when
     // the name is empty. A commit goes by a flag that the checkpointer sets once it has loaded the configuration, which it
@@ -61,6 +76,19 @@ internal sealed class StreamingPair : IAsyncDisposable
 
     // Until the first server says that the standby streams and is the one its commits wait for.
     public Task UntilSynchronousAsync() => UntilStreamingAsync("AND sync_state = 'sync'");
+
+    // Until a commit on the first server waits for the standby that is not there, or the call that should send one has ended.
+    public Task UntilWaitingAsync(Task call) => Eventually.HoldsAsync(
+        async _ => call.IsCompleted || await First.AskAsync<bool>($"SELECT EXISTS (SELECT {Waiting})"),
+        "No commit waited for the standby that is not there.");
+
+    public Task<int> WaitingProcessAsync() => First.AskAsync<int>($"SELECT pid {Waiting}");
+
+    // As an administrator does: the commits stop waiting, and the server reports each as done, with a warning.
+    public Task CancelWaitingAsync() => First.ExecuteAsync($"SELECT pg_cancel_backend(pid) {Waiting}");
+
+    // The same with the sessions of the commits: each is answered by the end of its connection.
+    public Task EndWaitingAsync() => First.ExecuteAsync($"SELECT pg_terminate_backend(pid, 10000) {Waiting}");
 
     // The standby ends its connection to the first server, which runs on, and keeps what it has received.
     public async Task StopReceivingAsync()

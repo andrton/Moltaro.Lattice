@@ -41,17 +41,14 @@ public sealed class StreamingPairTests
         Assert.Equal(3, await CountAsync(pair.First));
     }
 
-    // The commit waits until the release. Every commit waits for a moment while a synchronous standby answers, so this one has
-    // to be seen waiting while there is none.
+    // The commit waits until the release.
     private static async Task WaitsUntilAsync(StreamingPair pair, int number, Func<Task> release)
     {
         var commit = WriteAsync(pair.First, number);
         try
         {
-            await Eventually.HoldsAsync(_ => pair.First.AskAsync<bool>("""
-                SELECT EXISTS (SELECT FROM pg_stat_activity WHERE wait_event = 'SyncRep')
-                    AND NOT EXISTS (SELECT FROM pg_stat_replication WHERE sync_state = 'sync')
-                """), "The commit did not wait without a synchronous standby.");
+            await pair.UntilWaitingAsync(commit);
+            Assert.False(commit.IsCompleted, "The commit did not wait without a synchronous standby.");
         }
         finally
         {
