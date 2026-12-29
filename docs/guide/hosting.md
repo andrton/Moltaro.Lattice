@@ -354,8 +354,8 @@ tie up several sockets.
 `tcp_keepalives_count` to 3 and `tcp_user_timeout` to 10 seconds. A path that drops then ends the
 session in about 11 seconds, and another master can open the store. On a
 PostgreSQL server that runs on Windows, which has no `tcp_user_timeout` and always sends ten
-probes, it takes about 25 seconds. The master itself does not wait for this: when it connects again, it ends
-its old session, if its role may, as described below.
+probes, it takes about 25 seconds. The master itself waits for this only when the path dropped in the middle
+of a write. Otherwise it ends its old session when it connects again, if its role may, as described below.
 
 A value you give in the connection string is kept. Leave these alone unless your network
 regularly goes silent for longer than ten seconds and recovers. Then raise them together, for
@@ -367,8 +367,9 @@ nothing.
 
 **When the login role switches to another one,** as after `ALTER ROLE app SET role = 'owner'`, give
 that other role two rights: `GRANT pg_read_all_stats, pg_signal_backend TO owner`. A lost connection
-can leave a session on the server that still holds the store, and the master ends that session when it
-connects again. Without the rights it cannot. It stays `Ready` and waits until the server ends the session:
+can leave a session on the server that still holds the store. The master ends that session when it
+connects again, or once no part of a write can arrive there any more. Without the rights it cannot. It stays
+`Ready` and waits until the server ends the session:
 for the times above after a path dropped, while a synchronous standby is away until that standby is
 back or taken out, and after a large write timed out on [a very slow network](#how-long-a-call-may-take)
 until the server has received what was on its way, up to 4 MiB on Linux. An open says meanwhile that

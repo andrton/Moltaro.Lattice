@@ -2640,8 +2640,8 @@ reached. It "did not confirm" when a confirmation of the leadership in this wind
 that cannot be reached, or that confirms and cannot be read, ends the master. The provider gives that
 answer when the synchronous standby is away, and when another session holds the lock of a store that still
 has exactly the leadership number of the master: an instance that opens, or an earlier connection of the
-master itself. Nobody but this master can lead under its number. Under an earlier one the holder can, as in
-a store restored from a backup, so there the answer is `Unavailable`.
+master itself that it cannot end. Nobody but this master can lead under its number. Under an earlier one the
+holder can, as in a store restored from a backup, so there the answer is `Unavailable`.
 
 At the end of such a window the master stays Ready, and its local status gives `StoreNotConfirming` until
 the store confirms:
@@ -2744,7 +2744,8 @@ discarded.
    the lock. When the lock is held and no other master has the store by step 2, the provider ends the
    process of its own that held the lock last, and the engine asks again. It knows that process by its
    ID and its start time: an ID alone comes again, after a restart or on a promoted standby, and could
-   name another master that is opening.
+   name another master that is opening. While a commit is in doubt it may leave the process alone, as said
+   below.
 2. The leadership number, read with the counters in a statement of its own, whose snapshot follows the
    lock. Its high half counts the opens of the store; its low half is random and orders nothing. A later
    count, or the same count with another low half, is another master, and the leadership is lost at once.
@@ -2755,6 +2756,18 @@ discarded.
    disk, the connection is dropped and the outcome is unknown.
 4. The comparison of the number and the counters with what the session saw confirmed. When the store has
    less, or an earlier count of opens, it lost something, and the leadership is lost.
+
+A commit in doubt may still be on its way to the earlier process, as over a slow network. Ending the process
+would throw away what has arrived, and the commit would be sent again from its beginning, as often as the
+recovery wait allows. So the provider then ends it only when it waits for the standby, or when
+`pg_stat_activity` shows it as `idle`: it has nothing of the commit yet, or is done with it. From the
+first message of a commit to its end the state is `active`, or `idle in transaction` behind an error barrier
+of a large one. In these and every other state the process is left alone, also when it waits for something
+else, such as a lock on a table. The answer is `Unavailable` all the same, so the recovery wait bounds it,
+and each attempt looks anew. When the network path dropped in the middle of a commit, the keepalives end the
+process. With `track_activities` off no process shows as idle, and the keepalives end that one too. With
+nothing in doubt, as after a commit that PostgreSQL refused, the process is ended at once in any state.
+Seen on PostgreSQL 14 and 18.
 
 The comparison comes last because a server is believed only once it has confirmed, when it says "lost" as
 well as when it says "held". An old primary that is started again beside the promoted standby can have

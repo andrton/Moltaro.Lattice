@@ -491,8 +491,8 @@ internal sealed partial class PostgreSqlSession(
 
         if (!acquired)
         {
-            // A process that was ended frees the store a moment later. With an earlier count another master leads a store that
-            // was set back.
+            // A process of this session frees the store once it has ended. With an earlier count another master leads a store
+            // that was set back.
             if (await EndOwnProcessesAsync(fresh, token).ConfigureAwait(false) || held.Number != leadershipNumber)
             {
                 throw Unavailable("Another session still holds the leadership of the PostgreSQL store.");
@@ -553,16 +553,21 @@ internal sealed partial class PostgreSqlSession(
     private bool IsOfAnotherMaster(long number) => number != leadershipNumber && number >> 32 >= leadershipNumber >> 32;
 
     // A server process that waits for a synchronous standby does not notice that its client is gone, and keeps the lock. It
-    // is ended here, and no other: the process of another master that is opening has another start time, whatever its ID. True
-    // when there was one.
+    // is ended here, and no other: the process of another master that is opening has another start time, whatever its ID. While
+    // a commit is in doubt, one that neither waits so nor is idle may still receive it or carry it out, and is left alone until
+    // the next question (docs/design/milestone-1-engine-contract.md, "How the provider takes the leadership back"). With
+    // track_activities off none shows as idle, and the keepalives end it. True when there was one, ended or not.
     private async ValueTask<bool> EndOwnProcessesAsync(StoreConnection fresh, CancellationToken token)
     {
         await using var end = new NpgsqlCommand("""
-            SELECT bool_or(pg_terminate_backend(a.pid)) FROM pg_stat_activity a
+            SELECT bool_or(CASE WHEN $3 AND a.state <> 'idle' AND a.wait_event IS DISTINCT FROM 'SyncRep' THEN true
+                ELSE pg_terminate_backend(a.pid) END)
+            FROM pg_stat_activity a
             JOIN unnest($1::integer[], $2::timestamptz[]) AS own(id, started) ON a.pid = own.id AND a.backend_start = own.started
             """);
         end.Parameters.AddWithValue(_processes.Select(process => process.Id).ToArray());
         end.Parameters.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.TimestampTz, _processes.Select(process => process.Started).ToArray());
+        end.Parameters.AddWithValue(_sent is not null);
         try
         {
             return await fresh.ReadScalarAsync(end, token).ConfigureAwait(false) is true;

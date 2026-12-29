@@ -339,7 +339,8 @@ public interface ILatticePersistenceSession
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> when the store cannot be reached, or when another
     /// connection holds the leadership and the case below does not apply, as for an earlier connection of
-    /// this session that this attempt ended. A later attempt may succeed.
+    /// this session that this attempt ended, or on which a commit whose outcome is unknown may still
+    /// arrive. A later attempt may succeed.
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> when the store answers, no other master
     /// has it, and it did not confirm that commit: a synchronous standby is away, the store refused
     /// the commit, or the connection was lost or the attempt cancelled during it. Also when another
