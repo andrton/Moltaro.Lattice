@@ -60,9 +60,12 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
 
     // Ends the session that holds the leadership of the store, as an administrator or a dropped network ends it
     // while the master lives, and waits until it has ended. True when there was such a session.
-    public async Task<bool> EndLeadershipAsync(string schemaName)
+    public Task<bool> EndLeadershipAsync(string schemaName) => EndLeadershipAsync(ConnectionString, schemaName);
+
+    // The same on the server and in the database that the connection string names.
+    public static async Task<bool> EndLeadershipAsync(string connectionString, string schemaName)
     {
-        await using var connection = new NpgsqlConnection(ConnectionString);
+        await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
         await using var end = new NpgsqlCommand($"SELECT coalesce(bool_and(pg_terminate_backend(l.pid, 10000)), false) FROM {StoreLock}", connection);
         end.Parameters.AddWithValue(schemaName);
@@ -92,14 +95,17 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
         return (reader.GetInt32(0), reader.GetDateTime(1));
     }
 
-    // The leadership number of the store, as the provider keeps it in its schema.
-    public async Task<long> LeadershipNumberAsync(string schemaName)
+    // One value, over a connection of its own.
+    public async Task<T> AskAsync<T>(string sql)
     {
         await using var connection = new NpgsqlConnection(ConnectionString);
         await connection.OpenAsync();
-        await using var number = new NpgsqlCommand($"SELECT number FROM {schemaName}.leadership", connection);
-        return (long)(await number.ExecuteScalarAsync())!;
+        await using var ask = new NpgsqlCommand(sql, connection);
+        return (T)(await ask.ExecuteScalarAsync())!;
     }
+
+    // The leadership number of the store, as the provider keeps it in its schema.
+    public Task<long> LeadershipNumberAsync(string schemaName) => AskAsync<long>($"SELECT number FROM {schemaName}.leadership");
 
     private static async Task ExecuteAsync(string sql)
     {

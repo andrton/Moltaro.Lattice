@@ -18,6 +18,15 @@ Found by the review of that change, outside its brief, and in `main` before it. 
   while a commit and a save ended after 7 s. The moment is a few bytes wide. `SendAsync` in `PostgreSqlSession.cs` cancels
   its batch itself for the same reason.
 
+## Found in S34, part 2, 24 December 2026
+
+Named by the implementer of [S34, part 2](epic-1/sprints/s34.md#record) as the places hardest to follow. Paths are in
+`src/Moltaro.Lattice.PostgreSql`.
+
+- **B22, done in [S34D](epic-1/sprints/s34d.md).** What a session saw confirmed lies in four fields in two files: `_stored` and
+  `_sent` in `PostgreSqlSession.cs`, `_confirmedBase` and `_confirmedCommits` in `PostgreSqlSession.Base.cs`. Some are compared for
+  equality and others for "at least", and the reason is told in two places. One place should hold them with their rule.
+
 ## Architect's review of Epic 2, after S03, 22 December 2026
 
 The review of the package `Moltaro.Lattice.AspNet.Identity`, its tests, the Identity sample, the

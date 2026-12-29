@@ -5,13 +5,15 @@ using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 
-// The calls of a session that change its store: a "commit", a "save" of the base or a "move" of its position.
+// The calls of a session that change its store: a "commit", a "removal" of receipts, a "save" of the base or a "move" of its
+// position.
 internal static class StoreChange
 {
     // The table that only this call changes, and how, as a trigger names it.
     public static (string Table, string Event) RowsOf(string change) => change switch
     {
         "commit" => ("receipts", "INSERT"),
+        "removal" => ("receipts", "DELETE"),
         "save" => ("base", "INSERT"),
         "move" => ("base_position", "UPDATE OF sequence"),
         _ => throw new ArgumentOutOfRangeException(nameof(change)),
@@ -42,17 +44,17 @@ internal static class StoreChange
         return (long)(await read.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
     }
 
-    // What a new store needs before the change: a move needs a sequence to move to.
+    // What a new store needs before the change: a removal needs a receipt, and a move a sequence to move to.
     public static async Task PrepareAsync(ILatticePersistenceSession session, string change, CancellationToken token)
     {
-        if (change == "move")
+        if (change is "removal" or "move")
         {
             await SendAsync(session, "commit", 1, token);
         }
     }
 
     // The first commit of a store, or a save of its base, of the values given, each of half a statement: up to two make an
-    // ordinary call, more a large one, with error barriers. A move carries none.
+    // ordinary call, more a large one, with error barriers. A removal and a move carry none.
     public static Task SendAsync(ILatticePersistenceSession session, string change, int values, CancellationToken token)
     {
         var sent = Enumerable.Range(1, values).Select(n => (Id: (byte)n, Bytes: new ReadOnlySequence<byte>(new byte[Transfer.LargeGroupBytes / 2])));
@@ -61,6 +63,7 @@ internal static class StoreChange
             "commit" => session.CommitAsync(0, values, new byte[] { 1 },
                 sent.Select(value => new LatticePersistenceDecision(ProviderWrites.Admission(value.Id), new[] { value.Id }, value.Bytes)).ToArray(),
                 ProgressReports.Ignored, token).AsTask(),
+            "removal" => session.RemoveReceiptsAsync(ProviderWrites.Admission(1).OperationId.Generation, 1, token).AsTask(),
             "save" => session.SaveBaseAsync(default, sent.Select(value => new LatticeSavedRoot(1, new[] { value.Id }, value.Id, value.Bytes)).ToArray(),
                 ProgressReports.Ignored, token).AsTask(),
             "move" => session.MoveBaseAsync(1, new byte[] { 1 }, token).AsTask(),

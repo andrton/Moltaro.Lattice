@@ -20,6 +20,7 @@ internal static class SessionSettings
         ("idle_in_transaction_session_timeout", "0", true),
         ("statement_timeout", "0", true),
         ("transaction_timeout", "0", true),
+        ("client_min_messages", "warning", true),
         ("tcp_keepalives_idle", "5", false),
         ("tcp_keepalives_interval", "2", false),
         ("tcp_keepalives_count", "3", false),

@@ -39,6 +39,34 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
         Assert.Equal(new Dictionary<int, int> { [1] = 1, [2] = 2, [3] = 3 }, await StoredAsync(database.ConnectionString, "rolled_back"));
     }
 
+    // The cancel meets the group before its COMMIT, so the error is the store's word that nothing changed, and nothing is left on
+    // the connection that could meet a later write.
+    [PostgreSqlFact]
+    public async Task A_write_that_an_administrator_cancels_is_refused_and_the_master_goes_on_over_the_same_connection()
+    {
+        const string Store = "administrator";
+        await using (var master = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, Store, attempt: TestWait.Bound)))
+        {
+            var items = master.Set("Item");
+            var leader = await database.LeadershipBackendAsync(Store);
+            await using var gate = await StoreGate.OpenAsync(database.ConnectionString);
+            await gate.HoldAsync($"{Store}.receipts");
+            var write = items.InsertAsync(Item(items, 1, 1)).AsTask();
+            Assert.Equal(leader.Pid, await gate.UntilHeldAsync(write));
+
+            Assert.True(await database.AskAsync<bool>($"SELECT pg_cancel_backend({leader.Pid})"));
+            var refused = await Assert.ThrowsAsync<LatticeException>(() => write.WaitAsync(TestWait.Bound));
+            Assert.Equal(LatticeErrorEnum.Unavailable, refused.Error);
+            await gate.ReleaseAsync();
+
+            await items.InsertAsync(Item(items, 2, 2));
+            Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+            Assert.Equal(leader, await database.LeadershipBackendAsync(Store));
+        }
+
+        Assert.Equal([2], (await StoredAsync(database.ConnectionString, Store)).Keys);
+    }
+
     // The provider takes an error for the store's word when the driver names a statement for it, the COMMIT included, whether
     // the call has error barriers or not; an error that follows a commit that stands has none (CommittedErrorProbes).
     [PostgreSqlTheory]

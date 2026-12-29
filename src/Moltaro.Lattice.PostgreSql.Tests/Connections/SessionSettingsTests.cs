@@ -73,6 +73,7 @@ public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFi
         { "idle_in_transaction_session_timeout", "60000" },
         { "statement_timeout", "60000" },
         { "transaction_timeout", "60000" },
+        { "client_min_messages", "error" },
     };
 
     [PostgreSqlTheory]
@@ -125,6 +126,7 @@ public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFi
         { "transaction_timeout", "0" },
         { "synchronous_commit", "on" },
         { "search_path", "pg_catalog" },
+        { "client_min_messages", "warning" },
     };
 
     [PostgreSqlTheory]
@@ -160,6 +162,7 @@ public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFi
             ALTER ROLE {role} SET statement_timeout = '1s';
             ALTER ROLE {role} SET synchronous_commit = off;
             ALTER ROLE {role} SET search_path = public;
+            ALTER ROLE {role} SET client_min_messages = error;
             {(transactionTimeout ? $"ALTER ROLE {role} SET transaction_timeout = '1s';" : "")}
             """);
         server.Username = role;

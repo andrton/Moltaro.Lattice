@@ -196,6 +196,40 @@ public sealed class DurableLifetimeTests
         Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
     }
 
+    // The first commit of the master waits for a synchronous standby that is away. No write of the application is in question.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_open_cancelled_while_its_first_commit_waits_ends_as_cancelled(bool close)
+    {
+        using var cancel = new CancellationTokenSource();
+        var committing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new ControlledProvider
+        {
+            Committing = async token =>
+            {
+                committing.SetResult();
+                await Task.Delay(Timeout.Infinite, token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The store did not confirm the commit.");
+            },
+        };
+        await using var master = LatticeDatabase.Create(provider.Options(PieceSchema.Schema));
+        var opening = master.OpenAsync(cancel.Token).AsTask();
+        await committing.Task.WaitAsync(Bound);
+        if (close)
+        {
+            await master.CloseAsync().AsTask().WaitAsync(Bound);
+        }
+        else
+        {
+            cancel.Cancel();
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening.WaitAsync(Bound));
+        Assert.True(provider.Released);
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
+    }
+
     [Fact]
     public async Task A_session_delivered_at_expiry_gets_no_new_time_for_cleanup()
     {

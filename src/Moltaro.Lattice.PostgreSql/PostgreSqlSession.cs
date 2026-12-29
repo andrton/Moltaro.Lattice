@@ -1,4 +1,3 @@
-using System.Data;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -10,7 +9,7 @@ namespace Moltaro.Lattice.PostgreSql;
 // is sorted into the kinds of ILatticePersistenceSession as docs/design/milestone-1-engine-contract.md, "How
 // a failure of the store ends", says.
 internal sealed partial class PostgreSqlSession(
-    NpgsqlConnection connection, string connectionString, string schema, byte[] catalog, long leadershipNumber,
+    StoreConnection connection, string connectionString, string schema, byte[] catalog, long leadershipNumber,
     LatticePersistenceHead head, long commits, long baseTransactions, HashSet<ulong> partitions) : ILatticePersistenceSession
 {
     // The first key of the advisory lock of a store: "LATT". The second is the OID of its schema.
@@ -28,17 +27,11 @@ internal sealed partial class PostgreSqlSession(
     // with one Sync.
     private const int LargeBytes = GroupBytes;
 
-    // The counters of the control row as this session last saw them committed: the sequence, the last root ID and
-    // the number of commits, which every commit advances, also one that changes only the admission state. Used, as
-    // the connection, only under the engine's use of the session.
-    private (ulong Sequence, long LastRootId, long Commits) _stored = (head.Sequence, head.LastRootId, commits);
-
-    // The counters the control row holds if the commit whose outcome is unknown committed; null when no
-    // outcome is unknown.
-    private (ulong Sequence, long LastRootId, long Commits)? _sent;
-
     // Set by the first commit, with which the engine ends its open; read by a read of the journal (ReadJournalAsync).
     private volatile bool _committedOnce;
+
+    // The server process of the connection that took the lock last, also of one the session did not go on with.
+    private (int Id, DateTime? Started) _process = connection.Process;
 
     public ReadOnlyMemory<byte> Catalog { get; } = catalog;
     public LatticePersistenceHead HeadAtOpen { get; } = head;
@@ -57,12 +50,12 @@ internal sealed partial class PostgreSqlSession(
             throw Unavailable("The journal sequence is exhausted.");
         }
 
-        if (connection.FullState != ConnectionState.Open)
+        if (!connection.IsOpen)
         {
             throw LeadershipLost();
         }
 
-        await using var batch = new NpgsqlBatch(connection);
+        await using var batch = new NpgsqlBatch();
         batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN"));
 
         // The shared leadership lock precedes the control row and lasts through COMMIT.
@@ -297,15 +290,14 @@ internal sealed partial class PostgreSqlSession(
     {
         try
         {
-            await SendAsync(batch, reportProgress, token).ConfigureAwait(false);
+            await SendAsync(connection, batch, reportProgress, token).ConfigureAwait(false);
         }
         catch (Exception failure)
         {
-            if (await RolledBackAsync(batch, failure, token).ConfigureAwait(false) is not { } error)
+            if (await connection.RolledBackAsync(batch, failure, token).ConfigureAwait(false) is not { } error)
             {
                 _sent = target;
-                throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome,
-                    "The PostgreSQL commit was not confirmed.", failure);
+                throw StoreConnection.Unconfirmed(failure);
             }
 
             if (FailedCheck(error, control) && !await StillLeadsAsync(token).ConfigureAwait(false))
@@ -322,87 +314,26 @@ internal sealed partial class PostgreSqlSession(
     private static bool FailedCheck(PostgresException error, NpgsqlBatchCommand check) =>
         ReferenceEquals(error.BatchCommand, check) && error.SqlState == PostgresErrorCodes.InvalidTextRepresentation;
 
-    // Ends the transaction of a batch that failed and returns the error by which PostgreSQL rolled it back, or null when it
-    // may have committed: the three kinds of error in docs/design/milestone-1-engine-contract.md, How a failure of the store
-    // ends. The error is thrown alone or, behind error barriers, as the first of those Npgsql gathers from the statements
-    // after it. A connection that did not end the transaction is discarded, and PostgreSQL then rolls back what has not
-    // reached its COMMIT; the next call that needs the connection finds it ended.
-    private static async ValueTask<PostgresException?> RolledBackAsync(NpgsqlBatch batch, Exception failure, CancellationToken token)
+    // Sends a batch, whose first command is BEGIN. With reportProgress each statement ends with an error barrier, so that
+    // the server answers it once it completed. After a statement that failed the others fail as an aborted transaction,
+    // which the caller ends (StoreConnection.RolledBackAsync).
+    private ValueTask SendAsync(StoreConnection target, NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
     {
-        var used = batch.Connection!;
-        var first = failure is NpgsqlException { InnerException: AggregateException { InnerExceptions: [var cause, ..] } } ? cause : failure;
-        var error = first as PostgresException;
-        if (error is not { InvariantSeverity: "ERROR", BatchCommand: { } failed })
+        if (reportProgress is not null)
         {
-            await used.DisposeAsync().ConfigureAwait(false);
-            return null;
+            // BEGIN has no barrier of its own: when it fails, the server skips the statement after it. Nor has the COMMIT,
+            // behind which the batch ends with one: Npgsql would name the COMMIT for an error that follows its answer
+            // (StoreConnection.RolledBackAsync). Behind each barrier the guard stands first.
+            batch.EnableErrorBarriers = true;
+            batch.BatchCommands[0].AppendErrorBarrier = false;
+            batch.BatchCommands[^1].AppendErrorBarrier = false;
+            for (var statement = 2; statement < batch.BatchCommands.Count; statement += 2)
+            {
+                batch.BatchCommands.Insert(statement, Guard());
+            }
         }
 
-        try
-        {
-            await using var rollback = new NpgsqlCommand("ROLLBACK", used);
-            await rollback.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            return error;
-        }
-        catch (Exception)
-        {
-            await used.DisposeAsync().ConfigureAwait(false);
-            return ReferenceEquals(failed, batch.BatchCommands[^1]) ? null : error;
-        }
-    }
-
-    // After the check of the control row failed, which checks the leadership number as well: true when the number
-    // is still the session's own and the store holds what this session last committed, so that the check refused
-    // the request itself. Otherwise another master advanced the number, or the store changed under the session,
-    // as a failover to a standby that lacks a commit does. Numbers only grow and nothing else changes the control
-    // row, so a read after the failure tells which. A read that fails ends the connection, and one on a connection
-    // that has ended tells nothing: the leadership is lost then.
-    private async ValueTask<bool> StillLeadsAsync(CancellationToken token)
-    {
-        try
-        {
-            var held = await ReadHeldAsync(connection, token).ConfigureAwait(false);
-            return held.Number == leadershipNumber && (held.Sequence, held.LastRootId, held.Commits) == _stored;
-        }
-        catch (Exception)
-        {
-            await connection.DisposeAsync().ConfigureAwait(false);
-            return false;
-        }
-    }
-
-    // Sends a batch, whose first command is BEGIN, in one round trip. With reportProgress each statement ends with an
-    // error barrier, so that the server answers it once it completed; the reader stops at each statement that returns
-    // rows, as every statement that carries data does, and reports progress. After a statement that failed the others
-    // fail as an aborted transaction, which the caller ends (RolledBackAsync). Npgsql reads those failures without a word to
-    // the caller and cannot stop sending; the streams of the payload go on reporting meanwhile (Sent).
-    private async ValueTask SendAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
-    {
-        if (reportProgress is null)
-        {
-            await batch.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            return;
-        }
-
-        // BEGIN has no barrier of its own: when it fails, the server skips the statement after it. Nor has the COMMIT,
-        // behind which the batch ends with one: Npgsql would name the COMMIT for an error that follows its answer
-        // (RolledBackAsync). Behind each barrier the guard stands first.
-        batch.EnableErrorBarriers = true;
-        batch.BatchCommands[0].AppendErrorBarrier = false;
-        batch.BatchCommands[^1].AppendErrorBarrier = false;
-        for (var statement = 2; statement < batch.BatchCommands.Count; statement += 2)
-        {
-            batch.BatchCommands.Insert(statement, Guard());
-        }
-
-        // The registration of Npgsql on the token ends once it has read an error, although it reads on after it.
-        await using var ending = token.Register(batch.Cancel);
-        await using var reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false);
-        do
-        {
-            reportProgress();
-        }
-        while (await reader.NextResultAsync(token).ConfigureAwait(false));
+        return target.ExecuteAsync(batch, reportProgress, token);
     }
 
     // Without it a statement behind a barrier would commit alone when BEGIN had failed: PostgreSQL refuses LOCK TABLE
@@ -446,7 +377,7 @@ internal sealed partial class PostgreSqlSession(
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         cancellationToken.ThrowIfCancellationRequested();
-        if (connection.FullState != ConnectionState.Open)
+        if (!connection.IsOpen)
         {
             throw LeadershipLost();
         }
@@ -458,41 +389,31 @@ internal sealed partial class PostgreSqlSession(
                 WHERE EXISTS (SELECT FROM leader) AND ctid = ANY(ARRAY(
                     SELECT ctid FROM ONLY {schema}.receipts WHERE generation <= $2 LIMIT $3))
                 RETURNING 1)
-            SELECT (SELECT count(*) FROM leader), (SELECT count(*) FROM removed)
-            """, connection);
+            SELECT (SELECT count(*) FROM removed) FROM leader
+            """);
         remove.Parameters.AddWithValue(leadershipNumber);
         remove.Parameters.AddWithValue(throughGeneration);
         remove.Parameters.AddWithValue((long)limit);
         try
         {
-            var (leaders, removed) = await remove.ReadAnswerAsync(async reader =>
-            {
-                await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-                return (reader.GetInt64(0), reader.GetInt64(1));
-            }, cancellationToken).ConfigureAwait(false);
-            return leaders == 0 ? throw LeadershipLost() : (int)removed;
+            // In doubt, it is made again and removes the same receipts or none.
+            return await connection.ChangeAsync(remove, cancellationToken).ConfigureAwait(false) is long removed
+                ? (int)removed
+                : throw LeadershipLost();
         }
-        catch (PostgresException error) when (error.InvariantSeverity == "ERROR")
+        catch (PostgresException error)
         {
             throw Unavailable("PostgreSQL refused the removal of receipts.", error);
         }
-        catch (Exception error) when (error is not LatticeException)
-        {
-            // The statement may have committed; removing again removes the same receipts or none.
-            await connection.DisposeAsync().ConfigureAwait(false);
-            throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The removal of receipts was not confirmed.", error);
-        }
     }
 
-    // Under the engine's use of the session, as a commit. A connection that answers holds the advisory lock,
-    // since the lock lasts as long as its backend. A new connection takes the lock back only while the number
-    // is still the session's own; taking it means that the backend of every earlier connection has ended, so
-    // no transaction sent on one can still commit. Either way the session leads only a store that holds what
-    // it committed (Holds).
+    // Under the engine's use of the session, as a commit. A connection that answers holds the advisory lock, which lasts as
+    // long as its backend. A new one becomes the session's own only once the store is taken back over it: over an open
+    // connection no commit sent before is in doubt, and a synchronous standby holds every receipt read.
     public async ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (connection.FullState == ConnectionState.Open)
+        if (connection.IsOpen)
         {
             try
             {
@@ -508,10 +429,10 @@ internal sealed partial class PostgreSqlSession(
             }
         }
 
-        NpgsqlConnection fresh;
+        StoreConnection fresh;
         try
         {
-            fresh = await ConnectAsync(connectionString, "", cancellationToken).ConfigureAwait(false);
+            fresh = await StoreConnection.ConnectAsync(connectionString, "", cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -521,136 +442,111 @@ internal sealed partial class PostgreSqlSession(
 
         try
         {
-            await using var acquire = new NpgsqlCommand(
-                $"SELECT pg_try_advisory_lock({LockNamespace}, to_regnamespace($1)::oid::integer)", fresh);
-            acquire.Parameters.AddWithValue(schema);
-            var acquired = await acquire.ReadScalarAsync(cancellationToken).ConfigureAwait(false) is true;
-
-            // A statement of its own, whose snapshot follows the lock: an advance by another master
-            // committed before it and is read here, or waits for the lock this connection now holds.
-            var held = await ReadHeldAsync(fresh, cancellationToken).ConfigureAwait(false);
-            var own = held.Number == leadershipNumber;
-            if (acquired && own)
+            if (await TakeBackAsync(fresh, cancellationToken).ConfigureAwait(false))
             {
                 await connection.DisposeAsync().ConfigureAwait(false);
                 connection = fresh;
-                return Holds(held);
+                return true;
             }
 
+            // The next open finds the store free, as after a close.
+            await fresh.UnlockAsync(cancellationToken).ConfigureAwait(false);
             await fresh.DisposeAsync().ConfigureAwait(false);
-            if (own)
-            {
-                // The backend of the earlier connection has not ended yet, or another master is opening.
-                throw Unavailable("Another session still holds the leadership of the PostgreSQL store.");
-            }
-
             return false;
         }
-        catch (Exception error) when (error is not LatticeException)
+        catch (Exception error)
         {
             await fresh.DisposeAsync().ConfigureAwait(false);
+            if (error is LatticeException)
+            {
+                throw;
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             throw Unavailable("Could not take the PostgreSQL leadership back.", error);
         }
     }
 
-    // Whether the session leads the store it committed to: its number, the counters of the last commit it
-    // saw confirmed or of the one whose outcome it does not know, which the engine then settles by its
-    // operation ID, and every transaction of the base it saw confirmed. Otherwise the store lost something the
-    // session saw confirmed, as after a failover to a standby that had not received it: the session can never
-    // lead that store again. The count of commits finds a lost commit that changed neither the sequence nor the
-    // last root ID, such as one of refusals or of the admission state alone.
-    private bool Holds((long Number, ulong Sequence, long LastRootId, long Commits, bool Base) held)
+    // Over a new connection: the lock, which means that the server process of every earlier connection has ended, so that no
+    // transaction sent on one can still commit; the number; a commit that changes nothing; and only then what the store
+    // holds. A server counts only once it has confirmed that commit, also when it says that the store lost something: an old
+    // primary beside the promoted standby can be behind it. True when the session leads, false when its store is lost,
+    // Unavailable while the lock is held elsewhere, and IndeterminateOutcome when the commit is not confirmed.
+    private async ValueTask<bool> TakeBackAsync(StoreConnection fresh, CancellationToken token)
     {
-        var counters = (held.Sequence, held.LastRootId, held.Commits);
-        if (held.Number != leadershipNumber || !held.Base || (counters != _stored && counters != _sent))
+        await using var acquire = new NpgsqlCommand(
+            $"SELECT pg_try_advisory_lock({LockNamespace}, to_regnamespace($1)::oid::integer)");
+        acquire.Parameters.AddWithValue(schema);
+        var acquired = await fresh.ReadScalarAsync(acquire, token).ConfigureAwait(false) is true;
+        if (acquired)
+        {
+            _process = fresh.Process;
+        }
+
+        // A statement of its own, whose snapshot follows the lock: an advance by another master
+        // committed before it and is read here, or waits for the lock this connection now holds.
+        var held = await ReadHeldAsync(fresh, token).ConfigureAwait(false);
+        if (IsOfAnotherMaster(held.Number))
         {
             return false;
         }
 
-        Confirmed(counters);
+        if (!acquired)
+        {
+            // The server process of the earlier connection has not ended yet, or another master is opening.
+            await EndOwnProcessAsync(fresh, token).ConfigureAwait(false);
+            throw Unavailable("Another session still holds the leadership of the PostgreSQL store.");
+        }
+
+        if (!await CommitNothingAsync(fresh, held.Number, token).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        // Only now does it count what the server holds.
+        if (!Holds(held))
+        {
+            return false;
+        }
+
+        Confirmed(held.Counters);
         return true;
     }
 
-    // The control row holds these counters, as a commit or a read of the row confirmed.
-    private void Confirmed((ulong Sequence, long LastRootId, long Commits) counters)
+    // Another number whose high half, the count of the opens, is not an earlier one. The low half is random and orders
+    // nothing. With an earlier count the server lacks the open of this session.
+    private bool IsOfAnotherMaster(long number) => number != leadershipNumber && number >> 32 >= leadershipNumber >> 32;
+
+    // A server process that waits for a synchronous standby does not notice that its client is gone, and keeps the lock. It
+    // is ended here, and no other: the process of another master that is opening has another start time, whatever its ID.
+    private async ValueTask EndOwnProcessAsync(StoreConnection fresh, CancellationToken token)
     {
-        _stored = counters;
-        _sent = null;
-        Volatile.Write(ref _confirmedCommits, counters.Commits);
+        await using var end = new NpgsqlCommand("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = $1 AND backend_start = $2");
+        end.Parameters.AddWithValue(_process.Id);
+        end.Parameters.AddWithValue(NpgsqlDbType.TimestampTz, (object?)_process.Started ?? DBNull.Value);
+        await fresh.ReadScalarAsync(end, token).ConfigureAwait(false);
     }
 
-    // The leadership number, the counters of the control row, and whether the store holds every transaction of the base
-    // this session saw confirmed. A missing row reads as the number 0, which no session holds: such a store is not the one
-    // the session led. The base is saved beside this read, so its bound is taken before the statement is sent: a save
-    // confirmed after the store answered would otherwise look lost. The store may hold more, whose reply was lost.
-    private async ValueTask<(long Number, ulong Sequence, long LastRootId, long Commits, bool Base)> ReadHeldAsync(
-        NpgsqlConnection target, CancellationToken cancellationToken)
+    // Lies in the log of PostgreSQL behind everything this session sent, so a synchronous standby that confirms it holds all
+    // of that too. It runs with nothing in doubt as well: an old primary beside the promoted standby can have equal counters
+    // and other writes. It changes no value, so it harms no store that turns out to have lost something. False when another
+    // master has advanced the number since it was read.
+    private async ValueTask<bool> CommitNothingAsync(StoreConnection fresh, long number, CancellationToken token)
     {
-        await using var read = new NpgsqlCommand($"""
-            SELECT (SELECT number FROM ONLY {schema}.leadership), (SELECT sequence FROM ONLY {schema}.control),
-                (SELECT last_root_id FROM ONLY {schema}.control), (SELECT commits FROM ONLY {schema}.control),
-                (SELECT generation FROM ONLY {schema}.base_position) >= $1
-            """, target);
-        read.Parameters.AddWithValue(Volatile.Read(ref _confirmedBase));
-        return await read.ReadAnswerAsync(async reader =>
-        {
-            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-            if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3) || reader.IsDBNull(4))
-            {
-                return (0L, 0UL, 0L, 0L, false);
-            }
-
-            return (reader.GetInt64(0), (ulong)reader.GetDecimal(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetBoolean(4));
-        }, cancellationToken).ConfigureAwait(false);
-    }
-
-    // A connection whose first command holds the statements of setup, each ended, and SessionSettings, in one round trip;
-    // a pinned setting that the connection string contradicts is refused with InvalidConfiguration. Npgsql can wait
-    // for an encryption negotiation reply until its own connection timeout and refuses Close while connecting: a
-    // connection whose negotiation is cut short has run no SQL and is disposed once the negotiation ends.
-    internal static async ValueTask<NpgsqlConnection> ConnectAsync(string connectionString, string setup,
-        CancellationToken cancellationToken)
-    {
-        var opened = new NpgsqlConnection(connectionString);
-        Task? negotiation = null;
+        await using var nothing = new NpgsqlCommand($"""
+            UPDATE ONLY {schema}.control SET commits = commits
+            WHERE (SELECT number FROM ONLY {schema}.leadership FOR SHARE) = $1 RETURNING commits
+            """);
+        nothing.Parameters.AddWithValue(number);
         try
         {
-            negotiation = opened.OpenAsync(cancellationToken);
-            await negotiation.WaitAsync(cancellationToken).ConfigureAwait(false);
-            negotiation = null;
-            await using var command = new NpgsqlCommand($"{setup} {SessionSettings.Apply}", opened);
-            var conflict = await command.ReadAnswerAsync(async conflicts => await conflicts.ReadAsync(cancellationToken).ConfigureAwait(false)
-                ? SessionSettings.Refusal(conflicts.GetString(0), conflicts.GetString(1), conflicts.GetString(2))
-                : null, cancellationToken).ConfigureAwait(false);
-            return conflict is null ? opened : throw conflict;
+            return await fresh.ChangeAsync(nothing, token).ConfigureAwait(false) is not null;
         }
-        catch
+        catch (PostgresException error)
         {
-            if (negotiation is null)
-            {
-                await opened.DisposeAsync().ConfigureAwait(false);
-            }
-            else
-            {
-                _ = DisposeAfterNegotiationAsync(negotiation, opened);
-            }
-
-            throw;
+            // Refused, as on a full disk: what the session sent before stays unconfirmed.
+            throw StoreConnection.Unconfirmed(error);
         }
-    }
-
-    // Frees the store at once. A dropped connection frees it only when its server process ends, a moment later.
-    internal static async Task UnlockAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
-    {
-        await using var release = new NpgsqlCommand("SELECT pg_catalog.pg_advisory_unlock_all()", connection);
-        await release.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task DisposeAfterNegotiationAsync(Task negotiation, NpgsqlConnection connection)
-    {
-        await negotiation.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        await connection.DisposeAsync().AsTask().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     public async ValueTask CloseAsync(CancellationToken cancellationToken)
@@ -659,12 +555,12 @@ internal sealed partial class PostgreSqlSession(
         {
             // On a normal close confirm release before a replacement can try to open.
             cancellationToken.ThrowIfCancellationRequested();
-            if (connection.State != ConnectionState.Open)
+            if (!connection.IsOpen)
             {
                 return;
             }
 
-            await UnlockAsync(connection, cancellationToken).ConfigureAwait(false);
+            await connection.UnlockAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {

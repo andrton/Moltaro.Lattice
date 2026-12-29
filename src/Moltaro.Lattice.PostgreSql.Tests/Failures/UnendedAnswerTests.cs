@@ -34,6 +34,8 @@ public sealed class UnendedAnswerTests(PostgreSqlDatabase database) : IClassFixt
         Assert.IsAssignableFrom<OperationCanceledException>(Assert.Single(failures));
     }
 
+    // The last answer is that to the transaction with which the session takes its store back, and it may stand. The others change
+    // nothing.
     [PostgreSqlFact]
     public async Task A_check_of_the_leadership_on_a_new_connection_ends_by_its_token_whichever_answer_does_not_end()
     {
@@ -41,7 +43,8 @@ public sealed class UnendedAnswerTests(PostgreSqlDatabase database) : IClassFixt
             async (store, _) => Assert.True(await database.EndLeadershipAsync(store)));
 
         Assert.True(failures.Count > 1);
-        Assert.All(failures, failure => Assert.IsAssignableFrom<OperationCanceledException>(failure));
+        Assert.All(failures.SkipLast(1), failure => Assert.IsAssignableFrom<OperationCanceledException>(failure));
+        Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, Assert.IsType<LatticeException>(failures[^1]).Error);
     }
 
     [PostgreSqlFact]

@@ -2521,7 +2521,8 @@ or of another schema ends the open there: the provider's transaction rolls back,
 lock is released, and the error reaches the caller unchanged. The leadership number is
 the one it was, so a master running on the store, or taking its leadership back after
 its session ended, keeps leading. The PostgreSQL provider reads the catalog alone, after
-the check of the layout, and enters the leadership and reads the head after the advance.
+the check of the layout. It then has PostgreSQL confirm a commit that changes no value (What
+an open has confirmed, below), and enters the leadership and reads the head after the advance.
 
 The number has two halves of 32 bits. The high one advances at each open, from 1 in a new
 store. The low one is random, drawn by the engine for the open, so that a leadership lost by a
@@ -2577,6 +2578,10 @@ write.
   No caller's token reaches a call to the store, since a token that fires during a call
   ends the connection that holds the leadership: the caller stops waiting, and the call
   ends within its own attempt.
+- While a synchronous standby of the store is away, the confirmation of the leadership over a
+  new connection is an unknown outcome itself: the store is still the master's own and has not
+  confirmed what it holds. The engine tries again until the recovery ends, as with a store that
+  cannot be reached.
 - One call to the store runs at a time, in a turn handed on in the order the callers came
   (`Writes.StoreTurn`). A write behind a large group that makes progress waits for it, and
   one behind a call that makes none does not wait for ever: the wait for the turn is long
@@ -2621,6 +2626,17 @@ write.
   ([checkpoint-and-load.md](checkpoint-and-load.md), Checkpoint, 4). A save or a move of the
   base that comes before the check is refused by the same two counts.
 
+**What PostgreSQL has confirmed.** A call that changes the store is confirmed when it ended
+without an error, its token has not fired, and PostgreSQL did not warn during it that it gave up
+waiting for a synchronous standby. When such a wait is cancelled, by the token of the call or by an
+administrator, the commit stands on the first server alone, and PostgreSQL answers with an ordinary
+success behind the warning (`SyncRepWaitForLSN` in `syncrep.c`). The provider knows the warning by
+that source file, since its text is translated and its code `01000` belongs to other warnings too,
+and pins `client_min_messages` to `warning`, or a default of the role could hide it. A change that is
+not confirmed and was not rolled back is an unknown outcome. Whatever a commit allows afterwards, as
+the removal of old partitions after a move of the base, begins only once it is confirmed. Every call
+goes through `StoreConnection`, which decides this in one place.
+
 The PostgreSQL provider sorts the errors of severity ERROR into three kinds, whatever their
 code, for a commit, a save and a move of the base alike. After one that names a statement of
 the transaction it sends a ROLLBACK on the same connection. The connection that holds the
@@ -2653,9 +2669,65 @@ leads, and only otherwise did the check refuse the request itself.
 A connection known to have ended sends nothing and is a loss of the leadership, for a lookup as
 for a change. Every other failure — a lost connection, a FATAL error such as an administrator
 ending the session, a cancellation after sending — is an unknown outcome, and the connection is
-discarded. The provider takes the leadership back on a new connection only when it acquires the
-advisory lock, which proves that the backend of every earlier connection has ended, and then
-reads the leadership number in a statement of its own, whose snapshot follows the lock.
+discarded.
+
+**How the provider takes the leadership back.** On a new connection, in this order:
+
+1. The advisory lock, which proves that the server process of every earlier connection has ended.
+   A process that waits for a synchronous standby does not notice that its client is gone and keeps
+   the lock. When the lock is held and no other master has the store by step 2, the provider ends the
+   process of its own that held the lock last, and the engine asks again. It knows that process by its
+   ID and its start time: an ID alone comes again, after a restart or on a promoted standby, and could
+   name another master that is opening.
+2. The leadership number, read with the counters in a statement of its own, whose snapshot follows the
+   lock. Its high half counts the opens of the store; its low half is random and orders nothing. A later
+   count, or the same count with another low half, is another master, and the leadership is lost at once.
+3. A commit that changes no value, under the check of the number just read. It lies in the log behind
+   everything the session sent, so once PostgreSQL has confirmed it, a synchronous standby holds all of
+   that too. When it finds another leadership number, the leadership is lost. When it is not confirmed,
+   because the wait for the standby or the connection ended, or when PostgreSQL refuses it, as on a full
+   disk, the connection is dropped and the outcome is unknown.
+4. The comparison of the number and the counters with what the session saw confirmed. When the store has
+   less, or an earlier count of opens, it lost something, and the leadership is lost.
+
+The comparison comes last because a server is believed only once it has confirmed, when it says "lost" as
+well as when it says "held". An old primary that is started again beside the promoted standby can have
+fewer commits, or can lack the last open. While it waits for a standby that nobody runs, it must not end a
+master whose store is whole on the promoted server. The commit of step 3 changes no value, so it harms no
+store that turns out to have lost something.
+
+Only after step 4 is the connection the session's own, and only then does the session take over the counters
+it read. So while that connection is open, no commit sent before it is in doubt, and every receipt
+read over it is on the synchronous standby. The commit runs on every new connection, also when nothing
+is in doubt, because equal counters do not prove equal contents: that old primary can also have counted
+as many commits, of other writes. While a synchronous standby is required there, none confirms, and the
+session does not lead. Without one nothing tells the two apart.
+
+The provider refuses a server in recovery with `Unavailable` wherever it makes a connection. Such a
+server answers reads and gives the lock, and may not show everything it has received: a receipt missing
+there proves nothing.
+
+A new connection of the base counts only once the transaction by which it advances the count is
+confirmed.
+
+**What an open has confirmed.** An open leads only once each of its commits is confirmed; otherwise it
+fails with `Unavailable`. When its own token fired while a commit waited, the open of the provider ends as
+cancelled, and the engine tells an open that ran out of time as `Unavailable`. Both name the standby that
+may be away, the engine by the inner exception.
+
+The first of these commits is the one of step 3, once at each open, after the check of the catalog and
+before the leadership number advances. It needs no check of the number, which nobody advances without the
+lock that the open holds. A server that does not confirm it keeps its number, so an open that is refused
+there ends no master: not the one that runs while a second instance tries to open, nor the one that later
+meets an old primary on which an open was tried.
+
+One gap stays. The standby can confirm that commit and leave before it has confirmed the rest of the open,
+which advances the number. The open is refused then, the server has a later count of opens, and a master
+that still runs on the store becomes Faulted. Nothing is lost, and the application opens the store again.
+
+A new store has no row for that commit, and no master runs on it. While the standby is away the transaction
+that creates it is not confirmed, and the open is refused. The store can exist by then, and a later open
+with the same schema finds it and goes on.
 
 The provider sends every command without a command timeout of the driver, which counts from
 the send of a group that gets no reply before its end; the token of the engine bounds each
@@ -2703,10 +2775,12 @@ of a call to the session on a thread whose blocking stops other work: a timer en
 token that the application, the close or the bound of an attempt cancels reaches the call from a
 thread of the pool (`Writes.SessionCancellation`).
 
-A call whose answer arrives while that request is on its way ends as the answer says, and its
-connection stays in use. A request that reaches the server only after that cancels what the same
-server process runs then, as an administrator's cancel does: a group that has not committed yet is
-rolled back, and its writes end with `Unavailable`.
+That request can also reach the server after the answer to its call, and cancels what the same server
+process runs then: a group that has not committed yet would be rolled back, and a commit that waits for
+a synchronous standby would stop waiting. So a call whose token has fired is over even when its answer
+arrives: a read ends as cancelled, a change is an unknown outcome, and the connection is dropped. An
+administrator's cancel is told by PostgreSQL alone: a group that has not committed yet is rolled back,
+its writes end with `Unavailable`, and the connection stays in use.
 
 **How the bounds of one durable write combine.** A write meets them in this order. All count on
 one monotonic clock; the engine takes it as two, the operation clock and the leadership clock,

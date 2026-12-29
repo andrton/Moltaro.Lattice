@@ -103,7 +103,7 @@ internal static class IndexSample
         var found = settings.Index("BySectionAndName").Find(IndexKey.Equal("mail", "sender"), new LatticeFindOptions());
         Console.WriteLine($"Setting mail/sender: {found.Items[0]["Value"]}");
 
-        await SearchOnReplicaAsync(master, address);
+        await SearchOnChildAsync(master, address);
         await SearchByNumberAndEnumAsync();
         Console.WriteLine();
     }
@@ -130,9 +130,9 @@ internal static class IndexSample
         Console.WriteLine($"Shipped orders, by the integer of the member: {string.Join(", ", shipped)}");
     }
 
-    // On a replica the indexes follow the master with a small delay. To search an index that is
+    // On a child the indexes follow the master with a small delay. To search an index that is
     // guaranteed to include a particular write, wait once for the position of that write.
-    private static async Task SearchOnReplicaAsync(ILatticeDatabase master, Uri address)
+    private static async Task SearchOnChildAsync(ILatticeDatabase master, Uri address)
     {
         await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
@@ -147,6 +147,6 @@ internal static class IndexSample
         // Wait once for the position of the write, then read as often as needed.
         var written = await master.Set<User>().InsertAsync(new User { Id = 6, Name = "Edsger", Email = "edsger@example.org", Enabled = true });
         await child.WaitForPositionAsync(written.Position);
-        Console.WriteLine($"Replica after waiting for the position: {childByEmail.Find(IndexKey.Equal("edsger@example.org")).Single()}");
+        Console.WriteLine($"Child after waiting for the position: {childByEmail.Find(IndexKey.Equal("edsger@example.org")).Single()}");
     }
 }
