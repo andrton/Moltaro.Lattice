@@ -209,7 +209,7 @@ public sealed class LatticeDatabaseOptions
     /// reports <see cref="LatticeErrorEnum.Unavailable"/>, and the master stays Ready.
     /// </para>
     /// <para>
-    /// A store that answers but does not confirm a commit is not back either, as PostgreSQL while a
+    /// A store that answers but does not confirm a commit counts as not back, as PostgreSQL while a
     /// synchronous standby that it waits for is away.
     /// When the deadline passes before the store is back, or when another master has taken the
     /// store, the master becomes
