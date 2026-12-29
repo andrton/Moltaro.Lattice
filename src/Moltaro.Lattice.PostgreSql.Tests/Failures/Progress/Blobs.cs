@@ -10,19 +10,21 @@ internal static class Blobs
 {
     public static readonly TimeSpan DefaultAttempt = new LatticeDatabaseOptions { DatabaseName = TestOptions.DatabaseName }.PersistenceAttemptTimeout;
 
-    public static LatticeDatabaseOptions Options(ILatticePersistenceProvider provider, TimeSpan? attempt = null, long? memory = null, TimeSpan? open = null) => new()
-    {
-        DatabaseName = TestOptions.DatabaseName,
-        PersistenceProvider = provider,
-        Schema = Schema(),
-        PersistenceAttemptTimeout = attempt ?? Transfer.AttemptTimeout,
-        LeadershipCheckInterval = TimeSpan.FromDays(1),
-        OpenTimeout = open ?? new LatticeDatabaseOptions().OpenTimeout,
+    public static LatticeDatabaseOptions Options(ILatticePersistenceProvider provider, TimeSpan? attempt = null, long? memory = null, TimeSpan? open = null,
+        TimeSpan? recovery = null) => new()
+        {
+            DatabaseName = TestOptions.DatabaseName,
+            PersistenceProvider = provider,
+            Schema = Schema(),
+            PersistenceAttemptTimeout = attempt ?? Transfer.AttemptTimeout,
+            LeadershipCheckInterval = TimeSpan.FromDays(1),
+            OpenTimeout = open ?? new LatticeDatabaseOptions().OpenTimeout,
+            PersistenceRecoveryTimeout = recovery ?? new LatticeDatabaseOptions().PersistenceRecoveryTimeout,
 
-        // No checkpoint starts before the close or the test.
-        CheckpointAge = TimeSpan.FromDays(1),
-        MemoryLimit = memory,
-    };
+            // No checkpoint starts before the close or the test.
+            CheckpointAge = TimeSpan.FromDays(1),
+            MemoryLimit = memory,
+        };
 
     // An entity whose value takes the bytes given, which no layer can compress.
     public static LatticeRecord Blob(ILatticeSet blobs, long id, int bytes)

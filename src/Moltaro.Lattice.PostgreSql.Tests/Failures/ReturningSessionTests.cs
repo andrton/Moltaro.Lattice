@@ -136,9 +136,10 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
         });
     }
 
-    // The server process of the earlier connection waits, and so does not notice that its client is gone.
+    // The server process of the earlier connection waits, and so does not notice that its client is gone. It has the whole
+    // commit, which it carries out once it can.
     [PostgreSqlFact]
-    public async Task A_session_whose_own_earlier_process_still_holds_the_store_ends_it_and_does_not_call_the_store_unconfirmed()
+    public async Task A_session_whose_own_earlier_process_still_carries_out_a_commit_leaves_it_alone_and_does_not_call_the_store_unconfirmed()
     {
         const string Store = "own_process";
         await using var gate = await StoreGate.OpenAsync(database.ConnectionString);
@@ -148,15 +149,21 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
             await CommitAsync(session, 1, token);
             await gate.HoldAsync($"{Store}.receipts");
             var unheard = CommitAsync(session, 2, token);
-            await gate.UntilHeldAsync(unheard);
+            var process = await gate.UntilHeldAsync(unheard);
             proxy.Cut();
             Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, (await Assert.ThrowsAsync<LatticeException>(() => unheard)).Error);
             proxy.Restore();
 
-            await ExpectEndsItsProcessAndLeadsAsync(session, Store, token);
+            for (var question = 0; question < 3; question++)
+            {
+                await ExpectToldAsync(session, LatticeErrorEnum.Unavailable, token);
+                Assert.Equal(process, (await database.LeadershipBackendAsync(Store)).Pid);
+            }
+
             await gate.ReleaseAsync();
-            Assert.Null(await session.FindReceiptAsync(ProviderWrites.Admission(2).OperationId, token));
-            await CommitAsync(session, 2, token);
+            Assert.True(await ProviderFailures.ConfirmAsync(session, token));
+            Assert.NotNull(await session.FindReceiptAsync(ProviderWrites.Admission(2).OperationId, token));
+            await CommitAsync(session, 3, token);
         }, create: true);
     }
 
