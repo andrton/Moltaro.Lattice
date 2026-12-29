@@ -86,4 +86,33 @@ public sealed class ToldLockTests
         await release.WaitAsync(Bound);
         await handle.DisposeAsync().AsTask().WaitAsync(Bound);
     }
+
+    // The release that has no answer in time ends the link of its child, and every lock of a child stands on its link.
+    [Fact]
+    public async Task Every_holder_of_a_child_learns_that_its_lock_is_lost_when_a_release_of_that_child_waits_too_long_for_a_told_write()
+    {
+        var delivery = new ControlledTime();
+        await using var master = await _store.OpenAsync(listens: true);
+        await using var child = await _store.OpenChildAsync(master, slowPeer: SlowPeer, delivery: delivery);
+        await using var other = await _store.OpenChildAsync(master);
+        var given = await child.Locks.AcquireExclusiveAsync(Team);
+        var kept = await child.Locks.AcquireExclusiveAsync("kept");
+        var shared = await child.Locks.AcquireSharedAsync("shared");
+        await using var elsewhere = await other.Locks.AcquireSharedAsync("shared");
+        _store.LoseStandby();
+        await _store.TellAsync(master, child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask());
+        Assert.False(kept.LockLostToken.IsCancellationRequested, "A lock was lost before anything was released.");
+
+        var release = given.DisposeAsync().AsTask();
+        await delivery.AdvanceOnceArmedAsync(SlowPeer, SlowPeer);
+        await release.WaitAsync(Bound);
+        await Eventually.HoldsAsync(() => kept.LockLostToken.IsCancellationRequested && shared.LockLostToken.IsCancellationRequested,
+            "A holder of the child was not told that its lock is lost.");
+        Assert.False(elsewhere.LockLostToken.IsCancellationRequested, "A holder on another child lost its lock.");
+
+        _store.ReturnStandby();
+        await _store.DriveAsync(() => master.Counters.QueuedWrites == 0, "The told write was not settled.");
+        await kept.DisposeAsync().AsTask().WaitAsync(Bound);
+        await shared.DisposeAsync().AsTask().WaitAsync(Bound);
+    }
 }

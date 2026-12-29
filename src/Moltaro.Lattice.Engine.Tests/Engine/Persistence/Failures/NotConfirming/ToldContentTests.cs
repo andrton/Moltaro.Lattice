@@ -73,6 +73,32 @@ public sealed class ToldContentTests
         }
     }
 
+    // The master still holds what the batch gave it, so the memory for it is not free before the write is settled.
+    [Fact]
+    public async Task A_told_batch_is_charged_for_its_input_until_the_store_says_what_became_of_it()
+    {
+        const int Length = 1_000_000;
+        await using var master = await _store.OpenAsync();
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Patterned(1, Length)).AsTask().WaitAsync(Bound);
+        var before = master.Budget.Charged;
+        using var batch = master.CreateWriteBatch();
+        batch.Insert(PieceSchema.Patterned(2, Length));
+        _store.LoseStandby(reaches: false);
+        var commit = batch.CommitAsync().AsTask();
+        await _store.NotConfirmedAsync();
+        var sent = master.Budget.Charged;
+        Assert.True(sent - before > Length, $"The batch of {Length:N0} bytes is charged with {sent - before:N0}.");
+
+        await _store.TellAsync(master, commit);
+        var told = master.Budget.Charged;
+        Assert.True(sent - told < Length / 2, $"The batch gave back {sent - told:N0} bytes when its caller was told.");
+
+        _store.ReturnStandby();
+        await _store.DriveAsync(() => master.Counters.QueuedWrites == 0, "The told batch was not settled.");
+        await Eventually.HoldsAsync(() => master.Budget.Charged - before < Length / 2,
+            () => $"The settled batch still holds {master.Budget.Charged - before:N0} bytes.");
+    }
+
     // An update of the item "ada", alone or in a batch behind the insert of "bob": one command that changes nothing, one that
     // adds a tag, and data of its own.
     private sealed class Request : IDisposable

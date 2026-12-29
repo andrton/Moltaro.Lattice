@@ -80,6 +80,7 @@ public sealed class SettledFirstTests
         Assert.Equal(LatticeOperationStateEnum.Expired, (await master.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
         var repeat = await Assert.ThrowsAsync<LatticeException>(() => pieces.InsertAsync(PieceSchema.Of(1, 4), id).AsTask().WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.OperationExpired, repeat.Error);
+        Assert.Contains("earlier call may have run", repeat.Message, StringComparison.Ordinal);
         Assert.Equal(later.Position, master.Position);
         Assert.Equal(1, _store.Sends(id));
     }
@@ -123,5 +124,96 @@ public sealed class SettledFirstTests
         var write = await _store.DriveToResultAsync(child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4)).AsTask());
         Assert.Equal(told ? 2UL : 1UL, write.Position.Sequence);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+    }
+
+    // The standby was away a little longer than the ID a child was told lasts. The repeat is of a write whose receipt still
+    // holds, so it is answered and nothing is stored for it. No check of the leadership is due, and the clock of the
+    // generations stands still, so the master does not begin a new one by the time.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_child_is_told_of_a_new_generation_whichever_call_finds_out_that_the_standby_is_back(bool repeats)
+    {
+        await using var master = await _store.OpenAsync(listens: true);
+        await using var child = await _store.OpenChildAsync(master);
+        var pieces = master.Set<PieceSchema.Piece>();
+        var before = child.Forwarder!.Generation;
+        _store.Time.Advance(WriteCoordinator.GenerationDuration / 2);
+        var stored = await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
+        _store.LoseStandby();
+        _store.Disconnect();
+        _store.Time.Advance(Retention - (WriteCoordinator.GenerationDuration / 4));
+        _store.Time.DeliverDueTimers();
+
+        // The rotation that was due has the turn, and is refused when its window ends.
+        await _store.NotConfirmedAsync();
+        await _store.PassWindowsAsync(master, windows: 1);
+        Assert.Equal(before, child.Forwarder.Generation);
+
+        _store.ReturnStandby();
+        var found = await _store.DriveToResultAsync(repeats
+            ? pieces.InsertAsync(PieceSchema.Of(1, 4), stored.OperationId).AsTask()
+            : pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask());
+        Assert.Equal(repeats ? 1UL : 2UL, found.Position.Sequence);
+
+        await Eventually.HoldsAsync(() => child.Forwarder.Generation > before, "The child was not told of a new generation.");
+        var write = await _store.DriveToResultAsync(child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, 4)).AsTask());
+        Assert.Equal(repeats ? 2UL : 3UL, write.Position.Sequence);
+    }
+
+    // It carries the generation the child was told last, which has expired. Refused, it is nowhere, and what is sent as a new
+    // write is there once.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_new_write_of_a_child_that_waited_when_the_standby_came_back_after_so_long_never_ran_and_is_taken_as_a_new_one(bool told)
+    {
+        await using var master = await _store.OpenAsync(listens: true);
+        await using var child = await _store.OpenChildAsync(master);
+        var before = child.Forwarder!.Generation;
+        _store.LoseStandby();
+        if (told)
+        {
+            await _store.TellAsync(master, master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4)).AsTask());
+        }
+        else
+        {
+            _store.Disconnect();
+        }
+
+        _store.Time.Advance(2 * Retention);
+        _store.Time.DeliverDueTimers();
+        await _store.PassWindowsAsync(master, windows: 1);
+        var answers = _store.Answers;
+        var queued = master.Counters.QueuedWrites;
+        var write = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask();
+        var id = _store.LastId;
+        await Eventually.HoldsAsync(() => master.Counters.QueuedWrites > queued || (!told && _store.Answers > answers),
+            "The write of the child did not reach the master.");
+
+        _store.ReturnStandby();
+        var refused = await _store.DriveToFailureAsync(write, LatticeErrorEnum.OperationExpired, id);
+        await Eventually.HoldsAsync(() => child.Forwarder.Generation > before, "The child was not told of a new generation.");
+        var stored = told ? 1 : 0;
+        Expect(stored, name: null);
+        Assert.Equal(0, _store.Sends(id));
+        Assert.False(_store.Provider.Receipts.ContainsKey(id));
+
+        var again = await _store.DriveToResultAsync(child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask());
+        Assert.NotEqual(id, again.OperationId);
+        await child.WaitForPositionAsync(again.Position, Bound);
+        Expect(stored + 1, name: 4);
+        Assert.Contains("never executed", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("again as a new write", refused.Message, StringComparison.Ordinal);
+
+        void Expect(int writes, int? name)
+        {
+            Assert.Equal(writes, _store.Provider.Journal.Count);
+            foreach (var node in new[] { master, child })
+            {
+                Assert.Equal((ulong)writes, node.Position.Sequence);
+                Assert.Equal(name, node.Set<PieceSchema.Piece>().Get(1L)?.Name.Length);
+            }
+        }
     }
 }

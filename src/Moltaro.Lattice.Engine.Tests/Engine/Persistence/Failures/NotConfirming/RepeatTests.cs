@@ -151,6 +151,43 @@ public sealed class RepeatTests
         Assert.Equal(2UL, master.Position.Sequence);
     }
 
+    // Within one window the store does not confirm, confirms, and cannot be reached before it is given what was waiting: the
+    // window still ends as one in which it did not confirm.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_call_is_told_what_became_of_it_although_the_store_confirmed_for_a_moment_before_the_window_ended(bool repeats)
+    {
+        await using var master = await _store.OpenAsync();
+        var pieces = master.Set<PieceSchema.Piece>();
+        var original = await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
+        var confirmed = 0;
+        _store.Provider.LookingUp = LoseOnceConfirmed(_store.Provider.LookingUp!);
+        _store.Provider.Committing = LoseOnceConfirmed(_store.Provider.Committing!);
+        _store.LoseStandby();
+        _store.Disconnect();
+        var call = repeats ? Repeat(master, original.OperationId) : pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask();
+        var id = repeats ? original.OperationId : _store.LastId;
+        await _store.NotConfirmedAsync();
+
+        _store.ReturnStandby();
+        var refused = await _store.DriveToFailureAsync(call, LatticeErrorEnum.Unavailable, id);
+        Assert.Equal(1, confirmed);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        Assert.Contains(repeats ? "earlier call may have run" : "Nothing of this call was applied", refused.Message, StringComparison.Ordinal);
+        _store.ExpectAnswerNamed(refused);
+
+        Func<CancellationToken, Task> LoseOnceConfirmed(Func<CancellationToken, Task> ordinary) => token =>
+        {
+            if (_store.Answers > 0 && Interlocked.Exchange(ref confirmed, 1) == 0)
+            {
+                _store.BecomeUnreachable();
+            }
+
+            return ordinary(token);
+        };
+    }
+
     // The connection had ended before the write was sent, so nothing of it can be in the store.
     [Fact]
     public async Task A_repeat_that_joined_a_write_of_which_nothing_was_sent_is_refused_with_it_and_the_same_ID_then_runs()
