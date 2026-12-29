@@ -119,6 +119,7 @@ public sealed class ReturnedPrimaryTests
                 limit => new LatticePostgreSqlProvider(pair.First.ConnectionString, Store).OpenAsync(null, AnyCatalog.Accepted, 7, limit).AsTask(), token);
             Assert.True(refused is LatticeException { Error: LatticeErrorEnum.Unavailable },
                 $"The open that no standby confirmed was told as {refused?.ToString() ?? "a success"}.");
+            Assert.Contains("synchronous standby", refused!.ToString(), StringComparison.Ordinal);
             Assert.Equal(number, await NumberAsync(pair.First, Store));
             await ExpectGoesOnAsync(pair, proxy, session, committed: 2, token);
         }, create: true, bound: 3 * TestWait.Bound);
