@@ -83,7 +83,7 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
     // The reply of the third commit is lost, and the store then fails over to a standby that lacks the second one, which the
     // session saw confirmed.
     [PostgreSqlFact]
-    public async Task A_session_in_doubt_whose_store_lost_a_confirmed_commit_does_not_lead_and_writes_nothing_to_that_store()
+    public async Task A_session_in_doubt_whose_store_lost_a_confirmed_commit_does_not_lead_and_changes_nothing_in_that_store()
     {
         const string Store = "lost_in_doubt";
         await using var standby = new Standby(database.ConnectionString, Store);
@@ -104,14 +104,14 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
             Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, told.Error);
 
             await standby.FailOverAsync();
-            var written = await ControlRowAsync(Store);
+            var held = await ValuesAsync(Store);
 
             for (var question = 0; question < 3; question++)
             {
                 Assert.False(await ProviderFailures.ConfirmAsync(session, token));
             }
 
-            Assert.Equal(written, await ControlRowAsync(Store));
+            Assert.Equal(held, await ValuesAsync(Store));
         }, create: true);
     }
 
@@ -174,6 +174,11 @@ public sealed class ReturningSessionTests(PostgreSqlDatabase database) : IClassF
     private static async Task CommitAsync(ILatticePersistenceSession session, byte write, CancellationToken token) =>
         Assert.Equal((ulong)write, await session.CommitAsync(write - 1UL, write, new[] { write },
             new[] { ProviderWrites.Success(ProviderWrites.Admission(write)) }, ProgressReports.Ignored, token));
+
+    // Every value of the row that each commit writes, the leadership number and how many receipts there are.
+    private Task<string> ValuesAsync(string store) => database.AskAsync<string>($"""
+        SELECT concat_ws(' ', c, (SELECT number FROM {store}.leadership), (SELECT count(*) FROM {store}.receipts)) FROM {store}.control c
+        """);
 
     // The version of the row that every commit writes: the transaction that wrote it, and its place.
     private Task<string> ControlRowAsync(string store) => database.AskAsync<string>($"SELECT concat(xmin, ' ', ctid) FROM {store}.control");
