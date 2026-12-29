@@ -1,7 +1,7 @@
 namespace Moltaro.Lattice.TestSupport.Concurrency;
 
-// Runs what holds its thread on a thread of its own rather than on one of the pool: a loop of a test whose every
-// await completes at once, or a read of the output of a process, which on Windows blocks until something comes.
+// A test that holds a thread for long, by a loop whose every wait completes at once or by a call that blocks, as a read of
+// the output of a process does on Windows, takes that thread here and not from the pool.
 // The pool starts with a thread for each processor, 4 on a runner of the CI. Once all are held it adds one only
 // after seconds while the machine is busy, and until then no timer, socket or continuation of the tests beside runs:
 // a healthy child gives no sign of life. A loop given here is not async, since it would go on on the pool after its
