@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -24,7 +25,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private readonly CancellationTokenSource _stopping = new();
     private readonly Task _accepting;
     private bool _refusing;
-    private bool _holdingNew;
+    private bool _holdingNext;
     private bool _receiving = true;
     private bool _droppingReplies;
     private byte[]? _heldFrom;
@@ -252,12 +253,12 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
-    // Holds what the clients of the connections opened from now on send, until ReleaseAsync. Those that are open pass on.
-    public void HoldNew()
+    // Holds what the client of the connection opened next sends, until ReleaseAsync or ReleaseNextAsync. The others pass on.
+    public void HoldNext()
     {
         lock (_gate)
         {
-            _holdingNew = true;
+            _holdingNext = true;
         }
     }
 
@@ -304,13 +305,27 @@ internal sealed class NetworkProxy : IAsyncDisposable
         End(pairs);
     }
 
-    // Delivers what Stall or HoldNew held, and ends the connections whose client has left.
+    // As ReleaseAsync for the connection that HoldNext held, and returns once the server has ended it, as it does after a
+    // cancel request: the backend that was to be cancelled has its signal then.
+    public async Task ReleaseNextAsync()
+    {
+        Task ended;
+        lock (_gate)
+        {
+            ended = _pairs.Single(pair => pair.Held).Ended.Task;
+        }
+
+        await ReleaseAsync();
+        await ended.WaitAsync(TestWait.Bound);
+    }
+
+    // Delivers what Stall or HoldNext held, and ends the connections whose client has left.
     public async Task ReleaseAsync()
     {
         List<Pair> held;
         lock (_gate)
         {
-            _holdingNew = false;
+            _holdingNext = false;
             held = _pairs.Where(pair => pair.Held).ToList();
         }
 
@@ -425,7 +440,8 @@ internal sealed class NetworkProxy : IAsyncDisposable
             refused = _refusing;
             if (!refused)
             {
-                pair.Held = _holdingNew;
+                pair.Held = _holdingNext;
+                _holdingNext = false;
                 _pairs.Add(pair);
             }
         }
@@ -447,6 +463,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
         client.Dispose();
         server.Dispose();
+        pair.Ended.SetResult();
     }
 
     private async Task ToServerAsync(Pair pair)
@@ -651,6 +668,9 @@ internal sealed class NetworkProxy : IAsyncDisposable
         public bool Answered { get; set; }
         public bool Unheard { get; set; }
         public bool ClientGone { get; set; }
+
+        // Once both sides have ended.
+        public TaskCompletionSource Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // Set while the replies are held, and whether one waits for it.
         public TaskCompletionSource? Replies { get; set; }

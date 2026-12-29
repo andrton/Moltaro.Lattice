@@ -21,9 +21,6 @@ internal sealed class WitnessProvider(
     private readonly ConcurrentDictionary<Call, bool> _running = new();
     private readonly ConcurrentDictionary<LatticeOperationId, bool> _refused = new();
 
-    // The backends of the leader on which a token of a call has fired, and the refusals that a late cancel of theirs caused.
-    private readonly ConcurrentDictionary<int, bool> _fired = new();
-    private readonly ConcurrentDictionary<Exception, bool> _lateCancels = new();
     private int _looked;
     private int _unansweredLookups;
     private int _outlasted;
@@ -76,11 +73,6 @@ internal sealed class WitnessProvider(
         }
     }
 
-    // Whether a late cancel refused the write that was told this. The driver answers the token of a call with a cancel request
-    // on a connection of its own. That can reach the server after the call has ended well, and then cancels what runs next on
-    // the same connection.
-    public bool MetLateCancel(Exception? told) => told?.InnerException is { } refusal && _lateCancels.ContainsKey(refusal);
-
     // Each on a thread of its own: the driver sends its cancel request inside this call and waits there for the server to end
     // that connection, for about the connect Timeout when no answer comes.
     public void FireTokens()
@@ -105,16 +97,6 @@ internal sealed class WitnessProvider(
         await using var find = new NpgsqlCommand($"SELECT EXISTS (SELECT FROM {schema}.receipts WHERE operation_id = ANY($1))", connection);
         find.Parameters.AddWithValue(ids.Select(id => id.ToString()).ToArray());
         return await find.ExecuteScalarAsync() is true;
-    }
-
-    // The backend that serves the leader now, or none.
-    private async Task<int?> LeaderAsync()
-    {
-        await using var connection = new NpgsqlConnection(direct);
-        await connection.OpenAsync();
-        await using var find = new NpgsqlCommand(PostgreSqlDatabase.StoreLockBackend, connection);
-        find.Parameters.AddWithValue(schema);
-        return await find.ExecuteScalarAsync() as int?;
     }
 
     // The base in the store: its position, and the hash of the image of each root.
@@ -142,7 +124,7 @@ internal sealed class WitnessProvider(
         error is OperationCanceledException or LatticeException { Error: LatticeErrorEnum.Unavailable };
 
     private async Task<T> WatchAsync<T>(string name, Action? reportProgress, CancellationToken token, Func<Action, CancellationToken, ValueTask<T>> send,
-        Func<Exception?, bool, Task>? afterwards = null, bool ofBase = false)
+        Func<Exception?, Task>? afterwards = null)
     {
         using var call = new Call(name, reportProgress, token);
         _running.TryAdd(call, true);
@@ -186,13 +168,7 @@ internal sealed class WitnessProvider(
 
             if (afterwards is not null)
             {
-                await afterwards(failure, fired);
-            }
-
-            // The base has a connection of its own.
-            if (fired && !ofBase && await LeaderAsync() is { } leader)
-            {
-                _fired.TryAdd(leader, true);
+                await afterwards(failure);
             }
 
             _running.TryRemove(call, out _);
@@ -215,7 +191,7 @@ internal sealed class WitnessProvider(
             var before = provider.Sent;
             var bytes = decisions.ToArray().Sum(decision => decision.Effects?.Length ?? 0);
             return await provider.WatchAsync($"commit of {ids.Length} writes, {bytes} bytes", reportProgress, cancellationToken,
-                (report, token) => base.CommitAsync(expectedSequence, lastRootId, admissionState, decisions, report, token), async (failure, fired) =>
+                (report, token) => base.CommitAsync(expectedSequence, lastRootId, admissionState, decisions, report, token), async failure =>
                 {
                     if (failure is OperationCanceledException && provider.Sent == before)
                     {
@@ -236,11 +212,6 @@ internal sealed class WitnessProvider(
                     if (await provider.IsStoredAsync(ids))
                     {
                         provider.Violations.Enqueue($"A group of {ids.Length} writes, {bytes} bytes, is in the store and was told as {failure}");
-                    }
-                    else if (!fired && failure!.InnerException is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled } &&
-                        await provider.LeaderAsync() is { } leader && provider._fired.ContainsKey(leader))
-                    {
-                        provider._lateCancels.TryAdd(failure, true);
                     }
                 });
         }
@@ -272,7 +243,7 @@ internal sealed class WitnessProvider(
             {
                 await change(report, attempt);
                 return true;
-            }, async (failure, _) =>
+            }, async failure =>
             {
                 if (failure is null)
                 {
@@ -295,7 +266,7 @@ internal sealed class WitnessProvider(
                 {
                     provider.Violations.Enqueue($"The {name} changed {string.Join(", ", changed)} of the base and was told as {failure}");
                 }
-            }, ofBase: true);
+            });
         }
     }
 
