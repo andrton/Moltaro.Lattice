@@ -485,7 +485,7 @@ internal sealed partial class PostgreSqlSession
         static async Task RunAsync(StoreConnection maintenance, string sql, CancellationToken cancellationToken)
         {
             await using var command = new NpgsqlCommand(sql);
-            await maintenance.ExecuteAsync(command, cancellationToken).ConfigureAwait(false);
+            await maintenance.ChangeAsync(command, cancellationToken).ConfigureAwait(false);
         }
     }
 
