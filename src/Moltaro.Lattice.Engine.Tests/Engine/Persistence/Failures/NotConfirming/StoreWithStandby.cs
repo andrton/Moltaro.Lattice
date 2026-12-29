@@ -21,6 +21,10 @@ internal sealed class StoreWithStandby
     // Covers every pause between two attempts of the master.
     public static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
 
+    // What a wait of a test may move the clock of the leadership by, hundreds of times what any of them needs: a step takes
+    // about two milliseconds, and a child may need some seconds on a busy machine.
+    private static readonly TimeSpan MostMoved = TimeSpan.FromHours(2);
+
     // The keys of the writes of PassWindowsAsync, which no test uses otherwise.
     private const long FirstMark = 1_000_000;
 
@@ -33,6 +37,7 @@ internal sealed class StoreWithStandby
     private volatile Exception? _lastAnswer;
     private HeldEngineCallback? _held;
     private Action? _afterCommit;
+    private EngineDatabase? _master;
     private int _answers;
     private int _arms;
     private int _turnWaits;
@@ -152,6 +157,7 @@ internal sealed class StoreWithStandby
         await WatchingAsync(Time);
         await WatchingAsync(Leadership, waits: 1);
         _arms = Leadership.ArmCount;
+        _master = master;
         return master;
     }
 
@@ -175,19 +181,21 @@ internal sealed class StoreWithStandby
         await Eventually.HoldsAsync(() => Answers > answers, "The master did not learn that its store does not confirm.");
 
     // Moves the clock of the leadership one step at a time, each once the master has armed a timer on it since the last
-    // step, until the task ends; returns the time moved.
+    // step, until the task ends; returns the time moved. A master that goes on asking its store and never ends the task
+    // fails the test.
     public async Task<TimeSpan> DriveAsync(Task until)
     {
         var moved = TimeSpan.Zero;
         while (true)
         {
             await Eventually.HoldsAsync(() => until.IsCompleted || Leadership.ArmCount > _arms,
-                () => $"The master armed no timer for its next attempt after {moved}; the store answered {Answers} times.");
+                () => $"The master armed no timer for its next attempt after {moved}. {Describe()}");
             if (until.IsCompleted)
             {
                 return moved;
             }
 
+            Assert.True(moved < MostMoved, $"What the test waits for did not end within {moved} on the clock of the leadership. {Describe()}");
             _arms = Leadership.ArmCount;
             Leadership.Advance(Step);
             moved += Step;
@@ -256,6 +264,14 @@ internal sealed class StoreWithStandby
         }
 
         Assert.Fail($"What the store threw, '{named.Message}', is not in: {failure}");
+    }
+
+    // What the master is doing, for the failure of a wait.
+    private string Describe()
+    {
+        var status = _master?.GetLocalStatus();
+        return $"The master is {status?.State} with the reason {status?.Reason} and {status?.QueuedWrites} writes; the store " +
+            $"answered {Answers} times that it does not confirm, and its last failure was '{_lastFailure?.Message}'.";
     }
 
     private static LatticeException ConnectionEnded() => new(LatticeErrorEnum.LeadershipLost, "The connection that held the store had ended.");
