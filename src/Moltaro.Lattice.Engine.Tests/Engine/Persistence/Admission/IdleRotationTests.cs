@@ -18,9 +18,6 @@ public sealed class IdleRotationTests
 
     private static readonly TimeSpan SilenceTimeout = TimeSpan.FromMilliseconds(9);
 
-    // The idle interval of the master for that timeout: a heartbeat every third of it.
-    private static readonly TimeSpan Period = TimeSpan.FromMilliseconds(3);
-
     [Fact]
     public async Task An_idle_master_whose_leadership_check_is_longer_than_the_retention_admits_a_new_write_through_its_child()
     {
@@ -61,6 +58,7 @@ public sealed class IdleRotationTests
 
         // Two generations pass with no write and no check of the leadership. No generation has expired, so nothing
         // is retired and only a rotation commits.
+        var previous = receiving.ArmCount;
         var commits = provider.StateCommits;
         operation.Advance(2 * WriteCoordinator.GenerationDuration);
         await Eventually.HoldsAsync(() =>
@@ -69,10 +67,7 @@ public sealed class IdleRotationTests
             return provider.StateCommits > commits;
         }, "The idle master did not rotate its generation.");
 
-        // The next idle interval brings the child the generation the master confirmed, before its heartbeat.
-        var previous = receiving.ArmCount;
-        sending.Advance(Period);
-        sending.DeliverDueTimers();
+        // The rotation wakes the sender, whose clock stands still: the one frame the child can receive is the generation.
         await AwaitReceiveAsync(receiving, previous);
 
         var written = await child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(Bound);
