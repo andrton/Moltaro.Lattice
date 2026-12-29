@@ -20,6 +20,10 @@ internal static class OwnThread
 
     public static Task<T> Run<T>(Func<Task<T>> begin) => Run<Task<T>>(begin).Unwrap();
 
+    public static Task Run(Func<ValueTask> begin) => Run(() => begin().AsTask());
+
+    public static Task<T> Run<T>(Func<ValueTask<T>> begin) => Run(() => begin().AsTask());
+
     // The result of an operation inside such a loop: at once when it has completed, otherwise once it
     // completes, with this thread blocked meanwhile. A failure of the operation is thrown as it is.
     public static T Wait<T>(ValueTask<T> operation) =>

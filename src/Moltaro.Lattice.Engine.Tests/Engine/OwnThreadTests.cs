@@ -6,12 +6,20 @@ namespace Moltaro.Lattice.Engine.Tests.Engine;
 public sealed class OwnThreadTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task An_operation_begun_on_an_own_thread_that_fails_after_its_first_wait_fails_what_the_test_awaits(bool withResult)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task An_operation_begun_on_an_own_thread_that_fails_after_its_first_wait_fails_what_the_test_awaits(bool withResult, bool asValueTask)
     {
         var wait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task begun = withResult ? OwnThread.Run(() => ReadAsync(wait.Task)) : OwnThread.Run(() => WriteAsync(wait.Task));
+        Task begun = (withResult, asValueTask) switch
+        {
+            (false, false) => OwnThread.Run(() => WriteAsync(wait.Task)),
+            (false, true) => OwnThread.Run(() => new ValueTask(WriteAsync(wait.Task))),
+            (true, false) => OwnThread.Run(() => ReadAsync(wait.Task)),
+            (true, true) => OwnThread.Run(() => new ValueTask<int>(ReadAsync(wait.Task))),
+        };
 
         wait.SetResult();
 
