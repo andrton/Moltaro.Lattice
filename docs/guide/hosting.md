@@ -185,6 +185,14 @@ lookup answers `Expired`, whether PostgreSQL has the write or not: read the data
 whether to write again. If you must know the outcome of every write over a longer absence, raise
 `OperationRetention`, up to one day. PostgreSQL then keeps the outcome of each write for that long.
 
+After such a long absence a new write through a child can end with an error of a similar name. The child had given
+it an ID that was already too old when the standby came back. Do not take one for the other:
+
+| You get | What it means | What to do |
+| --- | --- | --- |
+| `Expired` from a lookup, or the error `OperationExpired` from a repeat with `repeatOf` | The earlier write may have run or not. | Read the data first, and only then decide whether to write again. |
+| The error `OperationExpired` from a new write through a child | This write never executed. | Send it again as a new write. |
+
 To notice it, read `GetLocalStatus()` on the master: `State` is `Ready` and `Reason` is `StoreNotConfirming`
 until PostgreSQL confirms again. An idle master notices within about a minute that the standby is away, because
 a durable master writes to its store once a minute by itself. The exception of a refused write says that the

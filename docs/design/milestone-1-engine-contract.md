@@ -2279,9 +2279,9 @@ read are taken as the table says.
 | An enumeration or a search, at a later step | Closed ODE > Faulted U > its load has ended U |
 | A read inside the protection that waits for a publication in progress | Faulted U > cancelled OCE. Closed is no condition: the close waits for the read and for that publication |
 | Write of a master, at the call, and a batch whose parts the close let go of | cancelled OCE > Closed ODE (the barrier refuses, or `ExecuteAsync` finds no parts) |
-| Write of a master, inside the barrier, before dispatch | Faulted U > cancelled OCE > another history `HistoryMismatch`. For a durable call waiting for admission capacity, see the next row. Otherwise the close waits for the write. A fault ends every write admitted and not handed to storage with U |
-| Write of a master, waiting for durable admission capacity | Closed U > Faulted U > cancelled OCE > admission timeout U. Recheck the lifecycle on wake before starting the attempt. Already admitted writes drain during close. |
-| Write of a master, dispatched | Its own fate. A fault decides by the write path: a write published before it has its result; the write that failed, and those handed to storage with it or after it, get IO |
+| Write of a master, inside the barrier, before dispatch | Faulted U > cancelled OCE > another history `HistoryMismatch`. For a durable call waiting for admission capacity, see the next row. Otherwise the close waits for the write. A fault ends every write admitted and not handed to storage with U, and so does the end of a window in which the store did not confirm, which leaves the master Ready |
+| Write of a master, waiting for durable admission capacity | Closed U > Faulted U > cancelled OCE > end of a window in which the store did not confirm U > admission timeout U. Recheck the lifecycle on wake before starting the attempt. Already admitted writes drain during close. |
+| Write of a master, dispatched | Its own fate. A fault decides by the write path: a write published before it has its result; the write that failed, and those handed to storage with it or after it, get IO. The end of a window in which the store did not confirm gives IO to a write that may be in the store, and the settlement no second answer; U to one that is not |
 | Write of a child, at the call | cancelled OCE > Closed ODE > Faulted or not Ready U > another history `HistoryMismatch` > no master, U not executed > memory, `WriteRejected` |
 | Write of a child, queued | Closed U > Faulted U > cancelled OCE > end of its connection U > expiry U. Whoever removes it reads the lifecycle and token there. The master never executes it. |
 | Write of a child, taken by the sender | The token no longer decides. At expiry, close or loss, an unanswered call gives U with proof of non-execution (including timely `Closed`), otherwise IO. |
@@ -2648,11 +2648,13 @@ the store confirms:
 - Each write that waits at that moment is refused with `Unavailable` and never runs later, whatever it
   waits for: a place among the admitted writes, the reserve of a delete, a generation, its lookup, memory,
   a read or another write. A write that has just come can therefore wait anything from nothing to a whole
-  window.
+  window; longer only when the store confirms and stops again at once, because the next transaction of the
+  master then has a window of its own. A request of a child that still waits for memory for its input is no
+  write yet and ends by its own deadline.
 - A group that may have committed is told and kept (`Writes.ToldGroup`). Telling: each caller gets
   `IndeterminateOutcome`, once. Letting go comes only with the settlement. Until then the group is
-  unpublished and holds its place in the order of its entities, its memory, its inputs, its IDs and the
-  [advisory locks](../decisions/advisory-locks.md#release-uncertain-writes-and-loss) of its callers.
+  unpublished and holds its place in the order of its entities, its memory, its inputs with their charge, its
+  IDs and the [advisory locks](../decisions/advisory-locks.md#release-uncertain-writes-and-loss) of its callers.
 - The master settles that group before anything else of its own goes to the store: it holds the turn over
   the windows that follow, takes the store back and asks whether the first receipt of the group is there.
   There: the group is published once, in its place and as it was sent, to the children too. Absent: it is
@@ -2669,9 +2671,15 @@ the store confirms:
   may have run. A status by ID is `Unknown` until the settlement.
 - The check of the leadership does not hold the turn for a window: it ends at the first answer that the
   store does not confirm and asks again at its next interval. It refuses no write.
-- A generation that became due during the absence is rotated right after the settlement, or after the
-  confirmation if there was nothing to settle, so that a child, which gives its writes the generation it was
-  told last, does not get its first ones refused as expired.
+- A generation that became due during the absence is rotated as soon as the store confirms and nothing is left
+  to settle, whichever call found the store back: the confirmation ends the wait of the rotation
+  (`DurableStore.WaitForRotationAsync`), which takes its turn behind the told group, and the children are told
+  at once.
+- A child gives a new write the generation it was told last, which is over after an absence of about
+  `OperationRetention` or longer. So a new write of a child that waited at the master when the store came back,
+  or comes before the child has the new generation, is refused with `OperationExpired`: it never executed, and
+  the caller submits it as a new write. This lasts no longer than the child needs to learn the new generation,
+  since the commit that saves the expiry of the first such write rotates the generation too.
 - A close ends the window at once. The told group then stays in doubt, and its receipt decides after a
   reopen.
 

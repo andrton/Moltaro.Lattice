@@ -225,9 +225,10 @@ public enum LatticeErrorEnum
     /// The master can no longer accept this ID. The attempt had no effect, but a previous
     /// attempt may have committed. Reconcile before deciding whether to make a new write. A new
     /// write, submitted without an ID to repeat, can get this too when it reaches the master after
-    /// the window of its new ID, as a write through a child can: unless that ID was repeated
-    /// elsewhere, nothing executed it. Submit it again as a new write, and widen
-    /// <see cref="LatticeDatabaseOptions.OperationRetention"/> if this recurs.
+    /// the window of its new ID, as a write through a child can, also when the store confirmed
+    /// nothing for that long: unless that ID was repeated elsewhere, nothing executed it. Submit
+    /// it again as a new write, and widen <see cref="LatticeDatabaseOptions.OperationRetention"/>
+    /// if this recurs.
     /// </summary>
     OperationExpired = 17,
 

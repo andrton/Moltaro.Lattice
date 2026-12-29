@@ -161,7 +161,7 @@ before your next read.
 | `SynchronizationTimeout` with `CommittedPosition` | The master committed. Do not repeat the write. Wait for that position on a node of the same history before reading. |
 | `OperationConflict` | The repeat differs from the original request. Check the inputs kept for this ID. |
 | `OperationExpired` or `HistoryMismatch` on repeat | The ID cannot be used here. Reconcile what happened before deciding on a new write. |
-| `OperationExpired` on a new write | The write reached the master after the window of its new ID, as a write through a child can, and did not run unless the ID was repeated elsewhere. Submit it again as a new write; if this recurs, widen `OperationRetention` ([writes through a child](#writes-through-a-child)). |
+| `OperationExpired` on a new write | The write reached the master after the window of its new ID, as a write through a child can, also after a [long absence of the standby](hosting.md#keeping-data-in-postgresql), and did not run unless the ID was repeated elsewhere. Submit it again as a new write; if this recurs, widen `OperationRetention` ([writes through a child](#writes-through-a-child)). |
 | `HistoryMismatch` on a new write | While the call was under way, the child loaded another database, for example because a `MemoryOnly` master was opened again. The write did not run. Read what the database holds now, and submit it as a new write if you still want it. |
 
 ### When a write is `Unavailable`

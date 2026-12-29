@@ -229,8 +229,11 @@ name taken until it knows whether PostgreSQL has the write:
 - Nobody else gets the lock for as long as the standby is away, also if the holder was a child that has lost
   its connection meanwhile. A request for it ends as for any lock that is taken: with `null` or
   `LockAcquisitionTimeout`.
-- A holder that has no such write is not affected. But a write in doubt counts for every lock that
-  was taken over the same connection, or on the master itself.
+- A holder that has no such write keeps its lock. But a write in doubt counts for every lock that
+  was taken over the same connection, or on the master itself: disposing any of them waits as above.
+- On a child, a lock can be lost because of another one. If a holder on the same child disposes its handle
+  meanwhile and that takes longer than `SlowPeerTimeout`, the child disconnects and loses every lock it
+  holds. The `LockLostToken` of each holder signals it.
 
 You have nothing to release. Once the standby is back or taken out, the master settles the write and hands
 the lock on. The new holder then reads the outcome of that write, whatever it is.

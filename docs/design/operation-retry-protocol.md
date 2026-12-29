@@ -75,7 +75,9 @@ a write that reaches the master after the window of its generation is
 refused as expired and never executed. A child that loads takes the
 generation of its LoadEnd and learns of later ones once it follows, so
 after a build of its indexes of about the window its first writes are
-refused in that way until it has caught up. A window change closes earlier
+refused in that way until it has caught up. So are those a child sends around the
+moment at which a store that confirmed nothing for about the window confirms
+again. A window change closes earlier
 generations for new work; each generation keeps the window it began
 with. Keep evidence through generation
 close and settlement even for a shorter retention window. Use a
@@ -299,8 +301,11 @@ As built (`Engine/Writes/AdmissionState.cs`, `DurableStore`, `WriteCoordinator.D
 - The master rotates a generation as its own work when it is due, one generation
   duration after its start, whatever `LeadershipCheckInterval` is, and a write rotates
   one before it issues an ID. A rotation that does not commit is tried again a
-  generation duration later. The delivery to a child and its load read only the
-  generation confirmed last, so a store that is away or refuses the advance never holds
+  generation duration later, or as soon as a call confirms the leadership with the
+  rotation still due, as after a store that was away
+  ([engine contract](milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary)).
+  The children are told of a new generation at once. The delivery to a child and its load
+  read only the generation confirmed last, so a store that is away or refuses the advance never holds
   up a heartbeat, and an idle child holds a generation the master still admits.
   A MemoryOnly master has no store: a maintenance turn, every 16 ms, and each write
   advance a due generation whenever the writes lock is free, and so does a sender at

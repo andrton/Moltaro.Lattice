@@ -542,7 +542,8 @@ waited in a chain or in the deferred list is ended instead of being prepared whe
 comes (`Start`); either way the next write of its entity starts in the same hold, and the
 work item finds the write ended and does nothing. A write whose resolution waits for reads
 looks at its token in that wait itself. From the dispatch on the token is not looked at,
-and the call returns the real outcome.
+and the call returns the real outcome, or `IndeterminateOutcome` when the master could not
+learn it in time.
 
 ### The refusal
 
@@ -713,6 +714,9 @@ part. Submission hashes the normalized keys for the table.
   completes, which waits for nothing that waits for it; a fault ends it (exception X6).
 - The wait for the reads that hold retired memory has no timeout and has the token; a read
   leaves within one step (exception X6).
+- On a Durable master a window in which the store answered and did not confirm ends every
+  one of these waits but the first, with `Unavailable`, and the write never runs
+  ([engine contract](milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary)).
 
 ### What a write allocates
 
@@ -726,9 +730,10 @@ at once adds the task of its completion.
 
 A write batch adds, for its call, the array of its members (`BatchMember[]`), which holds
 the roots encoded when they were added, and the set of its entities
-(`Entities.BatchEntities`), outside the lock; for its preparation, once for the batch and
-used again by each try, the array of its changes (`PreparedWrite.BatchChanges`); and, when
-other writes can prepare beside it, its sorted claims (`Entities.UniqueClaims`).
+(`Entities.BatchEntities`), which also names the charge of its input, outside the lock; for
+its preparation, once for the batch and used again by each try, the array of its changes
+(`PreparedWrite.BatchChanges`); and, when other writes can prepare beside it, its sorted
+claims (`Entities.UniqueClaims`).
 A waiting batch also has one pair of admission links per member until it leaves
 the index. The record releases its inputs and prepared state when the outcome is
 decided (`PendingWrite.LetGoOfInputs`). A caller may keep the task and its source
@@ -753,6 +758,14 @@ and the close scopes. Never schedule a second callback or choose a
 replacement context for application code. A stopped dispatcher can
 still prevent its own caller from resuming. Failures before settlement
 and repeated completion are engine errors.
+
+A dispatcher whose `Post` blocks holds up more than its own caller. The thread that gives
+the outcome waits in it, and with it the other outcomes of that thread; on a Durable master
+this is the publishing thread, which has left the store by then. While the store does not
+confirm, the callers of a told group and the writes refused at the end of a window have
+their answers under the turn of the store, because nothing else may be sent before the group
+is settled. A dispatcher that blocks there also holds up the settlement, the check of the
+leadership and the answers of all others.
 
 ### Children
 
