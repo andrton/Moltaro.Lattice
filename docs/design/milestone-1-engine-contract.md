@@ -2674,24 +2674,37 @@ discarded.
 
 1. The advisory lock, which proves that the server process of every earlier connection has ended.
    A process that waits for a synchronous standby does not notice that its client is gone and keeps
-   the lock. When the lock is held and the leadership number is still the session's own, the provider
-   ends the process of its own that held the lock last, and the engine asks again. It knows that
-   process by its ID and its start time: an ID alone comes again, after a restart or on a promoted
-   standby, and could name another master that is opening.
-2. The leadership number and the counters, in a statement of their own, whose snapshot follows the
-   lock. They tell whether another master has the store or the store lost something.
-3. A commit that changes nothing, under the check of the leadership. It lies in the log behind
+   the lock. When the lock is held and no other master has the store by step 2, the provider ends the
+   process of its own that held the lock last, and the engine asks again. It knows that process by its
+   ID and its start time: an ID alone comes again, after a restart or on a promoted standby, and could
+   name another master that is opening.
+2. The leadership number, read with the counters in a statement of its own, whose snapshot follows the
+   lock. Its high half counts the opens of the store; its low half is random and orders nothing. A later
+   count, or the same count with another low half, is another master, and the leadership is lost at once.
+3. A commit that changes no value, under the check of the number just read. It lies in the log behind
    everything the session sent, so once PostgreSQL has confirmed it, a synchronous standby holds all of
    that too. When it finds another leadership number, the leadership is lost. When it is not confirmed,
-   or PostgreSQL refuses it, as on a full disk, the connection is dropped and the outcome is unknown.
+   because the wait for the standby or the connection ended, or when PostgreSQL refuses it, as on a full
+   disk, the connection is dropped and the outcome is unknown.
+4. The comparison of the number and the counters with what the session saw confirmed. When the store has
+   less, or an earlier count of opens, it lost something, and the leadership is lost.
 
-Only then is the connection the session's own, and only then does the session take over the counters
+The comparison comes last because a server is believed only once it has confirmed, when it says "lost" as
+well as when it says "held". An old primary that is started again beside the promoted standby can have
+fewer commits, or can lack the last open. While it waits for a standby that nobody runs, it must not end a
+master whose store is whole on the promoted server. The commit of step 3 changes no value, so it harms no
+store that turns out to have lost something.
+
+One case remains: an open that was refused on the old primary because no standby confirmed it has still
+advanced the number there. That number is a later one, so the server ends the leadership of a master that
+meets it.
+
+Only after step 4 is the connection the session's own, and only then does the session take over the counters
 it read. So while that connection is open, no commit sent before it is in doubt, and every receipt
 read over it is on the synchronous standby. The commit runs on every new connection, also when nothing
-is in doubt, because equal counters do not prove equal contents: an old primary that is started again
-beside the promoted standby can have counted as many commits, of other writes. While a synchronous
-standby is required there, none confirms, and the session does not lead. Without one nothing tells the
-two apart.
+is in doubt, because equal counters do not prove equal contents: that old primary can also have counted
+as many commits, of other writes. While a synchronous standby is required there, none confirms, and the
+session does not lead. Without one nothing tells the two apart.
 
 The provider refuses a server in recovery with `Unavailable` wherever it makes a connection. Such a
 server answers reads and gives the lock, and may not show everything it has received: a receipt missing
@@ -2700,8 +2713,8 @@ there proves nothing.
 An open leads only once each of its commits is confirmed; otherwise it fails with `Unavailable`. When
 its own token fired while a commit waited, the open of the provider ends as cancelled, and the engine
 tells an open that ran out of time as `Unavailable`. Both name the standby that may be away, the engine
-by the inner exception. A new
-connection of the base counts only once the transaction by which it advances the count is confirmed.
+by the inner exception. A new connection of the base counts only once the transaction by which it
+advances the count is confirmed.
 
 The provider sends every command without a command timeout of the driver, which counts from
 the send of a group that gets no reply before its end; the token of the engine bounds each

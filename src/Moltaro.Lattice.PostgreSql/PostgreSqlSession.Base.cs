@@ -381,8 +381,9 @@ internal sealed partial class PostgreSqlSession
         }
         catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.DuplicateTable)
         {
-            // An earlier creation committed and its reply was lost. The transaction is aborted, so this one fails as
-            // any other; the next begins after this partition.
+            // An earlier creation committed and its reply was lost. It is as durable as a confirmed one: the count of this
+            // connection was confirmed after it, so it lies behind it in the log. The transaction is aborted, so this one
+            // fails as any other; the next begins after this partition.
             AddPartition(lower);
             throw;
         }

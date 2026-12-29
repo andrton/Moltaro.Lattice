@@ -187,7 +187,7 @@ internal sealed class StoreConnection : IAsyncDisposable
         cause is LatticeException { Error: LatticeErrorEnum.IndeterminateOutcome } unconfirmed
             ? unconfirmed
             : new(LatticeErrorEnum.IndeterminateOutcome,
-                "PostgreSQL did not confirm a commit. A synchronous standby that it waits for may be away.", cause);
+                "PostgreSQL did not confirm a commit. If it waits for a synchronous standby, that standby may be away.", cause);
 
     private async Task EndChangeAsync(Task change)
     {

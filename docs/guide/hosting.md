@@ -163,8 +163,8 @@ certain to be on only one of the two, so promote the one that has received more:
 `PersistenceRecoveryTimeout`, 30 seconds by default, the waiting writes complete and you have
 nothing to do. Otherwise the master ends as with a server that cannot be reached, although the
 server answers: a write that may have committed gets `IndeterminateOutcome`, every other waiting
-write gets `Unavailable`, and the master becomes Faulted. An idle master notices nothing until the
-next write, or until its connection ends and it has to take its store back.
+write gets `Unavailable`, and the master becomes Faulted. An idle master notices it too, within about a
+minute, because a durable master writes to its store once a minute by itself.
 
 Do not restart or deploy a master meanwhile, because no open succeeds: it fails with
 `Unavailable`, and the exception or its inner exception says that a synchronous standby may be
@@ -187,9 +187,18 @@ goes silent, as after a power loss, keeps the master from the promoted one: the 
 on the silent server and try the next before `PersistenceAttemptTimeout`, five seconds by default,
 ends the attempt. Otherwise the master becomes Faulted although the promotion was quick.
 
+The promoted server must not wait for a standby that nobody runs. A base backup, from which a standby is
+made, also copies what `ALTER SYSTEM` wrote, `synchronous_standby_names` included. The promoted server
+would then confirm no write, and no master could lead there. So before the promotion or right after it,
+empty that setting there and reload the configuration, or attach a standby that it names.
+
 Before the old server runs again, rebuild it as a standby of the new one. Started as it was, beside the
 promoted one, it still calls itself the primary. While it names a standby in
-`synchronous_standby_names` and none confirms, no master opens a store there or takes one back.
+`synchronous_standby_names` and none confirms, no master opens a store there or takes one back. The
+master of the promoted server can still meet it when it has to connect again. It then tries until
+`PersistenceRecoveryTimeout` is over: stop the old server before that, and the master goes on with the
+promoted one. But if another master has only tried to open the store on the old server, although that
+open failed, the master that meets it becomes Faulted at once.
 
 **Known limit:** without a standby that it has to wait for, nothing keeps a master off such an old
 primary. A master that opens the store there gets it without the writes made since the promotion. One

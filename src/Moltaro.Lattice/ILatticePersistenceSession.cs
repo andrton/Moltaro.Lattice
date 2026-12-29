@@ -305,20 +305,27 @@ public interface ILatticePersistenceSession
     /// durably as a confirmed commit. Refuse a server that only follows another one, with
     /// <see cref="LatticeErrorEnum.Unavailable"/>.
     /// </para>
+    /// <para>
+    /// The same commit comes before the answer that the store lost something: that old primary can
+    /// also have fewer commits, or lack the open of this session, while the promoted standby lost
+    /// nothing. Only another master that opened the store after this session, or in its place, is
+    /// told without it.
+    /// </para>
     /// </remarks>
     /// <param name="cancellationToken">Bounds this attempt.</param>
     /// <returns>
     /// True when the session leads the store. False when another master has advanced the
-    /// leadership number, or when the store lost a commit or a transaction of the base this
-    /// session saw confirmed, as after a failover to a standby that had not received it: the
-    /// session can never lead again.
+    /// leadership number, or when the store confirmed that commit and lost the open of this
+    /// session, a commit or a transaction of the base it saw confirmed, as after a failover to a
+    /// standby that had not received it: the session can never lead again.
     /// </returns>
     /// <exception cref="LatticeException">
     /// <see cref="LatticeErrorEnum.Unavailable"/> when the store cannot be reached or another
     /// connection still holds the leadership, so that a later attempt may succeed.
-    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> when the store answers and is still this
-    /// session's own, and did not confirm that commit: a synchronous standby is away, the store
-    /// refused the commit, or the attempt was cancelled during it. A later attempt may succeed.
+    /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/> when the store answers, no other master
+    /// has it, and it did not confirm that commit: a synchronous standby is away, the store refused
+    /// the commit, or the connection was lost or the attempt cancelled during it. A later attempt
+    /// may succeed.
     /// </exception>
     /// <exception cref="OperationCanceledException">The attempt was cancelled before that commit was sent.</exception>
     ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken);

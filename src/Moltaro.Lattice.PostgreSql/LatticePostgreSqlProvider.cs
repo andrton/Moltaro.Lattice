@@ -147,13 +147,15 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                 await ReleaseAsync(connection, cancellationToken).ConfigureAwait(false);
             }
 
-            // A commit in doubt is a failed open: no write of the application is in question, and the open can be repeated.
+            // Passes unchanged: what the engine refused, a cancellation, and what already says why the open failed.
             var unconfirmed = error is LatticeException { Error: LatticeErrorEnum.IndeterminateOutcome };
-            if (!unconfirmed && error is LatticeException or OperationCanceledException || ReferenceEquals(error, refusal))
+            var told = error is OperationCanceledException || (error is LatticeException && !unconfirmed);
+            if (told || ReferenceEquals(error, refusal))
             {
                 throw;
             }
 
+            // A commit in doubt is a failed open: no write of the application is in question, and the open can be repeated.
             var reason = $"Could not open the PostgreSQL store '{_schemaName}'.";
             var cause = error;
             if (unconfirmed)
@@ -181,7 +183,6 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             }
         }
     }
-
 
     // The store of an open that failed is free when the open returns, as after a close, while the connection still answers.
     // Its transaction ends first: it may hold the row of the leadership. Once the open is cancelled or out of time,
