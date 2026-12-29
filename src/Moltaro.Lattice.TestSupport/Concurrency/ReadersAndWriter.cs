@@ -28,6 +28,8 @@ internal static class ReadersAndWriter
                 throw new TimeoutException("The readers did not start within a minute.");
             }
 
+            // Writes that each complete at once stay on this thread. A write that has waited goes on on the pool, and to
+            // block this thread meanwhile would not bring it back.
             await OwnThread.Run(write);
         }
         finally
