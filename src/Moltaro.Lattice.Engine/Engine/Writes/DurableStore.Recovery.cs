@@ -41,6 +41,14 @@ internal sealed partial class DurableStore
         {
             var leads = await AttemptAsync(session.ConfirmLeadershipAsync, window).ConfigureAwait(false);
             _unconfirmed = null;
+
+            // Whichever call finds the store back. The rotation then waits for the turn, so behind a group that is settled in
+            // this one. Only the turn releases, so there is room.
+            if (leads && RotationDue && _rotation.CurrentCount == 0)
+            {
+                _rotation.Release();
+            }
+
             return leads;
         }
         catch (LatticeException answer) when (answer.Error == LatticeErrorEnum.IndeterminateOutcome)
@@ -55,8 +63,7 @@ internal sealed partial class DurableStore
     // when the window ended and the store still does not confirm. Throws once the store has ended.
     public async ValueTask<bool?> SettleAsync(UnsettledGroupException unsettled)
     {
-        var recovery = unsettled.Recovery;
-        recovery.BeginNext();
+        using var recovery = new StoreRecovery(recoveryWait, leadershipTime, goesOn: true);
         while (await RecoverAsync(recovery, uncertain: true).ConfigureAwait(false))
         {
             try
@@ -78,31 +85,10 @@ internal sealed partial class DurableStore
         return null;
     }
 
-    // Under the turn, once the store confirms again and nothing of the master is left to settle. A child gives a new write
-    // the generation it was told last, which a long absence leaves behind: a due one is rotated now and not a generation
-    // duration later, true then. When that fails, the next time of the rotation does it; throws once the store has ended.
-    public async ValueTask<bool> RotateAfterAbsenceAsync()
-    {
-        if (!RotationDue)
-        {
-            return false;
-        }
-
-        try
-        {
-            await AdvanceAsync(Now).ConfigureAwait(false);
-            return true;
-        }
-        catch (Exception) when (!_ended)
-        {
-            return false;
-        }
-    }
-
     // Under the turn, for the check of the leadership: returns while this session leads, also after taking the leadership
     // back, and at the first answer that the store does not confirm, since writes wait for the turn; throws when the store
-    // has ended or the turn was not had in time. True when it rotated the generation (RotateAfterAbsenceAsync).
-    public async ValueTask<bool> CheckLeadershipAsync()
+    // has ended or the turn was not had in time.
+    public async ValueTask CheckLeadershipAsync()
     {
         await _turn.EnterAsync(leadershipTime, closing).ConfigureAwait(false);
 
@@ -110,13 +96,11 @@ internal sealed partial class DurableStore
         {
             if (_ended)
             {
-                return false;
+                return;
             }
 
             using var recovery = new StoreRecovery(recoveryWait, leadershipTime);
-            var wasAway = IsNotConfirming;
-            var leads = await RecoverAsync(recovery, uncertain: false, isCheck: true).ConfigureAwait(false);
-            return leads && wasAway && await RotateAfterAbsenceAsync().ConfigureAwait(false);
+            await RecoverAsync(recovery, uncertain: false, isCheck: true).ConfigureAwait(false);
         }
         finally
         {

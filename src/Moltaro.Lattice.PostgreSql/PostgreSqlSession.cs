@@ -33,7 +33,8 @@ internal sealed partial class PostgreSqlSession(
     // The server processes of this session that may hold its lock: that of the connection it leads with, and those of later
     // ones that were given the lock, or did not hear the answer, and were not gone on with. A server that does not know one of
     // them says nothing about it, since another server can be asked in between, as an old primary beside the promoted standby.
-    // No limit: an entry is a few bytes, and each attempt adds one at most until the store confirms again.
+    // No limit: until the store confirms again each attempt adds one entry of 24 bytes at most, which with the default
+    // timeouts and a standby that stays away is one about every 6 seconds, 14,400 or 350 KB a day.
     private readonly List<(int Id, DateTime? Started)> _processes = [connection.Process];
 
     public ReadOnlyMemory<byte> Catalog { get; } = catalog;

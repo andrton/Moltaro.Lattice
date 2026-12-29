@@ -553,8 +553,10 @@ internal sealed class OperationReceipts
         { OperationId = id };
     }
 
+    // A forwarded write does not say whether it repeats an ID, so the text serves a new write and a repeat.
     public static LatticeException Expired(LatticeOperationId id) => new(LatticeErrorEnum.OperationExpired,
-        "This operation ID is no longer valid for execution. Reconcile the original outcome.")
+        "The ID of this call is too old to be accepted, so the call never executed. If it was a new write, send it again as a new write. " +
+        "If it repeated an ID, an earlier call may have run: read the data before you decide on a new write.")
     { OperationId = id };
 
     // A write that ends without its place leaves no receipt, as a write refused before admission.

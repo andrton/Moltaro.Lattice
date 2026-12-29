@@ -32,6 +32,10 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     // under the turn.
     private volatile Exception? _unconfirmed;
 
+    // Released under the turn when the store confirms and a rotation is due, which a store that was away has refused: the
+    // rotation then does not wait for its next time (WaitForRotationAsync).
+    private readonly SemaphoreSlim _rotation = new(0, 1);
+
     // Set once a window ended without an answer of the store (StoreRecovery), the close began during a recovery, or
     // another master has taken the store: the master faults, and nothing is sent to the store any more.
     public bool Ended => _ended;
@@ -181,14 +185,14 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
             if (!await RecoverAsync(recovery, uncertain: false).ConfigureAwait(false))
             {
-                throw NotConfirmingFailure.OfNewCall(recovery.Reason);
+                throw new NotConfirmedException(recovery.Reason);
             }
         }
     }
 
     // Under the turn: commits the transaction, through a recovery when it fails (see the class). A definite
-    // failure is thrown as the session gave it, and Unavailable when the window ended, the store does not confirm and
-    // nothing can be in it. UnsettledGroupException for a group that can be in it. Once the store has ended,
+    // failure is thrown as the session gave it, and NotConfirmedException when the window ended, the store does not confirm
+    // and nothing can be in it. UnsettledGroupException for a group that can be in it. Once the store has ended,
     // IndeterminateOutcome when the transaction may have committed, otherwise Unavailable.
     public async ValueTask<ulong> CommitAsync(AdmissionState state, long lastRoot,
         ReadOnlyMemory<LatticePersistenceDecision> decisions)
@@ -258,8 +262,8 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
                     if (!await RecoverAsync(recovery, uncertain).ConfigureAwait(false))
                     {
                         throw settles
-                            ? new UnsettledGroupException(state, FirstOf(decisions), recovery)
-                            : NotConfirmingFailure.OfNewCall(recovery.Reason);
+                            ? new UnsettledGroupException(state, FirstOf(decisions), recovery.Reason)
+                            : new NotConfirmedException(recovery.Reason);
                     }
 
                     step = settles ? StoreStepEnum.Settle : StoreStepEnum.Send;
@@ -283,14 +287,18 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     public ValueTask<bool> WaitForCheckAsync() => WaitAsync(interval, leadershipTime);
 
     // For the rotation of the master's own work: waits until the current generation is due by the UTC clock, or a
-    // generation duration when it is due already or not within one; false once the close has begun. The clock, not
-    // Now, which stands still while the clock is behind the confirmed floor; the bound measures again a clock that is
-    // far behind or is corrected.
-    public ValueTask<bool> WaitForRotationAsync()
+    // generation duration when it is due already or not within one, and no longer than until the store confirms with a
+    // rotation due (ConfirmAsync); false once the close has begun. The clock, not Now, which stands still while the clock
+    // is behind the confirmed floor; the bound measures again a clock that is far behind or is corrected.
+    public async ValueTask<bool> WaitForRotationAsync()
     {
         var left = _state.UntilDue(time.GetUtcNow().UtcTicks);
         var period = WriteCoordinator.GenerationDuration;
-        return WaitAsync(left > 0 && left < period.Ticks ? TimeSpan.FromTicks(left) : period, time);
+        var delay = left > 0 && left < period.Ticks ? TimeSpan.FromTicks(left) : period;
+        using var timer = new CancellationTokenSource(PeerDeadline.TimerDelay(delay), time);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(closing, timer.Token);
+        await _rotation.WaitAsync(either.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        return !closing.IsCancellationRequested;
     }
 
     // For the retirement of the master's own work: waits a generation duration; false once the close has begun.
@@ -376,7 +384,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
             if (!await RecoverAsync(recovery, uncertain: false).ConfigureAwait(false))
             {
-                throw NotConfirmingFailure.OfRepeat(recovery.Reason);
+                throw new NotConfirmedException(recovery.Reason);
             }
         }
     }
@@ -490,19 +498,16 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
             return new OperationCanceledException(token);
         }
 
-        return EndsWindow(error) ? NotConfirmingFailure.OfRepeat(_unconfirmed) : StorageFailure(error, dispatched: false);
+        return error is NotConfirmedException ? NotConfirmingFailure.OfRepeat(error.InnerException) : StorageFailure(error, dispatched: false);
     }
 
-    // Under the turn: whether the failure is the end of a window in which the store did not confirm.
-    private bool EndsWindow(Exception error) => _unconfirmed is { } answer && ReferenceEquals(error.InnerException, answer);
-
-    // Under the turn. Before storage dispatch a failure has no effect. Once a mutation was
+    // Before storage dispatch a failure has no effect. Once a mutation was
     // handed over, only the provider can certify a rollback.
     public LatticeException StorageFailure(Exception error, bool dispatched)
     {
-        if (EndsWindow(error))
+        if (error is NotConfirmedException)
         {
-            return NotConfirmingFailure.OfNewCall(_unconfirmed);
+            return NotConfirmingFailure.OfNewCall(error.InnerException);
         }
 
         return dispatched && !Definite(error)

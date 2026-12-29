@@ -3,10 +3,10 @@ using Moltaro.Lattice.Storage;
 namespace Moltaro.Lattice.Engine.Writes;
 
 // The window of one call of DurableStore: the storage recovery wait from the first failure of the store, not extended by a
-// later one. AskAsync is the one place that decides how a window ends. A group whose callers were told goes from one window
-// to the next (BeginNext). Used by one call at a time, under the turn of the session
+// later one. AskAsync is the one place that decides how a window ends. A group whose callers were told has one window
+// after another, of which each but the first goes on (goesOn). Used by one call at a time, under the turn of the session
 // (docs/design/milestone-1-engine-contract.md, "How a failure of the store ends").
-internal sealed class StoreRecovery(TimeSpan wait, TimeProvider time) : IDisposable
+internal sealed class StoreRecovery(TimeSpan wait, TimeProvider time, bool goesOn = false) : IDisposable
 {
     // The first pause and the longest. The longest bounds how late a store that has come back is noticed; a
     // shorter one only adds attempts.
@@ -36,14 +36,6 @@ internal sealed class StoreRecovery(TimeSpan wait, TimeProvider time) : IDisposa
         }
     }
 
-    // The next window, right after one has ended. Its first pause goes on from the last one, so that a store that does not
-    // confirm for hours is asked no more often, but leaves half of the window for the question.
-    public void BeginNext()
-    {
-        var pause = _window!.Pause;
-        _window.Deadline.Dispose();
-        _window = new Window(new CancellationTokenSource(wait, time)) { Pause = TimeSpan.FromTicks(Math.Min(pause.Ticks, wait.Ticks / 2)) };
-    }
 
     // Asks whether the session leads until it does or the window ends, with a pause between two questions, doubled each
     // time. With untilAnAnswer the first answer that the store does not confirm ends the window as well.
@@ -93,21 +85,26 @@ internal sealed class StoreRecovery(TimeSpan wait, TimeProvider time) : IDisposa
 
     public void Dispose() => _window?.Deadline.Dispose();
 
-    private Window Begin() => _window ??= new Window(new CancellationTokenSource(wait, time));
+    private Window Begin() => _window ??= new Window(new CancellationTokenSource(wait, time), PauseAtFirst());
 
-    private sealed class Window(CancellationTokenSource deadline)
+    // None before the first question of all. A window that goes on begins with the longest pause, so that a store that does
+    // not confirm for hours is asked no more often, but leaves half of a short window for the question.
+    private TimeSpan PauseAtFirst() => goesOn ? TimeSpan.FromTicks(Math.Min(LastPause.Ticks, wait.Ticks / 2)) : TimeSpan.Zero;
+
+    private sealed class Window(CancellationTokenSource deadline, TimeSpan pause)
     {
+        private TimeSpan _pause = pause;
+
         public CancellationTokenSource Deadline => deadline;
-        public TimeSpan Pause { get; set; }
         public Exception? Failure { get; set; }
         public Exception? Answer { get; set; }
 
-        // The pause before the next question, none before the first one of all.
+        // The pause before the next question.
         public TimeSpan NextPause()
         {
-            var pause = Pause;
-            Pause = pause == TimeSpan.Zero ? FirstPause : TimeSpan.FromTicks(Math.Min(pause.Ticks * 2, LastPause.Ticks));
-            return pause;
+            var next = _pause;
+            _pause = next == TimeSpan.Zero ? FirstPause : TimeSpan.FromTicks(Math.Min(next.Ticks * 2, LastPause.Ticks));
+            return next;
         }
     }
 }

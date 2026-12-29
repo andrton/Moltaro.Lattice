@@ -43,10 +43,10 @@ internal sealed partial class WriteCoordinator
         ToldGroup told;
         lock (_writes)
         {
-            told = new ToldGroup(_group.Writes);
+            told = new ToldGroup(_group.Writes, store.Arena.Budget);
         }
 
-        told.Tell(unsettled.InnerException!, _uncertainJoin);
+        told.Tell(unsettled.InnerException, _uncertainJoin);
         var hold = default(Hold);
         var wake = false;
         try
@@ -92,34 +92,5 @@ internal sealed partial class WriteCoordinator
         told.TakeFrom(ref hold.Ended);
         CarryOutDecisions(ref hold);
         told.LetGo();
-        unsettled.Recovery.Dispose();
-        await RotateAfterAbsenceAsync(store).ConfigureAwait(false);
-    }
-
-    // Under the turn, with nothing left to settle: the children learn the generation their next write may carry at once.
-    private async ValueTask RotateAfterAbsenceAsync(DurableStore store)
-    {
-        if (store.Ended || _lifecycle.Read().IsFaulted)
-        {
-            return;
-        }
-
-        try
-        {
-            if (await store.RotateAfterAbsenceAsync().ConfigureAwait(false))
-            {
-                _delivery.Wake();
-            }
-        }
-        catch (Exception) when (store.Ended)
-        {
-            var hold = default(Hold);
-            lock (_writes)
-            {
-                FaultStore(ref hold);
-            }
-
-            CarryOutDecisions(ref hold);
-        }
     }
 }

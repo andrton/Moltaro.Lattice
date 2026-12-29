@@ -167,8 +167,9 @@ internal sealed partial class WriteCoordinator
 
     // Attach once after replay and before listening. Writes protects the
     // active attempts and the dispatch flag. Leave the session before
-    // notifying callers, including one with a custom dispatcher; not those told or refused while the store does not
-    // confirm, since nothing else of this master may be sent before its group is settled (SettleAsync).
+    // notifying callers, including one with a custom dispatcher. Those told or refused while the store does not confirm
+    // are notified under the turn, since nothing else may be sent before the group is settled (SettleAsync): a dispatcher
+    // that blocks then holds up the settlement and everything else that needs the store.
     private DurableStore? _store;
     private bool _running;
 
@@ -302,10 +303,12 @@ internal sealed partial class WriteCoordinator
     // (docs/design/write-path.md, "A write batch"). The refusals of SubmitAsync, in the task: for the batch as
     // a whole, WriteRejected with Limit Memory for a batch the memory budget cannot hold; for a member, its
     // refusal with the place of the member in LatticeException.OperationIndex. ArgumentException at the call
-    // when two members are of one entity, which the batch of the core never submits.
-    public ValueTask<LatticeWriteResult> SubmitBatchAsync(BatchMember[] members, LatticeOperationId repeatOf, CancellationToken cancellationToken)
+    // when two members are of one entity, which the batch of the core never submits. The charge is the batch's, which
+    // returns it when its call ends; a told group takes it over (ToldGroup).
+    public ValueTask<LatticeWriteResult> SubmitBatchAsync(BatchMember[] members, BatchInputCharge charge, LatticeOperationId repeatOf,
+        CancellationToken cancellationToken)
     {
-        var keys = new BatchEntities(members.Length);
+        var keys = new BatchEntities(members.Length, charge);
 
         foreach (ref readonly var member in members.AsSpan())
         {

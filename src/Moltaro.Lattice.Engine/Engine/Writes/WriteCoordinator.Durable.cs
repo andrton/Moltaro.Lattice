@@ -433,10 +433,7 @@ internal sealed partial class WriteCoordinator
         {
             try
             {
-                if (await store.CheckLeadershipAsync().ConfigureAwait(false))
-                {
-                    _delivery.Wake();
-                }
+                await store.CheckLeadershipAsync().ConfigureAwait(false);
             }
             catch (Exception) when (store.Ended)
             {
@@ -672,10 +669,15 @@ internal sealed partial class WriteCoordinator
         InstanceWorker.Start(RotateGenerationsAsync),
         InstanceWorker.Start(RetireGenerationsAsync));
 
-    // Rotates the generation when it is due, whatever the interval of the check of the leadership, so the generation
-    // a child reads is one this master admits.
+    // Rotates the generation when it is due, whatever the interval of the check of the leadership, and as soon as a store
+    // that was away confirms, so the generation a child reads is one this master admits. The children learn it at once: a
+    // child gives a new write the one it was told last, which a long absence leaves behind.
     private Task RotateGenerationsAsync() =>
-        RepeatAsync(store => store.WaitForRotationAsync(), closing => GenerationAsync(closing).AsTask());
+        RepeatAsync(store => store.WaitForRotationAsync(), async closing =>
+        {
+            await GenerationAsync(closing).ConfigureAwait(false);
+            _delivery.Wake();
+        });
 
     // Once a generation duration, retires the expired generations and removes their receipts, however long that takes.
     private Task RetireGenerationsAsync() =>

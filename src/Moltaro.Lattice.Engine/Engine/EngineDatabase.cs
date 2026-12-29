@@ -432,7 +432,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         if (instance.Forwarder is not { } forwarder)
         {
-            return instance.Parts!.Coordinator.SubmitBatchAsync(members, repeatOf, cancellationToken);
+            return instance.Parts!.Coordinator.SubmitBatchAsync(members, charge, repeatOf, cancellationToken);
         }
 
         try
