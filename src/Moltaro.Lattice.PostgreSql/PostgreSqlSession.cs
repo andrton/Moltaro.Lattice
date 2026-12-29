@@ -30,8 +30,11 @@ internal sealed partial class PostgreSqlSession(
     // Set by the first commit, with which the engine ends its open; read by a read of the journal (ReadJournalAsync).
     private volatile bool _committedOnce;
 
-    // The server process of the connection that took the lock last, also of one the session did not go on with.
-    private (int Id, DateTime? Started) _process = connection.Process;
+    // The server processes of this session that may hold its lock: that of the connection it leads with, and those of later
+    // ones that were given the lock, or did not hear the answer, and were not gone on with. A server that does not know one of
+    // them says nothing about it, since another server can be asked in between, as an old primary beside the promoted standby.
+    // No limit: an entry is a few bytes, and each attempt adds one at most until the store confirms again.
+    private readonly List<(int Id, DateTime? Started)> _processes = [connection.Process];
 
     public ReadOnlyMemory<byte> Catalog { get; } = catalog;
     public LatticePersistenceHead HeadAtOpen { get; } = head;
@@ -471,17 +474,11 @@ internal sealed partial class PostgreSqlSession(
     // transaction sent on one can still commit; the number; a commit that changes nothing; and only then what the store
     // holds. A server counts only once it has confirmed that commit, also when it says that the store lost something: an old
     // primary beside the promoted standby can be behind it. True when the session leads, false when its store is lost,
-    // Unavailable while the lock is held elsewhere, and IndeterminateOutcome when the commit is not confirmed.
+    // IndeterminateOutcome when the commit is not confirmed or somebody else holds a store that still carries this session's
+    // number, and Unavailable for any other holder.
     private async ValueTask<bool> TakeBackAsync(StoreConnection fresh, CancellationToken token)
     {
-        await using var acquire = new NpgsqlCommand(
-            $"SELECT pg_try_advisory_lock({LockNamespace}, to_regnamespace($1)::oid::integer)");
-        acquire.Parameters.AddWithValue(schema);
-        var acquired = await fresh.ReadScalarAsync(acquire, token).ConfigureAwait(false) is true;
-        if (acquired)
-        {
-            _process = fresh.Process;
-        }
+        var acquired = await TryLockAsync(fresh, token).ConfigureAwait(false);
 
         // A statement of its own, whose snapshot follows the lock: an advance by another master
         // committed before it and is read here, or waits for the lock this connection now holds.
@@ -493,9 +490,27 @@ internal sealed partial class PostgreSqlSession(
 
         if (!acquired)
         {
-            // The server process of the earlier connection has not ended yet, or another master is opening.
-            await EndOwnProcessAsync(fresh, token).ConfigureAwait(false);
-            throw Unavailable("Another session still holds the leadership of the PostgreSQL store.");
+            // A process that was ended frees the store a moment later. With an earlier count another master leads a store that
+            // was set back.
+            if (await EndOwnProcessesAsync(fresh, token).ConfigureAwait(false) || held.Number != leadershipNumber)
+            {
+                throw Unavailable("Another session still holds the leadership of the PostgreSQL store.");
+            }
+
+            // The holder may have been a process of this session that ended by itself meanwhile: PostgreSQL frees the locks of a
+            // process before pg_stat_activity loses it, so the store is free now.
+            if (!await TryLockAsync(fresh, token).ConfigureAwait(false))
+            {
+                throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome,
+                    "Another session holds the PostgreSQL store, which nobody has taken from this master. It may be an instance that is " +
+                    "opening the store and waits for a synchronous standby, or an earlier connection of this master that the server keeps.");
+            }
+
+            held = await ReadHeldAsync(fresh, token).ConfigureAwait(false);
+            if (IsOfAnotherMaster(held.Number))
+            {
+                return false;
+            }
         }
 
         if (!await CommitNothingAsync(fresh, held.Number, token).ConfigureAwait(false) || !Holds(held))
@@ -504,7 +519,26 @@ internal sealed partial class PostgreSqlSession(
         }
 
         Confirmed(held.Counters);
+        _processes.Clear();
+        _processes.Add(fresh.Process);
         return true;
+    }
+
+    // Whether the connection has the lock of the store now. Its process is noted before the question goes: the server can give
+    // the lock while the answer is lost.
+    private async ValueTask<bool> TryLockAsync(StoreConnection fresh, CancellationToken token)
+    {
+        await using var acquire = new NpgsqlCommand(
+            $"SELECT pg_try_advisory_lock({LockNamespace}, to_regnamespace($1)::oid::integer)");
+        acquire.Parameters.AddWithValue(schema);
+        _processes.Add(fresh.Process);
+        if (await fresh.ReadScalarAsync(acquire, token).ConfigureAwait(false) is true)
+        {
+            return true;
+        }
+
+        _processes.Remove(fresh.Process);
+        return false;
     }
 
     // Another number whose high half, the count of the opens, is not an earlier one. The low half is random and orders
@@ -512,13 +546,25 @@ internal sealed partial class PostgreSqlSession(
     private bool IsOfAnotherMaster(long number) => number != leadershipNumber && number >> 32 >= leadershipNumber >> 32;
 
     // A server process that waits for a synchronous standby does not notice that its client is gone, and keeps the lock. It
-    // is ended here, and no other: the process of another master that is opening has another start time, whatever its ID.
-    private async ValueTask EndOwnProcessAsync(StoreConnection fresh, CancellationToken token)
+    // is ended here, and no other: the process of another master that is opening has another start time, whatever its ID. True
+    // when there was one.
+    private async ValueTask<bool> EndOwnProcessesAsync(StoreConnection fresh, CancellationToken token)
     {
-        await using var end = new NpgsqlCommand("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = $1 AND backend_start = $2");
-        end.Parameters.AddWithValue(_process.Id);
-        end.Parameters.AddWithValue(NpgsqlDbType.TimestampTz, (object?)_process.Started ?? DBNull.Value);
-        await fresh.ReadScalarAsync(end, token).ConfigureAwait(false);
+        await using var end = new NpgsqlCommand("""
+            SELECT bool_or(pg_terminate_backend(a.pid)) FROM pg_stat_activity a
+            JOIN unnest($1::integer[], $2::timestamptz[]) AS own(id, started) ON a.pid = own.id AND a.backend_start = own.started
+            """);
+        end.Parameters.AddWithValue(_processes.Select(process => process.Id).ToArray());
+        end.Parameters.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.TimestampTz, _processes.Select(process => process.Started).ToArray());
+        try
+        {
+            return await fresh.ReadScalarAsync(end, token).ConfigureAwait(false) is true;
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+        {
+            // The role of this connection may see the process and not end it.
+            return false;
+        }
     }
 
     // Lies in the log of PostgreSQL behind everything this session sent, so a synchronous standby that confirms it holds all
