@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Moltaro.Lattice.Engine.Child.Following;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -39,21 +40,29 @@ public sealed class LocksOverLossesProbes(ITestOutputHelper output)
     [MemberData(nameof(Seeds))]
     public Task No_write_of_a_lost_lock_lands_among_the_writes_of_a_later_holder_and_every_lock_is_free_at_the_end(int seed) => RunAsync(seed, reloads: false);
 
-    // The master keeps next to nothing for a lost child.
+    // The master gives a lost child up by the age of what it lacks, which does not count against a child that still loads: by a
+    // byte limit it would end every load that is confirmed late, and hardly a child would hold a lock to lose.
     [Theory]
     [MemberData(nameof(Seeds))]
     public Task The_same_holds_when_a_child_that_lost_its_master_loads_the_database_again(int seed) => RunAsync(seed, reloads: true);
 
     private async Task RunAsync(int seed, bool reloads)
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
+        var delivery = new ControlledTime();
+        var options = new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = UpdateSchema.Schema,
             ListenUri = MasterAndChild.Loopback,
-            PendingDeliveryByteLimit = reloads ? 1 : null,
-        }, new EngineTestInputs());
+        };
+        await using var master = await ReplicationNodes.OpenMasterAsync(options, !reloads ? new EngineTestInputs() : new EngineTestInputs
+        {
+            DeliveryTime = delivery,
+
+            // Each time a child comes back, everything it lacks is of age.
+            BeforeHelloRead = () => delivery.Advance(options.SlowPeerTimeout),
+        });
         var loadedAgain = 0;
         var guarded = UpdateSchema.Item(Key);
         guarded.Scores = [];
