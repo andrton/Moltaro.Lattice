@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Moltaro.Lattice.Measurements.Host;
 using Moltaro.Lattice.Measurements.Manifests;
 using Moltaro.Lattice.Measurements.Node.Driver;
 using Moltaro.Lattice.Measurements.Node.Runs;
@@ -146,6 +147,10 @@ if (timed && !MatchesDevelopmentFive(manifestName))
     return Refuse("The S24 timing lanes require Release, the development-5 manifest, Windows x64 build 26300, .NET 10.0.15 and process affinity 0xFF.");
 }
 
+// Before the scenario, which may run for long while the tree changes. Not awaited: a scenario runs on the main thread,
+// and after an await it would hold a thread of the pool.
+var source = SourceTree.DescribeAsync(CancellationToken.None).GetAwaiter().GetResult();
+
 IReadOnlyList<string>? results = scenario switch
 {
     RootBytesScenario.Name => RootBytesScenario.Run(),
@@ -209,6 +214,7 @@ List<string> report =
 [
     $"Scenario {scenario}, manifest {manifest.Name}, finished {finished.ToString("u", CultureInfo.InvariantCulture)}",
     $"Observed: {RuntimeInformation.FrameworkDescription}, {RuntimeInformation.OSDescription}, {RuntimeInformation.ProcessArchitecture}, {Environment.ProcessorCount} logical processors",
+    .. source,
     "",
     .. results,
     "",
