@@ -19,9 +19,10 @@
   127.0.0.1 to another test, and a peer that still dials it reaches a stranger there; nobody else has or
   had an address of its own. This assumes that every address of 127.0.0.0/8 is local, as on Windows and
   Linux. macOS has 127.0.0.1 alone, so there the tests that listen need the other addresses added to its
-  loopback interface first. A test asks for a port of the system's choice, by a bind to port 0, a connect or
-  a connection of Npgsql, through `SystemPort`, which asks once more after the refusal that *A master that
-  could not listen* below explains.
+  loopback interface first. A test asks for a port of the system's choice through `SystemPort`, which asks once
+  more after the refusals that *A master that could not listen* and *A connect refused as an address in use*
+  below explain: `Ask` for a bind to port 0, `AskAsync` for the open of a connection of Npgsql, and
+  `ConnectAsync` for a connected socket, since a connect needs a new socket to ask again.
 - **One clock.** `EngineTestInputs.Time` is the clock of a whole instance. Once a test names any clock, every clock it does not
   name follows `Time`, or stands still without it; a part that has to run on the time of the machine is given
   `TimeProvider.System` by name. A test that keeps two clocks apart says why. It moves a clock only once the timer it is
@@ -86,6 +87,26 @@
     error, the commit charge and its limit, the available memory, the handles and threads of
     the process, and the listeners and connections of the machine (`ListenFailure` and
     `SystemState` in `Moltaro.Lattice.TestSupport`).
+  - *A connect refused as an address in use* (10048, `AddressAlreadyInUse`). The end of the same
+    counter has a second refusal, also shown on 30 December 2026. When a program ends a connection
+    before its server does, Windows remembers the two addresses for two minutes. A connect without
+    a port that runs over the end, from 65534 on to 49152, is refused with this error when the
+    system still remembers a connection from 49152 to the same server. The same socket is then
+    refused again every time, and a new one gets a port. A connection that is still open there does
+    not cause it. Windows 11 and Windows Server 2025 did so each time it was forced, Windows Server
+    2022 did not. In an application it takes a whole round of about 16,400 ports in those two
+    minutes, some 137 a second over the whole computer. It made a test stand still for a minute
+    while the ports were under pressure: the child's connect was refused, and its pause before the
+    next attempt runs on a clock that stands still in that test. A child, the provider and the
+    tests now ask once more after either error, by a new socket. A bind does not after this one: to
+    a bind it says that the port is taken.
+  - *No port left for one server: the same error, and not mended.* A program that opens and ends
+    about 1,000 connections a second to one server, and ends each itself, has used up the ports for
+    that server after some 16,100 connections, about 16 s. Every connect after that fails with
+    10048, on Windows 11, Windows Server 2025 and Windows Server 2022 alike, until the system
+    forgets the first connections after two minutes. It is a limit of the system, and a second ask
+    does not help. The next connect tells the two apart: here every connect fails, and in the case
+    above the next one by a new socket succeeds.
   - *A forwarded write the child did not apply in ten seconds.* `CancellationTests.Write_the_sender_has_not_taken_is_withdrawn_by_its_cancellation_and_never_executed`
     failed once in five repeats in Release on 19 November 2026, on the engine of `main`
     (the test and the engine unchanged by the change above), while another agent was
