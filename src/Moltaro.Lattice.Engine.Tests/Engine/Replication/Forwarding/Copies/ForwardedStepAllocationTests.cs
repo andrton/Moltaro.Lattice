@@ -163,7 +163,7 @@ public sealed class ForwardedStepAllocationTests
         AssertAtMost(MostBytesOfWaitForTransaction, Median(figures), "The begin of a wait for a transaction");
     }
 
-    // The child is the thread of the test, which allocates nothing here, so the rest of the process is the master: it
+    // The child is the thread of the test, whose allocations are subtracted, so the rest of the process is the master: it
     // receives the request with the acknowledgement of the write before, writes, replies and sends the transaction.
     [Fact(Skip = Optimized, SkipType = typeof(WriteUnitBaseTests), SkipUnless = nameof(WriteUnitBaseTests.Optimized))]
     public async Task The_whole_side_of_a_master_allocates_at_most_1440_bytes_for_a_forwarded_write()

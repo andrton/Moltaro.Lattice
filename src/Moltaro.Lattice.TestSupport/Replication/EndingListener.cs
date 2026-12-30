@@ -32,7 +32,7 @@ internal sealed class EndingListener : IAsyncDisposable
     public int TakePort() => Interlocked.Exchange(ref _port, 0);
 
     // Connects from the port and ends that connection in order, before this side does: the system remembers the two addresses
-    // for two minutes then. SocketException when another socket has the port. Called while nobody else connects.
+    // for up to two minutes then. SocketException when another socket has the port. Called while nobody else connects.
     public async Task RememberAsync(int port)
     {
         using var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);

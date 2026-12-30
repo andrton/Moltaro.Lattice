@@ -44,7 +44,7 @@ internal sealed class EndOfPorts : IDisposable
 
     // A connect that has passed over a port the system remembers with another server goes on over the end, and is refused at
     // the first port, as an address in use, when that is remembered with its own server. The port before the last is held and
-    // not remembered: for two minutes no bind would get it, and no test would come to the end by the way above.
+    // not remembered: for up to two minutes no bind would get it, and no test would come to the end by the way above.
     private static async Task PassRememberedAsync(EndingListener listener, Func<Task<Exception>> attempt)
     {
         await using (var other = new EndingListener(LoopbackAddresses.Next()))
