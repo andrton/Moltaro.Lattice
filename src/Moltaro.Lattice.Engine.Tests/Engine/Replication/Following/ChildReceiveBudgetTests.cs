@@ -309,6 +309,7 @@ public sealed class ChildReceiveBudgetTests
         await child.WaitForPositionAsync(seed.Position, Bound);
         var pieces = PiecesOf(child);
         Assert.True(pieces.Length >= 3);
+        await Settled.WaitAsync(master, child);
         ExpectOwners(ExpectAtRest(child, allocator), "TransferBuffer");
         try
         {

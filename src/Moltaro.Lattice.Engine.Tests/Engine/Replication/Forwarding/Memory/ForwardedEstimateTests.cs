@@ -56,6 +56,7 @@ public sealed class ForwardedEstimateTests
         ExpectWritten(nodes.Child, kind);
         Assert.Equal(0, nodes.Master.Counters.RetiredIndexBytes);
 
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         nodes.ExpectAtRest();
     }
 
@@ -80,6 +81,7 @@ public sealed class ForwardedEstimateTests
         Assert.Equal(position, nodes.Master.Position);
         Assert.Null(nodes.Master.Set<PieceSchema.Piece>().Get(Inserted));
         Assert.Equal(8, nodes.Master.Set<PieceSchema.Piece>().Get(1L)?.Name.Length);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         Assert.Equal(charged, nodes.Master.Budget.Charged);
         nodes.ExpectAtRest();
         await nodes.ExpectTheChildKeptItsMasterAsync(2);

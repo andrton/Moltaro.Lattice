@@ -117,7 +117,7 @@ public sealed class ManyMemberBatchChargeProbes
         }
         else
         {
-            await ReplicationNodes.WaitForAcknowledgementAsync(master);
+            await Settled.WaitAsync(master, child);
             Assert.True(members[^1].Data.AsSpan().SequenceEqual(master.Set<PieceSchema.Piece>().Get(members[^1].Id)?.Data));
         }
 

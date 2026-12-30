@@ -113,7 +113,7 @@ public sealed class ChildDeleteTests
     {
         await using var nodes = await ForwardingNodes.OpenAsync();
         await nodes.StoreAsync(1, 2);
-        await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master, nodes.ChildTime);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         var pieces = nodes.Child.Set<PieceSchema.Piece>();
         using var held = new HeldEngineCallback();
         using var cancellation = new CancellationTokenSource();
@@ -176,7 +176,7 @@ public sealed class ChildDeleteTests
     {
         await using var nodes = await ForwardingNodes.OpenAsync();
         await nodes.StoreAsync(1, 2);
-        await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master, nodes.ChildTime);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         var pieces = nodes.Child.Set<PieceSchema.Piece>();
         using var held = new HeldEngineCallback();
         using var full = LeaveAbout(nodes.Child, 0, out _);

@@ -52,6 +52,7 @@ public sealed class ChildTransactionEstimateTests
 
         // At rest again the charge is the inventory and the headroom: the estimate was released.
         Assert.Equal(UnitEstimate(3), inside);
+        await Settled.WaitAsync(master, child);
         ExpectAtRest(child, allocator);
     }
 }

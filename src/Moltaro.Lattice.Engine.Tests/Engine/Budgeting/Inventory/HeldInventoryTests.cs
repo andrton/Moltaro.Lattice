@@ -84,6 +84,7 @@ public sealed class HeldInventoryTests
         var later = await master.Set<IndexSchema.Ranked>().ReplaceAsync(
             new IndexSchema.Ranked { Id = 7, Number = 7, Login = "changed", Region = "a new region" });
         await child.WaitForPositionAsync(later.Position, Bound);
+        await Settled.WaitAsync(master, child);
         ExpectOwners(ExpectAtRest(master, masterAllocator), [.. Loaded, "FrameConnection"]);
         ExpectOwners(ExpectAtRest(child, childAllocator), Followed);
         Assert.Equal("a new region", child.Set<IndexSchema.Ranked>().Get(7L)?.Region);
@@ -115,6 +116,7 @@ public sealed class HeldInventoryTests
 
         var renamed = await renames.CommitAsync().AsTask().WaitAsync(Bound);
         await child.WaitForPositionAsync(renamed.Position, Bound);
+        await Settled.WaitAsync(master, child);
         ExpectOwners(ExpectAtRest(master, masterAllocator), "ChangePublisher");
         ExpectOwners(ExpectAtRest(child, childAllocator), "ChangePublisher");
         Assert.Equal([64L], UniqueSchema.OwnersOf(child.Set<UniqueSchema.Account>(), "renamed 64"));

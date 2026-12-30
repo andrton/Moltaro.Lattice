@@ -78,7 +78,7 @@ public sealed class AnswerFromMemoryBehindAnUnchargedDeleteTests
         await using var nodes = await ForwardingNodes.OpenAsync(admissionTimeout: TimeSpan.FromHours(1));
         var records = nodes.Child.Set<PieceSchema.Piece>();
         var original = await records.DeleteAsync(5L).AsTask().WaitAsync(Bound);
-        await WaitForAcknowledgementAsync(nodes.Master);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         using var full = LoadRoom.Leave(nodes.Master, 0);
         using var cancel = new CancellationTokenSource();
         var local = await OperationMaster.FillUntilWaitingAsync(nodes.Master.Set<PieceSchema.Piece>(), cancel.Token);

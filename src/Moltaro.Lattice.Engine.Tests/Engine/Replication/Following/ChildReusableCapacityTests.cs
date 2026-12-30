@@ -124,6 +124,7 @@ public sealed class ChildReusableCapacityTests
         Assert.Equal(slots ? null : 64_000, local.Get(key)?.Data?.Length);
         Assert.Equal(grantCount + (returnsSegment ? 1 : 0), allocator.Obtained);
         Assert.Equal(returnedCount + (returnsSegment ? 1 : 0), allocator.Returned);
+        await Settled.WaitAsync(master, child);
         var resumed = child.Drained(() => ExpectAtRest(child, allocator));
         Assert.Equal(NativeBytes(before), NativeBytes(resumed));
         if (slots)

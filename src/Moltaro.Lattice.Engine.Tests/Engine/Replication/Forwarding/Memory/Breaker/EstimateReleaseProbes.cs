@@ -44,6 +44,7 @@ public sealed class EstimateReleaseProbes
         var id = nodes.LastOperation;
         Assert.Equal(1L, await read.ReleaseAsync());
         Assert.Equal(position, master.Position);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         ExpectAtRest(master, nodes.Allocator);
 
         var written = await Update(pieces).CommitAsync(id).AsTask().WaitAsync(Bound);
@@ -52,12 +53,14 @@ public sealed class EstimateReleaseProbes
         Assert.Equal(id, written.OperationId);
         Assert.Equal(position.Sequence + 1, written.Position.Sequence);
         Assert.Equal("updated", master.Set<PieceSchema.Piece>().Get(1L)?.Name);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         ExpectAtRest(master, nodes.Allocator);
 
         var replayed = await Update(pieces).CommitAsync(id).AsTask().WaitAsync(Bound);
 
         Assert.Equal(written, replayed);
         Assert.Equal(written.Position, master.Position);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         ExpectAtRest(master, nodes.Allocator);
     }
 

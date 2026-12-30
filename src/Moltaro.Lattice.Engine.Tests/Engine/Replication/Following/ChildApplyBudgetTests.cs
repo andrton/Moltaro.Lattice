@@ -212,6 +212,7 @@ public sealed class ChildApplyBudgetTests
             Assert.True(local.TryGet((long)FirstKey, out _, out var childRevision));
             Assert.Equal(masterRevision, childRevision);
             OwnershipAudit.Expect(child);
+            await Settled.WaitAsync(master, child);
             ExpectAtRest(child, allocator);
         }
         finally

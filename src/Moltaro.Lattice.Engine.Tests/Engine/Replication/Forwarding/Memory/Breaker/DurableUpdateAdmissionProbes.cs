@@ -54,6 +54,7 @@ public sealed class DurableUpdateAdmissionProbes
         }, new EngineTestInputs { DisableBackgroundMaintenance = true });
         var stored = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
         await child.WaitForPositionAsync(stored.Position, Bound);
+        await Settled.WaitAsync(master, child);
         var rest = master.Budget.Charged;
         var granted = allocator.OutstandingBytes;
         var sender = forwarded ? child : master;
@@ -96,6 +97,7 @@ public sealed class DurableUpdateAdmissionProbes
         Assert.Equal(stored.Position, master.Position);
         Assert.Equal(journaled, provider.Journal.Count);
         Assert.Equal(PieceSchema.Of(1, 8).Name, master.Set<PieceSchema.Piece>().Get(1L)?.Name);
+        await Settled.WaitAsync(master, child);
         Assert.Equal(rest, master.Budget.Charged);
         Assert.Equal(granted, allocator.OutstandingBytes);
 

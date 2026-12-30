@@ -136,7 +136,7 @@ public sealed class CompositeInputTests
             answer.Release();
             nextSend.Release();
             await Task.WhenAll(first, second).WaitAsync(Bound);
-            await ReplicationNodes.WaitForAcknowledgementAsync(master);
+            await Settled.WaitAsync(master, child);
             Assert.Equal(idle, child.Budget.Charged);
             GC.Collect();
             GC.WaitForPendingFinalizers();

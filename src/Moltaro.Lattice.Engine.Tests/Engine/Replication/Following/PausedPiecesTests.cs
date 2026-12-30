@@ -100,7 +100,7 @@ public sealed class PausedPiecesTests
             full!.Dispose();
         }
 
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await Settled.WaitAsync(master, child);
 
         Assert.True(piecesOfFirst > FourPieces, $"The first transaction took {piecesOfFirst} pieces.");
         Assert.Equal(0, piecesWhenWaiting);

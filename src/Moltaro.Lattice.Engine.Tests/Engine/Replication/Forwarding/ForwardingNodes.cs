@@ -161,7 +161,8 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         return hold;
     }
 
-    // Inserts a small piece of each key on the master, in one batch, and waits until the child has applied it.
+    // Inserts a small piece of each key on the master, in one batch, and waits until the child has applied it and the
+    // nodes are at rest.
     public async Task StoreAsync(params long[] keys)
     {
         var batch = Master.CreateWriteBatch();
@@ -172,6 +173,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
 
         var stored = await batch.CommitAsync().AsTask().WaitAsync(Bound);
         await Child.WaitForPositionAsync(stored.Position, Bound);
+        await Settled.WaitAsync(Master, Child);
     }
 
     // Stores piece 1, holds a read of it inside the protection (HeldRead), and grows the primary index of Piece
@@ -267,7 +269,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     }
 
     // The child is still connected through its first connection, and an insert of a piece of the key through it
-    // commits. The memory of the master is to be free again.
+    // commits, after which the nodes are at rest. The memory of the master is to be free again.
     public async Task ExpectTheChildKeptItsMasterAsync(long key)
     {
         await ExpectTheChildKeptItsMasterAsync(child => child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(key, 8)).AsTask());
@@ -287,6 +289,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         Assert.True(written.Changed);
         Assert.True(Durable || arms == Time.ArmCount, "A write that did not wait armed a timer of the operation clock.");
         Assert.Equal(1, Loads);
+        await Settled.WaitAsync(Master, Child);
     }
 
     // The master is at rest (HeldInventory.ExpectAtRest). A durable master charges bytes its inventory does not

@@ -23,6 +23,7 @@ public sealed class RootCheckTests
         var written = await nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8, note: 10, data: 10)).AsTask().WaitAsync(Bound);
         Assert.True(written.Changed);
 
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         var checkedRoot = ExpectAtRest(nodes.Master, nodes.Allocator);
         Assert.DoesNotContain(Added(checkedRoot.Arrays, ready.Arrays), array => array.Owner == "BlockImport");
         Assert.Equal(starts, Assert.Single(checkedRoot.Arrays, StartsOfTheImport));
