@@ -3,13 +3,10 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Access.Sets;
 
-// An index key checked against the index it is used with: values for the leading fields in the types
-// of those fields, and an optional range on the field after them, which is the field of the part at
-// the place Count of the key. This is what an index search works from. The key it returns is the key it
-// was given with every value bound to its field (IndexValue.Bind), so a key that is accepted is
-// checked without allocating and without a box; a refusal is an ArgumentException for the parameter
-// "key", with the message of the check that refuses it. The default of IndexKey, which is no key, is
-// refused first.
+// An index key checked against the index it is used with: values for the leading fields, and an optional
+// range on the field after them, the part at the place Count of the key. The key returned is the key given
+// with every value bound to its field (IndexValue.Bind), so an accepted key costs no allocation and no box.
+// A refusal is an ArgumentException for the parameter "key".
 internal static class IndexCriteria
 {
     // Checks that the index can serve the key and brings its values to the field types.
@@ -46,6 +43,41 @@ internal static class IndexCriteria
 
         return new IndexKey(key.Count, value1, value2, value3, value4, Range(rangeField, key.From), Range(rangeField, key.To));
     }
+
+    // Checks as Prepare does, and that at most one entity can match: the index is unique and every field of it has a
+    // value that is not null, since a unique index lets any number of entities share a key with a null.
+    public static IndexKey PrepareUnique(LatticeIndex index, in IndexKey key)
+    {
+        var bound = Prepare(index, key);
+
+        if (!index.IsUnique)
+        {
+            throw SeveralCouldMatch(index, "the index is not unique");
+        }
+
+        if (bound.From is not null || bound.To is not null)
+        {
+            throw SeveralCouldMatch(index, "the key has a range");
+        }
+
+        for (var place = 0; place < index.Parts.Count; place++)
+        {
+            if (place >= bound.Count)
+            {
+                throw SeveralCouldMatch(index, $"the key gives no value to field '{index.Parts[place].Field.Name}'");
+            }
+
+            if (bound.ValueAt(place).IsNull)
+            {
+                throw SeveralCouldMatch(index, $"the value of field '{index.Parts[place].Field.Name}' is null");
+            }
+        }
+
+        return bound;
+    }
+
+    private static ArgumentException SeveralCouldMatch(LatticeIndex index, string reason) =>
+        new($"More than one entity could match the key in index '{index.Name}': {reason}.", "key");
 
     // The value of the part at the place given bound to its field; the default, no value, for a place
     // after the values of the key.

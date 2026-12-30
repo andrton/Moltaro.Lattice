@@ -2,9 +2,9 @@
 
 Runnable samples of the intended use of Moltaro.Lattice, as a learning path from simple to
 complex. From `src`, `dotnet run --project Moltaro.Lattice.Samples` runs them in the order
-below and prints "Sample 3 of 24: …" before each.
+below and prints "Sample 3 of 25: …" before each.
 
-The default run needs no PostgreSQL server. To try sample 21, set
+The default run needs no PostgreSQL server. To try sample 22, set
 `LATTICE_SAMPLE_POSTGRES` to a connection string for a disposable PostgreSQL
 database. Use a direct connection and an account that can create a schema.
 Leave `lattice_sample` absent on the first run. The sample creates that dedicated
@@ -50,8 +50,9 @@ samples or another order, so a sample is added or moved in both places at once.
 | 17 | [Replication/OperationRetrySample.cs](Replication/OperationRetrySample.cs) | Recovering a delete by ID and repeating it safely after someone creates a user with that key | MasterAndChild | Runs to the end |
 | 18 | [Indexes/IndexSample.cs](Indexes/IndexSample.cs) | Finding entities through a named index: by its full key, by its leading fields, with a range, in reverse, in pages, and on a child; a key given as a number of another type and an Enum field searched by its integer | DynamicAccess, MasterAndChild | Runs to the end |
 | 19 | [Indexes/UniqueIndexSample.cs](Indexes/UniqueIndexSample.cs) | A value that belongs to one entity only, two entities that exchange their values in one batch, and a login unique within its tenant over two fields, compared without case and found by the tenant alone | WriteBatch, Index | Runs to the end |
-| 20 | [Hosting/DependencyInjectionSample.cs](Hosting/DependencyInjectionSample.cs) | The database as a singleton of an application with dependency injection, opened and closed with it; several databases, each registered under its own key | BasicCrud | Runs to the end |
-| 21 | [Hosting/PostgreSqlSample.cs](Hosting/PostgreSqlSample.cs) | Reopening a saved directory and confirming a write by ID | BasicCrud, OperationRetry | Skips when `LATTICE_SAMPLE_POSTGRES` is unset or blank |
-| 22 | [Hosting/IdentitySample.cs](Hosting/IdentitySample.cs) | ASP.NET Core Identity with its users and roles in a Lattice database, passkeys included | DependencyInjection | Runs to the end |
-| 23 | [Replication/AdvisoryLocksSample.cs](Replication/AdvisoryLocksSample.cs) | Coordinating a team update and a read on another node through a named lock | WriteBatch, MasterAndChild | The child reads both members and the master's exclusive try finds a reader |
-| 24 | [Replication/ReconnectSample.cs](Replication/ReconnectSample.cs) | What a child does while its master is away, and how it comes back by itself, here with a new load of the database | MasterAndChild | Runs to the end |
+| 20 | [Indexes/SeveralConditionsSample.cs](Indexes/SeveralConditionsSample.cs) | Filtering orders by region and by any of several statuses, the latest first and a page at a time; which index to search and which to use as a condition; reading one user by login | View, Index, UniqueIndex | Stops at the first search: a set of values in a key is not implemented yet |
+| 21 | [Hosting/DependencyInjectionSample.cs](Hosting/DependencyInjectionSample.cs) | The database as a singleton of an application with dependency injection, opened and closed with it; several databases, each registered under its own key | BasicCrud | Runs to the end |
+| 22 | [Hosting/PostgreSqlSample.cs](Hosting/PostgreSqlSample.cs) | Reopening a saved directory and confirming a write by ID | BasicCrud, OperationRetry | Skips when `LATTICE_SAMPLE_POSTGRES` is unset or blank |
+| 23 | [Hosting/IdentitySample.cs](Hosting/IdentitySample.cs) | ASP.NET Core Identity with its users and roles in a Lattice database, passkeys included | DependencyInjection | Runs to the end |
+| 24 | [Replication/AdvisoryLocksSample.cs](Replication/AdvisoryLocksSample.cs) | Coordinating a team update and a read on another node through a named lock | WriteBatch, MasterAndChild | The child reads both members and the master's exclusive try finds a reader |
+| 25 | [Replication/ReconnectSample.cs](Replication/ReconnectSample.cs) | What a child does while its master is away, and how it comes back by itself, here with a new load of the database | MasterAndChild | Runs to the end |

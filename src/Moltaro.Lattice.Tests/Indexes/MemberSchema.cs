@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Tests.Indexes;
 // - Id, the key, an Int64; Group, an Int32; Login, a String compared without case; Code, a nullable Guid;
 //   Joined, a nullable DateOnly; Note, a nullable String in no index.
 // - ByGroup (Group), one field; ByGroupAndLogin (Group, Login), two; ByAllFour (Group, Login, Code,
-//   Joined), the most values a key takes, two of them nullable; ByCode (Code), one nullable field.
+//   Joined), the most values one Equal takes, two of them nullable; ByCode (Code), one nullable field.
 internal static class MemberSchema
 {
     public static LatticeSchema Schema { get; } = LatticeSchema.Compile($$"""

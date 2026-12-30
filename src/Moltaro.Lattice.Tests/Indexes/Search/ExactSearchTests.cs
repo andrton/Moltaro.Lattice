@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Tests.Indexes.Search;
 // that key (decision on index access: equality over the full key of a single-field or composite index;
 // docs/design/ordered-index.md, "The search by a full key"), through a class and by name alike, and
 // both forms of Find alike:
-// - an index on one field and composite indexes of two and of four fields, the most values a key takes;
+// - an index on one field and composite indexes of two and of four fields, the most values one Equal takes;
 // - several entities with one key are all returned, also 3,000 of them, each once; entities of one key
 //   come in no order the contract states, so the tests compare sets;
 // - a null part is a value of the index like any other: it finds the entities without a value there, in

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Sets;
 using Moltaro.Lattice.Engine.Entities;
@@ -6,23 +7,11 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Sets;
 
-// One declared index of a set, on the engine, for either copy: an object of a class (ClassCopy) or a
-// record (RecordCopy), as ILatticeIndex<TEntity> says. It is resolved from the schema by its name, once
-// for the object, and holds its place among the declared ones: each search takes the secondary index of the load
-// it begins in from the table (Indexes.SecondaryIndex), so the object stays usable when a child loads again.
-//
-// A key is checked against the index before anything is searched (Access.Sets.IndexCriteria): a key the
-// index cannot serve is ArgumentException, and the default of IndexKey is no key. A search is a walk of the
-// index by the leading values of the key and a range on the next field, in the index order or its exact
-// reverse, a step at a time (Entities.EntityTable.TrySearch); nothing is answered by reading every entity
-// instead. Find(key) is lazy, one object that is its result and its first enumerator, and every enumerator
-// it gives is a search of its own (IndexMatches); Find(key, options) runs the search to its end, with the
-// search on its stack (IndexSearch): it skips the matches of its Offset, takes at most its Limit, and asks
-// once more whether a match follows (HasMore), and it holds its answer against the memory limit of a read
-// once the search remembers more than one step. Both answer at once, from what this node has.
-//
-// It holds no state that changes and keeps nothing of a search, so it is safe to keep and to share
-// between threads, and the database holds no reference to it.
+// One declared index of a set, for either copy: an object of a class (ClassCopy) or a record (RecordCopy).
+// Every key is checked against the index before anything is searched (Access.Sets.IndexCriteria). It holds the
+// place of the index among the declared ones and no state that changes, so threads share it, and it stays usable
+// when a child loads again: each search takes the index of the load it begins in. How a search walks is said in
+// docs/design/ordered-index.md, "How a range is walked".
 internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
     where TCopy : struct, IRootCopy<TEntity>
     where TEntity : class
@@ -57,6 +46,13 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
             : throw new LatticeException(
                 LatticeErrorEnum.BindingFailed,
                 $"Entity type '{entityType.Name}' declares no index '{indexName}'. Declare it in the schema; nothing is searched without an index.");
+    }
+
+    public LatticeIndexCondition<TEntity> Condition(IndexKey key)
+    {
+        _ = IndexCriteria.Prepare(Definition, key);
+
+        throw ConditionsNotImplemented();
     }
 
     public IEnumerable<TEntity> Find(IndexKey key) =>
@@ -103,4 +99,80 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
         return new LatticeFindResult<TEntity>(items, hasMore);
     }
+
+    public IEnumerable<TEntity> Find(IndexKey key, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
+    {
+        if (conditions.IsEmpty)
+        {
+            return Find(key);
+        }
+
+        _ = IndexCriteria.Prepare(Definition, key);
+        ThrowIfAnyIsNull(conditions);
+
+        throw ConditionsNotImplemented();
+    }
+
+    public LatticeFindResult<TEntity> Find(IndexKey key, LatticeFindOptions options, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
+    {
+        if (conditions.IsEmpty)
+        {
+            return Find(key, options);
+        }
+
+        ArgumentNullException.ThrowIfNull(options);
+        _ = IndexCriteria.Prepare(Definition, key);
+        ThrowIfAnyIsNull(conditions);
+
+        throw ConditionsNotImplemented();
+    }
+
+    public TEntity? Get(IndexKey key) =>
+        TryGet(key, out var entity, out _) ? entity : null;
+
+    public bool TryGet(IndexKey key, [MaybeNullWhen(false)] out TEntity entity) =>
+        TryGet(key, out entity, out _);
+
+    public bool TryGet(IndexKey key, [MaybeNullWhen(false)] out TEntity entity, out LatticeRevision revision)
+    {
+        _ = IndexCriteria.PrepareUnique(Definition, key);
+
+        throw UniqueReadNotImplemented();
+    }
+
+    public bool TryView<TView, TResult>(IndexKey key, LatticeViewFunc<TView, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
+        where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
+    {
+        ArgumentNullException.ThrowIfNull(viewer);
+        _ = IndexCriteria.PrepareUnique(Definition, key);
+
+        throw UniqueReadNotImplemented();
+    }
+
+    public bool TryView<TView, TState, TResult>(IndexKey key, TState state, LatticeViewFunc<TView, TState, TResult> viewer,
+        [MaybeNullWhen(false)] out TResult result)
+        where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
+    {
+        ArgumentNullException.ThrowIfNull(viewer);
+        _ = IndexCriteria.PrepareUnique(Definition, key);
+
+        throw UniqueReadNotImplemented();
+    }
+
+    private static void ThrowIfAnyIsNull(ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
+    {
+        foreach (var condition in conditions)
+        {
+            if (condition is null)
+            {
+                throw new ArgumentException("A condition of a search is null; make one with Condition of an index.", nameof(conditions));
+            }
+        }
+    }
+
+    private static NotSupportedException ConditionsNotImplemented() =>
+        new("A search over several indexes is not implemented yet.");
+
+    private static NotSupportedException UniqueReadNotImplemented() =>
+        new("A read by the full key of a unique index is not implemented yet.");
 }

@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Tests.Indexes.Walk;
 // - Id, the key, an Int64; A, a nullable Int32; B, a nullable String compared Ordinal; C, a nullable
 //   Int64; D, a nullable String compared without case.
 // - ByA (A), one part; ByAB (A, B), two; ByABC (A, B, C), three; ByABCD (A, B, C, D), four, the most
-//   values a key takes. Every part can be null, so a null can stand in every position of a composite key.
+//   values one Equal takes. Every part can be null, so a null can stand in every position of a composite key.
 internal static class WalkSchema
 {
     public static LatticeSchema Utf8 { get; } = Compile("Utf8");
