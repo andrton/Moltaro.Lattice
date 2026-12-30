@@ -229,14 +229,13 @@ public sealed class ViewListTraversalTests
     [Fact]
     public async Task A_List_enumerator_and_its_copy_keep_the_old_chunks_during_a_Replace()
     {
-        await using var database = await EngineMaster.OpenAsync(Schema);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(Schema);
         var documents = database.Set("Document");
         var count = LastInFirstChunk + 2;
         await documents.InsertAsync(Document(documents, numbers: Enumerable.Range(0, count).Select(NumberAt).ToList()));
 
         AssertPackedShape(database, "Numbers", count * 8, DescriptorKindEnum.Chunked, 2);
-        database.DrainRetired();
-        var before = database.Counters.Arena;
+        var before = database.DrainedCounters().Arena;
         var oldSlots = before.LiveBytes + before.ClassSlackBytes;
 
         using var pause = new ViewerPause();
@@ -274,13 +273,11 @@ public sealed class ViewListTraversalTests
         await pause.EnteredAsync(reading);
         await OwnThread.Run(() => OwnThread.Wait(documents.ReplaceAsync(Document(documents, numbers: [-1L])))).WaitAsync(Bound);
         Assert.Equal(-1L, Assert.Single(documents.Get("doc")!.Get<List<long>>("Numbers")!));
-        database.DrainRetired();
-        Assert.Equal(oldSlots, database.Counters.Arena.RetiredBytes);
+        Assert.Equal(oldSlots, database.DrainedCounters().Arena.RetiredBytes);
 
         pause.Release();
         Assert.Equal(NumberAt(LastInFirstChunk + 1), await reading.WaitAsync(Bound));
-        database.DrainRetired();
-        Assert.Equal(0, database.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, database.DrainedCounters().Arena.RetiredBytes);
     }
 
     private static long NumberAt(int index) => index * 0x1_0000_0011L + 457;

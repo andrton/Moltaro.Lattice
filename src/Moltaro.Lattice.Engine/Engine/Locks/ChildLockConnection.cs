@@ -25,6 +25,18 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
 
     public long Enqueued => Volatile.Read(ref _enqueued);
 
+    // For the tests of the engine: whether a request waits for its reply.
+    public bool HasRequests
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _waiting.Count != 0;
+            }
+        }
+    }
+
     public CancellationToken Disconnected => _disconnected.Token;
 
     // Null only once the master has said that the lock is busy. The caller has validated the name and the timeout.

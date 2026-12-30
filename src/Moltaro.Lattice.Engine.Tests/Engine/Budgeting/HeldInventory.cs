@@ -11,6 +11,7 @@ using Moltaro.Lattice.Storage.Allocation;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.Storage.Hashing;
 using Moltaro.Lattice.Storage.Roots;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Memory;
 using MasterLocks = Moltaro.Lattice.Engine.Locks.AdvisoryLocks;
 
@@ -182,6 +183,19 @@ internal static class HeldInventory
     // for each member (BatchInputCharge). An ordinary write, a child transaction and a forwarded request
     // reserve it.
     public static long UnitEstimate(int members) => BatchInputCharge.PerUnitBytes + (members * BatchInputCharge.PerMemberBytes);
+
+    // Whether the charge is exactly the inventory and the headroom, as at a point of rest.
+    public static bool IsAtRest(HeldMemory held) => Inventory(held) + held.Headroom == held.Charged;
+
+    // Before ExpectAtRest on a master whose peer is made by the test: such a peer can have its reply before the master
+    // releases the request, and is no database Settled could ask. Between databases use Settled, which knows what is under
+    // way; this sees only the charge, and one that never comes back fails here at the bound.
+    public static async Task ComesToRestAsync(EngineDatabase node)
+    {
+        var held = node.InspectHeld();
+        await Eventually.HoldsAsync(() => IsAtRest(held = node.InspectHeld()),
+            () => $"The node did not come to rest: its charge is {held.Charged} bytes, its inventory with the headroom {Inventory(held) + held.Headroom}.");
+    }
 
     // At a point of rest: the native grants are the allocator's, every owner is a known structure,
     // and the charge is exactly the inventory and the headroom.

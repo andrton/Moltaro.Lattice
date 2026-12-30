@@ -67,8 +67,8 @@ public sealed class TextMetadataMigrationTests
         await child.WaitForPositionAsync(trimmed.Position);
 
         // The child's memory is read at rest below. Its sender releases the request of a write when the send ends,
-        // which may come after the reply, and sends the next Applied after that release.
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        // which may come after the reply.
+        await Settled.WaitAsync(master, child);
         foreach (var (node, _) in nodes)
         {
             node.DrainRetired();
@@ -160,7 +160,7 @@ public sealed class TextMetadataMigrationTests
 
         var removed = await child.Set<TextSchema.Depot>().DeleteAsync(row.Id).AsTask().WaitAsync(Bound);
         await child.WaitForPositionAsync(removed.Position);
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await Settled.WaitAsync(master, child);
         return roles.Select((node, index) =>
         {
             var id = ids[index][row.Id];

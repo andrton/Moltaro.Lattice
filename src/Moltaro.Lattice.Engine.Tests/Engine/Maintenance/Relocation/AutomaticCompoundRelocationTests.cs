@@ -152,8 +152,7 @@ public sealed class AutomaticCompoundRelocationTests(ITestOutputHelper output)
         Assert.Equal(position, node.Position);
         holdBudget.Release();
         await budgetRead.WaitAsync(Bound);
-        node.DrainRetired();
-        Assert.Equal(0, node.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, node.DrainedCounters().Arena.RetiredBytes);
         foreach (var copy in copies)
         {
             ExpectFreed(copy.Arena, copy.Root);
@@ -275,8 +274,7 @@ public sealed class AutomaticCompoundRelocationTests(ITestOutputHelper output)
         batch.Delete("Hole", destination.Key);
         var result = await batch.CommitAsync().AsTask().WaitAsync(Bound);
         await child.WaitForPositionAsync(result.Position, Bound);
-        node.DrainRetired();
-        Assert.Equal(0, node.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, node.DrainedCounters().Arena.RetiredBytes);
         Assert.Equal(target, Capture(node, input));
         ExpectFreed(target.Arena, destination.Root);
         await ExpectVacancyAsync(node, target.Source, destination.Root);

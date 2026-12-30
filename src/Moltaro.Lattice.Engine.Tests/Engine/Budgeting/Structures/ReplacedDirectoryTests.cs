@@ -125,8 +125,7 @@ public sealed class ReplacedDirectoryTests
         int growths, Func<Task> grow, long readKey = 1)
     {
         var pieces = node.Set<PieceSchema.Piece>();
-        node.DrainRetired();
-        var before = ExpectAtRest(node, allocator);
+        var before = node.Drained(() => ExpectAtRest(node, allocator));
         Assert.Contains(directory, before.Arrays);
 
         var replaced = Enumerable.Range(0, growths).Select(growth => directory with { Owner = "RetiredMemory", Length = directory.Length << growth }).ToList();
@@ -139,8 +138,7 @@ public sealed class ReplacedDirectoryTests
         Assert.All(replaced, array => Assert.Contains(array, held.Arrays));
 
         Assert.Equal(readKey, await reader.ReleaseAsync());
-        node.DrainRetired();
-        var after = ExpectAtRest(node, allocator);
+        var after = node.Drained(() => ExpectAtRest(node, allocator));
         Assert.All(replaced, array => Assert.DoesNotContain(array, after.Arrays));
         Assert.Empty(Store(after));
         Assert.Equal(held.Charged - StoreBytes(held) - replaced.Sum(ArrayBytes), after.Charged - StoreBytes(after));

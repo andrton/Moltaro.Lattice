@@ -63,7 +63,7 @@ public sealed class LockReplayTests
         await using var nodes = await ForwardingNodes.OpenAsync(admissionTimeout: TimeSpan.FromHours(1));
         var records = nodes.Child.Set<PieceSchema.Piece>();
         var original = await records.DeleteAsync(5L).AsTask().WaitAsync(Bound);
-        await WaitForAcknowledgementAsync(nodes.Master);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         var owner = await nodes.Child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         using var full = LoadRoom.Leave(nodes.Master, 0);
         using var cancel = new CancellationTokenSource();

@@ -34,9 +34,8 @@ public sealed class TreeReplacementTests
 
         // Item 2 holds a tree of shape 1 throughout, item 1 every shape in turn and then nothing.
         await items.InsertAsync(TreeSchema.RecordOf(items, 2, shape: 1, number: 7));
-        database.DrainRetired();
 
-        var withTheOther = HeldBy(database.Counters);
+        var withTheOther = HeldBy(database.DrainedCounters());
 
         for (var shape = 0; shape < TreeSchema.Shapes; shape++)
         {
@@ -45,9 +44,8 @@ public sealed class TreeReplacementTests
         }
 
         Assert.True((await items.DeleteAsync(1L)).Changed);
-        database.DrainRetired();
 
-        Assert.Equal(withTheOther, HeldBy(database.Counters));
+        Assert.Equal(withTheOther, HeldBy(database.DrainedCounters()));
         OwnershipAudit.Expect(database);
     }
 

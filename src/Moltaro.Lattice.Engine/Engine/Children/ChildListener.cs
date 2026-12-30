@@ -209,6 +209,19 @@ internal sealed class ChildListener
         }
     }
 
+    // For the tests (EngineDatabase.UnderWay), in the same order of the locks.
+    public void ReportActivity(EngineActivity activity)
+    {
+        lock (_lock)
+        {
+            activity.Connections = _connections.Count;
+            foreach (var connection in _connections.Keys)
+            {
+                connection.ReportActivity(activity);
+            }
+        }
+    }
+
     // Accepts at one of the sockets until the listener stops. After a connection whose descriptor lies in the reserve it
     // accepts no other until that very one has introduced itself or ended: waiting for any silent one would take a
     // descriptor more than was freed, each time. The close ends every connection, and with it this wait.

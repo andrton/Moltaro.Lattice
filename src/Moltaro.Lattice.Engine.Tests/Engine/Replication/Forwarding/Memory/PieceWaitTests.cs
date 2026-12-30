@@ -52,6 +52,7 @@ public sealed class PieceWaitTests
         Assert.Equal(2, nodes.PieceAttempts.Count);
         Assert.Contains((await status.WaitAsync(Bound)).State, new[] { LatticeOperationStateEnum.Pending, LatticeOperationStateEnum.Committed });
         Assert.Equal(2 * Protocol.MaxDataPayload, nodes.Master.Set<PieceSchema.Piece>().Get(Waiting)?.Data?.Length);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         ExpectAtRest(nodes.Master, nodes.Allocator);
     }
 

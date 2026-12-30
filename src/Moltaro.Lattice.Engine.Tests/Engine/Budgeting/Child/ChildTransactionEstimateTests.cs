@@ -40,8 +40,7 @@ public sealed class ChildTransactionEstimateTests
             });
         await using var owned = child;
         await child.WaitForPositionAsync(seeded.Position, Bound);
-        child.DrainRetired();
-        ExpectAtRest(child, allocator);
+        child.Drained(() => ExpectAtRest(child, allocator));
 
         Volatile.Write(ref armed, 1);
         var batch = master.CreateWriteBatch();
@@ -53,6 +52,7 @@ public sealed class ChildTransactionEstimateTests
 
         // At rest again the charge is the inventory and the headroom: the estimate was released.
         Assert.Equal(UnitEstimate(3), inside);
+        await Settled.WaitAsync(master, child);
         ExpectAtRest(child, allocator);
     }
 }

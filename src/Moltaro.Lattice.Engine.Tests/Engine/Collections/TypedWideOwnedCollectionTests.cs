@@ -337,12 +337,10 @@ public sealed class TypedWideOwnedCollectionTests(ITestOutputHelper output)
             Assert.Equal(anchor.Address.Segment, replacement.Segment);
             Assert.True(replacement.Segment < previous.Segment);
             Assert.Equal(packed with { Location = replacement.Value }, ResidentDescriptor.ReadAligned(arena.Payload(lookup)));
-            node.DrainRetired();
-            Assert.Equal(header, arena.Header(previous));
+            Assert.Equal(header, node.Drained(() => arena.Header(previous)));
             pause.Release();
             await read.WaitAsync(Bound);
-            node.DrainRetired();
-            Assert.Throws<ArgumentException>("address", () => _ = arena.Header(previous));
+            node.Drained(() => Assert.Throws<ArgumentException>("address", () => _ = arena.Header(previous)));
             var role = node == master ? "Master" : "Child";
             output.WriteLine($"{innerKey} inner Map, {count} keys, contiguous lookup and {ValueBlocks.ChunkCount((int)packed.Length)} raw entry chunks: directory moved on {role}.");
         }

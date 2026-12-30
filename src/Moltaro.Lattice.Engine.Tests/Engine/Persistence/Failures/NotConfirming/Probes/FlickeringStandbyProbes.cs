@@ -142,7 +142,7 @@ public sealed class FlickeringStandbyProbes
             master.DrainRetired();
         }
 
-        var held = master.InspectHeld();
+        var held = master.Drained(master.InspectHeld);
         Assert.True(held.Charged == warm.Charged, $"{held.Charged - warm.Charged:N0} bytes more after {Absences} absences than after {Warm}: " +
             $"{string.Join(", ", held.Arrays.Except(warm.Arrays))}, where there was {string.Join(", ", warm.Arrays.Except(held.Arrays))}.");
 

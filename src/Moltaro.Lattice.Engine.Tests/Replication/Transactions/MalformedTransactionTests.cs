@@ -173,8 +173,7 @@ public sealed class MalformedTransactionTests
         Assert.Null(onChild.Get("after"));
         Assert.Single(onChild.Enumerate());
 
-        child.DrainRetired();
-        Assert.Equal(1, child.Counters.RootEntries);
+        Assert.Equal(1, child.DrainedCounters().RootEntries);
     }
 
     [Fact]

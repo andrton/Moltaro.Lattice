@@ -19,7 +19,7 @@ public sealed class NullPartUpkeepTests
     [Fact]
     public async Task Replace_between_a_null_and_a_zero_whose_stored_bytes_are_the_same_moves_the_entry_by_the_null_bit_alone()
     {
-        await using var database = await EngineMaster.OpenAsync(UpkeepSchema.Schema);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(UpkeepSchema.Schema);
         var optional = database.Set("Optional");
 
         await optional.InsertAsync(OptionalEntities.Of(optional, null, "a"));

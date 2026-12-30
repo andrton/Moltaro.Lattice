@@ -21,7 +21,7 @@ public sealed class LockPressureTests
     public async Task A_full_budget_refuses_only_new_requests_and_still_allows_cancel_and_release(bool childFull)
     {
         await using var nodes = await ForwardingNodes.OpenAsync();
-        await WaitForAcknowledgementAsync(nodes.Master);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         var constrained = childFull ? nodes.Child : nodes.Master;
         var before = constrained.Budget.Charged;
         using var cancel = new CancellationTokenSource();

@@ -63,10 +63,8 @@ public sealed class RefusedWaiterTests
                 await UniqueSchema.ExpectTakenAsync("ByLogin", waiter);
             }
 
-            database.DrainRetired();
-
-            var counters = database.Counters;
-            var texts = database.TextReferences().Select(entry => $"{Convert.ToHexString(entry.Text)}:{entry.References}").Order(StringComparer.Ordinal);
+            var (counters, references) = database.Drained(() => (database.Counters, database.TextReferences()));
+            var texts = references.Select(entry => $"{Convert.ToHexString(entry.Text)}:{entry.References}").Order(StringComparer.Ordinal);
             var nodes = IndexContents.Of(database, "Account", "ByLogin").Walk.Select(node => node.ToString());
             var entities = accounts.Enumerate().OrderBy(account => account.Id).Select(account => $"{account.Id}:{account.Login}:{account.Note}");
 

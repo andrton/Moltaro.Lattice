@@ -54,8 +54,7 @@ public sealed class ReplayAtFullMemoryTests
         var original = await first.CommitAsync();
 
         // The builder charges its members as they are added, so the retry is built before the budget is full.
-        master.DrainRetired();
-        var before = master.InspectHeld().Charged;
+        var before = master.Drained(master.InspectHeld).Charged;
         using var retry = Batch(master, out var renamed);
         var built = master.InspectHeld().Charged - before;
         using var holder = LeaveAbout(master, 0, out _);

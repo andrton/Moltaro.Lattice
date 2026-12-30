@@ -29,6 +29,9 @@ internal sealed class CloseBarrier
 
     private int _word;
 
+    // For the tests of the engine: how many counted operations are in progress.
+    internal int Operations => Volatile.Read(ref _word) & int.MaxValue;
+
     public CloseBarrier(object owner)
     {
         _owner = owner;

@@ -23,7 +23,7 @@ public sealed class SkippedUpkeepTests
     [Fact]
     public async Task Replace_that_changes_only_a_field_in_no_index_copies_no_node_and_leaves_every_index_as_it_was()
     {
-        await using var database = await EngineMaster.OpenAsync(UpkeepSchema.Schema);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(UpkeepSchema.Schema);
         var ranked = database.Set<IndexSchema.Ranked>();
         var tally = await InsertRankedAsync(ranked, "login 1");
         var walks = WalksOfRanked(database);
@@ -41,7 +41,7 @@ public sealed class SkippedUpkeepTests
     [Fact]
     public async Task Replace_that_moves_a_Plain_key_in_its_root_and_keeps_its_text_copies_no_node_of_its_index()
     {
-        await using var database = await EngineMaster.OpenAsync(UpkeepSchema.Schema);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(UpkeepSchema.Schema);
         var labelled = database.Set("Labelled");
 
         // The premise: Label comes before Code in the order of the fields, so its length decides where Code
@@ -65,7 +65,7 @@ public sealed class SkippedUpkeepTests
     [Fact]
     public async Task Replace_that_gives_a_long_shared_key_an_equal_text_keeps_the_same_entry_and_the_references_a_full_upkeep_leaves()
     {
-        await using var database = await EngineMaster.OpenAsync(UpkeepSchema.Schema);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(UpkeepSchema.Schema);
         var ranked = database.Set<IndexSchema.Ranked>();
         var tally = await InsertRankedAsync(ranked, new string('h', 100));
         var walks = WalksOfRanked(database);

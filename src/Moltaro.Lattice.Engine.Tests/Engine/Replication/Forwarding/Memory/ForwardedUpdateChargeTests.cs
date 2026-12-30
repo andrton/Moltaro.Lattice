@@ -42,10 +42,9 @@ public sealed class ForwardedUpdateChargeTests
         });
         _master = master;
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
-        var marked = child.Set("Marked");
 
-        var one = await ChargeAtRegistrationAsync(allocator, marked, update => update.Assign("Marker", 1L));
-        var two = await ChargeAtRegistrationAsync(allocator, marked, update =>
+        var one = await ChargeAtRegistrationAsync(allocator, child, update => update.Assign("Marker", 1L));
+        var two = await ChargeAtRegistrationAsync(allocator, child, update =>
         {
             update.Assign("Marker", 2L);
             update.Assign("Name", "n");
@@ -83,16 +82,18 @@ public sealed class ForwardedUpdateChargeTests
 
     // Updates "code" with the commands given through the child, and returns by how much the charge of the master,
     // at rest before, had grown when the update registered.
-    private async Task<long> ChargeAtRegistrationAsync(CountingNativeAllocator allocator, ILatticeSet marked, Action<LatticeUpdate> commands)
+    private async Task<long> ChargeAtRegistrationAsync(CountingNativeAllocator allocator, EngineDatabase child, Action<LatticeUpdate> commands)
     {
+        await Settled.WaitAsync(_master!, child);
         ExpectAtRest(_master!, allocator);
         var charged = _master!.Budget.Charged;
-        var update = marked.CreateUpdate("code");
+        var update = child.Set("Marked").CreateUpdate("code");
         commands(update);
 
         var written = await update.CommitAsync().AsTask().WaitAsync(Bound);
 
         Assert.True(written.Changed);
+        await Settled.WaitAsync(_master!, child);
         ExpectAtRest(_master, allocator);
         return Volatile.Read(ref _atRegistration) - charged;
     }

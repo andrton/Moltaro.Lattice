@@ -56,8 +56,8 @@ public sealed class ChildDeleteReserveProbes
             Assert.All(results, result => Assert.True(result.Changed));
 
             // LoadRoom reads the child's charge at rest: the requests of the deletes are released when their sends
-            // end, which may come after their replies, and before the next Applied.
-            await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
+            // end, which may come after their replies.
+            await Settled.WaitAsync(nodes.Master, nodes.Child);
             full = LoadRoom.Leave(nodes.Child, 0);
             nodes.AtNextChildAdmission(full.Dispose);
             Assert.True((await pieces.DeleteAsync(4L).AsTask().WaitAsync(Bound)).Changed);
@@ -189,8 +189,8 @@ public sealed class ChildDeleteReserveProbes
         await nodes.Child.WaitForPositionAsync(stored.Position, Bound).AsTask().WaitAsync(Bound);
 
         // LoadRoom reads the child's charge at rest. The child's sender releases the request of a delete when its send
-        // ends, which may come after the reply, and sends the next Applied after that release.
-        await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
+        // ends, which may come after the reply.
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
 
         // The two long roots leave idle pieces in the child's buffer of transactions, which a write takes back before
         // the reserve (MemoryBudget.TryReserveTakingIdle); given back first, they leave the delete only the reserve,
@@ -213,7 +213,7 @@ public sealed class ChildDeleteReserveProbes
             full.Dispose();
         }
 
-        await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         var position = nodes.Master.Position;
         LatticeException over;
         using (LoadRoom.Leave(nodes.Child, 0))
@@ -263,7 +263,7 @@ public sealed class ChildDeleteReserveProbes
     private static async Task ExpectAtRestAsync(BreakerNodes nodes)
     {
         await nodes.Child.WaitForPositionAsync(nodes.Master.Position, Bound).AsTask().WaitAsync(Bound);
-        await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         nodes.Child.ResetBudgetPeak();
         ExpectAtRest(nodes.Child, nodes.ChildAllocator);
     }

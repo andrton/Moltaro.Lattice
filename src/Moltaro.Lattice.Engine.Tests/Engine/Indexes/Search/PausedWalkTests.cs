@@ -50,9 +50,7 @@ public sealed class PausedWalkTests
             await counted.DeleteAsync(id);
         }
 
-        database.DrainRetired();
-
-        Assert.Equal(0, database.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, database.DrainedCounters().Arena.RetiredBytes);
 
         while (walk.MoveNext())
         {

@@ -80,8 +80,7 @@ public sealed class RoundsOfAStepTests
             await held.NextAsync();
         }
 
-        database.DrainRetired();
-        Assert.Equal(0, database.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, database.DrainedCounters().Arena.RetiredBytes);
 
         // The second round passes over the rest and finds no entry left, while the write moves the sequence:
         // the step ends at that round, and takes no root after it.
@@ -95,8 +94,7 @@ public sealed class RoundsOfAStepTests
 
         Assert.False(await held.EndAsync());
 
-        database.DrainRetired();
-        Assert.Equal(0, database.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, database.DrainedCounters().Arena.RetiredBytes);
         Assert.Equal(moved + 1, returned.Distinct().Count());
     }
 

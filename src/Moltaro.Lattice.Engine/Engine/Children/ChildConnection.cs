@@ -190,6 +190,28 @@ internal sealed class ChildConnection
         _requests?.ReportHeld(held);
     }
 
+    // Under the lock of the writes, for the tests (EngineDatabase.UnderWay). A reply the sender has taken and not added to
+    // its frames yet shows here in nothing: its request is still unanswered at the child.
+    public void ReportActivity(EngineActivity activity)
+    {
+        activity.Mark(_connection);
+        if (_ended || _cursor is not { Block: not null } cursor)
+        {
+            activity.AddIf(true, "a connection of a child begins or ends");
+            return;
+        }
+
+        activity.AddIf(cursor.Capturing || cursor.Loading || _connection.SendDeadlineRests, "a child loads");
+        activity.AddIf(_capture.Tail.HasTransaction(cursor), "a transaction is not sent to a child");
+        activity.AddIf(cursor.Acknowledged < cursor.Sent, "a child has not confirmed a transaction");
+        activity.AddIf(_replies.HasReplies, "a reply is not sent to a child");
+        activity.AddIf(_connection.PendingBytes != 0, "a send to a child has not ended");
+
+        // The charge of a request goes from the receiver to the registration of its write: read in this order, it is not missed.
+        activity.AddIf(_requests?.HoldsRequest == true, "the master still holds a request of a child");
+        activity.AddIf(_locks.HasRegistrations, "a write of a child still holds its request");
+    }
+
     // The master closes, and its admitted writes have ended (docs/design/milestone-1-engine-contract.md, "A
     // connection on the master"): the connection sends what it owes the child, then Closed, and ends its
     // sending side in order.

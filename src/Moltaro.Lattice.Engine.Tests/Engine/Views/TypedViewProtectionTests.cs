@@ -32,8 +32,7 @@ public sealed class TypedViewProtectionTests
         var replacement = await OwnThread.Run(() => OwnThread.Wait(stamps.ReplaceAsync(StampSchema.StampOf(1, 1)))).WaitAsync(Bound);
         Assert.True(records.TryView(1L, static view => view["Number"].Get<long>(), out var visible));
         Assert.Equal(1L, visible);
-        database.DrainRetired();
-        Assert.True(database.Counters.Arena.RetiredBytes > 0);
+        Assert.True(database.DrainedCounters().Arena.RetiredBytes > 0);
 
         pause.Release();
         var answer = await reading.WaitAsync(Bound);
@@ -42,8 +41,7 @@ public sealed class TypedViewProtectionTests
         Assert.Equal((expected.Number, expected.Label, expected.Text), (answer.Result.Number, answer.Result.Label, answer.Result.Text));
         Assert.Equal(expected.Data, answer.Result.Data);
         Assert.Equal(replacement.Position, database.Position);
-        database.DrainRetired();
-        Assert.Equal(0, database.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, database.DrainedCounters().Arena.RetiredBytes);
     }
 
     [Fact]
@@ -72,8 +70,7 @@ public sealed class TypedViewProtectionTests
         await pause.EnteredAsync(reading);
 
         await OwnThread.Run(() => OwnThread.Wait(stamps.ReplaceAsync(StampSchema.StampOf(1, 1)))).WaitAsync(Bound);
-        database.DrainRetired();
-        Assert.True(database.Counters.Arena.RetiredBytes > 0);
+        Assert.True(database.DrainedCounters().Arena.RetiredBytes > 0);
         pause.Release();
 
         await reading.WaitAsync(Bound);
@@ -82,8 +79,7 @@ public sealed class TypedViewProtectionTests
 
         bool ObserveRelease()
         {
-            database.DrainRetired();
-            retiredInFilter = database.Counters.Arena.RetiredBytes;
+            retiredInFilter = database.DrainedCounters().Arena.RetiredBytes;
             return true;
         }
     }

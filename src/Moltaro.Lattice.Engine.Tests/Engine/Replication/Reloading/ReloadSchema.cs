@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Globalization;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Schema;
@@ -87,6 +88,32 @@ internal static class ReloadSchema
 
     public static Task<long[]> NotesOfAsync(EngineDatabase node) =>
         OwnThread.Run(() => node.Set<Note>().Enumerate().Select(note => note.Id).Order().ToArray()).WaitAsync(TestWait.Bound);
+
+    // The child holds the notes of its master, which this returns, at one position of both. A write that comes to the master
+    // meanwhile reaches the child later, so a comparison during which the master moved says nothing and begins again. No
+    // read shows a write before its position (docs/design/arena-protocol.md, "What a read sees"), so the position read last
+    // covers every note found. The wait given ends once the child is where its master is.
+    public static async Task<long[]> ExpectSameNotesAsync(EngineDatabase master, EngineDatabase child, Func<Task> follows, Func<string> describe)
+    {
+        var waited = Stopwatch.StartNew();
+        while (true)
+        {
+            var position = master.Position;
+            await follows();
+            var ofMaster = await NotesOfAsync(master);
+            var ofChild = await NotesOfAsync(child);
+            var after = master.Position;
+            if (after == position && ofMaster.SequenceEqual(ofChild))
+            {
+                return ofMaster;
+            }
+
+            if (after == position || waited.Elapsed > TestWait.Bound)
+            {
+                Assert.Fail($"The master was at {position} before the notes were read and at {after} after, and holds {string.Join(", ", ofMaster)}, the child {string.Join(", ", ofChild)}: {describe()}.");
+            }
+        }
+    }
 
     // The round of an entry that a read returned, of either form, after a check that every value is of that round.
     public static long RoundOf(object entity) => entity switch

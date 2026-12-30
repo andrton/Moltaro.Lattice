@@ -150,10 +150,10 @@ internal static class ReplicationNodes
             $"The child does not pause between two attempts to come back: its clock has {childDelivery.LiveTimers} timers.");
     }
 
-    // For one child, before a check of its memory or of its clock of delivery after a write: waits until the master
-    // has the Applied of everything, which the sender sends only after it has released the requests before it, and,
-    // given that clock, until the send of the Applied has ended and disarmed its deadline. A live cursor is required
-    // because disconnecting also releases the pending bytes.
+    // For one child, before a check of what it sent or of its clock of delivery after a write: waits until the master
+    // has the Applied of everything and, given that clock, until the send of the Applied has ended and disarmed its
+    // deadline. A live cursor is required because disconnecting also releases the pending bytes. A reading at rest needs
+    // more (Settled).
     public static async Task WaitForAcknowledgementAsync(EngineDatabase master, ControlledTime? childDelivery = null)
     {
         // Right after a load nothing is pending although the child has confirmed nothing.

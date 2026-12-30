@@ -101,8 +101,7 @@ public sealed class ChurnTests
                 }
             }
 
-            database.DrainRetired();
-            var counters = database.Counters;
+            var counters = database.DrainedCounters();
 
             Assert.Equal(0, counters.Arena.LiveBytes);
             Assert.Equal(0, counters.Arena.ClassSlackBytes);

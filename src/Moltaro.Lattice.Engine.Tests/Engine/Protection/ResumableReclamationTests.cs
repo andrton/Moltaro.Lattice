@@ -397,8 +397,7 @@ public sealed class ResumableReclamationTests
         Assert.Equal(initial + 1, database.Epochs.Current);
         Assert.InRange(database.Counters.RetiredIndexBytes, 0, Tables - 2);
 
-        database.DrainRetired();
-        Assert.Equal(0, database.Counters.RetiredIndexBytes);
+        Assert.Equal(0, database.DrainedCounters().RetiredIndexBytes);
     }
 
     [Fact]

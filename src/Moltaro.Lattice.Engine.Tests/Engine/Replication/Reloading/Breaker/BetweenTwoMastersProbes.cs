@@ -114,9 +114,7 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
             link.LeadTo(master.ListenUri!);
             link.Fail();
             link.Mend();
-            await Returning.FollowsAtAsync(_child, master.Position);
-            var notes = await ReloadSchema.NotesOfAsync(master);
-            Assert.Equal(notes, await ReloadSchema.NotesOfAsync(_child));
+            var notes = await ReloadSchema.ExpectSameNotesAsync(master, _child, () => FollowsAsync(master), Describe);
             foreach (var told in _told)
             {
                 var isThere = notes.Contains(told.Note);
@@ -134,6 +132,12 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
         var both = (await ReloadSchema.NotesOfAsync(_masters[0])).Intersect(await ReloadSchema.NotesOfAsync(_masters[1])).ToList();
         Assert.True(both.Count == 0, $"The writes {string.Join(", ", both)} ran on both masters.");
     }
+
+    // The child is where the master is. That can still move: a write whose caller was left without an answer may run now.
+    private Task FollowsAsync(EngineDatabase master) => Eventually.HoldsAsync(() => Returning.FollowsAt(_child, master.Position),
+        () => $"The child does not follow its master at {master.Position}: {Describe()}.");
+
+    private string Describe() => $"{Returning.Describe(_child)}, at {_child.GetLocalStatus().Position?.ToString() ?? "no position"}";
 
     // The outcome from the master the child is with.
     private async Task<LatticeOperationStatus> AskAsync(FailingLink link, LatticeOperationId id)

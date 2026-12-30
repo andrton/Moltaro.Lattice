@@ -49,8 +49,7 @@ public sealed class EndOfWindowTests
         await using var master = await _store.OpenAsync();
         await Upsert(master, 1, name: 4).WaitAsync(Bound);
         await master.Set<PieceSchema.Piece>().DeleteAsync(1L).AsTask().WaitAsync(Bound);
-        master.DrainRetired();
-        var charged = master.Budget.Charged;
+        var charged = master.Drained(() => master.Budget.Charged);
 
         _store.LoseStandby();
         _store.Disconnect();
@@ -59,8 +58,7 @@ public sealed class EndOfWindowTests
         await _store.DriveToFailureAsync(write, LatticeErrorEnum.Unavailable, id);
 
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
-        master.DrainRetired();
-        Assert.Equal(charged, master.Budget.Charged);
+        Assert.Equal(charged, master.Drained(() => master.Budget.Charged));
         Assert.Equal(0, master.Counters.QueuedWrites);
 
         _store.ReturnStandby();

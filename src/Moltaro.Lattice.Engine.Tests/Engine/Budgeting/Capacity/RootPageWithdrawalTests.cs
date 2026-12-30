@@ -134,6 +134,7 @@ public sealed class RootPageWithdrawalTests
             await child.WaitForPositionAsync(written.Position, Bound);
             Assert.Equal(written.Position, child.Position);
             Assert.Equal(18, local.Get(later)?.Name.Length);
+            await Settled.WaitAsync(master, child);
             _ = ExpectAtRest(master, allocator);
         }
         finally

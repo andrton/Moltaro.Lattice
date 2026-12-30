@@ -996,6 +996,14 @@ internal sealed partial class WriteCoordinator
         _store?.Unsaved.ReportHeld(held);
     }
 
+    // Under the lock, for the tests (EngineDatabase.UnderWay).
+    public void ReportActivity(EngineActivity activity)
+    {
+        activity.AddIf(_queued != 0 || HoldsPreparedMemory(), "a write has not ended");
+        activity.AddIf(_running, "the task that stores the writes runs");
+        activity.AddIf(_store?.IsInUse == true, "the store is in use");
+    }
+
     // Under the lock: as long as a write can go on, it goes on: the writes made ready start, and the
     // queue of the prepared writes is handed to the persistence step whenever no group is in it. The loop
     // is left only when no write is ready (see Hold). At the end a resolved write that no longer has

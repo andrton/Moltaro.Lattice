@@ -19,7 +19,7 @@ public sealed class RewrittenEntryTests
     [Fact]
     public async Task Replace_that_changes_a_text_in_its_case_only_under_a_comparison_without_case_rewrites_its_entry_at_its_place()
     {
-        await using var database = await EngineMaster.OpenAsync(UpkeepSchema.Schema);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(UpkeepSchema.Schema);
         var ranked = database.Set<IndexSchema.Ranked>();
         var tally = new IndexTally("Utf8");
 
@@ -46,7 +46,7 @@ public sealed class RewrittenEntryTests
     [Fact]
     public async Task Replace_that_changes_the_scale_of_a_Decimal_key_rewrites_its_entry_with_the_new_scale()
     {
-        await using var database = await EngineMaster.OpenAsync(UpkeepSchema.Schema);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(UpkeepSchema.Schema);
         var priced = database.Set("Priced");
 
         foreach (var (id, price) in new[] { (1L, 0.5m), (2L, 1.0m), (3L, 2.0m) })
@@ -67,7 +67,7 @@ public sealed class RewrittenEntryTests
     [Fact]
     public async Task Replace_of_a_positive_zero_by_a_negative_zero_rewrites_its_entry_with_the_sign()
     {
-        await using var database = await EngineMaster.OpenAsync(UpkeepSchema.Schema);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(UpkeepSchema.Schema);
         var measured = database.Set("Measured");
 
         await InsertMeasuredAsync(measured, -1.0, 0.0, 1.0);
@@ -85,7 +85,7 @@ public sealed class RewrittenEntryTests
     [Fact]
     public async Task Replace_of_a_NaN_by_a_NaN_of_other_bits_rewrites_its_entry_with_the_new_bits()
     {
-        await using var database = await EngineMaster.OpenAsync(UpkeepSchema.Schema);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(UpkeepSchema.Schema);
         var measured = database.Set("Measured");
         var otherNaN = BitConverter.Int64BitsToDouble(0x7FF8_0000_0000_0001);
 

@@ -70,8 +70,7 @@ public sealed class BusyPersistenceWritersTests
             Assert.Equal(0, Volatile.Read(ref twice));
             Assert.Equal(0, database.Counters.QueuedWrites);
 
-            database.DrainRetired();
-            Assert.Equal(accounts.Enumerate().Count(), database.Counters.RootEntries);
+            Assert.Equal(accounts.Enumerate().Count(), database.DrainedCounters().RootEntries);
         }
         finally
         {

@@ -153,7 +153,7 @@ public sealed class BatchSendBoundaryProbes
             ExpectWhole(master, members);
             if (end is "cancel" or "withdrawal")
             {
-                await ReplicationNodes.WaitForAcknowledgementAsync(master, _time);
+                await Settled.WaitAsync(master, child);
                 ExpectWhole(child, members);
             }
         }
@@ -207,7 +207,7 @@ public sealed class BatchSendBoundaryProbes
         }
 
         await writing.WaitAsync(Bound);
-        await ReplicationNodes.WaitForAcknowledgementAsync(master, _time);
+        await Settled.WaitAsync(master, child);
         PieceSchema.Piece[] sent = [PieceSchema.Patterned(2, Small), PieceSchema.Patterned(3, Large)];
         ExpectWhole(master, sent);
         ExpectWhole(child, sent);

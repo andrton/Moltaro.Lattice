@@ -405,6 +405,18 @@ internal sealed class PendingRequests
         }
     }
 
+    // For the tests (EngineDatabase.UnderWay).
+    public void ReportActivity(EngineActivity activity)
+    {
+        lock (_lock)
+        {
+            activity.AddIf(_first is not null || _sending is not null, "a request of the child has not ended");
+            activity.AddIf(_partStarted is not null, "a send of the child has not ended");
+        }
+
+        activity.AddIf(Locks.HasRequests, "a lock request of the child has no reply");
+    }
+
     public ForwardedCall? Find(ulong id)
     {
         lock (_lock)

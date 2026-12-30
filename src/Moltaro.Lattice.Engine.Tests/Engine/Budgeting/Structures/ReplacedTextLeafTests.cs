@@ -222,8 +222,7 @@ public sealed class ReplacedTextLeafTests
         var allocator = new CountingNativeAllocator();
         await using var node = await OpenAsync(Limit, allocator, schema: TextSchema.Utf8);
         var depots = node.Set<TextSchema.Depot>();
-        node.DrainRetired();
-        var initial = StoreCapacity(ExpectAtRest(node, allocator));
+        var initial = StoreCapacity(node.Drained(() => ExpectAtRest(node, allocator)));
 
         // The first page stays full, and each page p after it keeps one published text, the ID 64p + 1 of the
         // depot with that key, so that a read can reach its leaf; the trim shrinks the leaf to room for two.
@@ -290,8 +289,7 @@ public sealed class ReplacedTextLeafTests
 
         Assert.Equal(2, TextMetadataTestAccess.Capacity(node).LocatorLeaves.Count);
         ExpectAccounting(node);
-        node.DrainRetired();
-        ExpectAtRest(node, allocator);
+        node.Drained(() => ExpectAtRest(node, allocator));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
 
@@ -46,8 +47,7 @@ public sealed class MalformedTextTransactionTests
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
         var readiness = child.Position;
 
-        child.DrainRetired();
-        var loaded = child.Counters.Arena;
+        var loaded = child.DrainedCounters().Arena;
 
         await records.InsertAsync(MarkedTextRoot.RecordOf(entityType, "second", MarkedTextRoot.RegionFor(damage)));
         await records.InsertAsync(MarkedTextRoot.RecordOf(entityType, "after"));
@@ -62,8 +62,7 @@ public sealed class MalformedTextTransactionTests
         Assert.Null(onChild.Get("second"));
         Assert.Null(onChild.Get("after"));
 
-        child.DrainRetired();
-        var counters = child.Counters;
+        var counters = child.DrainedCounters();
 
         Assert.Equal(1, counters.RootEntries);
         Assert.Equal((loaded.LiveBytes, loaded.ClassSlackBytes, 0L, 0L), (counters.Arena.LiveBytes, counters.Arena.ClassSlackBytes, counters.Arena.PreparedBytes, counters.Arena.RetiredBytes));

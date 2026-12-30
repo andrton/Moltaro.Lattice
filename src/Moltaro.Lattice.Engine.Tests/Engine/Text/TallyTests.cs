@@ -51,7 +51,7 @@ public sealed class TallyTests
     [Fact]
     public async Task Counts_equal_the_tally_while_a_held_read_keeps_the_replaced_and_deleted_roots_retired()
     {
-        var database = await EngineMaster.OpenAsync(TextSchema.Utf8);
+        var database = await EngineMaster.OpenWithoutMaintenanceAsync(TextSchema.Utf8);
 
         try
         {

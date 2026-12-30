@@ -36,9 +36,7 @@ public sealed class ReceivedReplaceTests
         var copies = child.Set<UniqueSchema.Account>();
         var position = child.Position;
 
-        child.DrainRetired();
-
-        var before = child.Counters;
+        var before = child.DrainedCounters();
 
         Volatile.Write(ref patching, 1);
         await accounts.ReplaceAsync(UniqueSchema.Of(2, "dup-bbbb", note: "after"));
@@ -51,9 +49,7 @@ public sealed class ReceivedReplaceTests
         Assert.Equal([1L], UniqueSchema.OwnersOf(copies, "dup-aaaa"));
         Assert.Equal([2L], UniqueSchema.OwnersOf(copies, "dup-cccc"));
 
-        child.DrainRetired();
-
-        var after = child.Counters;
+        var after = child.DrainedCounters();
 
         Assert.Equal(before.RootEntries, after.RootEntries);
         Assert.Equal(before.Arena.LiveBytes, after.Arena.LiveBytes);

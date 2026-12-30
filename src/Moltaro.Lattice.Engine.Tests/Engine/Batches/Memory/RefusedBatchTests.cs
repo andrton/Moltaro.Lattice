@@ -33,8 +33,7 @@ public sealed class RefusedBatchTests
         });
         var accounts = database.Set<UniqueSchema.Account>();
         await accounts.InsertAsync(UniqueSchema.Of(1, "a", data: Mebibyte));
-        database.DrainRetired();
-        var before = database.Counters;
+        var before = database.DrainedCounters();
         var entries = IndexContents.Of(database, "Account", "ByLogin").Entries;
 
         var batch = database.CreateWriteBatch();
@@ -50,8 +49,7 @@ public sealed class RefusedBatchTests
         Assert.Equal(LatticeErrorEnum.WriteRejected, refused.Error);
         Assert.Equal(LatticeLimitEnum.Memory, refused.Limit);
 
-        database.DrainRetired();
-        ExpectAsBefore(database, before, entries);
+        database.Drained(() => ExpectAsBefore(database, before, entries));
         Assert.True(database.Counters.Arena.PreparedBytes <= before.Arena.PreparedBytes);
         Assert.Equal("a", accounts.Get(1L)!.Login);
 
@@ -150,8 +148,7 @@ public sealed class RefusedBatchTests
             Assert.Equal(10 * Mebibyte, accounts.Get(2L)!.Data!.Length);
             Assert.Null(accounts.Get(3L));
 
-            database.DrainRetired();
-            Assert.Equal(2, database.Counters.RootEntries);
+            Assert.Equal(2, database.DrainedCounters().RootEntries);
             Assert.Equal([1L, 2L], IndexContents.Of(database, "Account", "ByLogin").Entries.Select(entry => entry.Entity).Order());
         }
         finally

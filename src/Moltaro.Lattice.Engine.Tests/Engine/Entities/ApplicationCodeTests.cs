@@ -120,7 +120,7 @@ public sealed class ApplicationCodeTests
     [InlineData("the constructor")]
     public async Task Code_of_the_application_that_runs_during_a_read_finds_nothing_held_for_that_read(string hook)
     {
-        var database = await EngineMaster.OpenAsync(Schema);
+        var database = await EngineMaster.OpenWithoutMaintenanceAsync(Schema);
 
         try
         {
@@ -136,8 +136,7 @@ public sealed class ApplicationCodeTests
                 Arm(hook, () =>
                 {
                     Completes(entities.DeleteAsync(1L).AsTask());
-                    database.DrainRetired();
-                    during = database.Counters;
+                    during = database.DrainedCounters();
                 });
                 return entities.Get(1L);
             }).WaitAsync(Bound);
@@ -151,8 +150,7 @@ public sealed class ApplicationCodeTests
             Assert.Equal(0, during.Value.Arena.RetiredBytes);
             Assert.Equal(0, during.Value.RetiredIndexBytes);
 
-            database.DrainRetired();
-            Assert.Equal(database.Counters, during.Value);
+            Assert.Equal(database.DrainedCounters(), during.Value);
         }
         finally
         {
@@ -180,8 +178,7 @@ public sealed class ApplicationCodeTests
     private static async Task ExpectNothingLeftAsync(EngineDatabase database, ILatticeSet<HookedEntity> entities)
     {
         await Task.Run(() => entities.DeleteAsync(1L).AsTask()).WaitAsync(Bound);
-        database.DrainRetired();
-        var counters = database.Counters;
+        var counters = database.DrainedCounters();
 
         Assert.Equal(0, counters.Arena.PreparedBytes);
         Assert.Equal(0, counters.Arena.RetiredBytes);

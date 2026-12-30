@@ -52,7 +52,7 @@ public sealed class TextMetadataShapeTests
 
         var removed = await delete.CommitAsync().AsTask().WaitAsync(Bound);
         await child.WaitForPositionAsync(removed.Position);
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await Settled.WaitAsync(master, child);
         var expected = prepared.Where(item => survivors.Contains(item.Id)).ToArray();
         var freshMaster = await OpenFreshAsync(schema, expected, 101);
         var freshChild = await OpenFreshAsync(schema, expected, 313);

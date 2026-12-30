@@ -21,7 +21,8 @@ namespace Moltaro.Lattice.Replication.Forwarding;
 // A request may outlive the next receive, so it owns its pieces. A reply of one frame is read in place
 // before the next receive. Other replies also own their pieces. Each piece is charged before it is made,
 // for the bytes received only (docs/design/storage-and-maintenance.md, "The memory budget"). The caller
-// takes the charge of a whole body with TakeCharge and releases it once done with the body.
+// takes the charge of a whole body with TakeCharge and releases it once done with the body, or releases it here
+// (ReleaseCharge).
 //
 // The caller reserves the piece of a frame (PieceBytesOf) before Accept takes the frame. The master refuses an
 // oversized request, then checks and drops its remaining frames. A request frame whose piece it could not
@@ -58,12 +59,32 @@ internal sealed class MessageAssembler(MemoryBudget budget)
     public long TakeCharge()
     {
         var charged = _charged;
-        _charged = 0;
+        LetGoOfPieces();
+        Volatile.Write(ref _charged, 0);
+        return charged;
+    }
+
+    // Lets go of the pieces held here and then releases their charge. The 0 comes last: HoldsCharge is false only once the
+    // budget has the bytes back.
+    public void ReleaseCharge()
+    {
+        if (_charged != 0)
+        {
+            LetGoOfPieces();
+            budget.Release(_charged);
+            Volatile.Write(ref _charged, 0);
+        }
+    }
+
+    private void LetGoOfPieces()
+    {
         _first = null;
         _last = null;
         _held = 0;
-        return charged;
     }
+
+    // For the tests of the engine: whether pieces are charged here, read on any thread.
+    public bool HoldsCharge => Volatile.Read(ref _charged) != 0;
 
     // Adds the bytes of each piece of the message in progress, or of the whole body not taken yet.
     public void ReportHeld(List<HeldArray> held)
@@ -181,7 +202,7 @@ internal sealed class MessageAssembler(MemoryBudget budget)
 
         if (tooLarge || notReserved || giveUp)
         {
-            budget.Release(TakeCharge());
+            ReleaseCharge();
             _dropping = !complete;
             return MessageStepEnum.Refused;
         }
@@ -202,7 +223,7 @@ internal sealed class MessageAssembler(MemoryBudget budget)
     {
         _message.Reset();
         _dropping = false;
-        budget.Release(TakeCharge());
+        ReleaseCharge();
     }
 
     // The bytes of the piece of a frame that holds the length given of the body: none when it holds no byte.

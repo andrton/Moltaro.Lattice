@@ -227,8 +227,7 @@ public sealed class WaitersAndChainsTests
             Assert.Empty(UniqueSchema.OwnersOf(accounts, "v"));
             Assert.Equal(0, database.Counters.QueuedWrites);
 
-            database.DrainRetired();
-            Assert.Equal(2, database.Counters.RootEntries);
+            Assert.Equal(2, database.DrainedCounters().RootEntries);
 
             Assert.True((await accounts.InsertAsync(UniqueSchema.Of(4, "v"))).Changed);
             Assert.Equal([4L], UniqueSchema.OwnersOf(accounts, "v"));

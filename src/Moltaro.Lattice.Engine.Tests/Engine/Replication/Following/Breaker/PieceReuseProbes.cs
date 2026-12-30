@@ -78,7 +78,7 @@ public sealed class PieceReuseProbes
 
         Assert.True(found!.Length > FourPieces,
             $"With {FirstBytes} bytes of the next transaction received, the child kept {kept} pieces after a transaction of 1 MiB, and the next one found {found.Length}.");
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await Settled.WaitAsync(master, child);
         Assert.Equal(found, buffer.Pieces);
         ExpectAtRest(child, allocator);
     }
@@ -131,7 +131,7 @@ public sealed class PieceReuseProbes
         Assert.Equal(link.EffectsBeforeStop, length);
         Assert.InRange(pieces, (int)((length + Piece - 1) / Piece), int.MaxValue);
         ExpectSame(written.Piece, child);
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await Settled.WaitAsync(master, child);
         Assert.InRange(kept.Length, (Mebibyte / Piece) + 1, int.MaxValue);
         Assert.Equal(kept, buffer.Pieces);
         ExpectAtRest(child, allocator);
@@ -184,7 +184,7 @@ public sealed class PieceReuseProbes
         await child.WaitForPositionAsync(second.Position, Bound).AsTask().WaitAsync(Bound);
         ExpectSame(first.Piece, child);
         ExpectSame(second.Piece, child);
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await Settled.WaitAsync(master, child);
 
         Assert.Equal(kept, buffer.Pieces);
         var held = ExpectAtRest(child, allocator);

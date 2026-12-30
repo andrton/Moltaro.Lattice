@@ -38,7 +38,7 @@ public sealed class LockBudgetTests
                 }
             },
         });
-        await WaitForAcknowledgementAsync(master);
+        await Settled.WaitAsync(master, child);
         var idle = ExpectAtRest(child, allocator).Charged;
         var connected = master.Budget.Charged;
         var calls = new Task<ILatticeLockHandle>[Count];
@@ -109,7 +109,7 @@ public sealed class LockBudgetTests
             },
         });
         await using var child = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
-        await WaitForAcknowledgementAsync(master);
+        await Settled.WaitAsync(master, child);
         await using var owner = await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var idle = master.Budget.Charged;
         using var sample = new CancellationTokenSource();
@@ -191,7 +191,7 @@ public sealed class LockBudgetTests
         }
 
         await Eventually.HoldsAsync(() => ConnectionProbe.Count(nodes.Master) == 1, "The holder never disconnected.");
-        await WaitForAcknowledgementAsync(nodes.Master);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         nodes.ExpectAtRest();
     }
 }

@@ -103,7 +103,7 @@ public sealed class BatchMemberChargeTests
         {
             var written = await writing.WaitAsync(Bound);
             Assert.Equal(written.Position, master.Position);
-            await ReplicationNodes.WaitForAcknowledgementAsync(master);
+            await Settled.WaitAsync(master, child);
             foreach (var member in members)
             {
                 Assert.Equal(member.Data, child.Set<PieceSchema.Piece>().Get(member.Id)?.Data);
@@ -182,7 +182,7 @@ public sealed class BatchMemberChargeTests
         var roots = AddAndWatch(batch);
 
         await CommitAsync(batch);
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await Settled.WaitAsync(master, child);
 
         Assert.NotEmpty(roots);
         Assert.Equal(0, Collect(roots));

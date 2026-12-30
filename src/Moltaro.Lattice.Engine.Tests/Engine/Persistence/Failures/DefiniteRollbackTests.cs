@@ -16,8 +16,7 @@ public sealed class DefiniteRollbackTests
         await using var master = await OpenAsync(provider, capture: ids.Add);
         var pieces = master.Set<PieceSchema.Piece>();
         await pieces.InsertAsync(PieceSchema.Of(1, 4));
-        master.DrainRetired();
-        var before = master.Counters;
+        var before = master.DrainedCounters();
 
         provider.Committing = _ => Task.FromException(new LatticeException(LatticeErrorEnum.Unavailable, "Rolled back."));
         using (var batch = master.CreateWriteBatch())
@@ -34,8 +33,7 @@ public sealed class DefiniteRollbackTests
         Assert.False(provider.Receipts.ContainsKey(ids[1]));
         Assert.Single(provider.Journal);
         Assert.Equal(0, master.GetLocalStatus().QueuedWrites);
-        master.DrainRetired();
-        var after = master.Counters;
+        var after = master.DrainedCounters();
         Assert.Equal(before.Arena.PreparedBytes, after.Arena.PreparedBytes);
         Assert.Equal(before.Arena.LiveBytes, after.Arena.LiveBytes);
         Assert.Equal(before.RootEntries, after.RootEntries);

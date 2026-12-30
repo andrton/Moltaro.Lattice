@@ -54,6 +54,7 @@ public sealed class ResolutionOrderTests
             Assert.Equal(sequences.Order(), sequences);
             Assert.Equal(sequences.Distinct(), sequences);
             Assert.Equal(0, nodes.Master.Counters.QueuedWrites);
+            await Settled.WaitAsync(nodes.Master, nodes.Child);
             ExpectAtRest(nodes.Master, nodes.Allocator);
         }
         finally

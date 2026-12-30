@@ -91,9 +91,7 @@ public sealed class FailedWriteTests
     // Every counter of the engine but the segments of the arena, after a drain.
     private static (long Live, long Slack, long Prepared, long Retired, long PrimaryIndex, long RetiredIndex, long ReplacementIndex, int RootEntries, long Sequence) CountersOf(EngineDatabase database)
     {
-        database.DrainRetired();
-
-        var counters = database.Counters;
+        var counters = database.DrainedCounters();
 
         return (
             counters.Arena.LiveBytes,

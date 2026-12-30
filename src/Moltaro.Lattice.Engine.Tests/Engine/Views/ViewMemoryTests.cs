@@ -57,8 +57,7 @@ public sealed class ViewMemoryTests
             Assert.Equal(11, pieces.Get(1L)!.Name.Length);
         }
 
-        database.DrainRetired();
-        Assert.Equal(0, database.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, database.DrainedCounters().Arena.RetiredBytes);
     }
 
     [Fact]

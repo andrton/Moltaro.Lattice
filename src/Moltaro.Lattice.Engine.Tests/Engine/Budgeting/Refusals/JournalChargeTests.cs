@@ -5,6 +5,7 @@ using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication.Load;
@@ -92,6 +93,7 @@ public sealed class JournalChargeTests
         Assert.Equal(position, master.Position);
         Assert.Equal(journal, provider.Journal.Count);
         Assert.Equal(0, master.Counters.QueuedWrites);
+        await Settled.WaitAsync(master, nodes.Child);
         Assert.True(master.Budget.Charged <= charged, "The refused write left a charge in the budget.");
     }
 
@@ -162,8 +164,7 @@ public sealed class JournalChargeTests
                 break;
         }
 
-        master.DrainRetired();
-        Assert.Equal(charged, master.Budget.Charged);
+        Assert.Equal(charged, master.Drained(() => master.Budget.Charged));
     }
 
     // A write batch over two entity types, with an insert of a piece whose entry needs two pieces, an insert of a
@@ -230,8 +231,7 @@ public sealed class JournalChargeTests
         }
 
         Assert.Equal(0, master.Counters.QueuedWrites);
-        master.DrainRetired();
-        ExpectAtRest(master, allocator);
+        master.Drained(() => ExpectAtRest(master, allocator));
     }
 
     // Writes racing at the edge of the budget, each with an entry of two pieces: each one either commits, with its
@@ -291,8 +291,7 @@ public sealed class JournalChargeTests
         Assert.Equal(entries == 0 ? 0 : Writers, committed);
         Assert.Equal(journal + committed, provider.Journal.Count);
         Assert.Equal(0, master.Counters.QueuedWrites);
-        master.DrainRetired();
-        ExpectAtRest(master, allocator);
+        master.Drained(() => ExpectAtRest(master, allocator));
     }
 
     // While the commit of a delete is held, inserts with entries of two pieces are prepared until the budget holds no
@@ -341,8 +340,7 @@ public sealed class JournalChargeTests
         }
 
         Assert.Equal(journal + 1 + Writers, provider.Journal.Count);
-        master.DrainRetired();
-        ExpectAtRest(master, allocator);
+        master.Drained(() => ExpectAtRest(master, allocator));
     }
 
     // A group of inserts with entries of several pieces, prepared behind a held commit, whose own commit fails
@@ -380,12 +378,10 @@ public sealed class JournalChargeTests
 
         provider.Committing = null;
         Assert.Equal(journal + 1, provider.Journal.Count);
-        master.DrainRetired();
-        ExpectAtRest(master, allocator);
+        master.Drained(() => ExpectAtRest(master, allocator));
 
         Assert.True((await pieces.InsertAsync(PieceSchema.Patterned(20, 150_000)).AsTask().WaitAsync(Bound)).Changed);
-        master.DrainRetired();
-        ExpectAtRest(master, allocator);
+        master.Drained(() => ExpectAtRest(master, allocator));
     }
 
     // An insert cancelled while it waits in its resolution ends cancelled and leaves nothing behind.
@@ -422,8 +418,7 @@ public sealed class JournalChargeTests
         }
 
         Assert.Equal(0, master.Counters.QueuedWrites);
-        master.DrainRetired();
-        ExpectAtRest(master, allocator);
+        master.Drained(() => ExpectAtRest(master, allocator));
     }
 
     // Reused is inserted and deleted, first of all, so that its insert is the entry at position 1; Kept is stored

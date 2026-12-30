@@ -21,9 +21,7 @@ internal static class EntryCounts
         var decoding = TextTally.EncodingOf(encoding);
         var entries = new Dictionary<string, long>(StringComparer.Ordinal);
 
-        database.DrainRetired();
-
-        foreach (var (text, references) in database.TextReferences())
+        foreach (var (text, references) in database.Drained(database.TextReferences))
         {
             Assert.True(entries.TryAdd(decoding.GetString(text), references), "The text table holds one text in two entries.");
         }
@@ -36,9 +34,9 @@ internal static class EntryCounts
     public static void ExpectEqual(TextTally tally, EngineDatabase database)
     {
         var expected = tally.References.OrderBy(entry => entry.Key, StringComparer.Ordinal).ToList();
-        var actual = Of(database, tally.DatabaseEncoding).OrderBy(entry => entry.Key, StringComparer.Ordinal).ToList();
+        var (actual, count) = database.Drained(() => (Of(database, tally.DatabaseEncoding), database.Counters.TextEntries));
 
-        Assert.Equal(expected, actual);
-        Assert.Equal(expected.Count, database.Counters.TextEntries);
+        Assert.Equal(expected, actual.OrderBy(entry => entry.Key, StringComparer.Ordinal));
+        Assert.Equal(expected.Count, count);
     }
 }

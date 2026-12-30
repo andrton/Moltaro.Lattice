@@ -37,7 +37,7 @@ public sealed class ChildNullUpkeepTests
 
             return [frame.WithPayload(TransactionPayload.Make(TransactionPayload.SequenceOf(frame), TransactionPayload.CountOf(frame), WithBytesUnderTheNull(TransactionPayload.EffectsOf(frame))))];
         });
-        await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildOptions(relay.Address), new EngineTestInputs());
+        await using var child = await ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildOptions(relay.Address), new EngineTestInputs { DisableBackgroundMaintenance = true });
         var optional = master.Set("Optional");
         var onChild = child.Set("Optional");
 

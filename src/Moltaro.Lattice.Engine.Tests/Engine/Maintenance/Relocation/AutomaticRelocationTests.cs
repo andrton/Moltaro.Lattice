@@ -351,8 +351,7 @@ public sealed class AutomaticRelocationTests
         var revision = DemandRecord(node, target);
         await DeleteAsync(master, regions[1].Skip(1));
         await FollowAsync(master, node);
-        node.DrainRetired();
-        var staged = node.Counters.Arena;
+        var staged = node.DrainedCounters().Arena;
         var requests = allocator.Requests;
         var returns = allocator.Returned;
         RunQuietTurns(node, () =>
@@ -766,16 +765,14 @@ public sealed class AutomaticRelocationTests
             await filling.WaitAsync(Bound);
         }
 
-        node.DrainRetired();
-        Assert.Equal(0, node.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, node.DrainedCounters().Arena.RetiredBytes);
         var (count, capacity) = QueueOf(node);
         Assert.Equal(0, count);
         Assert.True(capacity >= FillerCount);
         var survivors = staged.SelectMany(group => group).ToHashSet();
         await DeleteAsync(master, full.Where(location => location.Type != "Filler" && !survivors.Contains(location)));
         await FollowAsync(master, node);
-        node.DrainRetired();
-        Assert.Equal(0, node.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, node.DrainedCounters().Arena.RetiredBytes);
         Assert.Equal(staged.Sum(group => group.Length), Locations(node).Count);
         var targets = staged[2].Concat(staged[3]).Concat(staged[4]).Concat(staged[6]);
         if (!exactLimit)

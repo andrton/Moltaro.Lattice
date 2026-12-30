@@ -50,6 +50,7 @@ public sealed class ForwardedRequestRefusalTests
         }
 
         Assert.Null(nodes.Master.Set<PieceSchema.Piece>().Get(2L));
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         ExpectAtRest(nodes.Master, nodes.Allocator);
 
         var written = await WriteAsync(nodes.Child, batch).WaitAsync(Bound);
@@ -78,6 +79,7 @@ public sealed class ForwardedRequestRefusalTests
         Assert.True(written.Changed);
         await nodes.Child.WaitForPositionAsync(written.Position, Bound);
         Assert.Equal(10, nodes.Master.Set<PieceSchema.Piece>().Get(2L)?.Note?.Length);
+        await Settled.WaitAsync(nodes.Master, nodes.Child);
         ExpectAtRest(nodes.Master, nodes.Allocator);
     }
 
@@ -135,8 +137,7 @@ public sealed class ForwardedRequestRefusalTests
                 await nodes.Child.WaitForPositionAsync(ready.Position, Bound);
 
                 // The premise: nothing is retired that a resolution could free.
-                nodes.Master.DrainRetired();
-                Assert.Equal(0, nodes.Master.Counters.RetiredIndexBytes);
+                Assert.Equal(0, nodes.Master.DrainedCounters().RetiredIndexBytes);
                 Assert.Equal(0, nodes.Master.Counters.Arena.RetiredBytes);
                 return nodes;
             }

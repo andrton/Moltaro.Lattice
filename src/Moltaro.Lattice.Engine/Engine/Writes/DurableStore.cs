@@ -97,6 +97,9 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
     public void Leave() => _turn.Leave();
 
+    // For the tests of the engine (EngineDatabase.UnderWay).
+    public bool IsInUse => _turn.IsHeld;
+
     // After a fault or at the close: once the turn in progress has ended, ends the store, so that no turn sends anything
     // to the session any more.
     public async Task EndAsync()

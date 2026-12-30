@@ -125,7 +125,7 @@ public sealed class ChildBatchChargeTests
         }
 
         ExpectSubmitted(batch);
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await Settled.WaitAsync(master, child);
         ExpectAtRest(child, allocator);
         GC.KeepAlive(batch);
     }
@@ -151,8 +151,7 @@ public sealed class ChildBatchChargeTests
         {
             await using var control = await OpenChildAsync(master, MasterLimit);
             await control.WaitForPositionAsync(ready.Position, Bound);
-            control.DrainRetired();
-            rest = control.InspectHeld().Charged;
+            rest = control.Drained(control.InspectHeld).Charged;
             builder = BuilderEstimate + MemberEstimate(control, member);
             encoded = MemberEstimate(control, member) - BatchInputCharge.PerMemberBytes;
             control.ResetBudgetPeak();
@@ -170,15 +169,14 @@ public sealed class ChildBatchChargeTests
         var allocator = new CountingNativeAllocator();
         await using var child = await OpenChildAsync(master, limit, allocator);
         await child.WaitForPositionAsync(master.Position, Bound);
-        child.DrainRetired();
-        Assert.Equal(rest, child.InspectHeld().Charged);
+        Assert.Equal(rest, child.Drained(child.InspectHeld).Charged);
 
         var own = child.CreateWriteBatch();
         own.Insert(member);
         var written = await own.CommitAsync().AsTask().WaitAsync(Bound);
         Assert.Equal(written.Position, child.Position);
         Assert.Equal(Data, child.Set<PieceSchema.Piece>().Get(2L)?.Data?.Length);
-        await ReplicationNodes.WaitForAcknowledgementAsync(master);
+        await Settled.WaitAsync(master, child);
         ExpectAtRest(child, allocator);
     }
 

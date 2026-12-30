@@ -59,8 +59,7 @@ public sealed class JournalEntryAcrossPiecesTests
             var written = await pieces.InsertAsync(expected).AsTask().WaitAsync(Bound);
 
             Assert.Equal(target, provider.EffectsAt(written.Position.Sequence).Length);
-            master.DrainRetired();
-            ExpectAtRest(master, allocator);
+            master.Drained(() => ExpectAtRest(master, allocator));
         }
 
         await using var reopened = await DurableMaster.OpenWithFourSegmentsAsync(provider, null);
@@ -103,8 +102,7 @@ public sealed class JournalEntryAcrossPiecesTests
 
             Assert.Equal(PieceSize + first, provider.EffectsAt(position).Length);
             Assert.Equal(text, pieces.Get(Kept)?.Name);
-            master.DrainRetired();
-            ExpectAtRest(master, allocator);
+            master.Drained(() => ExpectAtRest(master, allocator));
         }
 
         await using var reopened = await DurableMaster.OpenWithFourSegmentsAsync(provider, null);
