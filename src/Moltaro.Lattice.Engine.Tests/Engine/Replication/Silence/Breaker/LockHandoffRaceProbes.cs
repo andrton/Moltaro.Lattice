@@ -28,6 +28,7 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
         Action? atDecision = null;
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs
         {
+            // Apart: the silence ends the old holder while the request of the other one for the lock has time left.
             ChildSilenceTime = silence,
             OperationTime = operations,
             BeforeMasterReceiveDecision = _ =>
@@ -162,7 +163,6 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
             PeerSilenceTimeout = SilenceTimeout,
         }, new EngineTestInputs
         {
-            ChildSilenceTime = new ControlledTime(),
             OperationTime = operations,
             BeforeForwardedRegistration = reset =>
             {
@@ -206,7 +206,7 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
     }
 
     private static Task<EngineDatabase> OpenStandingStillAsync(Uri address, ControlledTime? waits = null) =>
-        ReplicationNodes.OpenChildAsync(ChildOptions(address), new EngineTestInputs { ChildSilenceTime = new ControlledTime(), PositionWaitTime = waits });
+        ReplicationNodes.OpenChildAsync(ChildOptions(address), new EngineTestInputs { Time = new StillTime(), PositionWaitTime = waits });
 
     private static async Task ExpectFinalAsync(EngineDatabase master, EngineDatabase other, ILatticeLockHandle grant, Task write, ControlledTime waits,
         int round, bool batch, bool survived)
