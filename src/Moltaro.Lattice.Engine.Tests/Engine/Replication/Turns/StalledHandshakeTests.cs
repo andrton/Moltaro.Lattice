@@ -83,11 +83,7 @@ public sealed class StalledHandshakeTests
     // Once the arrays the master reports are what it charges (HeldInventory.ExpectAtRest).
     private static async Task<HeldMemory> SettledAsync(EngineDatabase master, CountingNativeAllocator allocator)
     {
-        await Eventually.HoldsAsync(() =>
-        {
-            var held = master.InspectHeld();
-            return HeldInventory.Inventory(held) + held.Headroom == held.Charged;
-        }, "The master reports arrays it does not charge after the stalled connections have ended.");
+        await HeldInventory.ComesToRestAsync(master);
 
         return HeldInventory.ExpectAtRest(master, allocator);
     }

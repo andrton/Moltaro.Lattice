@@ -108,11 +108,7 @@ public sealed class ManyMemberBatchChargeProbes
 
         if (refused)
         {
-            await Eventually.HoldsAsync(() =>
-            {
-                var held = child.InspectHeld();
-                return held.Charged == Inventory(held) + held.Headroom;
-            }, "The child did not release the request once its send ended.");
+            await Eventually.HoldsAsync(() => IsAtRest(child.InspectHeld()), "The child did not release the request once its send ended.");
             Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));
         }
         else

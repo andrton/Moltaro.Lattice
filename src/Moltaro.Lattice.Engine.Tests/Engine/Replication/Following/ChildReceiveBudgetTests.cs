@@ -83,7 +83,7 @@ public sealed class ChildReceiveBudgetTests
                         // with its reply, in the continuation of its caller, which may run after this frame
                         // arrives: the write unit ends with its reply. The room is read once the child holds
                         // nothing beyond its inventory and its headroom.
-                        if (!SpinWait.SpinUntil(() => HoldsNothingInFlight(node), Bound))
+                        if (!SpinWait.SpinUntil(() => IsAtRest(node.InspectHeld()), Bound))
                         {
                             paused.TrySetException(new TimeoutException(
                                 "The child still held the estimate of its forwarded write when the frame of its transaction arrived."));
@@ -437,13 +437,6 @@ public sealed class ChildReceiveBudgetTests
         await control.CloseAsync().AsTask().WaitAsync(Bound);
         await relay.ClosedAsync();
         return forwardingBytes;
-    }
-
-    // The charge of the node is its inventory and its headroom: no estimate is in flight.
-    private static bool HoldsNothingInFlight(EngineDatabase node)
-    {
-        var held = node.InspectHeld();
-        return held.Charged == Inventory(held) + held.Headroom;
     }
 
     internal static (byte[] Receive, byte[][] Pieces, byte[] Prefix) ReceiveBackings(EngineDatabase child)
