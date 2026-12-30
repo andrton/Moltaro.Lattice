@@ -4,17 +4,10 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Storage.Ordered;
 
-// One part of the entries of an index, as IndexLayout lays it out: how the root stores the value of the
-// field it takes its value from, its width in an entry (0 for a String, whose width is that of its value),
-// the bit of the null bitmap of an entry that says it is null (NoNullBit for a part that is never null),
-// and for a String the comparison its field declares. FieldPosition is the logical
-// position in the index. Every value of a composite reference has that position
-// and null bit in common, and its own zero-based KeyPart in the reference.
-// For a scalar, including a scalar reference, KeyPart is -1.
-//
-// Stored is the field, where the root layout places it and how it stores it, its offset, width and null
-// bit in a root (Values.StoredField), resolved once with the layout of the index, so that every reader of
-// a part of a root reads it with no lookup of its field (IndexLayout, Engine.Indexes.IndexOrder).
+// One part of the entries of an index, as IndexLayout lays it out: how a root stores its value (Stored, resolved once, so
+// that no reader looks its field up), its width in an entry, 0 for a String, its bit of the null bitmap, NoNullBit when it is
+// never null, and for a String the comparison its field declares. FieldPosition is the field in the index: the parts of a
+// composite reference share it and their null bit, and KeyPart is the place of each in the reference, -1 for any other field.
 internal readonly record struct EntryPart(int Width, int NullBit, int FieldPosition, int KeyPart, TextComparison? Comparison, StoredField Stored)
 {
     // The null bit of a part that is never null.

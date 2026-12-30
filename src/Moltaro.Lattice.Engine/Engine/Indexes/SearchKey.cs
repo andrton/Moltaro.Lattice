@@ -12,24 +12,10 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Indexes;
 
-// What a search compares the entries of an index with: the values of a key bound to the fields of the
-// index (Access.Sets.IndexCriteria), one for each of its leading parts, and where it stands among the
-// entries those parts equal: at an identity, so that the first entry at or after it is the first entry of
-// the key whose identity is From or later (docs/design/ordered-index.md, "The search by a full key"), or
-// before or after every one of them, an edge, for the start and the end of a walk ("How a range is
-// walked"). An edge is an identity no root entry has, below or above every one (default, AfterEvery), so
-// that the order compares the parts the key gives and then From. One rule more: a key of fewer parts than
-// its index stands before a separator under the edge below every identity (IndexOrder.Compare).
-//
-// Made once for a round outside read protection. A scalar uses its own
-// fixed or text scratch slot. A composite field uses one null bit and
-// borrows the key already held by the bound, no matter how many parts
-// the field contributes to an entry. A field past the fifth has nothing in
-// the scratch and is read from the key at each comparison. Comparisons consume
-// one part at a time. No scratch or allocation grows with the reference width
-// or with the width of the key.
-//
-// The caller keeps the bound and the scratch alive for the round.
+// What a search compares the entries of an index with: the values bound to its leading fields, a bound of a range after
+// them, and the identity or the edge it stands at among the entries those equal (docs/design/ordered-index.md, "How a range
+// is walked", 1, and "The scratch of a search key"). Made for one round, outside the protection of reads, over a scratch on
+// the stack; the caller keeps the bound key and the scratch alive for the round.
 internal readonly ref struct SearchKey
 {
     // The most UTF-8 bytes of the text of one String part that a step writes into the scratch on its
@@ -238,7 +224,7 @@ internal readonly ref struct SearchKey
     }
 
     // Writes the UTF-8 bytes of the text of a String part into its place in the scratch, and their length,
-    // or NoTextBytes when it has none (see the struct).
+    // or NoTextBytes when it has none (TextBytesPerPart).
     private static void WriteTextBytes(IndexLayout layout, in EntryPart part, in IndexValue value, int place, Span<byte> scratch)
     {
         var length = NoTextBytes;

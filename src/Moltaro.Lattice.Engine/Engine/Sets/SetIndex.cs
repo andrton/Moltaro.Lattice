@@ -207,7 +207,6 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
         return new LatticeFindResult<TEntity>(items, hasMore);
     }
 
-
     private static void ThrowIfAnyIsNull(ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
     {
         foreach (var condition in conditions)

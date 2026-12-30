@@ -10,8 +10,8 @@ day); the milestone contract states its rules under
 `Engine/Entities/ChangePublisher.cs` the upkeep of every index with the data, and
 `Engine/Indexes/IndexWalk.cs` with `Engine/Entities/IndexSearch.cs` and
 `EntityTable.TrySearch` the search: by the full key, by the leading fields and a range on
-the next, in the index order or its reverse, and in pages. The [README](../../README.md)
-says what works.
+the next, by a set of values on one field, in the index order or its reverse, and in pages.
+The [README](../../README.md) says what works.
 
 [Index access](../decisions/index-access.md) · [Index lifecycle](../decisions/index-lifecycle.md) · [How reads are protected](epoch-protection.md) · [How a write is executed](write-path.md)
 
@@ -74,7 +74,8 @@ against the key of a search encoded to UTF-8 once for the step: UTF-8 bytes sort
 points, which is the order of UTF-16 code units except where, at the first byte that
 differs, one text has a character of U+E000 to U+FFFF, lead byte 0xEE or 0xEF, and the
 other one beyond U+FFFF, lead byte 0xF0 or above; there the order turns around, and the
-comparison turns it. A key whose UTF-8 bytes take more than 256 bytes, a text in chunks, a
+comparison turns it. A key whose UTF-8 bytes take more than 256 bytes, a text after the
+fifth field of a key ("The scratch of a search key", below), a text in chunks, a
 comparison without case and every text of a UTF-16 database, whose little-endian bytes are
 not in the order of its code units, are compared decoded, a piece of 256 code units at a
 time. The check of an entry against its root, whether the root still has
@@ -716,7 +717,8 @@ between two steps only the key and the identity of the last entity it returned:
    passed over.
 4. It copies the root, remembers its identity and leaves the protection. The entity is
    built outside it, and only then does the search move past its identity, so that an
-   entity whose build fails is read again by the next step.
+   entity whose build fails is read again by the next step. The time the failed step spent
+   and a failure of a limit it recorded stay with the search.
 
 A step whose walk finds no entry left ends there, without an entity, whatever the database
 published during its round ("How a range is walked", 7, below). An entity deleted and created again while a search
@@ -773,6 +775,23 @@ allocates that object and the entity: through a class 360 bytes and the entity, 
 runs its search to its end with the search on its stack, and allocates the list of its
 result and the entities.
 
+### The scratch of a search key
+
+A round compares every entry it meets with the bound key, so it writes the key once, before
+it enters the protection, in the form the comparison reads (`Engine/Indexes/SearchKey.cs`).
+The scratch lies on the stack and has five places, the four values of an `Equal` and the
+bound of a range after them. Each has a bit that says it is null, 16 bytes for a value of
+fixed width in its stored form, and 256 bytes for the UTF-8 bytes of a text compared Ordinal
+in a UTF-8 database.
+
+Two kinds of values are read from the bound key at each comparison instead, one part at a
+time: a composite reference, of which only the null bit lies in the scratch, however many
+parts it has; and the value of a field after the fifth, in a key as wide as its index
+(`IndexKey.ThenEqual`). Its null, its fixed bytes and its text come from the key, and the
+text is compared decoded. An entry is compared on such a field only when the five before it
+are equal. So neither the stack of a round nor what a search allocates for a comparison grows
+with the width of a reference or of a key.
+
 ### The hot key
 
 A key that many entities share is one long run: the prototype checked a run of 6,000
@@ -822,11 +841,13 @@ protection.
 5. **No entity twice.** Over a range an entity whose key moves ahead of the walk would be
    met again under its new pair, and an entity deleted and created again has a new identity,
    so a walk remembers the primary keys of the entities it returned or passed over by Offset,
-   as an enumeration does ([queries](../decisions/queries.md), Q07.3.5), and passes over a
+   as an enumeration does ([queries](../decisions/queries.md), Q07.3.5, and "The keys a read
+   has returned", below), and passes over a
    key it remembers. The set, the detached entry and its staging sit in one object
    (`WalkProgress`), made at the first step that returns an entity without seeing the end of
    the search, or that passes over a match by Offset; a search that finds one entity or none
-   and passes over no match never makes it. A lazy search by a full key of an integer or a
+   and passes over no match never makes it. A search by a set of values makes it at its first
+   value ("A set of values", below). A lazy search by a full key of an integer or a
    Guid key makes it one step later: its first step keeps only the primary key of the entity
    it returns (`FirstKey`), taken from the root it copied in that step, and the next step
    makes the set and begins it with that key, so a search that takes the first of many
@@ -907,6 +928,14 @@ comes first there (the owner's decision of 21 November 2026). The default of a q
 last in both directions with an override for each key ([queries](../decisions/queries.md),
 Q07.3.2), is the query layer's to build over the two regions.
 
+What a walk remembers is managed memory of the search alone. The engine holds no reference
+to it, and it points at nothing of the engine's, so a search that is abandoned leaves
+nothing behind. Against `ReadMemoryLimit` count the keys it has returned ("The keys a read
+has returned", below), the arrays of its two entries, the one it stands after and the one a
+step stages, and, for `Find` with options, the bytes its answer holds, the first entity
+included. A step detaches the entry of the entity it is about to return into the staged array,
+and the commit after the build swaps the two.
+
 An ordinary lazy walk allocates the search object, the entities it returns
 and, when it needs to remember keys, its `WalkProgress`. The set grows
 as in an enumeration. A walk that needs a detached position keeps two
@@ -922,6 +951,120 @@ even when changing storage form. A failed build never publishes a staged
 position. Charge all simultaneously live buffers, directory references
 and held results before growth under `ReadMemoryLimit`. Resume with the
 same (key, identity) order through branches and leaves in both directions.
+
+## A set of values
+
+A key can give one of its leading fields several values, any of which matches
+(`IndexKey.In`, `ThenIn`). The search is then an ordinary search for each of the values, one
+after the other: the step above, unchanged, over the key with that value in the place of
+the set (`Engine/Sets/SearchByValues.cs`). It is not one walk from the first value to the
+last, which would look at every entry between two of them. A search by any other key pays
+one test for it, whether its key has a set.
+
+1. **Its values.** `Find` binds the values to the field, sorts them and keeps one of those that
+   are equal, all before the first step (`Engine/Indexes/ValueOrder.cs`). The order is that
+   of the entries ("Entries and their order"), never that of the stored bytes, which differs
+   for a negative number, for text beyond ASCII or without case and for a composite
+   reference; a null is last. The fields before the set are equal in every match, so the
+   values from first to last, each walked in the order of the index, give the order of the
+   index, and from last to first, each in reverse, its exact mirror.
+2. **From one value to the next.** The search goes on only from a step that found nothing
+   more, so an entity whose build failed, the last of a value too, is read again first. It
+   then forgets where it stands and the end a step saw, which was the end of that value. A
+   walk that went on from the old place would return what lies between the two values, and a
+   search by a full key would miss the entities of the next value with a lower identity.
+   What counts for all values stays: the keys returned, the Offset left and what is spent of
+   the read limits. So an entity that a write moves from one value to another comes once at
+   most, and one moved to a value already searched may be missed, as any entity that does not
+   keep its indexed values may.
+3. **The end.** Each value ends as its own search would: by the full key of a unique index at
+   its entity, but not for a null among the values, which many entities may have. The search
+   ends after its last value, and an empty set ends at the first step. When the Limit is
+   reached, the look for one more match goes on through the values left.
+4. **Memory.** The values count against `ReadMemoryLimit` from the first step, 32 bytes each,
+   the equal ones included, and 24 for their array. The search therefore makes what it
+   remembers (`WalkProgress`) at its first value, not at the first entity that needs it. It lets go
+   of the values with the rest, at its end, on `Dispose` and when it is refused. It allocates
+   nothing for each value beyond those 32 bytes (`ValueSetAllocationTests`).
+5. **A child that loads again.** A search takes the index of the load it begins in and holds it to
+   its end, for every value. So a reload ends it at its next step with `Unavailable`, also
+   when that step would begin a value, and values bound before the reload are never looked
+   for in the new data. An enumeration begun after the reload is a search of its own.
+
+## The keys a read has returned
+
+An enumeration, and a search that more than one entity can match, returns no entity twice. It
+remembers the primary key of each entity it has returned, a search also of each it passed
+over by Offset, and passes over an entity whose key it remembers
+(`Engine/Entities/ReturnedKeys.cs`). How an enumeration meets every entity is in the [arena
+protocol](arena-protocol.md), "An enumeration"; when a search begins to remember is in "How a
+range is walked", 5, above.
+
+**Why the key.** The key identifies an entity across everything a read can meet. An entity
+deleted and created again under its key has another lifetime, often in another root entry or
+under another generation of it. A growth of the primary index places every entry anew. A
+write that changes an indexed value gives the entity another entry in that index. Keys that
+the comparison of their field holds equal are one key, so a String key created again under
+another spelling, where the comparison is without case, is not returned again.
+
+**What is held of a key.** An integer as its 64 bits; a Guid as its 16 bytes; a String as
+its text, copied out of the root as UTF-16 code units; a composite key as all its parts in
+the order of the primary key, the fixed ones and the length and the code units of each text.
+So the set owns its memory and holds no pointer to an arena block.
+
+**The places.** An open-addressing table with linear probing: a power of two of places, 16 at
+first, at most three quarters of them taken, doubled when a key would take more. A key goes to
+the place the low bits of its hash give, or on to the next places while they are taken. The
+hash is the one of the primary index, which a step takes from the entry of the index it
+found, so a step hashes no key. A growth of the table hashes the integer and Guid keys again,
+by the function of the index, and finds the hash of any other key in its place. A hash only
+names candidates; the keys are compared, part by part and by the comparison of each text.
+
+- An integer key takes a place of one word, the key itself, and a Guid one of two, its
+  halves. A place of 0 is empty, and the key whose words are all 0, the integer 0 or the
+  empty Guid, is held apart by a flag.
+- A String or a composite key takes a place of two words: its hash with its length in code
+  units, then where its text lies, plus one, so that no place of a key is empty.
+
+**The text.** The code units of the keys lie one after the other in chunks, each key whole in one:
+the first chunk of 256 code units, each next one twice the last up to 32,768, and one as
+long as the key for a key longer than that. A key that does not fit what is left of the last
+chunk begins a new one, and the rest of the last one stays unused. A composite key too large
+for one array has segments instead of a flat chunk, each holding whole parts. Its place
+records the length 0, since each segment stores the length used of it. The size of a key is
+counted in 64 bits.
+
+**How many keys.** The table of root entries admits fewer than 2^31 entities, and three
+quarters of 2^32 places hold that many keys. Every count of keys and places is 64 bits wide.
+The places lie in pages of 2^20 places, each an array of its own, so there are at most 4,096
+pages of at most 2^21 words, far below the largest array; a table of one page or less is one
+array of just its places. The list of the chunks grows by doubling up to the largest array.
+
+**Room.** Room is made outside the protection of reads, so that nothing large is allocated
+while a read holds back what writes retire. A step inside only asks whether a key has room.
+When it has none, the step leaves the protection, the room is made, and the step enters again
+and reads the entry anew.
+
+**What counts against `ReadMemoryLimit`.** The bytes of the elements of the arrays, as they
+are allocated: 8 bytes a place for an integer key and 16 for any other, 2 bytes a code unit of
+the chunks, and 8 bytes a reference of the lists of pages, chunks and segments. The headers of
+arrays and objects are not counted. So the places take 10.7 to 21.3 bytes a key for an integer
+key and 21.3 to 42.7 for any other, as the table fills between two doublings, and the text of a
+key comes on top. An enumeration remembers nothing else; a search also remembers where it
+stands ("How a range is walked", above). Room is counted before it is made, as the most that is live
+at once while it is made ([queries](../decisions/queries.md), Q07.1.1). It is made in three
+moments, in this order, and the count is the largest of the three, each with everything else the
+set holds then:
+
+1. The places double, the old ones beside the new until every key has moved.
+2. The list of chunks grows, the old list beside the new until its references are copied.
+3. The chunk is taken.
+
+**Staged, then committed.** A step stages the key of the entity it is about to return, copying
+its text into the room made for it, and the read commits the key once the entity is built. A
+build that fails in the code of the application, in a constructor or a setter, so leaves the
+key unremembered and the entity to a later step. What is staged and not committed is
+overwritten by the next stage, and its chunk, if it took a new one, is used again or replaced.
 
 ## The build after a load
 

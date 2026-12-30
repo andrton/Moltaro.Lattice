@@ -4,31 +4,9 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Access.Values;
 
-// One value of an index key or a bound. A scalar uses its type and bits or string.
-// A composite reference shares the object slot with text so that scalar searches
-// stay the same size. Capture keeps one box of the whole key (exception X8).
-// A null records the type it was given as (the remarks of IndexKey).
-//
-// A value of one of the .NET types of the scalar field types, or a Nullable of one, is taken apart by
-// its type in Of, and boxes nothing: the generic method is compiled for each value type it is called
-// with, and its tests of typeof(T) are decided when it is compiled, as for a primary key given to a set
-// (Engine.Sets.KeyArgument); a value of a value type is reached only through Unsafe.As, never tested
-// against null as an object, so a build whose code the JIT does not optimize boxes nothing either. A
-// scalar given as an object is unboxed. A composite reference already given as an object keeps
-// that box. Any other type is held as an object and refused at binding.
-//
-// The bits are the .NET value as it lies in memory, written into the 16 bytes from _low on in the byte
-// order of the machine: one to eight bytes of a Boolean, an integer, a floating-point value, a DateOnly,
-// a TimeOnly or a TimeSpan, the 16 of a Decimal, a Guid or a DateTimeOffset. They are read back the same
-// way, so the value is the one given, bit for bit, a negative zero and a NaN payload included.
-//
-// Bind is where a value of an index key or of a bound meets the schema: it applies the remarks of
-// IndexKey and the allowlist of Q07.3.6 of docs/decisions/queries.md. Beyond them, a converted value is
-// written into the bits as any other, so it is not boxed; the value of an Enum part is refused in the
-// words of the validation of a write (EnumValues.Undeclared); and a value it cannot use is refused with
-// the message of a field value (FieldValues.CannotBeUsed). The allowlist of numbers alone, TryConvertTo,
-// is also the rule by which a record and an owned value take the value of a field (FieldValues.Normalize),
-// so that a number means the same in a key and in an entity.
+// One value of an index key or a bound: its type with its bits or its string. A composite reference shares the slot of the
+// string, one box of the whole key (docs/work/exceptions.md, X8), so that a scalar search stays the same size, and so do the
+// several values a key keeps in one place. A null records the type it was given as (the remarks of IndexKey).
 [StructLayout(LayoutKind.Sequential)]
 internal readonly struct IndexValue
 {
@@ -37,7 +15,8 @@ internal readonly struct IndexValue
     // value of its type is.
     private const LatticeFieldTypeEnum OtherType = (LatticeFieldTypeEnum)byte.MaxValue;
 
-    // The bits; see the struct.
+    // The bits of the .NET value as it lies in memory, up to 16 bytes from _low on in the byte order of the machine, read
+    // back the same way: the value given bit for bit, a negative zero and the payload of a NaN included.
     private readonly ulong _low;
 
     private readonly ulong _high;
@@ -106,8 +85,9 @@ internal readonly struct IndexValue
     // Several values as one, by the array given, which is not copied; see Several.
     public static IndexValue OfSeveral(IndexValue[] values) => new(0, 0, 0, values);
 
-    // The value given, without a box when its type is one of the scalar field types or a Nullable of
-    // one (see the struct).
+    // The value given, without a box when its type is one of the scalar field types or a Nullable of one. The tests of
+    // typeof(T) are decided when the method is compiled for T, and such a value is reached only through Unsafe.As, never
+    // tested against null as an object, so a build whose code the JIT does not optimize boxes nothing either.
     public static IndexValue Of<T>(T value)
     {
         // A reference type, whose conversion through object is no box: a null reference is the null of a
@@ -157,9 +137,8 @@ internal readonly struct IndexValue
                 : OfOther(value);
     }
 
-    // The value as the field holds it, by the rules of the struct. The value of the .NET type of the field
-    // is taken first, with no call for a fixed-width value of a field that is not an Enum; anything else
-    // is BindOther's. ArgumentException, for the parameter named, for a value the rules refuse. A null
+    // The value as the field holds it, by the remarks of IndexKey and the allowlist of docs/decisions/queries.md, Q07.3.6;
+    // ArgumentException, for the parameter named, for a value they refuse, in the words of the validation of a write. A null
     // given as an object is returned as it is: whether the part can be null is the caller's check.
     public IndexValue Bind(LatticeField field, string parameterName) =>
         Bind(field.Declaration, field.Name, parameterName);
@@ -307,8 +286,8 @@ internal readonly struct IndexValue
 
     // The value, of another type than the field type given, in that type when the allowlist takes it: a pair
     // of the allowlist (Pairs) and the same number there (TryConvert). A value of the field type itself is
-    // taken before this is asked, by Bind and by FieldValues.Normalize. False for anything else, a null and a
-    // value of a type no scalar field has included.
+    // taken before this is asked, by Bind and by FieldValues.Normalize, so that a number means the same in a key and in an
+    // entity. False for anything else, a null and a value of a type no scalar field has included.
     public bool TryConvertTo(LatticeFieldTypeEnum type, out IndexValue converted)
     {
         converted = default;

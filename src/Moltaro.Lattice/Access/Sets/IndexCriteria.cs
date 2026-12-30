@@ -3,11 +3,10 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Access.Sets;
 
-// An index key checked against the index it is used with: values for the leading fields, and an optional
-// range on the field after them, the part at the place Count of the key. The key returned is the key given
-// with every value bound to its field (IndexValue.Bind), at no allocation and no box; only a set and the values
-// past the fourth come in new arrays, which belong to the search the key is prepared for.
-// A refusal is an ArgumentException for the parameter "key".
+// An index key checked against the index it is used with: a value or a set of values for each of its leading fields, and an
+// optional range on the field after them, the part at the place Count of the key. The key returned has every value bound to
+// its field (IndexValue.Bind), at no allocation and no box; only a set and the values past the fourth come in new arrays,
+// which belong to the search the key is prepared for. A refusal is an ArgumentException for the parameter "key".
 internal static class IndexCriteria
 {
     // Checks that the index can serve the key and brings its values to the field types.

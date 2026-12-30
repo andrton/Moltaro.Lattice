@@ -6,77 +6,10 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Entities;
 
-// The keys one enumeration has returned, which it remembers for the length of its pass so that it
-// returns none twice (the remarks of ILatticeSet<TEntity>.Enumerate; milestone contract, "Index
-// preparation and traversal": a set of the identities already visited, the key text charged too).
-// Managed memory of the enumeration alone (EntityPass).
-//
-// What is remembered is the key, because the key is what identifies an entity across everything a
-// pass can meet: an entity deleted and created again under its key has another lifetime, often in
-// another root entry or under another generation of it, and a growth of the primary index places
-// every entry anew. Keys equal under the comparison of their field are one key, so a String key
-// created again under another spelling that a comparison without case holds equal is not returned
-// again. An integer key is held as its 64 bits, as EntityKey holds them; a Guid as its 16 bytes; a
-// String key as its text, copied out of the root as UTF-16 code units, so that it owns its memory and
-// points into none of the engine's.
-//
-// The places. An open-addressing table with linear probing, a power of two of places, at most three
-// quarters of them taken; it doubles when a key would take more. A key goes to the place the low bits
-// of its hash give, or on to the next places while they are taken. The hash is the one of the primary
-// index, which a step takes from the entry of the index it found, so a step hashes no key; a growth
-// of the table hashes the integer and Guid keys again, by the function of the index
-// (PrimaryKeys.IntegerHash, GuidHash), and finds the hash of a String key in its place. A place is one
-// word for an integer key, the key itself, and two for a Guid, its two halves; a place of 0 is empty,
-// and the key whose words are all 0, the integer 0 or the empty Guid, is held apart by a flag. A place
-// of a String key is two words: its hash and its length in code units, then where its text lies, plus
-// one, so that no place of a key is empty.
-//
-// Composite keys use the same two words as a String. The chunk holds every part
-// in schema order (PrimaryKeys.CopyReturned). A key too large for one array has
-// segments instead of a flat chunk, each holding whole parts. Its place records
-// length zero, since the used length of each segment is stored in that segment.
-//
-// The text. The code units of the keys one after the other in chunks, each key whole in one chunk:
-// the first of FirstChunk code units, each next one twice the last up to MostChunk, and one as long
-// as a key that does not fit that. A key that does not fit what is left of the last chunk begins a
-// new one, and the rest of the last one stays unused.
-//
-// How many keys. The table of root entries admits fewer than 2^31 entities, so a pass remembers fewer
-// than 2^31 keys, and three quarters of 2^32 places hold them all. Every count of keys and places is
-// a long, and the places lie in pages of PagePlaces places, each its own array: at most 2^32 / 2^20 =
-// 4,096 pages of at most 2^21 words, far below Array.MaxLength, so no array is cut short by its
-// largest length and no arithmetic overflows (PlacesFor, PagesFor). A table of PagePlaces places or
-// fewer is one page of just its places. The directory of chunks
-// grows by doubling up to Array.MaxLength. An uncommitted key can use one more
-// slot, reused if its build fails.
-//
-// Room is made outside the protection of reads. A step only asks whether a key has room (HasRoomFor);
-// when it has none, the step leaves the protection, the pass makes the room (MakeRoom), which doubles
-// the places or adds a chunk, and the step enters again and reads the entry anew (EntityTable). So
-// nothing large is allocated while a read holds back what writes retire.
-//
-// What the memory limit of a read counts (LatticeDatabaseOptions.ReadMemoryLimit), by one plain rule:
-// the bytes of the elements of the arrays this holds, as they are allocated: 8 bytes a place for an
-// integer key and 16 for a Guid or a String key, 2 bytes a code unit of the chunks, and 8 bytes a
-// reference of the list of pages and of the list of chunks. The headers of the arrays and of the
-// objects are not counted. So with n keys the places take 10.7 to 21.3 bytes a key for an integer key
-// and 21.3 to 42.7 for a Guid or a String key, as the table fills between two doublings, and a String
-// key takes besides 2 bytes a code unit of its text, with at most one chunk unused at the end of
-// each. That is all the temporary memory an enumeration holds today: it takes one entry of the index
-// at a time and holds no candidates and no other workspace, which come with the search of an index.
-// Room is counted before it is made, as the most that is live at once while it is made (decision on
-// queries, docs/decisions/queries.md: "sum simultaneously live buffers", "check before growing"). It is
-// made in three moments, in this order: the places double, the old ones live beside the new until
-// every key has moved; the list of chunks grows, the old list beside the new until its references are
-// copied; the chunk is taken. What is let go of at one moment is not live at the next, so the count is
-// the largest of the three, each beside everything else this holds then (MakeRoom).
-//
-// Staged, then committed. A step stages the key of the entity it is about to return (Stage), which
-// copies a String key's text into the room made for it, and the enumeration commits it (Commit) once
-// the entity is built: a build that fails in the code of the application, a constructor or a setter,
-// leaves the key unremembered and the entity to a later step. Staging again replaces what was staged
-// and not committed, and the next key's text is written over the text of a key staged and not
-// committed.
+// The keys one enumeration or one search has returned, so that it returns none twice: a table of places that holds the
+// integer and Guid keys, and chunks for the text of the others. Why the key is what is remembered, how it lies in memory and
+// what of it counts against a read limit: docs/design/ordered-index.md, "The keys a read has returned". Managed memory of
+// its one owner, which points at nothing of the engine's.
 internal sealed class ReturnedKeys
 {
     // The places of the first table.
@@ -148,7 +81,7 @@ internal sealed class ReturnedKeys
 
     // The places a table needs for count keys when it has places now: those while count takes at most
     // three quarters of them, otherwise twice as many, and FirstPlaces for the first key. In longs:
-    // fewer than 2^31 keys need at most 2^32 places (see the class).
+    // fewer than 2^31 keys need at most 2^32 places.
     public static long PlacesFor(long count, long places)
     {
         if (places == 0)
@@ -169,12 +102,12 @@ internal sealed class ReturnedKeys
             ? (1, (int)places * wordsPerPlace)
             : ((int)(places >> PageBits), (int)PagePlaces * wordsPerPlace);
 
-    // The bytes of the pages of the places and of their list, by the rule of the class.
+    // The bytes of the pages of the places and of their list, as the memory limit counts them.
     public static long PlaceBytes(long places, int wordsPerPlace) =>
         (places * wordsPerPlace * sizeof(long)) + ((long)PagesFor(places, wordsPerPlace).Pages * sizeof(long));
 
-    // The bytes it holds now, by the rule of the class: its places with the list of their pages, and its
-    // chunks of text with their list.
+    // The bytes it holds now, as the memory limit counts them: its places with the list of their pages, and
+    // its chunks of text with their list.
     public long Bytes => (_places == 0 ? 0 : PlaceBytes(_places, _wordsPerPlace)) + _textBytes;
 
     // Whether the key the root stores has been returned. The hash is the one of the entry of the index
