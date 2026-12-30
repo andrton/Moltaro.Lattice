@@ -30,6 +30,7 @@ internal sealed class LoopbackBlock : IDisposable
     // 127.0.0.0/16 is left out: the system and other programs listen there.
     public static LoopbackBlock Claim()
     {
+        var reserved = 0;
         for (byte number = 1; number < byte.MaxValue; number++)
         {
             var claim = new TcpListener(AddressOf(number, 0), ClaimPort);
@@ -38,13 +39,14 @@ internal sealed class LoopbackBlock : IDisposable
                 claim.Start();
                 return new LoopbackBlock(claim, number);
             }
-            catch (SocketException exception) when (exception.SocketErrorCode == SocketError.AddressAlreadyInUse)
+            catch (SocketException exception) when (exception.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
             {
                 claim.Dispose();
+                reserved += exception.SocketErrorCode == SocketError.AccessDenied ? 1 : 0;
             }
         }
 
-        throw new InvalidOperationException($"Every block of loopback addresses is claimed: something listens at port {ClaimPort} in each of them.");
+        throw new InvalidOperationException($"No block of loopback addresses is left. At port {ClaimPort} the system reserves {reserved} of the {byte.MaxValue - 1} for itself, and something listens in each of the others.");
     }
 
     // The next address of the block. The first one is the claim.

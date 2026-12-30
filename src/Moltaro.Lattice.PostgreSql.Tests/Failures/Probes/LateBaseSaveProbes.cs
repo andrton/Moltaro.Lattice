@@ -103,9 +103,9 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         Assert.Equal(new Dictionary<int, int> { [1] = 1 }, await FailureMaster.StoredAsync(database.ConnectionString, "late_checkpoint"));
     }
 
-    // A client of another test can reach the port of the proxy after the connection for the base, as a child does that
-    // dials the port its master freed, and send its first bytes once the stall is set. The stall still holds the save of
-    // the checkpoint, so the checkpoint gives up when it is cancelled.
+    // A client that speaks no PostgreSQL connects to the proxy after the connection for the base, and sends its first
+    // bytes once the stall is set. The stall still holds the save of the checkpoint, so the checkpoint gives up when it
+    // is cancelled.
     [PostgreSqlFact]
     public async Task The_stall_holds_the_save_of_a_checkpoint_also_when_a_stranger_reached_the_proxy_after_the_connection_for_the_base()
     {

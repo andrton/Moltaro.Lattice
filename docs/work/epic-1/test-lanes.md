@@ -14,11 +14,12 @@
   PostgreSQL from S27 and the cluster from S35. The coordinator uses the
   same lanes when verifying a sprint locally.
 - **An address of its own.** Every socket of a test that listens takes the next address of
-  127.0.0.0/8 from `LoopbackAddresses` in `Moltaro.Lattice.TestSupport`, and whoever dials it uses
-  the whole address. The system soon gives a freed port of 127.0.0.1 to another test, and a peer that
-  still dials it reaches a stranger there; nobody else has or had an address of its own. This assumes that
-  every address of 127.0.0.0/8 is local, as on Windows and Linux. macOS has 127.0.0.1 alone, so
-  there the tests that listen need the other addresses added to its loopback interface first.
+  127.0.0.0/8 from `LoopbackAddresses` in `Moltaro.Lattice.TestSupport`, unless the address is what the
+  test is about, and whoever dials it uses the whole address. The system soon gives a freed port of
+  127.0.0.1 to another test, and a peer that still dials it reaches a stranger there; nobody else has or
+  had an address of its own. This assumes that every address of 127.0.0.0/8 is local, as on Windows and
+  Linux. macOS has 127.0.0.1 alone, so there the tests that listen need the other addresses added to its
+  loopback interface first.
 - The default lane runs in three jobs: `build` on Linux x64, `windows` on Windows x64 and
   `arm64` on Linux ARM64, a runner of four processors. The third was added on the
   owner's decision of 19 November 2026: reads take no lock and a write is published by
