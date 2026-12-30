@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Replication;
@@ -209,30 +208,11 @@ internal sealed class ReloadingNodes : ReturningNodes
         await ReachedAsync(ReloadMomentEnum.Marked, _entities);
     }
 
-    // The same instance is Ready again, follows its master, and holds what the master holds at one position of both. A write
-    // that comes to the master meanwhile reaches the child later, so a comparison during which the master moved says nothing
-    // and begins again.
+    // The same instance is Ready again, follows its master, and holds what the master holds.
     public async Task ReloadedAsync(int reloads = 1)
     {
         await UntilAsync(() => StepsAt(ReloadStepEnum.Published) >= reloads, () => $"The child has published {StepsAt(ReloadStepEnum.Published)} reloads, not {reloads}: {Describe()}.");
-        var waited = Stopwatch.StartNew();
-        while (true)
-        {
-            var position = Master.Position;
-            await FollowsAsync();
-            var ofMaster = await ReloadSchema.NotesOfAsync(Master);
-            var ofChild = await ReloadSchema.NotesOfAsync(Child);
-            var after = Master.Position;
-            if (after == position && ofMaster.SequenceEqual(ofChild))
-            {
-                return;
-            }
-
-            if (after == position || waited.Elapsed > Bound)
-            {
-                Assert.Fail($"The master was at {position} before the notes were read and at {after} after, and holds {string.Join(", ", ofMaster)}, the child {string.Join(", ", ofChild)}: {Describe()}.");
-            }
-        }
+        await ReloadSchema.ExpectSameNotesAsync(Master, Child, FollowsAsync, Describe);
     }
 
     // The node holds the notes given, and beside them those written while a load was sent.
