@@ -67,6 +67,13 @@ of roots or on its size. It is bounded by the resources of the instance: a batch
 memory budget or the journal cannot hold is refused as a whole before it has any effect.
 The size of a batch is the application's choice.
 
+**Added by the owner on 30 December 2026:** a batch may require an entity it does not
+change: that it exists, or that it still has a given revision. The master checks the
+condition and applies the batch as one step; when the condition fails, nothing is written.
+The required entity keeps its revision. The application states each condition. The database
+still checks no reference by itself (Q02.1). [S34C](../work/epic-1/sprints/s34c.md) builds
+it; it is not implemented yet.
+
 **Confirmed for v1 on 12 November 2026:** atomicity and coherent reads
 of one logical record, including affected indexes. Q02 defines the logical record
 as an owned hierarchical document. The synchronization mechanism and operation
