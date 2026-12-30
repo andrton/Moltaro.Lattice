@@ -154,8 +154,7 @@ public sealed class DatabaseNameProbes
         await using var billing = await OpenMasterAsync(DatabaseNames.Other);
         var hello = await ForeignHelloAsync(billing);
         var before = Held(billing);
-        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await SystemPort.AskAsync(() => socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(billing.ListenUri!.Host), billing.ListenUri.Port))).WaitAsync(Bound);
+        using var socket = await SystemPort.ConnectAsync(new IPEndPoint(IPAddress.Parse(billing.ListenUri!.Host), billing.ListenUri.Port)).WaitAsync(Bound);
 
         await socket.SendAsync(hello.Bytes).WaitAsync(Bound);
         socket.Shutdown(SocketShutdown.Send);

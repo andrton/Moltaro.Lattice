@@ -130,8 +130,7 @@ public sealed class ForwardedStepAllocationTests
         var budget = new MemoryBudget();
         using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
         SystemPort.Ask(() => listener.Start(1));
-        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await SystemPort.AskAsync(() => socket.ConnectAsync((IPEndPoint)listener.LocalEndpoint)).WaitAsync(Bound);
+        using var socket = await SystemPort.ConnectAsync(listener.LocalEndpoint).WaitAsync(Bound);
         using var masterSocket = await listener.AcceptSocketAsync().WaitAsync(Bound);
         using var master = new FrameConnection(masterSocket, new MemoryBudget());
         using var connection = new FrameConnection(socket, budget);
@@ -174,7 +173,7 @@ public sealed class ForwardedStepAllocationTests
         await stored.InsertAsync(PieceSchema.RecordOf(stored.EntityType, 1, 8, data: 0));
         var handshake = await Handshake.RecordSettledAsync(master);
 
-        using var child = new BlockingChild(master.ListenUri!, handshake.Hello);
+        using var child = await BlockingChild.ConnectAsync(master.ListenUri!, handshake.Hello);
         var applied = LoadEndBody.Read(child.Receive(FrameKindEnum.LoadEnd)).Readiness;
 
         var figures = new long[Windows];

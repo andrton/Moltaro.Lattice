@@ -53,8 +53,7 @@ public sealed class LoopbackAddressesTests
         using var stranger = new TcpListener(LoopbackAddresses.Next(), address.Port);
         stranger.Start();
 
-        using var late = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        var refusal = await Assert.ThrowsAsync<SocketException>(() => SystemPort.AskAsync(() => late.ConnectAsync(address)).WaitAsync(Bound));
+        var refusal = await Assert.ThrowsAsync<SocketException>(() => SystemPort.ConnectAsync(address).WaitAsync(Bound));
 
         Assert.Equal(SocketError.ConnectionRefused, refusal.SocketErrorCode);
     }

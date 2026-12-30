@@ -161,14 +161,13 @@ internal sealed class ReturningLink : IAsyncDisposable
             endPoint = _master;
         }
 
-        var master = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ReceiveBufferSize = LoopbackLink.ReceiveBuffer };
+        Socket master;
         try
         {
-            await SystemPort.AskAsync(() => master.ConnectAsync(endPoint, _ended.Token).AsTask());
+            master = await SystemPort.ConnectAsync(endPoint, LoopbackLink.ReceiveBuffer, _ended.Token);
         }
         catch (Exception exception) when (EndsAConnection(exception))
         {
-            Reset(master);
             Reset(child);
             return;
         }

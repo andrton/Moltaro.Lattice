@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -45,15 +46,15 @@ internal sealed class SpoilingProxy : IAsyncDisposable
 
     private async Task ForwardAsync(TcpClient client)
     {
-        var server = new TcpClient();
+        NetworkStream? server = null;
         try
         {
-            await SystemPort.AskAsync(() => server.ConnectAsync(_host, _port, _listener.Stopping).AsTask());
+            server = new NetworkStream(await SystemPort.ConnectAsync(new DnsEndPoint(_host, _port), token: _listener.Stopping), ownsSocket: true);
 
             // Taken once: a TcpClient whose connection has failed gives no stream any more.
-            var (fromClient, fromServer) = (client.GetStream(), server.GetStream());
-            var toServer = UntilOneLeavesAsync(ToServerAsync(fromClient, fromServer));
-            var toClient = UntilOneLeavesAsync(fromServer.CopyToAsync(fromClient, _listener.Stopping));
+            var fromClient = client.GetStream();
+            var toServer = UntilOneLeavesAsync(ToServerAsync(fromClient, server));
+            var toClient = UntilOneLeavesAsync(server.CopyToAsync(fromClient, _listener.Stopping));
             await Task.WhenAny(toServer, toClient);
             client.Dispose();
             server.Dispose();
@@ -66,7 +67,7 @@ internal sealed class SpoilingProxy : IAsyncDisposable
         finally
         {
             client.Dispose();
-            server.Dispose();
+            server?.Dispose();
         }
     }
 

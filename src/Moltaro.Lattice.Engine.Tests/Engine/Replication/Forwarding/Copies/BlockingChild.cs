@@ -13,12 +13,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies;
 // the process allocates meanwhile is its master's. Every wait ends by the bound of the tests.
 internal sealed class BlockingChild : IDisposable
 {
-    private readonly Socket _socket = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
-    {
-        NoDelay = true,
-        ReceiveTimeout = (int)Bound.TotalMilliseconds,
-        SendTimeout = (int)Bound.TotalMilliseconds,
-    };
+    private readonly Socket _socket;
 
     private readonly byte[] _received = new byte[2 * Protocol.MaxFrame];
 
@@ -26,10 +21,19 @@ internal sealed class BlockingChild : IDisposable
 
     private int _end;
 
-    public BlockingChild(Uri master, WireFrame hello)
+    private BlockingChild(Socket socket)
     {
-        SystemPort.Ask(() => _socket.Connect(new IPEndPoint(IPAddress.Parse(master.Host), master.Port)));
-        Send(hello.Bytes);
+        _socket = socket;
+        _socket.NoDelay = true;
+        _socket.ReceiveTimeout = (int)Bound.TotalMilliseconds;
+        _socket.SendTimeout = (int)Bound.TotalMilliseconds;
+    }
+
+    public static async Task<BlockingChild> ConnectAsync(Uri master, WireFrame hello)
+    {
+        var child = new BlockingChild(await SystemPort.ConnectAsync(new IPEndPoint(IPAddress.Parse(master.Host), master.Port)).WaitAsync(Bound));
+        child.Send(hello.Bytes);
+        return child;
     }
 
     public void Send(byte[] frames) => Assert.Equal(frames.Length, _socket.Send(frames));
