@@ -27,6 +27,19 @@ internal sealed class MoverModel(EngineDatabase database, Random random)
         return kept;
     }
 
+    // Writes within the build of an entity: now and then that entity first, which then moves while the search is at it.
+    public void WriteWithin(Mover built, int most)
+    {
+        Assert.NotEqual(0, built.Id);
+
+        if (random.Next(3) == 0)
+        {
+            Write(built.Id);
+        }
+
+        WriteSome(most);
+    }
+
     public void WriteSome(int most)
     {
         for (var write = random.Next(most + 1); write > 0; write--)
@@ -35,10 +48,10 @@ internal sealed class MoverModel(EngineDatabase database, Random random)
         }
     }
 
-    public void Write()
-    {
-        var id = (long)random.Next(1, Ids + 1);
+    public void Write() => Write(random.Next(1, Ids + 1));
 
+    private void Write(long id)
+    {
         if (!_states.TryGetValue(id, out var state))
         {
             Replace(null, AnyState(id));

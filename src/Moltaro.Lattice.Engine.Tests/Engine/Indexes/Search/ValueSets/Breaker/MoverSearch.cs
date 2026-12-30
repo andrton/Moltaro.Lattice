@@ -36,6 +36,10 @@ internal sealed record MoverSearch(string Index, MoverPartEnum[] Parts, object?[
     public int Compare(MoverState left, MoverState right) =>
         Parts.Select(part => Compare(left[part], right[part])).FirstOrDefault(order => order != 0);
 
+    // Whether the search comes to the value of the set the one state has only after that of the other.
+    public bool IsLater(MoverState state, MoverState than, bool reverse) =>
+        (reverse ? Compare(than[Parts[SetPlace]], state[Parts[SetPlace]]) : Compare(state[Parts[SetPlace]], than[Parts[SetPlace]])) > 0;
+
     public override string ToString() =>
         $"{Index} by {string.Join(" | ", Values.Select(values => $"[{string.Join(", ", values.Select(value => value ?? "null"))}]"))}{(Numbers is null ? "" : $" with numbers {Numbers}")}";
 

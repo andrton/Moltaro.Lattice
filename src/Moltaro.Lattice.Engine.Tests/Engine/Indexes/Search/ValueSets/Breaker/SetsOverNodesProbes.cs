@@ -150,7 +150,7 @@ public sealed class SetsOverNodesProbes
     {
         for (var search = 0; search < Searches; search++)
         {
-            EveryAnswer.Expect(node, name, data, data.NextSearch());
+            EveryAnswer.Expect<long>(node, data.On(name), data.Rows, data.NextSearch(), data.Random);
         }
     }
 }

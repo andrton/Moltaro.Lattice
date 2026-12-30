@@ -1,11 +1,11 @@
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 
-// An entity that writes move between the values of a set. A search that builds one runs AtBuild on its thread, once for each
-// object, outside the protection of reads: the code of an application, which may write.
+// An entity that writes move between the values of a set. A search that builds one runs a code on its thread, once for each
+// object and with it, its Id set, outside the protection of reads: the code of an application, which may write.
 internal sealed class Mover
 {
     [ThreadStatic]
-    private static Action? _atBuild;
+    private static Action<Mover>? _atBuild;
 
     private long _version;
 
@@ -39,7 +39,7 @@ internal sealed class Mover
 
                 try
                 {
-                    code();
+                    code(this);
                 }
                 finally
                 {
@@ -50,7 +50,7 @@ internal sealed class Mover
     }
 
     // Runs the read on this thread with the code at every object it builds.
-    public static T Reading<T>(Action atBuild, Func<T> read)
+    public static T Reading<T>(Action<Mover> atBuild, Func<T> read)
     {
         _atBuild = atBuild;
 

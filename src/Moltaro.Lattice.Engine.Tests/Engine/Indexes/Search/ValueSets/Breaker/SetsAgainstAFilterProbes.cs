@@ -56,7 +56,7 @@ public sealed class SetsAgainstAFilterProbes(ITestOutputHelper output)
                 await ChangeAsync(set, data);
             }
 
-            ofSeveral += EveryAnswer.Expect(database, "master", data, data.NextSearch()) > 1 ? 1 : 0;
+            ofSeveral += EveryAnswer.Expect<TKey>(database, data.On("master"), data.Rows, data.NextSearch(), data.Random) > 1 ? 1 : 0;
         }
 
         return ofSeveral;

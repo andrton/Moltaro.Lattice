@@ -8,15 +8,14 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 internal static class EveryAnswer
 {
     // How many different values of the set have matches.
-    public static int Expect<TKey>(ILatticeDatabase node, string nodeName, EveryData<TKey> data, EverySearch search)
+    public static int Expect<TKey>(ILatticeDatabase node, string where, IReadOnlyList<EveryRow> known, EverySearch search, Random random)
         where TKey : notnull
     {
-        var random = data.Random;
         var byClass = node.Set<EveryType<TKey>>().Index(search.Index.Name);
         var byName = node.Set("Every").Index(search.Index.Name);
-        var rows = data.Rows.ToDictionary(row => row.Id);
-        var expected = data.Rows.Where(search.Matches).Select(row => row.Id).ToHashSet();
-        var what = $"Seed {data.Seed}, {data.Encoding}, on the {nodeName}: {search}";
+        var rows = known.ToDictionary(row => row.Id);
+        var expected = known.Where(search.Matches).Select(row => row.Id).ToHashSet();
+        var what = $"{where}: {search}";
 
         List<object> found = [.. byClass.Find(search.Key(random)).Select(entity => (object)entity.Id)];
 
@@ -37,7 +36,7 @@ internal static class EveryAnswer
         {
             List<object> all = [.. reverse ? Enumerable.Reverse(found) : found];
 
-            foreach (var (offset, limit) in Pages(data, search, rows, all))
+            foreach (var (offset, limit) in Pages(random, search, rows, all))
             {
                 var options = new LatticeFindOptions { Reverse = reverse, Offset = offset, Limit = limit };
                 var page = all.Skip(offset).Take(limit ?? all.Count).ToList();
@@ -56,8 +55,7 @@ internal static class EveryAnswer
     }
 
     // The whole answer, its ends, and the borders of two values with one place before and after them.
-    private static IEnumerable<(int Offset, int? Limit)> Pages<TKey>(EveryData<TKey> data, EverySearch search, Dictionary<object, EveryRow> rows, List<object> all)
-        where TKey : notnull
+    private static IEnumerable<(int Offset, int? Limit)> Pages(Random random, EverySearch search, Dictionary<object, EveryRow> rows, List<object> all)
     {
         yield return (0, null);
         yield return (0, all.Count + 1);
@@ -85,7 +83,7 @@ internal static class EveryAnswer
             yield break;
         }
 
-        var border = borders[data.Random.Next(borders.Count)];
+        var border = borders[random.Next(borders.Count)];
 
         yield return (0, border);
         yield return (border, 1);
