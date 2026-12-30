@@ -9,7 +9,8 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 
 // A TCP proxy in front of the PostgreSQL server of the tests that slows, holds, drops, refuses or ends what passes, as
 // a network does, without touching the server. ConnectionString is the given one with the address of the proxy. The
-// gate protects the connections and what the proxy does with them; the sockets are read and written outside it.
+// gate protects the connections and what the proxy does with them; the sockets are read and written outside it. An error
+// of the proxy or of its action (AtByte) that is not the loss of a peer ends the connection it met and fails DisposeAsync.
 internal sealed class NetworkProxy : IAsyncDisposable
 {
     // ReadyForQuery, the message that ends an answer of the server, without its last byte, the state of the transaction.
@@ -25,6 +26,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private readonly Lock _gate = new();
     private readonly List<Pair> _pairs = [];
     private readonly List<TcpClient> _unanswered = [];
+    private readonly List<Task> _forwarding = [];
     private readonly List<(long At, int Bytes)> _taken = [];
     private readonly CancellationTokenSource _stopping = new();
     private readonly Task _accepting;
@@ -416,7 +418,9 @@ internal sealed class NetworkProxy : IAsyncDisposable
             _unanswered.Clear();
         }
 
-        await _accepting.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        // None is added once the accepting has ended.
+        await _accepting.WaitAsync(TestWait.Bound);
+        await Task.WhenAll(_forwarding).WaitAsync(TestWait.Bound);
         _stopping.Dispose();
     }
 
@@ -433,8 +437,19 @@ internal sealed class NetworkProxy : IAsyncDisposable
     {
         while (!_stopping.IsCancellationRequested)
         {
-            var client = await _listener.AcceptTcpClientAsync(_stopping.Token);
-            _ = ForwardAsync(client);
+            TcpClient client;
+            try
+            {
+                client = await _listener.AcceptTcpClientAsync(_stopping.Token);
+            }
+            catch (Exception error) when (_stopping.IsCancellationRequested ||
+                error is SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted })
+            {
+                // The proxy ended, or a client left before it was accepted.
+                continue;
+            }
+
+            _forwarding.Add(ForwardAsync(client));
         }
     }
 
@@ -460,8 +475,9 @@ internal sealed class NetworkProxy : IAsyncDisposable
         {
             await server.ConnectAsync(_host, _port, _stopping.Token);
         }
-        catch (Exception)
+        catch (Exception error) when (error is SocketException or ObjectDisposedException or OperationCanceledException)
         {
+            // The server is not there, or the proxy ended.
             client.Dispose();
             server.Dispose();
             return;
@@ -490,15 +506,26 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
         var toServer = ToServerAsync(pair);
         var toClient = ToClientAsync(pair);
-        await Task.WhenAll(toServer, toClient);
-        lock (_gate)
+        if ((await Task.WhenAny(toServer, toClient)).IsFaulted)
         {
-            _pairs.Remove(pair);
+            // The other direction would go on without this one.
+            End([pair]);
         }
 
-        client.Dispose();
-        server.Dispose();
-        pair.Ended.SetResult();
+        try
+        {
+            await Task.WhenAll(toServer, toClient);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _pairs.Remove(pair);
+            }
+
+            End([pair]);
+            pair.Ended.SetResult();
+        }
     }
 
     private async Task ToServerAsync(Pair pair)
@@ -542,7 +569,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     }
                 }
 
-                DueAction()?.Invoke();
+                RunDueAction();
             }
         }
         catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
@@ -605,18 +632,28 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
-    private Action? DueAction()
+    private void RunDueAction()
     {
+        Action due;
         lock (_gate)
         {
             if (_action is null || _forwarded < _actionAt)
             {
-                return null;
+                return;
             }
 
-            var due = _action;
+            due = _action;
             _action = null;
-            return due;
+        }
+
+        try
+        {
+            due();
+        }
+        catch (Exception error)
+        {
+            // An error of a socket in the action must not pass for a client that left.
+            throw new InvalidOperationException("The action at a byte of the proxy failed.", error);
         }
     }
 

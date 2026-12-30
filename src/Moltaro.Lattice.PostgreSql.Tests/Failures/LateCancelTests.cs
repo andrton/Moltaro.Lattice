@@ -50,6 +50,7 @@ public sealed class LateCancelTests(PostgreSqlDatabase database) : IClassFixture
             await behind;
 
             Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+            await provider.TokensFiredAsync();
             Assert.Empty(provider.Violations);
         }
 

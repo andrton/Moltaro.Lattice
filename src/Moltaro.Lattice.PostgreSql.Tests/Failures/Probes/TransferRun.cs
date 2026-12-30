@@ -76,6 +76,12 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
                 await VerifyAsync();
             }
         }
+        catch (Exception failure)
+        {
+            // An error that the proxy tells at its end replaces this one, and the report prints the steps.
+            Note($"failed with {failure}");
+            throw;
+        }
         finally
         {
             AppDomain.CurrentDomain.FirstChanceException -= OnThrown;
@@ -143,6 +149,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
             await Record.ExceptionAsync(() => _master.CloseAsync().AsTask());
         }
 
+        await _provider.TokensFiredAsync();
         await JudgeCallsAsync();
         Seen["calls looked for"] = Seen.GetValueOrDefault("calls looked for") + _provider.Looked;
     }

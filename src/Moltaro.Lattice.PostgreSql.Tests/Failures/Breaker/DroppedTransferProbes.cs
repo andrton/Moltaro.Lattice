@@ -34,15 +34,15 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
         await using var proxy = new NetworkProxy(database.ConnectionString);
         await using (var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, store)))
         {
-            var before = proxy.Forwarded;
-            proxy.BytesPerSecond = 4L * Bytes;
-            var write = WriteAsync(master, parts);
-            await Eventually.HoldsAsync(() => write.IsCompleted || proxy.Forwarded - before >= after, "The transfer did not go on.");
-            Assert.False(write.IsCompleted, "The write completed before the cut.");
-            proxy.Cut();
-            proxy.BytesPerSecond = null;
-            proxy.Restore();
-            await write.WaitAsync(Transfer.Bound);
+            var cut = false;
+            proxy.AtByte(after, () =>
+            {
+                Volatile.Write(ref cut, true);
+                proxy.Cut();
+                proxy.Restore();
+            });
+            await WriteAsync(master, parts).WaitAsync(Transfer.Bound);
+            Assert.True(Volatile.Read(ref cut), "The write completed before the cut.");
             Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         }
 
@@ -77,16 +77,17 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
         await using var proxy = new NetworkProxy(database.ConnectionString);
         var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, Store));
         await WriteAsync(master, 1);
-        var before = proxy.Forwarded;
-        proxy.BytesPerSecond = 4L * Bytes;
-        var close = master.CloseAsync().AsTask();
-        await Eventually.HoldsAsync(() => close.IsCompleted || proxy.Forwarded - before >= Bytes / 2, "The save did not go on.");
-        Assert.False(close.IsCompleted, "The close ended before the cut.");
-        proxy.Cut();
+        var cut = false;
+        proxy.AtByte(Bytes / 2, () =>
+        {
+            Volatile.Write(ref cut, true);
+            proxy.Cut();
+        });
 
         // The close may report that it could not release the store, which it no longer reaches.
-        var ended = await Record.ExceptionAsync(() => close.WaitAsync(TestWait.Bound));
+        var ended = await Record.ExceptionAsync(() => master.CloseAsync().AsTask().WaitAsync(TestWait.Bound));
         Assert.False(ended is TimeoutException, "The close did not end.");
+        Assert.True(Volatile.Read(ref cut), $"The close ended before the cut, with {ended?.ToString() ?? "success"}.");
 
         Assert.Equal(0, await CountAsync($"{Store}.base"));
         await ExpectStoredAsync(Store, 1);

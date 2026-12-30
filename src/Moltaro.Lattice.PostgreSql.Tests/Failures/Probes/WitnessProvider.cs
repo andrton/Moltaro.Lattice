@@ -20,6 +20,7 @@ internal sealed class WitnessProvider(
 
     private readonly ConcurrentDictionary<Call, bool> _running = new();
     private readonly ConcurrentDictionary<LatticeOperationId, bool> _refused = new();
+    private readonly ConcurrentQueue<Task> _firing = new();
 
     private int _looked;
     private int _unansweredLookups;
@@ -79,9 +80,12 @@ internal sealed class WitnessProvider(
     {
         foreach (var call in _running.Keys)
         {
-            _ = OwnThread.Run(call.Fire);
+            _firing.Enqueue(OwnThread.Run(call.Fire));
         }
     }
+
+    // Once everybody who listens to a token fired so far was told; fails with what one of them threw.
+    public Task TokensFiredAsync() => Task.WhenAll(_firing).WaitAsync(TestWait.Bound);
 
     // The application sends the operation again.
     public void Repeats(LatticeOperationId id) => _refused.TryRemove(id, out _);
@@ -167,11 +171,24 @@ internal sealed class WitnessProvider(
 
             if (afterwards is not null)
             {
-                await afterwards(failure);
+                await LookAsync(name, () => afterwards(failure));
             }
 
             _running.TryRemove(call, out _);
             call.Ended.SetResult();
+        }
+    }
+
+    // A look that fails is a violation of its own: the engine gets what the store said of the call.
+    private async Task LookAsync(string name, Func<Task> look)
+    {
+        try
+        {
+            await look();
+        }
+        catch (Exception error)
+        {
+            Violations.Enqueue($"The look into the store for the {name} failed: {error}");
         }
     }
 
@@ -237,7 +254,8 @@ internal sealed class WitnessProvider(
         private async ValueTask ChangeBaseAsync(string name, Action? reportProgress, CancellationToken token,
             Func<Action, CancellationToken, ValueTask> change, IEnumerable<(string, string)> changes)
         {
-            var before = await provider.ReadBaseAsync();
+            Dictionary<string, string>? before = null;
+            await provider.LookAsync(name, async () => before = await provider.ReadBaseAsync());
             await provider.WatchAsync(name, reportProgress, token, async (report, attempt) =>
             {
                 await change(report, attempt);
@@ -254,6 +272,11 @@ internal sealed class WitnessProvider(
                 if (!SaysNothingChanged(failure))
                 {
                     provider._open.UnionWith(changes);
+                    return;
+                }
+
+                if (before is null)
+                {
                     return;
                 }
 

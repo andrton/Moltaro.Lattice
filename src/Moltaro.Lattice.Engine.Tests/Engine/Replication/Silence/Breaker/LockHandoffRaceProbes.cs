@@ -61,19 +61,21 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
 
             var spins = random.Next(4) switch { 0 => 0, 1 => random.Next(200), 2 => random.Next(2_000), _ => random.Next(20_000) };
             var pause = random.Next(4) == 0 ? 0 : random.Next(80_000);
+            var healing = new Task(() =>
+            {
+                Thread.SpinWait(spins);
+                link.HealToMaster();
+            });
             Volatile.Write(ref atDecision, () =>
             {
-                _ = Task.Run(() =>
-                {
-                    Thread.SpinWait(spins);
-                    link.HealToMaster();
-                }, TestContext.Current.CancellationToken);
+                healing.Start(TaskScheduler.Default);
                 Thread.SpinWait(pause);
             });
             Advance(silence, SilenceTimeout - Interval);
 
             // The clock stands: a child whose write succeeds has kept its connection, and any other loses its lock.
             await Task.WhenAny(waiting, write).WaitAsync(Bound);
+            await healing.WaitAsync(Bound);
             var survived = write.IsCompletedSuccessfully;
             if (survived)
             {
@@ -109,6 +111,7 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
         var raced = false;
         var accepted = 0;
         var refused = 0;
+        var race = Task.CompletedTask;
         var storing = false;
         var store = new ControlledProvider
         {
@@ -137,12 +140,14 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
             var there = random.Next(2) == 0 ? random.Next(1_000) : random.Next(20_000);
             var here = random.Next(2) == 0 ? random.Next(300) : random.Next(5_000);
             using var ready = new ManualResetEventSlim();
-            _ = Task.Run(() =>
+            var resetting = new Task(() =>
             {
                 ready.Set();
                 Thread.SpinWait(there);
                 reset();
             });
+            Volatile.Write(ref race, resetting);
+            resetting.Start(TaskScheduler.Default);
             ready.Wait(Bound);
             Thread.SpinWait(here);
         }
@@ -190,6 +195,7 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
             Volatile.Write(ref racing, true);
             var write = WriteAsync(old, round, batch);
             var grant = await waiting.WaitAsync(Bound);
+            await Volatile.Read(ref race).WaitAsync(Bound);
             Volatile.Write(ref storing, false);
             await ExpectFinalAsync(master, other, grant, write, waits, round, batch, survived: false);
             await DisconnectedAsync(old);

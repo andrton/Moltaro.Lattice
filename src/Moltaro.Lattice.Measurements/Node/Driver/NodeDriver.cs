@@ -312,16 +312,15 @@ internal static class NodeDriver
     // before the build when ImageRefusal does not allow the image.
     private static async Task<string> BuildImageAsync(NodeSettings settings, bool gate, CancellationToken cancellationToken)
     {
-        var commit = (await HostCommands.RunAsync("git", ["rev-parse", "HEAD"], cancellationToken)).Trim();
-        var dirty = (await HostCommands.RunAsync("git", ["status", "--porcelain"], cancellationToken)).Length > 0;
+        var tree = await SourceTree.ReadAsync(cancellationToken);
         var baseId = (await HostCommands.RunAsync("docker", ["image", "inspect", "--format", "{{.Id}}", settings.BaseImage], cancellationToken)).Trim();
 
-        if (gate && ImageRefusal(settings, baseId, dirty) is { } refusal)
+        if (gate && ImageRefusal(settings, baseId, tree.Dirty) is { } refusal)
         {
             throw new InvalidOperationException(refusal);
         }
 
-        var image = $"{ImageName}:{commit}{(dirty ? "-dirty" : "")}";
+        var image = $"{ImageName}:{tree.Commit}{(tree.Dirty ? "-dirty" : "")}";
         var publish = Path.GetFullPath(Path.Combine(".local", "node", "publish"));
 
         if (Directory.Exists(publish))
