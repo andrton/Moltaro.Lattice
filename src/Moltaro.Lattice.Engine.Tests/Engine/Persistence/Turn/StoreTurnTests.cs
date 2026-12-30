@@ -225,8 +225,7 @@ public sealed class StoreTurnTests
         // of arms is taken before every pause that the steps below deliver.
         var arms = leadership.ArmCount;
         var begun = waits.Begun;
-        leadership.Advance(Interval);
-        leadership.DeliverDueTimers();
+        await leadership.AdvanceOnceArmedAsync(Interval, Interval);
         await waits.BegunAsync(begun, "The check of the leadership did not wait for the turn.");
         begun = waits.Begun;
         var write = pieces.InsertAsync(PieceSchema.Of(3, 4)).AsTask();

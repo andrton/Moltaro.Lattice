@@ -12,7 +12,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 // to a child and its load read only the generation confirmed last (docs/design/operation-retry-protocol.md). So a
 // store away across a due rotation, longer than the child's PeerSilenceTimeout and shorter than
 // PersistenceRecoveryTimeout, or refusing the advance as a full disk does, neither silences nor ends a child's
-// connection. The test owns the clocks of the operations, the leadership and the silence on both sides.
+// connection. The test owns the clocks of the operations, the leadership and the silence on both sides, and
+// moves each alone: the rotation is due and the store away before the silence passes.
 public sealed class StoreOutageTests
 {
     private static readonly TimeSpan SilenceTimeout = TimeSpan.FromMilliseconds(9);
@@ -54,7 +55,7 @@ public sealed class StoreOutageTests
         var confirmations = provider.Confirmations;
         Fail(provider, away);
         operation.Advance(WriteCoordinator.GenerationDuration);
-        leadership.Advance(CheckInterval);
+        await leadership.AdvanceOnceArmedAsync(CheckInterval, CheckInterval);
         await Eventually.HoldsAsync(() =>
         {
             operation.DeliverDueTimers();
@@ -105,7 +106,7 @@ public sealed class StoreOutageTests
         Fail(provider, away);
         operation.Advance(WriteCoordinator.GenerationDuration);
 
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
 
         Assert.Equal(first.Position, child.Position);
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);

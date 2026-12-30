@@ -17,6 +17,9 @@ public sealed class LeavesAgainProbes
 
     private static readonly TimeSpan Interval = 1.5 * StoreWithStandby.Recovery;
 
+    // What the check of the leadership, armed at the open, still has when the first window has ended.
+    private static readonly TimeSpan LeftAfterAWindow = Interval - StoreWithStandby.Recovery;
+
     private readonly StoreWithStandby _store = new();
     private bool _counts;
     private bool _left;
@@ -72,8 +75,7 @@ public sealed class LeavesAgainProbes
 
         _store.Time.Advance(new LatticeDatabaseOptions().OperationRetention + (3 * WriteCoordinator.GenerationDuration));
         _store.Time.DeliverDueTimers();
-        _store.Leadership.Advance(Interval - StoreWithStandby.Recovery);
-        _store.Leadership.DeliverDueTimers();
+        await _store.Leadership.AdvanceOnceArmedAsync(LeftAfterAWindow, LeftAfterAWindow);
         var status = child.GetOperationStatusAsync(original.OperationId).AsTask();
         var repeat = pieces.InsertAsync(PieceSchema.Of(1, 4), refusedId).AsTask();
         await Eventually.HoldsAsync(() => _store.TurnWaits >= waits + 4, () => $"Of four, {_store.TurnWaits - waits} wait for the told group.");

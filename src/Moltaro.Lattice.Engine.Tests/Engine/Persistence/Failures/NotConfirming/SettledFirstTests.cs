@@ -11,6 +11,9 @@ public sealed class SettledFirstTests
     // Not due before the first window has ended, and due before the second one does.
     private static readonly TimeSpan Interval = 1.5 * StoreWithStandby.Recovery;
 
+    // What the check of the leadership, armed at the open, still has when the first window has ended.
+    private static readonly TimeSpan LeftAfterAWindow = Interval - StoreWithStandby.Recovery;
+
     private static readonly TimeSpan Retention = new LatticeDatabaseOptions().OperationRetention;
 
     private readonly StoreWithStandby _store = new();
@@ -34,8 +37,7 @@ public sealed class SettledFirstTests
         var waits = _store.TurnWaits;
         _store.Time.Advance(Retention + (3 * WriteCoordinator.GenerationDuration));
         _store.Time.DeliverDueTimers();
-        _store.Leadership.Advance(Interval - StoreWithStandby.Recovery);
-        _store.Leadership.DeliverDueTimers();
+        await _store.Leadership.AdvanceOnceArmedAsync(LeftAfterAWindow, LeftAfterAWindow);
         var status = master.GetOperationStatusAsync(stored.OperationId).AsTask();
         await Eventually.HoldsAsync(() => _store.TurnWaits >= waits + 4, () => $"Of four, {_store.TurnWaits - waits} wait for the told group.");
         await _store.PassWindowsAsync(master, windows);
@@ -116,8 +118,7 @@ public sealed class SettledFirstTests
         if (!told)
         {
             // Nothing but the check of the leadership goes to the store now.
-            _store.Leadership.Advance(Interval);
-            _store.Leadership.DeliverDueTimers();
+            await _store.Leadership.AdvanceOnceArmedAsync(LeftAfterAWindow, Interval);
         }
 
         await _store.DriveAsync(() => child.Forwarder.Generation > before, "The child was not told of a new generation.");

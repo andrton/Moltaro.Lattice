@@ -26,7 +26,7 @@ public sealed class LockLossTests
             OperationTime = time,
             ChildSocketSend = SendAsync,
         });
-        await using var right = await OpenChildAsync(master.ListenUri!);
+        await using var right = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var owner = await left.Locks.AcquireExclusiveAsync(Team);
         var lost = owner.LockLostToken;
         var other = await left.Locks.AcquireExclusiveAsync("other");
@@ -41,7 +41,7 @@ public sealed class LockLossTests
         var repeat = owner.DisposeAsync().AsTask();
         var rival = await right.Locks.TryAcquireExclusiveAsync(Team);
         Assert.Equal(loseRequest, rival is null);
-        Advance(time, options.SlowPeerTimeout - Tick);
+        await time.AdvanceOnceArmedAsync(options.SlowPeerTimeout, options.SlowPeerTimeout - Tick);
         Assert.False(work.IsCompleted);
         Assert.False(repeat.IsCompleted);
         Assert.False(pending.IsCompleted);
@@ -102,7 +102,7 @@ public sealed class LockLossTests
     public async Task A_grant_lost_in_flight_cannot_leave_an_invisible_holder(string outcome)
     {
         var time = new ControlledTime();
-        await using var master = await OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
             IsReply(frame, LockReplyKindEnum.Granted) ? [Heartbeat(frame)] : [frame]);
         var options = ChildOptions(relay.Address);
@@ -151,12 +151,13 @@ public sealed class LockLossTests
         var timeout = TimeSpan.FromSeconds(5);
         await using var master = await DeliveryMaster.OpenAsync(timeout: timeout, inputs: new EngineTestInputs
         {
+            // Apart: the change grows too old while the request for the lock, seen by the timer it arms, has time left.
             DeliveryTime = delivery,
             OperationTime = operation,
         });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
             frame.Kind == FrameKindEnum.Transaction ? [Heartbeat(frame)] : [frame]);
-        await using var child = await OpenChildAsync(relay.Address);
+        await using var child = await OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
         var edit = await child.Locks.AcquireExclusiveAsync(Team);
         var lost = edit.LockLostToken;
         var waiting = await QueueAsync(child, operation, shared: true);
@@ -182,7 +183,7 @@ public sealed class LockLossTests
     public async Task A_missing_cancellation_confirmation_invalidates_other_grants_on_that_link()
     {
         var time = new ControlledTime();
-        await using var master = await OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
             frame.Kind == Reply && LockCodec.ReadReply(frame.Payload, LeadershipLine.Empty).Id == 2 ? [Heartbeat(frame)] : [frame]);
         var options = ChildOptions(relay.Address);
@@ -198,7 +199,7 @@ public sealed class LockLossTests
             "No cancellation acknowledgement reached the relay.");
         await using var fresh = await master.Locks.AcquireExclusiveAsync(Team, TimeSpan.Zero);
 
-        Advance(time, options.SlowPeerTimeout - Tick);
+        await time.AdvanceOnceArmedAsync(options.SlowPeerTimeout, options.SlowPeerTimeout - Tick);
         Assert.False(lost.IsCancellationRequested);
         Advance(time, Tick);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(Bound));
@@ -215,7 +216,7 @@ public sealed class LockLossTests
     public async Task A_missing_busy_reply_fails_try_and_its_cleanup_keeps_the_link_usable(bool shared)
     {
         var time = new ControlledTime();
-        await using var master = await OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
             IsReply(frame, LockReplyKindEnum.Busy) ? [Heartbeat(frame)] : [frame]);
         var options = ChildOptions(relay.Address);

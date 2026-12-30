@@ -104,8 +104,7 @@ public sealed class LeadershipCheckTests
         await RotateAsync(attempts: 1);
         for (var check = 1; check <= Checks; check++)
         {
-            leadership.Advance(Interval);
-            leadership.DeliverDueTimers();
+            await leadership.AdvanceOnceArmedAsync(Interval, Interval);
             await Eventually.HoldsAsync(() => provider.Confirmations == check, "The master did not check its leadership.");
             await WatchingAsync(leadership, waits: 1);
         }

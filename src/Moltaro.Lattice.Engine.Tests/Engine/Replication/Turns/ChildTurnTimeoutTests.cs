@@ -22,7 +22,7 @@ public sealed class ChildTurnTimeoutTests
     {
         var time = new ControlledTime();
         using var replies = new HeldReplies();
-        await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { BeforeMasterSend = replies.WaitAsync });
+        await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { Time = new StillTime(), BeforeMasterSend = replies.WaitAsync });
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
         var ahead = await HoldTheLineAsync(master, replies, count: 3);
         await using var child = TurnChild.Start(master, new EngineTestInputs { DeliveryTime = time }, OpenTimeout);
@@ -72,7 +72,7 @@ public sealed class ChildTurnTimeoutTests
         var time = new ControlledTime();
         var allocator = new CountingNativeAllocator();
         using var replies = new HeldReplies();
-        await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { BeforeMasterSend = replies.WaitAsync });
+        await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { Time = new StillTime(), BeforeMasterSend = replies.WaitAsync });
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
         var ahead = await HoldTheLineAsync(master, replies, count: 2);
         await using var child = TurnChild.Start(master, new EngineTestInputs { DeliveryTime = time, Allocator = allocator }, OpenTimeout);
@@ -89,8 +89,7 @@ public sealed class ChildTurnTimeoutTests
                 await MasterSilence.AwaitReceiveAsync(time, arms);
             }
 
-            time.Advance(OpenTimeout - Tick);
-            time.DeliverDueTimers();
+            await time.AdvanceOnceArmedAsync(OpenTimeout, OpenTimeout - Tick);
             Assert.Equal(LatticeDatabaseStateEnum.Connecting, child.Child.State);
             Assert.False(child.Opening.IsCompleted);
 
