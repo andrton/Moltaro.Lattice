@@ -72,8 +72,8 @@ internal struct IndexSearch
     // Whether a step that returns an entity ends the search, decided once for the search: a search by the
     // full key of a unique index with no null part (see the struct), for every form that steps, the lazy
     // search, Find with options with its Offset and its Limit, through a class and by name. A key with a null part,
-    // a key of leading parts and a range end as any search does.
-    public bool EndsAtItsEntity { get; }
+    // a key of leading parts and a range end as any search does. Decided anew for each value of a set (StartOver).
+    public bool EndsAtItsEntity { get; private set; }
 
     // For a search by a full key: in the index order, the identity the next step starts at, after the last
     // entity returned; in its reverse, the identity the next step stays before, that of the last entity
@@ -133,6 +133,16 @@ internal struct IndexSearch
 
             throw failure;
         }
+    }
+
+    // For a search by a set of values (Sets.SearchByValues), which is a search for each of them: stands at the start of
+    // the next key. What counts for all of them stays: the limits, the Offset left and the keys returned.
+    public void StartOver(SecondaryIndex index, in IndexKey key)
+    {
+        From = default;
+        EndsAt = 0;
+        EndsAtItsEntity = FullKey && index.IsUnique && !HasNull(key);
+        Progress!.StartOver();
     }
 
     // The refusal of a step of the search after the close, a fault or the end of the load it began in

@@ -182,6 +182,18 @@ internal sealed class WalkProgress
         _stagedHeld = 0;
     }
 
+    // Stands before the first entry again, for the next value of a set (IndexSearch.StartOver), and keeps the keys and what
+    // the answer holds.
+    public void StartOver()
+    {
+        _lastLength = 0;
+
+        if (_last is not byte[])
+        {
+            _last = Array.Empty<byte>();
+        }
+    }
+
     private void CommitPosition()
     {
         (_last, _staged) = (_staged, _last);

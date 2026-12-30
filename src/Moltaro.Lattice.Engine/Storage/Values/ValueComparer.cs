@@ -278,6 +278,23 @@ internal static class ValueComparer
         return Compare(ref storedMappedUnits, ref givenMappedUnits);
     }
 
+    // The order of two given texts under the comparison given, that of the same texts stored: below zero when the left
+    // one comes first. Allocates nothing.
+    public static int CompareText(ReadOnlySpan<char> left, ReadOnlySpan<char> right, TextComparison comparison)
+    {
+        if (!comparison.IgnoresCase)
+        {
+            return left.SequenceCompareTo(right);
+        }
+
+        Span<char> leftMapped = stackalloc char[PieceLength];
+        Span<char> rightMapped = stackalloc char[PieceLength];
+        var leftUnits = new Units(left, leftMapped, ignoresCase: true);
+        var rightUnits = new Units(right, rightMapped, ignoresCase: true);
+
+        return Compare(ref leftUnits, ref rightUnits);
+    }
+
     // The order of two texts of a UTF-8 database under Ordinal, from their bytes: below zero when the left
     // one comes first, the order of their UTF-16 code units. Allocates nothing. UTF-8 bytes sort as code
     // points (RFC 3629), which is the order of the code units except at one place: a character of U+E000 to

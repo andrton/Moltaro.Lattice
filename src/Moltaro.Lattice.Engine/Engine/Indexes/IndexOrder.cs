@@ -232,8 +232,8 @@ internal sealed class IndexOrder
     // The order of two parts of which one at least is null: a null after every value, and equal to a
     // null. The rule of the four loops of the order, which stay four because they read different sources
     // (two entries, a search key against an entry, a root against a search key, two roots), and a source
-    // of a part made generic would cost more than it removes on the hottest path.
-    private static int NullOrder(bool leftNull, bool rightNull) => leftNull == rightNull ? 0 : leftNull ? 1 : -1;
+    // of a part made generic would cost more than it removes on the hottest path. ValueOrder has it too.
+    public static int NullOrder(bool leftNull, bool rightNull) => leftNull == rightNull ? 0 : leftNull ? 1 : -1;
 
     // The parts of two entries, one after the other (see the class).
     private int CompareKeys(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, ReadOnlySpan<byte[]> leftSegments = default)

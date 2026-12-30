@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Sets;
 using Moltaro.Lattice.Engine.Entities;
@@ -56,13 +57,20 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
     }
 
     public IEnumerable<TEntity> Find(IndexKey key) =>
-        new IndexMatches<TCopy, TEntity>(_operations, _place, IndexCriteria.Prepare(Definition, key), _prototype);
+        key.HasSet
+            ? FindByValues(key)
+            : new IndexMatches<TCopy, TEntity>(_operations, _place, IndexCriteria.Prepare(Definition, key), _prototype);
 
     // The entities of the key the options ask for, a step of the search at a time, each built outside the
     // protection of reads. With a Limit reached, one look more says whether a match follows.
     public LatticeFindResult<TEntity> Find(IndexKey key, LatticeFindOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+
+        if (key.HasSet)
+        {
+            return FindByValues(key, options);
+        }
 
         var bound = IndexCriteria.Prepare(Definition, key);
         var search = _operations.StartSearch(_place, bound, options.Reverse, options.Offset, out var index);
@@ -78,12 +86,9 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
                 break;
             }
 
-            // The list grows as List<T> grows it, to 4 and then by doubling, but here, so that its growth counts
-            // against the memory limit before it is made (docs/decisions/queries.md, Q07.1.1, "check before
-            // growing workspace"); Add then never grows it.
             if (items.Count == items.Capacity)
             {
-                var capacity = items.Capacity == 0 ? 4 : (int)Math.Min(2L * items.Capacity, Array.MaxLength);
+                var capacity = SetOperations.GrownCapacity(items.Capacity);
 
                 _operations.Hold(ref search, index, (long)(capacity - items.Capacity) * IntPtr.Size, default);
                 items.Capacity = capacity;
@@ -158,6 +163,50 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
         throw UniqueReadNotImplemented();
     }
+
+    // The two forms of Find for a key with a set of values. Not inlined: the frame of an ordinary search would hold the
+    // state of this one, and every search would zero it (JIT listing of Find: 560 bytes in place of 232).
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private MatchesByValues<TCopy, TEntity> FindByValues(in IndexKey key) =>
+        new(_operations, _place, key, _prototype);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private LatticeFindResult<TEntity> FindByValues(in IndexKey key, LatticeFindOptions options)
+    {
+        var search = new SearchByValues(_operations, _place, key);
+        var items = new List<TEntity>();
+        var hasMore = false;
+
+        search.Start(options.Reverse, options.Offset);
+
+        while (options.Limit is not { } limit || items.Count < limit)
+        {
+            var found = search.Next<TCopy, TEntity>(_prototype);
+
+            if (found is null)
+            {
+                break;
+            }
+
+            if (items.Count == items.Capacity)
+            {
+                var capacity = SetOperations.GrownCapacity(items.Capacity);
+
+                search.Hold((long)(capacity - items.Capacity) * IntPtr.Size);
+                items.Capacity = capacity;
+            }
+
+            items.Add(found);
+        }
+
+        if (options.Limit is { } most && items.Count == most)
+        {
+            hasMore = search.HasMore();
+        }
+
+        return new LatticeFindResult<TEntity>(items, hasMore);
+    }
+
 
     private static void ThrowIfAnyIsNull(ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
     {

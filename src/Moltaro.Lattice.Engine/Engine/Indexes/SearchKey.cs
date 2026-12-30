@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Unicode;
 using Moltaro.Lattice.Access;
@@ -23,8 +24,10 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // Made once for a round outside read protection. A scalar uses its own
 // fixed or text scratch slot. A composite field uses one null bit and
 // borrows the key already held by the bound, no matter how many parts
-// the field contributes to an entry. Comparisons consume one part at a
-// time. No scratch or allocation grows with the reference width.
+// the field contributes to an entry. A field past the fifth has nothing in
+// the scratch and is read from the key at each comparison. Comparisons consume
+// one part at a time. No scratch or allocation grows with the reference width
+// or with the width of the key.
 //
 // The caller keeps the bound and the scratch alive for the round.
 internal readonly ref struct SearchKey
@@ -38,24 +41,25 @@ internal readonly ref struct SearchKey
     // also as a part of a composite key.
     public const int TextBytesPerPart = 256;
 
-    // The scratch a search key takes at most: the null bitmap of its places, at most five, the four values
-    // of a key and the bound of a range after them; five parts of 16 bytes, the widest a fixed-width value
-    // is stored at (a Decimal, a Guid); the lengths of the bytes of five texts, and the bytes of five texts.
-    public const int ScratchBytes = TextBytesStart + (MostPlaces * TextBytesPerPart);
+    // The scratch a search key takes at most: the null bitmap of its first five places; five parts of 16 bytes,
+    // the widest a fixed-width value is stored at; the lengths of the bytes of five texts, and the bytes of five
+    // texts.
+    public const int ScratchBytes = TextBytesStart + (PlacesInScratch * TextBytesPerPart);
 
-    // The places a key gives at most.
-    private const int MostPlaces = 5;
+    // The places of a key that lie in the scratch: the four values of an Equal and the bound of a range after them.
+    // A place after them is read from the key.
+    private const int PlacesInScratch = 5;
 
     // One 16-byte slot for each logical field after the null bitmap.
     private const int FixedStart = 1;
 
     // Where the lengths of the UTF-8 bytes of the String parts lie in the scratch, after the fixed parts:
     // two bytes for each place, NoTextBytes for a part without bytes.
-    private const int TextLengthsStart = FixedStart + (MostPlaces * 16);
+    private const int TextLengthsStart = FixedStart + (PlacesInScratch * 16);
 
     // Where the UTF-8 bytes of the String parts lie in the scratch: those of the part at place i from
     // TextBytesPerPart times i on.
-    private const int TextBytesStart = TextLengthsStart + (MostPlaces * sizeof(ushort));
+    private const int TextBytesStart = TextLengthsStart + (PlacesInScratch * sizeof(ushort));
 
     // The length of a String part that has no UTF-8 bytes in the scratch.
     private const ushort NoTextBytes = ushort.MaxValue;
@@ -88,11 +92,12 @@ internal readonly ref struct SearchKey
         _next = next.GetValueOrDefault().Held;
         var count = bound.Count;
         var fields = count + (next is not null || nullNext ? 1 : 0);
-        Debug.Assert(fields <= layout.Index.Parts.Count && fields <= MostPlaces);
+        Debug.Assert(fields <= layout.Index.Parts.Count);
 
         scratch[0] = 0;
         var physical = 0;
-        for (var place = 0; place < fields; place++)
+        var inScratch = Math.Min(fields, PlacesInScratch);
+        for (var place = 0; place < inScratch; place++)
         {
             var value = place < count ? bound.ValueAt(place) : _next;
             ref readonly var part = ref layout.Parts[physical];
@@ -110,6 +115,11 @@ internal readonly ref struct SearchKey
                 Write(layout, part, value, place, scratch);
                 physical++;
             }
+        }
+
+        for (var place = PlacesInScratch; place < fields; place++)
+        {
+            physical += layout.Index.Parts[place].Field.Declaration.Target?.PrimaryKey.Count ?? 1;
         }
 
         Parts = physical;
@@ -141,15 +151,23 @@ internal readonly ref struct SearchKey
     // The same key at the identity given.
     public SearchKey At(RootHandle identity) => new(this, identity);
 
-    public bool IsNull(in EntryPart part) => (_scratch[0] & (1 << part.FieldPosition)) != 0;
+    public bool IsNull(in EntryPart part) =>
+        part.FieldPosition < PlacesInScratch
+            ? (_scratch[0] & (1 << part.FieldPosition)) != 0
+            : IsNullInKey(part.FieldPosition);
 
     // The caller has validated each integer against the field. Write it
     // in the declared width, regardless of the supplied integer type.
+    // Inlined, as TryTextBytes is: without it the look at the place takes both over the inline budget of the JIT, and each
+    // comparison of a part makes one call more (JIT listing of IndexOrder.CompareKey).
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ReadOnlySpan<byte> FixedAt(in EntryPart part, Span<byte> scratch)
     {
         if (part.KeyPart < 0)
         {
-            return _scratch.Slice(FixedStart + (part.FieldPosition * 16), part.Width);
+            return part.FieldPosition < PlacesInScratch
+                ? _scratch.Slice(FixedStart + (part.FieldPosition * 16), part.Width)
+                : FixedInKey(part, scratch);
         }
 
         var bytes = scratch[..part.Width];
@@ -162,16 +180,13 @@ internal readonly ref struct SearchKey
 
     private IndexValue ValueAt(int field) => field < _key.Count ? _key.ValueAt(field) : _next;
 
-    public ReadOnlySpan<char> TextAt(in EntryPart part)
-    {
-        var value = ValueAt(part.FieldPosition);
-        return part.KeyPart < 0 ? value.Text : value.Composite.Part(part.KeyPart).Text;
-    }
+    public ReadOnlySpan<char> TextAt(in EntryPart part) => part.TextOf(ValueAt(part.FieldPosition));
 
     // Only a scalar text can have its UTF-8 bytes in the scratch.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryTextBytes(in EntryPart part, out ReadOnlySpan<byte> bytes)
     {
-        if (part.KeyPart >= 0)
+        if (part.KeyPart >= 0 || part.FieldPosition >= PlacesInScratch)
         {
             bytes = default;
             return false;
@@ -191,6 +206,14 @@ internal readonly ref struct SearchKey
 
         return true;
     }
+
+    // A field after those in the scratch, read from the key. Not inlined, as FixedInKey is not: the value they read would
+    // lie in the frame of every comparison, which zeroes it.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool IsNullInKey(int field) => ValueAt(field).IsNull;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ReadOnlySpan<byte> FixedInKey(in EntryPart part, Span<byte> scratch) => part.FixedOf(ValueAt(part.FieldPosition), scratch);
 
     // Writes one scalar into the slot of its logical field.
     private static void Write(IndexLayout layout, in EntryPart part, in IndexValue value, int place, Span<byte> scratch)
