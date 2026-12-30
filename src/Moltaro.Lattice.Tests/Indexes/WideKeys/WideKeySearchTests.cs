@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Tests.Indexes.Model;
+using Moltaro.Lattice.TestSupport.Indexes;
 
 namespace Moltaro.Lattice.Tests.Indexes.WideKeys;
 
@@ -10,7 +11,7 @@ public sealed class WideKeySearchTests
 
     private static readonly IndexModel Order = new([.. Enumerable.Repeat(IndexModel.ByValue, 6)]);
 
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [InlineData(4)]
     [InlineData(5)]
     [InlineData(6)]
@@ -43,7 +44,7 @@ public sealed class WideKeySearchTests
         }
     }
 
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [InlineData(4, false)]
     [InlineData(4, true)]
     [InlineData(5, false)]
@@ -74,7 +75,7 @@ public sealed class WideKeySearchTests
         }
     }
 
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Set_in_a_key_of_more_than_four_values_finds_the_union_in_the_order_of_the_index(bool reverse)
@@ -116,7 +117,7 @@ public sealed class WideKeySearchTests
         static bool IsInFour(Wide row) => row is { A: 1, B: null, C: 2, D: "b" };
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Key_with_more_values_than_the_index_has_fields_is_refused_when_it_is_used()
     {
         await using var database = await OpenAsync();
@@ -130,7 +131,7 @@ public sealed class WideKeySearchTests
         ExpectRefused(database, "BySix", six.Range(IndexBound.Inclusive(1), null), "a range after six values for six fields");
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Adding_a_value_leaves_the_key_it_is_added_to_as_it_was()
     {
         await using var database = await OpenAsync();
@@ -144,7 +145,7 @@ public sealed class WideKeySearchTests
         Assert.Equal(["a", "b", null], bySix.Find(five).Select(row => row.F));
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Child_at_the_position_of_the_last_write_finds_by_a_key_of_six_fields()
     {
         Wide[] rows = [.. WideSchema.Rows.Where(row => row is { A: 1, B: "a", C: null })];

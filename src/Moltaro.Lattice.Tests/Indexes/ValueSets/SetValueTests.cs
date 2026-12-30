@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Tests.Indexes.ValueSets;
 // one, and a value the field cannot hold is refused when the key is used, as in Equal.
 public sealed class SetValueTests
 {
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [InlineData("1 and 1L")]
     [InlineData("letter case")]
     [InlineData("the scale of a Decimal")]
@@ -42,7 +42,7 @@ public sealed class SetValueTests
     }
 
     // Any number of accounts may have no email, so a null member of a set finds several through a unique index.
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Null_in_a_set_on_a_unique_index_finds_every_entity_without_a_value()
     {
         await using var database = await TestData.OpenMasterAsync(schema: UniqueSchemas.Accounts);
@@ -65,7 +65,7 @@ public sealed class SetValueTests
         Assert.Equal(3, reversed.Items.Count);
     }
 
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [InlineData("a String for an Int32")]
     [InlineData("an integer beyond the range")]
     [InlineData("text that is not well-formed")]
@@ -87,7 +87,7 @@ public sealed class SetValueTests
         await BindingSearch.ExpectRefusedAsync(database, index, key, value);
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public void Second_set_and_anything_after_the_range_of_a_set_are_InvalidOperationException()
     {
         var set = IndexKey.In([1, 2]);

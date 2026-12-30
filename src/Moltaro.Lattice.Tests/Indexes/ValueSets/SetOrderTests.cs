@@ -13,7 +13,7 @@ public sealed class SetOrderTests
         from reverse in new[] { false, true }
         select new TheoryDataRow<string, bool>(encoding, reverse);
 
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [MemberData(nameof(EncodingsAndDirections))]
     public async Task Set_with_negative_numbers_and_text_beyond_ASCII_finds_the_entities_in_the_order_of_the_index(string encoding, bool reverse)
     {
@@ -36,7 +36,7 @@ public sealed class SetOrderTests
         }
     }
 
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [MemberData(nameof(EncodingsAndDirections))]
     public async Task Set_of_composite_references_finds_the_entities_in_the_order_of_the_key_of_the_target(string encoding, bool reverse)
     {

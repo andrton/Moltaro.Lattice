@@ -15,11 +15,15 @@ internal sealed class EntryReads
     // One step of the engine each.
     private static readonly string[] Single = ["get", "get with its revision", "view", "view with a state"];
 
-    // One step for each entry.
-    private static readonly string[] Lazy = ["enumerate", "find by a unique index", "find by an ordered index", "find by a range", "find by a whole index"];
+    private const string BySet = "find by a set of values";
+
+    private const string PagedBySet = "find with options by a set of values";
+
+    // One step for each entry. A set holds the login of every entry, so each step is that of another value.
+    private static readonly string[] Lazy = ["enumerate", "find by a unique index", "find by an ordered index", "find by a range", "find by a whole index", BySet];
 
     // Several steps within one call.
-    private static readonly string[] Paged = ["find with options"];
+    private static readonly string[] Paged = ["find with options", PagedBySet];
 
     private readonly ILatticeSet<Entry> _entries;
 
@@ -59,7 +63,9 @@ internal sealed class EntryReads
     public static int CountOf(string kind) => SingleKinds.Contains(kind) || kind.StartsWith("find by a unique index", StringComparison.Ordinal) ? 1 : Entries;
 
     // Whether it searches ByArea, whose key holds the round, so that a round applied meanwhile can move an entry past it.
-    public static bool IsByArea(string kind) => kind.StartsWith("find", StringComparison.Ordinal) && CountOf(kind) > 1;
+    public static bool IsByArea(string kind) => kind.StartsWith("find", StringComparison.Ordinal) && CountOf(kind) > 1 && !IsBySet(kind);
+
+    private static bool IsBySet(string kind) => kind.StartsWith(BySet, StringComparison.Ordinal) || kind.StartsWith(PagedBySet, StringComparison.Ordinal);
 
     // The whole read on a thread of its own, for a test that expects it to end without a wait for the clock of the reload.
     public Task<long[]> ReadAsync(string kind) => Begin(kind).WaitAsync(TestWait.Bound);
@@ -126,6 +132,8 @@ internal sealed class EntryReads
         "find by a range" + ByName => _recordsByArea.Find(AnyRound).GetEnumerator(),
         "find by a whole index" + ByClass => _byArea.Find(IndexKey.All).GetEnumerator(),
         "find by a whole index" + ByName => _recordsByArea.Find(IndexKey.All).GetEnumerator(),
+        BySet + ByClass => _byLogin.Find(EveryLogin).GetEnumerator(),
+        BySet + ByName => _recordsByLogin.Find(EveryLogin).GetEnumerator(),
         _ => throw NoSuch(kind),
     };
 
@@ -167,6 +175,8 @@ internal sealed class EntryReads
 
     private static IndexKey AnyRound => IndexKey.Equal(Area).Range(IndexBound.Inclusive(0L), null);
 
+    private static IndexKey EveryLogin => IndexKey.In<string>([.. Enumerable.Range(1, Entries).Select(id => LoginOf(id))]);
+
     private long ReadOne(string kind)
     {
         switch (kind)
@@ -203,15 +213,17 @@ internal sealed class EntryReads
     {
         var options = new LatticeFindOptions { Reverse = true, Limit = Entries };
         var returned = new HashSet<long>();
+        var bySet = IsBySet(kind);
+        var key = bySet ? EveryLogin : IndexKey.Equal(Area);
 
         if (kind.EndsWith(ByClass, StringComparison.Ordinal))
         {
-            var found = _byArea.Find(IndexKey.Equal(Area), options);
+            var found = (bySet ? _byLogin : _byArea).Find(key, options);
             Assert.False(found.HasMore);
             return [.. found.Items.Select(entry => RoundOnce(kind, returned, entry))];
         }
 
-        var records = _recordsByArea.Find(IndexKey.Equal(Area), options);
+        var records = (bySet ? _recordsByLogin : _recordsByArea).Find(key, options);
         Assert.False(records.HasMore);
         return [.. records.Items.Select(record => RoundOnce(kind, returned, record))];
     }
