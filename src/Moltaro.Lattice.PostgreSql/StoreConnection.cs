@@ -35,13 +35,20 @@ internal sealed class StoreConnection : IAsyncDisposable
     // connection whose negotiation is cut short has run no SQL and is disposed once the negotiation ends.
     public static async ValueTask<StoreConnection> ConnectAsync(string connectionString, string setup, CancellationToken token)
     {
-        var driver = new NpgsqlConnection(connectionString);
-        Task? negotiation = null;
+        var negotiation = OpenAsync(connectionString, token);
+        NpgsqlConnection driver;
         try
         {
-            negotiation = OpenAsync(driver, token);
-            await negotiation.WaitAsync(token).ConfigureAwait(false);
-            negotiation = null;
+            driver = await negotiation.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch
+        {
+            _ = DisposeAfterNegotiationAsync(negotiation);
+            throw;
+        }
+
+        try
+        {
             var opened = new StoreConnection(driver);
             await using var command = new NpgsqlCommand($"""
                 SELECT pg_catalog.pg_is_in_recovery(), pid, backend_start
@@ -68,15 +75,7 @@ internal sealed class StoreConnection : IAsyncDisposable
         }
         catch
         {
-            if (negotiation is null)
-            {
-                await driver.DisposeAsync().ConfigureAwait(false);
-            }
-            else
-            {
-                _ = DisposeAfterNegotiationAsync(negotiation, driver);
-            }
-
+            await driver.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
@@ -267,22 +266,53 @@ internal sealed class StoreConnection : IAsyncDisposable
     }
 
     // Windows refuses the one connect that meets the end of its ports with the error of a system out of buffers, and gives the
-    // next one a port, as measured on Windows 11 and Windows Server 2025: so the driver is asked once more, at once.
-    private static async Task OpenAsync(NpgsqlConnection driver, CancellationToken token)
+    // next one a port, as measured on Windows 11 and Windows Server 2025: so the driver is asked once more, at once, by a string
+    // of its own. By the first one it would pass over the host of the refused connect, which it takes for offline for a while.
+    private static async Task<NpgsqlConnection> OpenAsync(string connectionString, CancellationToken token)
     {
         try
         {
-            await driver.OpenAsync(token).ConfigureAwait(false);
+            return await OpenOnceAsync(connectionString, token).ConfigureAwait(false);
         }
-        catch (NpgsqlException failure) when (failure.GetBaseException() is SocketException { SocketErrorCode: SocketError.NoBufferSpaceAvailable })
+        catch (NpgsqlException failure) when (HoldsRefusedPort(failure))
         {
-            await driver.OpenAsync(token).ConfigureAwait(false);
+            var again = new NpgsqlConnectionStringBuilder(connectionString) { HostRecheckSeconds = 0 };
+            return await OpenOnceAsync(again.ConnectionString, token).ConfigureAwait(false);
         }
     }
 
-    private static async Task DisposeAfterNegotiationAsync(Task negotiation, NpgsqlConnection driver)
+    // The connection is the caller's once it is open, and is disposed here when it does not open.
+    private static async Task<NpgsqlConnection> OpenOnceAsync(string connectionString, CancellationToken token)
     {
-        await negotiation.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        await driver.DisposeAsync().AsTask().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        var driver = new NpgsqlConnection(connectionString);
+        try
+        {
+            await driver.OpenAsync(token).ConfigureAwait(false);
+            return driver;
+        }
+        catch
+        {
+            await driver.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    // With several hosts the driver gives one failure for each it asked.
+    private static bool HoldsRefusedPort(Exception? failure) => failure switch
+    {
+        null => false,
+        SocketException error => error.SocketErrorCode == SocketError.NoBufferSpaceAvailable,
+        AggregateException several => several.InnerExceptions.Any(HoldsRefusedPort),
+        _ => HoldsRefusedPort(failure.InnerException),
+    };
+
+    // A negotiation that failed has disposed its connection.
+    private static async Task DisposeAfterNegotiationAsync(Task<NpgsqlConnection> negotiation)
+    {
+        await ((Task)negotiation).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (negotiation.IsCompletedSuccessfully)
+        {
+            await negotiation.Result.DisposeAsync().AsTask().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
     }
 }
