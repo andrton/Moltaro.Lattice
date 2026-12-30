@@ -19,6 +19,18 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
     private ulong _last;
     private Task? _ended;
 
+    // For the tests of the engine: whether a forwarded write has not released its request.
+    public bool HasRegistrations
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _firstGroup is not null;
+            }
+        }
+    }
+
     public bool TryRegister(ForwardedOrigin origin)
     {
         lock (_gate)

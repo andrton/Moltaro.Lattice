@@ -200,6 +200,12 @@ internal sealed class FrameConnection : IDisposable
     // a reset. ObjectDisposedException once the connection has ended.
     public bool HoldsUnreceived => _socket.Poll(0, SelectMode.SelectRead);
 
+    // For the tests of the engine: how many frames were added to be sent, and how many of the peer were taken.
+    internal (ulong Added, ulong Taken) Passed => (Volatile.Read(ref _added), Volatile.Read(ref _expected));
+
+    // For the tests of the engine: whether the deadline of the sends of a master rests (SuspendSendDeadline).
+    internal bool SendDeadlineRests => _sendDeadline?.Rests == true;
+
     // The bytes of the frames added and not sent yet.
     public int PendingBytes => _outgoing.WrittenCount;
 

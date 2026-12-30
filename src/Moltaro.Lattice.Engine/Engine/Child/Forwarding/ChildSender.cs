@@ -43,6 +43,13 @@ internal sealed class ChildSender(MasterLink link, PendingRequests pending, Engi
     // For the inspection of the tests (Forwarder.ReportHeld).
     public void ReportHeld(List<HeldArray> held) => pending.ReportHeld(held);
 
+    // For the tests (EngineDatabase.UnderWay): the sequence is that of the child.
+    public void ReportActivity(EngineActivity activity, ulong sequence)
+    {
+        activity.AddIf(Volatile.Read(ref _sentApplied) != (long)sequence, "the child has not told its master what it has applied");
+        pending.ReportActivity(activity);
+    }
+
     // For the follower: everything up to the sequence is applied; the sender tells the master.
     public void Acknowledge(ulong applied)
     {

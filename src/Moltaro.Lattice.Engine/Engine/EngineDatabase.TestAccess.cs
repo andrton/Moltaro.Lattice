@@ -70,6 +70,32 @@ internal sealed partial class EngineDatabase
             held, parts.Delivery.CapacityBytes, parts.Delivery.MetadataCapacityBytes);
     });
 
+    // For the tests of the engine: what this instance has begun and not ended, as one moment under the lock of the
+    // writes, inside which each part is read under its own lock. A heartbeat or a new generation begins by a clock, at
+    // any time: this says only that none has begun. What passes between two nodes shows at one of them, a transaction
+    // and its Applied at the master and a request and its reply at the child, so a test reads both.
+    internal EngineActivity UnderWay() => InTestWriteLock(parts =>
+    {
+        var activity = new EngineActivity();
+        var sequence = parts.Clock.Sequence;
+        activity.Mark(sequence);
+
+        // One is this reading.
+        activity.AddIf(_barrier.Operations > 1, "an operation of the database has not ended");
+        parts.Coordinator.ReportActivity(activity);
+        activity.AddIf(_checkpoint?.IsRunning == true, "a checkpoint runs");
+        _listener?.ReportActivity(activity);
+
+        if (_options.Role == LatticeRoleEnum.Child)
+        {
+            var follower = Follower;
+            activity.AddIf(follower is not { HasEnded: false }, "the child has no connection to its master");
+            follower?.ReportActivity(activity, sequence);
+        }
+
+        return activity;
+    });
+
     internal void ResetBudgetPeak() => _budget.ResetPeak();
 
     // For the tests of the engine: the data of the instance, null before the open and after the close, the

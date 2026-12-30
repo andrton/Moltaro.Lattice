@@ -25,6 +25,17 @@ internal sealed class StoreTurn
     // What the holder's calls to the session have done: each report and each call that completed.
     public AttemptProgress Progress { get; }
 
+    public bool IsHeld
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _held;
+            }
+        }
+    }
+
     private TimeProvider Time => Progress.Time;
 
     // A wait bounded on the clock given fails with Unavailable once its bound passes (see the class); one with no clock

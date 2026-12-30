@@ -15,6 +15,18 @@ internal sealed class PeerDeadline(TimeProvider time, TimeSpan interval, Action 
     private bool _pending;
     private bool _suspended;
 
+    // For the tests of the engine: from Suspend until Resume has armed the timer again.
+    internal bool Rests
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _suspended;
+            }
+        }
+    }
+
     // The delay of a timer, a timed wait or a token for the time left to a deadline: zero once the deadline has passed,
     // otherwise the time left and at least a millisecond. A timer may still wake early, by up to a millisecond on the
     // system clock, so whatever it wakes reads the clock and arms again by this rule; it never loops on zero waits.

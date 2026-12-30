@@ -120,6 +120,16 @@ internal sealed class Follower
         _replies.ReportHeld(held);
     }
 
+    public bool HasEnded => _pending.Ended;
+
+    // For the tests (EngineDatabase.UnderWay): the sequence is that of the child.
+    public void ReportActivity(EngineActivity activity, ulong sequence)
+    {
+        activity.Mark(_link.Connection);
+        activity.AddIf(_assembler.InProgress, "the child receives a transaction");
+        _sender.ReportActivity(activity, sequence);
+    }
+
     // After a load: applies the transactions after S up to R, which LoadEnd announced
     // (docs/design/milestone-1-engine-contract.md, "Following the master"), and reports what it applied. The
     // sender gives signs of life meanwhile, and a connection lost for it alone ends the follower once it follows.
