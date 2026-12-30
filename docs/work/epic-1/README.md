@@ -32,7 +32,7 @@ master that stays Ready while that standby is away ([S34D](sprints/s34d.md#recor
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. Next, in the order the owner approved
 after [the review of 21 December 2026](decisions.md#the-review-of-21-december-2026):
-[S34T](sprints/s34t.md).
+[S25Q](sprints/s25q.md).
 
 ## Goal
 
@@ -269,7 +269,7 @@ Why this order:
 | [S34L](sprints/s34l.md) | The listener and the deadline of a handshake | Full | Done on 23 December 2026. [Record](sprints/s34l.md#record) |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | Done on 29 December 2026. [Record](sprints/s34.md#record). The owner answered its questions and approved its Acceptance on 21 December 2026 |
 | [S34D](sprints/s34d.md) | A successful write is on the synchronous standby | Full, critical | Done on 29 December 2026. [Record](sprints/s34d.md#record) |
-| [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Merged on 30 December 2026; one run on the rented ARM64 machine is left. [Record](sprints/s34t.md#record) |
+| [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Done on 30 December 2026. [Record](sprints/s34t.md#record) |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
 | [S36](sprints/s36.md) | Restore and a new history | Full | Not started |
