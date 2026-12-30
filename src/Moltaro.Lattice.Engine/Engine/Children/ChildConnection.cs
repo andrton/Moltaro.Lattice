@@ -206,6 +206,9 @@ internal sealed class ChildConnection
         activity.AddIf(cursor.Acknowledged < cursor.Sent, "a child has not confirmed a transaction");
         activity.AddIf(_replies.HasReplies, "a reply is not sent to a child");
         activity.AddIf(_connection.PendingBytes != 0, "a send to a child has not ended");
+
+        // The charge of a request goes from the receiver to the registration of its write: read in this order, it is not missed.
+        activity.AddIf(_requests?.HoldsRequest == true, "the master still holds a request of a child");
         activity.AddIf(_locks.HasRegistrations, "a write of a child still holds its request");
     }
 

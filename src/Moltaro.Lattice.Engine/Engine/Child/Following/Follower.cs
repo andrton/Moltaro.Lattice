@@ -129,6 +129,9 @@ internal sealed class Follower
         activity.Mark(_link.Connection);
         activity.AddIf(_assembler.InProgress, "the child receives a transaction");
         _sender.ReportActivity(activity, sequence);
+
+        // After the calls: a reply releases its charge once it has ended its call.
+        activity.AddIf(_replies.HoldsReply, "the child still holds a reply");
     }
 
     // After a load: applies the transactions after S up to R, which LoadEnd announced

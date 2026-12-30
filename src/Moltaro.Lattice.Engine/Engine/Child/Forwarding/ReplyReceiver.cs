@@ -17,6 +17,9 @@ internal sealed class ReplyReceiver(PositionClock clock, MemoryBudget budget, Pe
 
     public void Reset() => _replies.Reset();
 
+    // For the tests of the engine: whether a reply is still charged, which can be after it has ended its call.
+    public bool HoldsReply => _replies.HoldsCharge;
+
     // Whether a reply is being put together: its next frame is still to come.
     public bool ReplyInProgress => _replies.InProgress;
 
@@ -44,11 +47,7 @@ internal sealed class ReplyReceiver(PositionClock clock, MemoryBudget budget, Pe
         }
         finally
         {
-            var charge = _replies.TakeCharge();
-            if (charge != 0)
-            {
-                budget.Release(charge);
-            }
+            _replies.ReleaseCharge();
         }
     }
 

@@ -62,7 +62,8 @@ internal sealed class RequestReceiver : IDisposable
     private TimeSpan _timeLeft;
 
     // What the request being submitted holds of the budget: its pieces and its registration, the charge of the count
-    // of a batch and its decoded commands (TryChargeAsync). Its record takes it, and it is 0 then.
+    // of a batch and its decoded commands (TryChargeAsync). Its record takes it, and it is 0 then. A 0 is written only
+    // once the budget has the bytes back or the write is registered, for the reader on another thread (HoldsRequest).
     private long _charged;
 
     // Takes the import, which the receiver disposes.
@@ -82,6 +83,10 @@ internal sealed class RequestReceiver : IDisposable
         _inputs = inputs;
         _requests = new MessageAssembler(writes.Budget);
     }
+
+    // For the tests of the engine: whether a whole request that is not registered is still charged. Its reply can be at
+    // the child by then.
+    public bool HoldsRequest => Volatile.Read(ref _charged) != 0;
 
     // Adds the pieces of the request being received and the arrays of the import.
     public void ReportHeld(List<HeldArray> held)
@@ -180,7 +185,7 @@ internal sealed class RequestReceiver : IDisposable
             {
                 // A request that did not reach its record, refused or not valid, keeps no charge.
                 _writes.Budget.Release(_charged);
-                _charged = 0;
+                Volatile.Write(ref _charged, 0);
             }
         }
     }
@@ -566,7 +571,7 @@ internal sealed class RequestReceiver : IDisposable
         var accepted = _locks.TryRegister(origin);
         if (accepted)
         {
-            _charged = 0;
+            Volatile.Write(ref _charged, 0);
         }
 
         _inputs?.AfterForwardedRegistration?.Invoke(accepted, _reset);
