@@ -59,8 +59,8 @@ public sealed class FlappingStoreProbes
                 catch (LatticeException failure) when (master.State == LatticeDatabaseStateEnum.Closed &&
                     failure.Message == InstanceLifecycle.FaultedRefusal().Message)
                 {
-                    // The close ended a recovery with a group that may stand in the store. That faults the master, which
-                    // refuses a checkpoint begun before the close. A master that faults while it is open fails the test.
+                    // The close ended a recovery of the store. That faults the master, which refuses a checkpoint begun
+                    // before the close. A master that faults while it is open fails the test.
                 }
 
                 await Task.Yield();
