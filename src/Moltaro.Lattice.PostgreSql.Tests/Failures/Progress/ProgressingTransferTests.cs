@@ -219,7 +219,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
             $"The attempt ended {sinceProgress.TotalSeconds:F1} s after its last progress.");
 
         // What becomes of the write after the store takes it again is not this test's claim.
-        await Record.ExceptionAsync(() => write.WaitAsync(TestWait.Bound));
+        await Eventually.EndsAsync(write);
     }
 
     // Npgsql's Command Timeout counts on the read of a command from when it is sent, and a group sent with one Sync

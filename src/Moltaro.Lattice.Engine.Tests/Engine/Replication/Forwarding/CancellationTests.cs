@@ -128,8 +128,9 @@ public sealed class CancellationTests
             closed.Release();
             notification.Release();
             await Task.WhenAll(closing, cancelling).WaitAsync(Bound);
-            await Record.ExceptionAsync(() => taken.WaitAsync(Bound));
         }
+
+        await Eventually.EndsAsync(taken);
 
         Assert.Null(master.Set<PieceSchema.Piece>().Get(2L));
     }

@@ -203,7 +203,7 @@ public sealed class DatabaseNameProbes
             await Eventually.HoldsAsync(() => orders.LoadTurns!.Waiting == 1, "The child did not join the line of its master.");
             await orders.DisposeAsync();
             link!.Cut();
-            await Assert.ThrowsAnyAsync<Exception>(() => holding!.WaitAsync(Bound));
+            Assert.NotNull(await Eventually.EndsAsync(holding!));
             await holder!.DisposeAsync();
             await link.DisposeAsync();
         }

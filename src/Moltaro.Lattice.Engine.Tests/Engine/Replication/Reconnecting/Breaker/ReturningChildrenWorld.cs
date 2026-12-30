@@ -353,8 +353,8 @@ internal sealed class ReturningChildrenWorld(Random random) : IAsyncDisposable
             await Link.DisposeAsync();
             foreach (var wait in waiting)
             {
-                await Assert.ThrowsAnyAsync<Exception>(() => wait.Task.WaitAsync(Bound));
-                Assert.False(wait.Task.IsCompletedSuccessfully, $"The wait for {wait.Given.Position} succeeded by a close.");
+                var ended = await Eventually.EndsAsync(wait.Task);
+                Assert.True(ended is not null, $"The wait for {wait.Given.Position} succeeded by a close.");
             }
         }
     }

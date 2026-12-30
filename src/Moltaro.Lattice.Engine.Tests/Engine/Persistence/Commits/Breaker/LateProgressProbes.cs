@@ -27,7 +27,7 @@ public sealed class LateProgressProbes
 
         await ExpectEndAsync(held, late, time);
         provider.Committing = null;
-        await Record.ExceptionAsync(() => write.WaitAsync(Bound));
+        await Eventually.EndsAsync(write);
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public sealed class LateProgressProbes
 
         await ExpectEndAsync(held, late, time);
         provider.LookingUp = null;
-        await Record.ExceptionAsync(() => status.WaitAsync(Bound));
+        await Eventually.EndsAsync(status);
     }
 
     // The late report comes at half of the attempt timeout; at its end the held call has been silent all along.

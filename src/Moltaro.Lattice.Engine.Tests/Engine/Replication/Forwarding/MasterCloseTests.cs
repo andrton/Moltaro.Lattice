@@ -77,7 +77,7 @@ public sealed class MasterCloseTests
 
             storage.ReleaseAll();
             await closing.WaitAsync(Bound);
-            await Record.ExceptionAsync(() => dispatched.WaitAsync(Bound));
+            await Eventually.EndsAsync(dispatched);
 
             // The child, which reads, has applied everything its master executed before the end.
             Assert.NotNull(pieces.Get(1L));

@@ -107,6 +107,7 @@ public sealed class CompetingOpenProbes(PostgreSqlDatabase database, ITestOutput
 
         await WriteAsync(session, number, random, limit.Token);
         await Record.ExceptionAsync(() => session.CloseAsync(limit.Token).AsTask());
+        Assert.False(limit.IsCancellationRequested, "A close did not end within the bound.");
     }
 
     private async Task WriteAsync(ILatticePersistenceSession session, long number, Random random, CancellationToken token)

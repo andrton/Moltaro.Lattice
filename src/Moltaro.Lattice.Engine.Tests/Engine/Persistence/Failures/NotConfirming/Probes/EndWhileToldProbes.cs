@@ -66,9 +66,9 @@ public sealed class EndWhileToldProbes
             await close.WaitAsync(Bound);
             ExpectEnded(await RefusedOrAsync(repeat), LatticeErrorEnum.IndeterminateOutcome, mayPass: moment == 2);
             ExpectEnded(await RefusedOrAsync(waiting), LatticeErrorEnum.Unavailable, mayPass: moment == 2);
-            await Record.ExceptionAsync(() => forwarded.WaitAsync(Bound));
-            await Record.ExceptionAsync(() => next.WaitAsync(Bound));
-            await Record.ExceptionAsync(() => status.WaitAsync(Bound));
+            await Eventually.EndsAsync(forwarded);
+            await Eventually.EndsAsync(next);
+            await Eventually.EndsAsync(status);
             await release.WaitAsync(Bound);
         }
 
@@ -185,7 +185,7 @@ public sealed class EndWhileToldProbes
                 ExpectEnded(await RefusedOrAsync(write), LatticeErrorEnum.IndeterminateOutcome, mayPass: !settling);
                 var waited = await RefusedOrAsync(waiting);
                 Assert.True(waited is null || waited.Error == LatticeErrorEnum.Unavailable || store.Sends(waited.OperationId!.Value) > 0, $"The waiting write ended so: {waited}");
-                await Record.ExceptionAsync(() => repeat.WaitAsync(Bound));
+                await Eventually.EndsAsync(repeat);
                 Assert.InRange(store.Sends(id), 1, settling ? 1 : 2);
                 if (repeat.IsCompletedSuccessfully || write.IsCompletedSuccessfully)
                 {

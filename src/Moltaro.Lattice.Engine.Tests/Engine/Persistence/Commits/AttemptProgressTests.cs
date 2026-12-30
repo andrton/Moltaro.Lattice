@@ -51,6 +51,6 @@ public sealed class AttemptProgressTests
             "The attempt did not end within a millisecond after PersistenceAttemptTimeout from its last progress.");
 
         // What the write reports once its attempt has ended is not this test's claim.
-        await Record.ExceptionAsync(() => write.WaitAsync(Bound));
+        await Eventually.EndsAsync(write);
     }
 }

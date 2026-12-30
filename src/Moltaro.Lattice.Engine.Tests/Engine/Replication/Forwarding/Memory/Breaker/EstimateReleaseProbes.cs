@@ -92,8 +92,8 @@ public sealed class EstimateReleaseProbes
             if (end == "close")
             {
                 await master.CloseAsync().AsTask().WaitAsync(Bound);
-                await Record.ExceptionAsync(() => waiting.WaitAsync(Bound));
-                await Record.ExceptionAsync(() => local.WaitAsync(Bound));
+                await Eventually.EndsAsync(waiting);
+                await Eventually.EndsAsync(local);
                 full.Dispose();
                 nodes.Allocator.ExpectEverythingReturned();
                 Assert.False(master.Budget.HasWaiter, "A wait was left in the line of memory of the closed master.");

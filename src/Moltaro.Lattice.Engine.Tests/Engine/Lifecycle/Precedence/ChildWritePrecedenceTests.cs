@@ -376,8 +376,9 @@ public sealed class ChildWritePrecedenceTests
                 storage.ReleaseAll();
                 notification.Release();
                 await closing.WaitAsync(Bound);
-                await Record.ExceptionAsync(() => first.WaitAsync(Bound));
             }
+
+            await Eventually.EndsAsync(first);
         }
         finally
         {
@@ -455,13 +456,16 @@ public sealed class ChildWritePrecedenceTests
 
             Assert.Equal(0, queued);
             Assert.False(marked.HasContinued);
+
+            // The end itself ends the write that the sender holds: the link still lets nothing through.
+            marked.Release();
+            await Eventually.EndsAsync(taken);
         }
         finally
         {
             admission.Release();
             marked.Release();
             publication?.Release();
-            await Record.ExceptionAsync(() => taken.WaitAsync(Bound));
             link.Release();
             await ending.WaitAsync(Bound);
         }
@@ -562,8 +566,9 @@ public sealed class ChildWritePrecedenceTests
             publication?.Release();
             link.Release();
             await ending.WaitAsync(Bound);
-            await Record.ExceptionAsync(() => taken.WaitAsync(Bound));
         }
+
+        await Eventually.EndsAsync(taken);
 
         if (expectsItsToken)
         {

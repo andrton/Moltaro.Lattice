@@ -94,7 +94,7 @@ public sealed class UnavailableWriteProbes
 
             nodes.Time.Advance(ForwardingNodes.Deadline);
             Assert.Equal(1L, await read.ReleaseAsync());
-            executed = await Record.ExceptionAsync(() => writing.WaitAsync(Bound)) is null;
+            executed = await Eventually.EndsAsync(writing) is null;
         }
 
         nodes.Time.DeliverDueTimers();
@@ -134,7 +134,7 @@ public sealed class UnavailableWriteProbes
             Assert.False(writing.IsCompleted, "The write ended instead of waiting for the memory of its piece.");
         }
 
-        executed = await Record.ExceptionAsync(() => writing.WaitAsync(Bound)) is null;
+        executed = await Eventually.EndsAsync(writing) is null;
         Assert.False(executed, $"The write was executed at {master.Position} after its deadline had passed and its timer was delivered.");
         var failure = await Assert.ThrowsAsync<LatticeException>(() => writing);
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);

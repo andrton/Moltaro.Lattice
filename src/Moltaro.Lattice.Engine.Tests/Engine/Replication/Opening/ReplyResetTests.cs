@@ -54,7 +54,7 @@ public sealed class ReplyResetTests
 
         await child.CloseAsync().AsTask().WaitAsync(Bound);
         await ending.CancelAsync();
-        await Record.ExceptionAsync(() => copies.WaitAsync(Bound));
+        await Eventually.EndsAsync(copies);
     }
 
     [Fact]

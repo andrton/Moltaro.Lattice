@@ -150,7 +150,7 @@ public sealed class BetweenCopiesProbes(ITestOutputHelper output)
         await stop.CancelAsync();
         foreach (var wait in before.Concat(during).Concat(after))
         {
-            await wait.Task.WaitAsync(Bound).ContinueWith(_ => { }, TaskScheduler.Default);
+            await Eventually.EndsAsync(wait.Task);
         }
 
         return next;

@@ -76,11 +76,11 @@ public sealed class OpenersBesideAToldWriteProbes
         // The server learns only now that the vanished client is gone, and its process goes once it waits no more.
         proxy.Cut();
         await server.RequireStandbyAsync("");
-        if (staying is not null && await Record.ExceptionAsync(() => staying.WaitAsync(TestWait.Bound)) is null)
+        if (staying is not null && await Eventually.EndsAsync(staying) is null)
         {
             // The other instance leads, and what the first one told as unknown is there.
             await using var second = await staying;
-            await Record.ExceptionAsync(() => repeat.WaitAsync(TestWait.Bound));
+            await Eventually.EndsAsync(repeat);
             await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master goes on beside another one.");
             var taken = second.Set("Item");
             Assert.Equal(LatticeOperationStateEnum.Committed, (await second.GetOperationStatusAsync(id)).State);

@@ -196,7 +196,7 @@ internal sealed class BuildingChild : IAsyncDisposable
         if (Child is not null)
         {
             await Child.DisposeAsync().AsTask().WaitAsync(Bound);
-            await Opening.WaitAsync(Bound).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await Eventually.EndsAsync(Opening);
         }
 
         if (Link is not null)

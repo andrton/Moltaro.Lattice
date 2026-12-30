@@ -32,6 +32,6 @@ public sealed class VanishedChildTests
         Assert.NotNull(child.Set<PieceSchema.Piece>().Get(100L));
 
         await vanished.CloseAsync().AsTask().WaitAsync(Bound);
-        await Record.ExceptionAsync(() => opening.WaitAsync(Bound));
+        await Eventually.EndsAsync(opening);
     }
 }

@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using Moltaro.Lattice.TestSupport.Diagnostics;
 using Xunit;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -53,4 +55,19 @@ internal static class Eventually
     // The child has applied the position: its own position is that one.
     public static Task AtAsync(ILatticeDatabase child, LatticePosition position) =>
         HoldsAsync(() => child.Position.Equals(position), $"The child did not reach the position {position} within the bound.");
+
+    // How the call ended, null for a success. A call that has not ended within the bound fails the test, which names it; a
+    // TimeoutException of the call itself is an end like any other. In a cleanup such a failure hides the first one of the test:
+    // it is asked there only where nothing else sees the call end.
+    public static async Task<Exception?> EndsAsync(Task call, [CallerArgumentExpression(nameof(call))] string name = "")
+    {
+        await call.WaitAsync(Bound).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        if (!call.IsCompleted)
+        {
+            Assert.Fail($"The call did not end within the bound of {Bound}: {name}. At the bound: {PoolWatch.Describe()}.");
+        }
+
+        return await Record.ExceptionAsync(() => call);
+    }
 }

@@ -17,7 +17,7 @@ public sealed class DeadlineDecisionTests
     {
         await using var reader = await Reader.AtItsTimeoutAsync(act: null);
 
-        await Assert.ThrowsAsync<TimeoutException>(() => reader.Receiving.WaitAsync(Bound));
+        Assert.IsType<TimeoutException>(await Eventually.EndsAsync(reader.Receiving));
     }
 
     [Fact]
@@ -72,7 +72,7 @@ public sealed class DeadlineDecisionTests
         public async ValueTask DisposeAsync()
         {
             peer.Dispose();
-            await Record.ExceptionAsync(() => Receiving.WaitAsync(Bound));
+            await Eventually.EndsAsync(Receiving);
             await progress.DisposeAsync();
         }
     }
