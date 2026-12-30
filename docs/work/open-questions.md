@@ -214,4 +214,14 @@ in the meantime.
 | **Until when** | Before the first release. |
 | **Decides** | The owner, with the planner of Epic 1, who keeps the release procedure. |
 
+### Q107. How does a durable master say that a write is not there?
+
+| | |
+| --- | --- |
+| **Found** | 29 December 2026, by [S34D](epic-1/sprints/s34d.md#record). |
+| **Question** | After `IndeterminateOutcome` an application looks up its write. On a durable master `Unknown` stands for "the store does not have it" and for "the store could not be asked", so the application cannot tell whether the write is absent. Should an absent write have an answer of its own? |
+| **Until answered** | Nothing changes. The [guide on locks](../guide/advisory-locks.md) leads around it: compare the data before making the edit again. |
+| **Until when** | Before the close of Epic 1. |
+| **Decides** | The planner of Epic 1. |
+
 Answered entries are kept in the [answered questions](open-questions-answered.md).
