@@ -1,4 +1,5 @@
 using System.Data;
+using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using Npgsql;
 
@@ -38,7 +39,7 @@ internal sealed class StoreConnection : IAsyncDisposable
         Task? negotiation = null;
         try
         {
-            negotiation = driver.OpenAsync(token);
+            negotiation = OpenAsync(driver, token);
             await negotiation.WaitAsync(token).ConfigureAwait(false);
             negotiation = null;
             var opened = new StoreConnection(driver);
@@ -262,6 +263,20 @@ internal sealed class StoreConnection : IAsyncDisposable
         await using (reader.ConfigureAwait(false))
         {
             await reader.NextResultAsync(token).ConfigureAwait(false);
+        }
+    }
+
+    // Windows refuses the one connect that meets the end of its ports with the error of a system out of buffers, and gives the
+    // next one a port, as measured on Windows 11 and Windows Server 2025: so the driver is asked once more, at once.
+    private static async Task OpenAsync(NpgsqlConnection driver, CancellationToken token)
+    {
+        try
+        {
+            await driver.OpenAsync(token).ConfigureAwait(false);
+        }
+        catch (NpgsqlException failure) when (failure.GetBaseException() is SocketException { SocketErrorCode: SocketError.NoBufferSpaceAvailable })
+        {
+            await driver.OpenAsync(token).ConfigureAwait(false);
         }
     }
 

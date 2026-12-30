@@ -93,7 +93,16 @@ internal sealed class MasterConnector(LatticeDatabaseOptions options, MemoryBudg
             using (var timeLeft = new CancellationTokenSource(PeerDeadline.TimerDelay(patience.Left), _time))
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeLeft.Token))
             {
-                await socket.ConnectAsync(EndPointOf(_address), deadline.Token).ConfigureAwait(false);
+                var endPoint = EndPointOf(_address);
+
+                try
+                {
+                    await socket.ConnectAsync(endPoint, deadline.Token).ConfigureAwait(false);
+                }
+                catch (SocketException failure) when (RefusedPort.Is(failure))
+                {
+                    await socket.ConnectAsync(endPoint, deadline.Token).ConfigureAwait(false);
+                }
             }
 
             connection = new FrameConnection(socket, budget);
