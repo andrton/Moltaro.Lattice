@@ -1,6 +1,7 @@
 using Moltaro.Lattice.PostgreSql.Tests.Failures;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Standbys.Probes;
@@ -123,7 +124,7 @@ public sealed class TwoServersProbes
     private static async Task<NpgsqlConnection> StrangerAsync(PostgreSqlContainer server, CancellationToken token)
     {
         var connection = new NpgsqlConnection(server.ConnectionString);
-        await connection.OpenAsync(token);
+        await SystemPort.AskAsync(() => connection.OpenAsync(token));
         return connection;
     }
 

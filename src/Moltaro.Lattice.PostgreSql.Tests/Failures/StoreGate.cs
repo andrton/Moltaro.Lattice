@@ -1,4 +1,5 @@
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -17,7 +18,7 @@ internal sealed class StoreGate : IAsyncDisposable
     public static async Task<StoreGate> OpenAsync(string connectionString)
     {
         var gate = new StoreGate(connectionString);
-        await gate._connection.OpenAsync(TestContext.Current.CancellationToken);
+        await SystemPort.AskAsync(() => gate._connection.OpenAsync(TestContext.Current.CancellationToken));
         return gate;
     }
 

@@ -1,6 +1,7 @@
 using Moltaro.Lattice.TestNode;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Processes;
@@ -43,7 +44,7 @@ public sealed class KilledMasterTests(PostgreSqlDatabase database) : IClassFixtu
         // The first save reached the base; the position never moved.
         await using (var observer = new NpgsqlConnection(database.ConnectionString))
         {
-            await observer.OpenAsync();
+            await SystemPort.AskAsync(() => observer.OpenAsync());
             await using var saved = new NpgsqlCommand("""
                 SELECT (SELECT count(*) FROM between_saves.base), (SELECT sequence FROM between_saves.base_position)
                 """, observer);
@@ -105,7 +106,7 @@ public sealed class KilledMasterTests(PostgreSqlDatabase database) : IClassFixtu
         // A process exit can precede PostgreSQL observing that its session has gone.
         // Wait for that observation, then make exactly one attempt at takeover.
         await using var observer = new NpgsqlConnection(database.ConnectionString);
-        await observer.OpenAsync();
+        await SystemPort.AskAsync(() => observer.OpenAsync());
         await using var session = new NpgsqlCommand("""
             SELECT EXISTS (SELECT FROM pg_stat_activity
                            WHERE datname = current_database() AND application_name = 'killed_master')

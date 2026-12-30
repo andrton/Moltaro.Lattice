@@ -6,7 +6,8 @@ namespace Moltaro.Lattice.TestSupport.Replication;
 // What a test says when a master, a child or a relay does not open for a reason its failure alone does not tell: the system
 // refused the socket, or the master did not let the child through in time. The failure is rethrown with the same type and
 // code, the original as its inner exception and what was seen of the cause in its message, so that the output kept of a
-// failed run explains it. For diagnosis only: nothing is retried.
+// failed run explains it. For diagnosis only: the one refusal that a second ask mends, of a port the system chooses, is asked
+// again before it comes here, by the engine and by SystemPort.
 internal static class ListenFailure
 {
     // Awaits the open of a master that listens. A LatticeException whose inner exception is a SocketException goes on with

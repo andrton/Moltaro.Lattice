@@ -15,7 +15,7 @@ internal sealed class ListeningPort : IDisposable
 
     public ListeningPort()
     {
-        _socket.Bind(new IPEndPoint(LoopbackAddresses.Next(), 0));
+        SystemPort.Ask(() => _socket.Bind(new IPEndPoint(LoopbackAddresses.Next(), 0)));
         _socket.Listen();
 
         var bound = (IPEndPoint)_socket.LocalEndPoint!;

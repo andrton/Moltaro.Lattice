@@ -1,5 +1,6 @@
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 using static Moltaro.Lattice.TestSupport.Persistence.ProviderLeaderships;
 
@@ -56,7 +57,7 @@ public sealed class LeadershipLineTests(PostgreSqlDatabase database) : IClassFix
         // The deferred trigger runs once COMMIT has arrived, and waits inside the transaction for the lock that the
         // observer holds.
         await using var observer = new NpgsqlConnection(database.ConnectionString);
-        await observer.OpenAsync(token);
+        await SystemPort.AskAsync(() => observer.OpenAsync(token));
         await using (var hold = new NpgsqlCommand($"""
             CREATE FUNCTION {name}.pause() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
@@ -115,7 +116,7 @@ public sealed class LeadershipLineTests(PostgreSqlDatabase database) : IClassFix
     private async Task ExecuteAsync(string sql)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync();
     }
@@ -123,7 +124,7 @@ public sealed class LeadershipLineTests(PostgreSqlDatabase database) : IClassFix
     private async Task<object?> ScalarAsync(string sql)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var command = new NpgsqlCommand(sql, connection);
         return await command.ExecuteScalarAsync();
     }

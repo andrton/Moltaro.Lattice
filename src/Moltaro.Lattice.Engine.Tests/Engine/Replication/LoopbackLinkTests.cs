@@ -13,7 +13,7 @@ public sealed class LoopbackLinkTests
     public async Task A_link_keeps_its_port_after_its_connection_ended_and_resets_every_later_attempt()
     {
         var master = new TcpListener(LoopbackAddresses.Next(), 0);
-        master.Start();
+        SystemPort.Ask(master.Start);
         try
         {
             await using var link = new LoopbackLink(AddressOf(master), LoopbackLink.CopyAsync);
@@ -22,7 +22,7 @@ public sealed class LoopbackLinkTests
 
             using (var first = Connect())
             {
-                await first.ConnectAsync(address, port).WaitAsync(Bound);
+                await SystemPort.AskAsync(() => first.ConnectAsync(address, port)).WaitAsync(Bound);
                 using var passed = await master.AcceptSocketAsync().WaitAsync(Bound);
             }
 
@@ -30,7 +30,7 @@ public sealed class LoopbackLinkTests
             using var later = Connect();
             var reset = await Record.ExceptionAsync(async () =>
             {
-                await later.ConnectAsync(address, port).WaitAsync(Bound);
+                await SystemPort.AskAsync(() => later.ConnectAsync(address, port)).WaitAsync(Bound);
                 await later.ReceiveAsync(new byte[1], SocketFlags.None).WaitAsync(Bound);
             });
             Assert.Equal(SocketError.ConnectionReset, Assert.IsType<SocketException>(reset).SocketErrorCode);
@@ -56,7 +56,7 @@ public sealed class LoopbackLinkTests
     public async Task A_link_the_system_refuses_the_buffers_of_a_copy_fails_with_that_error(bool toMaster)
     {
         var master = new TcpListener(LoopbackAddresses.Next(), 0);
-        master.Start();
+        SystemPort.Ask(master.Start);
         var accepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
@@ -64,7 +64,7 @@ public sealed class LoopbackLinkTests
                 ? new LoopbackLink(AddressOf(master), LoopbackLink.CopyAsync, Refused)
                 : new LoopbackLink(AddressOf(master), Refused);
             using var child = Connect();
-            await child.ConnectAsync(IPAddress.Parse(link.Address.Host), link.Address.Port).WaitAsync(Bound);
+            await SystemPort.AskAsync(() => child.ConnectAsync(IPAddress.Parse(link.Address.Host), link.Address.Port)).WaitAsync(Bound);
             using var passed = await master.AcceptSocketAsync().WaitAsync(Bound);
             accepted.SetResult();
 

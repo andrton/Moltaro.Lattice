@@ -36,7 +36,7 @@ public sealed class ConnectionDeadlineTests
     public async Task A_late_negotiation_reply_after_cancellation_closes_the_socket_without_sending_store_commands()
     {
         using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
-        listener.Start();
+        SystemPort.Ask(listener.Start);
         var address = (IPEndPoint)listener.LocalEndpoint;
         var settings = new NpgsqlConnectionStringBuilder
         {

@@ -44,9 +44,9 @@ public sealed class FrameConnectionTests
     public async Task A_connection_holds_an_Applied_and_a_full_request_frame_before_one_send_without_charging_its_budget_again()
     {
         using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
-        listener.Start(1);
+        SystemPort.Ask(() => listener.Start(1));
         using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await socket.ConnectAsync((IPEndPoint)listener.LocalEndpoint).WaitAsync(Bound);
+        await SystemPort.AskAsync(() => socket.ConnectAsync((IPEndPoint)listener.LocalEndpoint)).WaitAsync(Bound);
         using var peerSocket = await listener.AcceptSocketAsync().WaitAsync(Bound);
 
         var budget = new MemoryBudget();

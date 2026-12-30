@@ -1,4 +1,5 @@
 using Moltaro.Lattice.TestSupport.Lanes;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests;
@@ -66,7 +67,7 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
     public static async Task<bool> EndLeadershipAsync(string connectionString, string schemaName)
     {
         await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var end = new NpgsqlCommand($"SELECT coalesce(bool_and(pg_terminate_backend(l.pid, 10000)), false) FROM {StoreLock}", connection);
         end.Parameters.AddWithValue(schemaName);
         return (bool)(await end.ExecuteScalarAsync())!;
@@ -75,7 +76,7 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
     public async Task<bool> StoreLockHeldAsync(string schemaName)
     {
         await using var connection = new NpgsqlConnection(ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var held = new NpgsqlCommand(StoreLockHeld, connection);
         held.Parameters.AddWithValue(schemaName);
         return (bool)(await held.ExecuteScalarAsync())!;
@@ -86,7 +87,7 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
     public async Task<(int Pid, DateTime Started)> LeadershipBackendAsync(string schemaName)
     {
         await using var connection = new NpgsqlConnection(ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var backend = new NpgsqlCommand(
             $"SELECT pid, backend_start FROM pg_stat_activity WHERE pid = ({StoreLockBackend})", connection);
         backend.Parameters.AddWithValue(schemaName);
@@ -99,7 +100,7 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
     public async Task<T> AskAsync<T>(string sql)
     {
         await using var connection = new NpgsqlConnection(ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var ask = new NpgsqlCommand(sql, connection);
         return (T)(await ask.ExecuteScalarAsync())!;
     }
@@ -110,7 +111,7 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
     private static async Task ExecuteAsync(string sql)
     {
         await using var connection = new NpgsqlConnection(PostgreSqlLane.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = (int)CheckpointBound.TotalSeconds };
         await command.ExecuteNonQueryAsync();
     }

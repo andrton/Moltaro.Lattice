@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -54,7 +55,7 @@ internal sealed class StoreRefusal
     private async Task ExecuteAsync(string sql)
     {
         await using var connection = new NpgsqlConnection(_connectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await SystemPort.AskAsync(() => connection.OpenAsync(TestContext.Current.CancellationToken));
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
     }

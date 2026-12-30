@@ -8,7 +8,8 @@ namespace Moltaro.Lattice.TestSupport.Diagnostics;
 // What the system had left when a test failed in a way that a shortage of the machine may explain: a
 // socket the system refused (Replication.ListenFailure), a child that did not apply a write in time. A
 // helper of the tests writes Describe into the message of the failure it rethrows, so that the output
-// kept of a failed run says it. For diagnosis only: nothing is retried.
+// kept of a failed run says it. For diagnosis only: a port the system refused has been asked for again
+// before (Replication.SystemPort).
 //
 // The state is read when the failure has reached the test, not at the moment it happened, and it covers
 // the whole machine where the system reports it: the commit charge and its limit, the physical memory

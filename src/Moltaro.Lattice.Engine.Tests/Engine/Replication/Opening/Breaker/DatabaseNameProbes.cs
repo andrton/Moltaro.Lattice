@@ -155,7 +155,7 @@ public sealed class DatabaseNameProbes
         var hello = await ForeignHelloAsync(billing);
         var before = Held(billing);
         using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(billing.ListenUri!.Host), billing.ListenUri.Port)).WaitAsync(Bound);
+        await SystemPort.AskAsync(() => socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(billing.ListenUri!.Host), billing.ListenUri.Port))).WaitAsync(Bound);
 
         await socket.SendAsync(hello.Bytes).WaitAsync(Bound);
         socket.Shutdown(SocketShutdown.Send);

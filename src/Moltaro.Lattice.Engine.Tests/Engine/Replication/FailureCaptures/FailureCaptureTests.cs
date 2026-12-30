@@ -33,7 +33,7 @@ public sealed class FailureCaptureTests
     public async Task Master_a_test_cannot_open_because_the_system_refused_its_socket_says_what_the_system_had_left()
     {
         using var other = new TcpListener(LoopbackAddresses.Next(), 0);
-        other.Start();
+        SystemPort.Ask(other.Start);
         var address = new Uri($"lattice://{other.LocalEndpoint}");
 
         var exception = await Assert.ThrowsAsync<LatticeException>(() => ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, address));
