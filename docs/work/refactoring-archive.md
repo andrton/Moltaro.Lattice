@@ -7,6 +7,20 @@ backlog. Where a review still has live entries, its introduction and those entri
 the backlog, and the section here holds the rest. Line numbers are those each section
 names.
 
+## Found in S34, 29 December 2026
+
+Found when a probe of [S34](epic-1/sprints/s34.md#record) was seen to lose the errors of its loops.
+
+- **B25, done in [S34T](epic-1/sprints/s34t.md).** Six more tests start work and never look at how it ended. Each should await it, or name what it
+  expects. Paths are in `src/Moltaro.Lattice.Engine.Tests/Engine`, the last three in `src/Moltaro.Lattice.PostgreSql.Tests/Failures`.
+  - `Replication/Reconnecting/Breaker/AcceptedAndLostProbes.cs`: the cut of a connection. Where it fails, the child stays connected, and the test
+    names a wrong count of attempts instead.
+  - `Replication/Silence/Breaker/LockHandoffRaceProbes.cs`: in two tests the thread that should race. Where it fails, nothing races, and the test passes.
+  - `Persistence/Failures/Breaker/FlappingStoreProbes.cs`: the checkpoints. A failure of any kind counts as expected.
+  - `Breaker/SpoilingProxy.cs` and `NetworkProxy.cs`: the forwarding of a connection. An error other than a lost peer ends it, and the test sees only
+    a connection that was lost.
+  - `Probes/WitnessProvider.cs`: the cancellation of the running calls. What a callback of the engine throws there is lost.
+
 ## Found in S34, the end of a slow transfer, 25 December 2026
 
 Found by the review of that change, outside its brief, and in `main` before it. Paths are in `src/Moltaro.Lattice.PostgreSql`.

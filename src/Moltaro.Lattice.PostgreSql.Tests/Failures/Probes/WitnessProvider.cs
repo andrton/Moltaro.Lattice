@@ -20,6 +20,7 @@ internal sealed class WitnessProvider(
 
     private readonly ConcurrentDictionary<Call, bool> _running = new();
     private readonly ConcurrentDictionary<LatticeOperationId, bool> _refused = new();
+    private readonly ConcurrentQueue<Task> _firing = new();
 
     private int _looked;
     private int _unansweredLookups;
@@ -79,9 +80,12 @@ internal sealed class WitnessProvider(
     {
         foreach (var call in _running.Keys)
         {
-            _ = OwnThread.Run(call.Fire);
+            _firing.Enqueue(OwnThread.Run(call.Fire));
         }
     }
+
+    // Once everybody who listens to a token fired so far was told; fails with what one of them threw.
+    public Task TokensFiredAsync() => Task.WhenAll(_firing).WaitAsync(TestWait.Bound);
 
     // The application sends the operation again.
     public void Repeats(LatticeOperationId id) => _refused.TryRemove(id, out _);

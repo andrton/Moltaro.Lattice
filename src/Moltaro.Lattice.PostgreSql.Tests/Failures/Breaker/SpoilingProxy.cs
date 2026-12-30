@@ -2,18 +2,21 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
 
 // A TCP proxy in front of the PostgreSQL server that spoils the text of one statement of the next transaction a client
 // sends, so that the server answers that statement with a syntax error and the others reach it as they were sent. It
-// reads what the client sends message by message (PostgreSQL, "Message Formats"); the connections are not encrypted.
+// reads what the client sends message by message (PostgreSQL, "Message Formats"); the connections are not encrypted. An
+// error of the proxy that is not the loss of a peer ends the connection it met and fails DisposeAsync.
 internal sealed class SpoilingProxy : IAsyncDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stopping = new();
     private readonly List<TcpClient> _clients = [];
+    private readonly List<Task> _forwarding = [];
     private readonly Lock _gate = new();
     private readonly string _host;
     private readonly int _port;
@@ -56,15 +59,28 @@ internal sealed class SpoilingProxy : IAsyncDisposable
             _clients.ForEach(client => client.Dispose());
         }
 
-        await _accepting.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        // None is added once the accepting has ended.
+        await _accepting.WaitAsync(TestWait.Bound);
+        await Task.WhenAll(_forwarding).WaitAsync(TestWait.Bound);
         _stopping.Dispose();
     }
 
     private async Task AcceptAsync()
     {
-        while (true)
+        while (!_stopping.IsCancellationRequested)
         {
-            var client = await _listener.AcceptTcpClientAsync(_stopping.Token);
+            TcpClient client;
+            try
+            {
+                client = await _listener.AcceptTcpClientAsync(_stopping.Token);
+            }
+            catch (Exception error) when (_stopping.IsCancellationRequested ||
+                error is SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted })
+            {
+                // The proxy ended, or a client left before it was accepted.
+                continue;
+            }
+
             var server = new TcpClient();
             lock (_gate)
             {
@@ -72,7 +88,7 @@ internal sealed class SpoilingProxy : IAsyncDisposable
                 _clients.Add(server);
             }
 
-            _ = ForwardAsync(client, server);
+            _forwarding.Add(ForwardAsync(client, server));
         }
     }
 
@@ -81,16 +97,34 @@ internal sealed class SpoilingProxy : IAsyncDisposable
         try
         {
             await server.ConnectAsync(_host, _port, _stopping.Token);
-            await Task.WhenAny(ToServerAsync(client.GetStream(), server.GetStream()),
-                server.GetStream().CopyToAsync(client.GetStream(), _stopping.Token));
+            var toServer = UntilOneLeavesAsync(ToServerAsync(client.GetStream(), server.GetStream()));
+            var toClient = UntilOneLeavesAsync(server.GetStream().CopyToAsync(client.GetStream(), _stopping.Token));
+            await Task.WhenAny(toServer, toClient);
+            client.Dispose();
+            server.Dispose();
+            await Task.WhenAll(toServer, toClient);
+        }
+        catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
+        {
+            // The server is not there, or the proxy ended.
+        }
+        finally
+        {
+            client.Dispose();
+            server.Dispose();
+        }
+    }
+
+    private static async Task UntilOneLeavesAsync(Task copying)
+    {
+        try
+        {
+            await copying;
         }
         catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
         {
             // One side left.
         }
-
-        client.Dispose();
-        server.Dispose();
     }
 
     private async Task ToServerAsync(NetworkStream client, NetworkStream server)

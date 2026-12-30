@@ -143,6 +143,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
             await Record.ExceptionAsync(() => _master.CloseAsync().AsTask());
         }
 
+        await _provider.TokensFiredAsync();
         await JudgeCallsAsync();
         Seen["calls looked for"] = Seen.GetValueOrDefault("calls looked for") + _provider.Looked;
     }

@@ -47,7 +47,15 @@ public sealed class FlappingStoreProbes
         {
             while (!stop.IsCancellationRequested && master.State == LatticeDatabaseStateEnum.Ready)
             {
-                await Record.ExceptionAsync(() => master.CheckpointAsync(stop.Token));
+                try
+                {
+                    await master.CheckpointAsync(stop.Token);
+                }
+                catch (Exception failure) when (failure is IOException or ObjectDisposedException or OperationCanceledException)
+                {
+                    // The save or the move failed, as the store does here, or the master closed.
+                }
+
                 await Task.Yield();
             }
         });
