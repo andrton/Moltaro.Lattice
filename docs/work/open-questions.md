@@ -128,15 +128,6 @@ in the meantime.
 | **Until answered** | The separators are written as S25F writes them. |
 | **Decides** | The planner, by a measurement of `index-search`, with `index-build` (ascending) and `index-writes`, placed with [S25Q](epic-1/sprints/s25q.md), which measures the searches anyway. |
 
-### Q85. Equality over a wide secondary index
-
-| | |
-| --- | --- |
-| **Found** | 12 December 2026, review of the schema and `IndexKey.Equal` at `97cbaeb8`. |
-| **Question** | The schema admits more fields than a full equality key can express. How should callers search all fields without adding allocation to the one-to-four-field path? Test typed and named searches, uniqueness, nullable fields, a range, and four, five and six fields. |
-| **Until answered** | Four leading equalities and an optional range on the next field. Equal inclusive bounds cannot stand for a null. This concerns secondary indexes, independent of composite primary keys. |
-| **Decides** | The owner with the public search contract of [S25Q](epic-1/sprints/s25q.md). |
-
 ### Q88. How should a forwarded lookup handle more than Int32.MaxValue UTF-8 bytes in one part?
 
 | | |

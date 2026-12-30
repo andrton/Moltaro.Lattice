@@ -4,6 +4,16 @@ The entries of the [open questions](open-questions.md) that have been answered, 
 unchanged on 18 December 2026. Each says who answered it and where its rule now lives. How an
 entry is written and answered is in [how the register is used](open-questions.md#how-it-is-used).
 
+### Q85. Equality over a wide secondary index
+
+| | |
+| --- | --- |
+| **Found** | 12 December 2026, review of the schema and `IndexKey.Equal` at `97cbaeb8`. |
+| **Question** | The schema admits more fields than a full equality key can express. How should callers search all fields without adding allocation to the one-to-four-field path? Test typed and named searches, uniqueness, nullable fields, a range, and four, five and six fields. |
+| **Until answered** | Four leading equalities and an optional range on the next field. Equal inclusive bounds cannot stand for a null. This concerns secondary indexes, independent of composite primary keys. |
+| **Decides** | The owner with the public search contract of [S25Q](epic-1/sprints/s25q.md). |
+| **Answered** | By the owner on 30 December 2026, with the contract of [S25Q](epic-1/sprints/s25q.md#the-contract): `IndexKey.ThenEqual` gives a value to each further field, up to the width of the index. `Equal` of one to four values stays free of allocation. The rule is in [index access](../decisions/index-access.md). |
+
 ### Q95. A connection in its handshake breaks a reading at rest
 
 | | |

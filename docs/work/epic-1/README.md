@@ -270,7 +270,7 @@ Why this order:
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | Done on 29 December 2026. [Record](sprints/s34.md#record). The owner answered its questions and approved its Acceptance on 21 December 2026 |
 | [S34D](sprints/s34d.md) | A successful write is on the synchronous standby | Full, critical | Done on 29 December 2026. [Record](sprints/s34d.md#record) |
 | [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Done on 30 December 2026. [Record](sprints/s34t.md#record) |
-| [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
+| [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | In progress since 30 December 2026: the contract is approved |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
 | [S36](sprints/s36.md) | Restore and a new history | Full | Not started |
 | [S37](sprints/s37.md) | Schema migration by an offline tool | Full | Not started. S38 folded in by the owner's decision of 15 December 2026 |
