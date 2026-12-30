@@ -55,8 +55,7 @@ public sealed class FailureCaptureTests
             ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.ShortOpenTimeout), new EngineTestInputs { DeliveryTime = time });
         await reply.EnteredAsync();
 
-        time.Advance(ReplicationNodes.ShortOpenTimeout);
-        time.DeliverDueTimers();
+        await time.AdvanceOnceArmedAsync(ReplicationNodes.ShortOpenTimeout, ReplicationNodes.ShortOpenTimeout);
         var exception = await Assert.ThrowsAsync<LatticeException>(() => opening);
 
         // The held send keeps the connection on the master; a close waits for it.
