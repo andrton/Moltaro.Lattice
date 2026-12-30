@@ -135,7 +135,9 @@ public sealed class HeartbeatHandshakeTests
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame => [WithReplyInterval(frame, interval)]);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
+
+        // On the time of the machine, whose timers alone refuse an interval too long for them.
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { ChildSilenceTime = TimeProvider.System });
 
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
     }

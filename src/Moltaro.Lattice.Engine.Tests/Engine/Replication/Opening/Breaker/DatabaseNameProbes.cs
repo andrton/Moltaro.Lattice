@@ -181,14 +181,15 @@ public sealed class DatabaseNameProbes
     [InlineData(false)]
     public async Task A_child_that_reaches_another_master_at_its_address_after_a_retry_is_refused_and_loads_nothing(bool waitedForATurn)
     {
-        var address = FreeAddress();
+        using var port = new ClosedPort();
+        var address = port.Address;
         EngineDatabase? orders = null;
         HeldLink? link = null;
         EngineDatabase? holder = null;
         Task? holding = null;
         if (waitedForATurn)
         {
-            orders = await OpenMasterAsync(TestOptions.DatabaseName, address);
+            orders = await OpenMasterAsync(TestOptions.DatabaseName, address, port.Socket);
             await Pieces.InsertBeyondALinkAsync(orders);
             link = HeldLink.Start(address);
             holder = EngineDatabase.Create(ChildOptions(TestOptions.DatabaseName, link.Address, OneDay), new EngineTestInputs());
@@ -209,7 +210,9 @@ public sealed class DatabaseNameProbes
         }
 
         Assert.False(opening.IsCompleted);
-        await using var billing = await OpenMasterAsync(DatabaseNames.Other, address);
+
+        // The socket held for the port is still free where no master took it before; otherwise orders has freed the port.
+        await using var billing = await OpenMasterAsync(DatabaseNames.Other, address, waitedForATurn ? null : port.Socket);
         await Pieces.InsertAsync(billing, 1, 3, dataBytes: 16);
 
         var failure = await Assert.ThrowsAsync<LatticeException>(() => BoundedWait.ForAsync(opening, "The open of the child"));
@@ -285,15 +288,7 @@ public sealed class DatabaseNameProbes
         return (failure.Error, child.State);
     }
 
-    // An address with its port at which nothing listens yet.
-    private static Uri FreeAddress()
-    {
-        using var probe = new TcpListener(LoopbackAddresses.Next(), 0);
-        probe.Start();
-        return new Uri($"lattice://{probe.LocalEndpoint}");
-    }
-
-    private static async Task<EngineDatabase> OpenMasterAsync(string databaseName, Uri? listenUri = null)
+    private static async Task<EngineDatabase> OpenMasterAsync(string databaseName, Uri? listenUri = null, Socket? listener = null)
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
@@ -304,7 +299,7 @@ public sealed class DatabaseNameProbes
             ConcurrentChildLoadLimit = 1,
             OpenTimeout = ReplicationNodes.BeyondTheBound,
             SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
-        }, new EngineTestInputs());
+        }, new EngineTestInputs { Listener = listener });
 
         await ListenFailure.ExplainAsync(BoundedWait.ForAsync(master.OpenAsync().AsTask(), "The open of the master"));
         return master;

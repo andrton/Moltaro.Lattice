@@ -46,7 +46,7 @@ public sealed class HeldWriteHeartbeatProbes
             await held.ReachedAsync();
             operation.Advance(WriteCoordinator.GenerationDuration);
 
-            await ExpectHeartbeatsWhileHeldAsync(sending, links);
+            await IdleLink.ExpectHeartbeatsWhileHeldAsync(sending, links);
 
             Assert.False(held.HasContinued, "The write went on before the test let it.");
             held.Release();
@@ -116,7 +116,7 @@ public sealed class HeldWriteHeartbeatProbes
             operation.Advance(WriteCoordinator.GenerationDuration);
             letLoadGo.TrySetResult();
 
-            await ExpectHeartbeatsWhileHeldAsync(sending, [idle]);
+            await IdleLink.ExpectHeartbeatsWhileHeldAsync(sending, [idle]);
 
             Assert.False(held.HasContinued, "The write went on before the test let it.");
             held.Release();
@@ -194,36 +194,6 @@ public sealed class HeldWriteHeartbeatProbes
         await Eventually.AtAsync(nodes.Idle, write.Position);
         Assert.Equal(2, Pieces(nodes.Idle));
         await nodes.ExpectLateEndedWithoutHarmAsync();
-    }
-
-    // Four intervals of the idle children, each child's clock of silence moving with the master's, so that a child
-    // that missed a heartbeat would reach its silence timeout within them. In each the senders wake once, and every
-    // child receives one Heartbeat and begins its next wait for a frame; its silence is never due.
-    private static async Task ExpectHeartbeatsWhileHeldAsync(ControlledTime sending, IReadOnlyList<IdleLink> links)
-    {
-        for (var period = 1; period <= 4; period++)
-        {
-            await Eventually.HoldsAsync(() => sending.ArmedTimers == links.Count, "The connections did not wait idle while the write was held.");
-            var arms = links.Select(link => link.Receiving.ArmCount).ToArray();
-            var beats = links.Select(link => link.Received(FrameKindEnum.Heartbeat)).ToArray();
-            sending.Advance(Interval);
-            foreach (var link in links)
-            {
-                link.Receiving.Advance(Interval);
-                Assert.Equal(0, link.Receiving.DeliverDueTimers());
-            }
-
-            // The senders run inside DeliverDueTimers: one that waits for the lock must not block the test thread.
-            var waking = Task.Run(sending.DeliverDueTimers);
-
-            for (var index = 0; index < links.Count; index++)
-            {
-                await AwaitReceiveAsync(links[index].Receiving, arms[index]);
-                Assert.Equal(beats[index] + 1, links[index].Received(FrameKindEnum.Heartbeat));
-            }
-
-            Assert.Equal(links.Count, await waking.WaitAsync(Bound));
-        }
     }
 
     private static int Pieces(EngineDatabase node)
