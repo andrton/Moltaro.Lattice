@@ -120,6 +120,7 @@ internal sealed class Follower
         _replies.ReportHeld(held);
     }
 
+    // For the tests of the engine: whether its connection has ended (EngineDatabase.UnderWay).
     public bool HasEnded => _pending.Ended;
 
     // For the tests (EngineDatabase.UnderWay): the sequence is that of the child.

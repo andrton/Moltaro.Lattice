@@ -25,6 +25,7 @@ internal sealed class StoreTurn
     // What the holder's calls to the session have done: each report and each call that completed.
     public AttemptProgress Progress { get; }
 
+    // For the tests of the engine (EngineDatabase.UnderWay).
     public bool IsHeld
     {
         get
