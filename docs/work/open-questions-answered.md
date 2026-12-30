@@ -4,6 +4,18 @@ The entries of the [open questions](open-questions.md) that have been answered, 
 unchanged on 18 December 2026. Each says who answered it and where its rule now lives. How an
 entry is written and answered is in [how the register is used](open-questions.md#how-it-is-used).
 
+### Q103. Should a write batch check an entity it does not change?
+
+| | |
+| --- | --- |
+| **Found** | 21 December 2026, by the planner of [Epic 2](https://github.com/andrton/Moltaro.Lattice/blob/b26e0ee4e45f28effb1dd74c241d63134aac1624/docs/work/epic-2/README.md#what-a-trial-of-the-stores-showed), with throwaway stores at `df3613a1`. |
+| **Question** | An application adds a user to a role: it writes a membership and the user in one batch. Another caller deletes the role meanwhile, with the memberships it finds; on a child that lags it misses those the child has not applied yet. Both writes succeed, and a membership of a role that does not exist stays. If a role is later created with the same id, the user is in it, though nobody added them. A relational database refuses this with a foreign key. A batch has no operation that says "only if this role still exists". An update requires its entity, but one without commands is refused as empty, and one that assigns a field its own value changes the version of the role, so every new member would make an administrator's open edit of the role stale. Removing an absent member of a Set would serve, since it changes nothing, but only for an entity type that has such a field; a role has none. Should a batch take a condition on an entity it does not change, such as "this entity exists" or "this entity has this revision"? |
+| **Until answered** | The Identity stores delete the memberships of a role with the role, and a read skips a membership whose role is absent. What remains needs both the race and a role created again under an old id. Identity generates a new id for every role, unless the application sets one. |
+| **Answers** | Add such a condition to `ILatticeWriteBatch`: a change of the public contract, the wire format and the journal of requests, for every application whose entities depend on each other. Or leave it: an application takes an [advisory lock](../guide/advisory-locks.md) around both operations. The planner of Epic 2 recommends to decide it before the first release, because it changes the protocol, and does not need it for its own acceptance. |
+| **Until when** | Before [S35](epic-1/sprints/s35.md), which verifies batches across a cluster. The planner of Epic 1 brings it to the owner no later than the contract of [S25Q](epic-1/sprints/s25q.md); a condition the owner accepts gets a sprint of its own between the two. Placed on 21 December 2026. |
+| **Decides** | The owner, with the planner of Epic 1. |
+| **Answered** | By the owner on 30 December 2026: a batch takes such a condition. [S34C](epic-1/sprints/s34c.md) adds it, between S25Q and S35. The rule is in the [document model](../decisions/document-model.md#atomic-writebatch-within-one-database). |
+
 ### Q85. Equality over a wide secondary index
 
 | | |
