@@ -54,6 +54,9 @@ internal sealed class EngineTestInputs
     // A test that names any clock leaves none on the time of the machine, which would end something the test did not mean
     // once the machine is busy: a clock it does not name follows Time, and without Time it stands still. A part that has to
     // run on the time of the machine is given TimeProvider.System by name. An instance whose test names none runs on it.
+    // Three waits take no clock and always run on the time of the machine: the worker of the maintenance between two passes,
+    // which DisableBackgroundMaintenance stops, the pause of the listener after a failed accept, and that of ReadEpochs
+    // between two looks.
     public TimeProvider? Time { get; init; }
 
     // The master's UTC admission clock and monotonic timeout clock, also of the time a forwarded write has
