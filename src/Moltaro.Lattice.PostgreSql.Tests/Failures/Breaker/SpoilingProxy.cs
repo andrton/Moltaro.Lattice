@@ -15,9 +15,7 @@ internal sealed class SpoilingProxy : IAsyncDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stopping = new();
-    private readonly List<TcpClient> _clients = [];
     private readonly List<Task> _forwarding = [];
-    private readonly Lock _gate = new();
     private readonly string _host;
     private readonly int _port;
     private readonly Task _accepting;
@@ -54,12 +52,8 @@ internal sealed class SpoilingProxy : IAsyncDisposable
     {
         await _stopping.CancelAsync();
         _listener.Stop();
-        lock (_gate)
-        {
-            _clients.ForEach(client => client.Dispose());
-        }
 
-        // None is added once the accepting has ended.
+        // The token ends every connection too. None is added once the accepting has ended.
         await _accepting.WaitAsync(TestWait.Bound);
         await Task.WhenAll(_forwarding).WaitAsync(TestWait.Bound);
         _stopping.Dispose();
@@ -81,24 +75,21 @@ internal sealed class SpoilingProxy : IAsyncDisposable
                 continue;
             }
 
-            var server = new TcpClient();
-            lock (_gate)
-            {
-                _clients.Add(client);
-                _clients.Add(server);
-            }
-
-            _forwarding.Add(ForwardAsync(client, server));
+            _forwarding.Add(ForwardAsync(client));
         }
     }
 
-    private async Task ForwardAsync(TcpClient client, TcpClient server)
+    private async Task ForwardAsync(TcpClient client)
     {
+        var server = new TcpClient();
         try
         {
             await server.ConnectAsync(_host, _port, _stopping.Token);
-            var toServer = UntilOneLeavesAsync(ToServerAsync(client.GetStream(), server.GetStream()));
-            var toClient = UntilOneLeavesAsync(server.GetStream().CopyToAsync(client.GetStream(), _stopping.Token));
+
+            // Taken once: a TcpClient whose connection has failed gives no stream any more.
+            var (fromClient, fromServer) = (client.GetStream(), server.GetStream());
+            var toServer = UntilOneLeavesAsync(ToServerAsync(fromClient, fromServer));
+            var toClient = UntilOneLeavesAsync(fromServer.CopyToAsync(fromClient, _stopping.Token));
             await Task.WhenAny(toServer, toClient);
             client.Dispose();
             server.Dispose();
