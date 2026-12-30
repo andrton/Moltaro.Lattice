@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Sockets;
 
 namespace Moltaro.Lattice.TestSupport.Replication;
@@ -29,6 +30,19 @@ internal static class SystemPort
         {
             await call();
         }
+    }
+
+    // A socket connected to the server. A receive buffer is set before the connect; null leaves it to the system.
+    public static async Task<Socket> ConnectAsync(EndPoint server, int? receiveBuffer = null, CancellationToken token = default)
+    {
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+        if (receiveBuffer is { } bytes)
+        {
+            socket.ReceiveBufferSize = bytes;
+        }
+
+        await AskAsync(() => socket.ConnectAsync(server, token).AsTask());
+        return socket;
     }
 
     // Whether the failure is this refusal or holds it, among those of several hosts too.
