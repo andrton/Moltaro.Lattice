@@ -20,6 +20,13 @@
   had an address of its own. This assumes that every address of 127.0.0.0/8 is local, as on Windows and
   Linux. macOS has 127.0.0.1 alone, so there the tests that listen need the other addresses added to its
   loopback interface first.
+- **One clock.** `EngineTestInputs.Time` is the clock of a whole instance. Once a test names any clock, every clock it does not
+  name follows `Time`, or stands still without it; a part that has to run on the time of the machine is given
+  `TimeProvider.System` by name. A test that keeps two clocks apart says why. It moves a clock only once the timer it is
+  about is armed (`ControlledTime.ArmCount`), since a timer armed later falls due late.
+- **A call that never ends.** On a clock that stands still no time of the engine ends a call, so the test gives it the bound
+  `TestWait.Bound`. A test that asks how a call ended uses `Eventually.EndsAsync`: an exception recorded around a wait with
+  that bound would take the bound for the end of the call.
 - **A reading at rest.** A test of the engine that reads what a node holds waits for `Settled.WaitAsync(master,
   children)` after the last write: a child still tells its master what it applied, and both release a request after its
   reply. A count of retired memory drains and reads in one call, `Drained` or `DrainedCounters`: the background
