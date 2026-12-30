@@ -823,6 +823,11 @@ public sealed class LatticeDatabaseOptions
     /// first entity included.
     /// </para>
     /// <para>
+    /// A search whose key has a set of values (<see cref="IndexKey.In{T}"/>) counts those values too,
+    /// from its first step until it ends: 32 bytes for each value the set was given, and 24 for their
+    /// array. Such a search remembers from its first step on, so everything its answer holds counts.
+    /// </para>
+    /// <para>
     /// An enumeration or a search that would exceed it fails with
     /// <see cref="LatticeErrorEnum.ReadLimitExceeded"/> and
     /// <see cref="LatticeLimitEnum.ReadMemory"/>, as <see cref="ILatticeSet{TEntity}.Enumerate"/>

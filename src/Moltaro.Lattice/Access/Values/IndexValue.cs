@@ -42,7 +42,7 @@ internal readonly struct IndexValue
 
     private readonly ulong _high;
 
-    // The string, boxed PrimaryKey or object of an unsupported type. Null otherwise.
+    // The string, boxed PrimaryKey, array of several values or object of an unsupported type. Null otherwise.
     private readonly object? _reference;
 
     // The field type whose .NET type the value has; 0, which no field type has, for null and for an
@@ -79,6 +79,10 @@ internal readonly struct IndexValue
 
     public ref readonly PrimaryKey Composite => ref Unsafe.Unbox<PrimaryKey>(_reference!);
 
+    // The values an index key keeps behind one of its places: a set of values, or the fourth value and those after it
+    // (IndexKey). Null for any other value. No application can give an array of this type.
+    public IndexValue[]? Several => _reference as IndexValue[];
+
     // The value of one of the eight integer types, widened without a change of value.
     public Int128 Integer => _type switch
     {
@@ -98,6 +102,9 @@ internal readonly struct IndexValue
 
     private static string NameOf(LatticeFieldTypeEnum type) =>
         type == LatticeFieldTypeEnum.Reference ? nameof(PrimaryKey) : FieldTypes.ValueType(type).Name;
+
+    // Several values as one, by the array given, which is not copied; see Several.
+    public static IndexValue OfSeveral(IndexValue[] values) => new(0, 0, 0, values);
 
     // The value given, without a box when its type is one of the scalar field types or a Nullable of
     // one (see the struct).
