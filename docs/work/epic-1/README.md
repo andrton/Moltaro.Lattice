@@ -269,7 +269,7 @@ Why this order:
 | [S34L](sprints/s34l.md) | The listener and the deadline of a handshake | Full | Done on 23 December 2026. [Record](sprints/s34l.md#record) |
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | Done on 29 December 2026. [Record](sprints/s34.md#record). The owner answered its questions and approved its Acceptance on 21 December 2026 |
 | [S34D](sprints/s34d.md) | A successful write is on the synchronous standby | Full, critical | Done on 29 December 2026. [Record](sprints/s34d.md#record) |
-| [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | In progress: parts 1 and 2 of three, the loaded runs, an address of its own for every test and one clock |
+| [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | In progress: all three parts are in; the runs under load before and after are left |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | After recovery and reconnect, before final verification |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
 | [S36](sprints/s36.md) | Restore and a new history | Full | Not started |
