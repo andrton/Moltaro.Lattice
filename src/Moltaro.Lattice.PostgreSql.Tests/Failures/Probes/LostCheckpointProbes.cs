@@ -104,7 +104,7 @@ public sealed class LostCheckpointProbes(PostgreSqlDatabase database) : IClassFi
                 expected[4] = 4;
             }
 
-            // The first can meet the connection that ended.
+            // Either may fail: the first can meet the connection that ended, and a master that faulted saves nothing.
             await Record.ExceptionAsync(() => master.CheckpointAsync());
             await Record.ExceptionAsync(() => master.CheckpointAsync());
         }

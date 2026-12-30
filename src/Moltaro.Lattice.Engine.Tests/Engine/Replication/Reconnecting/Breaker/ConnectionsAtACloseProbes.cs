@@ -57,18 +57,15 @@ public sealed class ConnectionsAtACloseProbes(ITestOutputHelper output)
             }).ToList();
             Thread.SpinWait(random.Next(200_000));
 
+            var failing = Task.CompletedTask;
             if (stop != "close")
             {
                 Volatile.Write(ref faulting, true);
-                var deleting = master.Set<PieceSchema.Piece>().DeleteAsync(1L).AsTask();
+                failing = ExpectFailureAsync(master.Set<PieceSchema.Piece>().DeleteAsync(1L).AsTask());
                 if (stop == "fault")
                 {
-                    await Assert.ThrowsAsync<LatticeException>(() => deleting.WaitAsync(Bound));
+                    await failing;
                     Assert.Equal(LatticeDatabaseStateEnum.Faulted, master.State);
-                }
-                else
-                {
-                    _ = deleting.ContinueWith(_ => { }, TaskScheduler.Default);
                 }
             }
 
@@ -77,6 +74,8 @@ public sealed class ConnectionsAtACloseProbes(ITestOutputHelper output)
                 await master.DisposeAsync().AsTask().WaitAsync(Bound);
             }
 
+            // The close waits for a delete that began before it, which fails as it does without a close.
+            await failing;
             foreach (var heard in await Task.WhenAll(peers).WaitAsync(Bound))
             {
                 connected += heard is null ? 0 : 1;
@@ -89,6 +88,9 @@ public sealed class ConnectionsAtACloseProbes(ITestOutputHelper output)
         output.WriteLine($"Seed {Seed}: {Rounds} times a {stop}{(inReserve ? " in the reserve" : "")}, {connected} peers connected, {silent} heard nothing for {Heard}.");
         Assert.Equal(0, silent);
     }
+
+    private static async Task ExpectFailureAsync(Task deleting) =>
+        await Assert.ThrowsAsync<LatticeException>(() => deleting.WaitAsync(Bound));
 
     // Null when it did not connect, false when it heard nothing. It says something at once, as a child says its Hello: Linux
     // can lose a connection between its handshake and a listener that closes, and tells the peer only when it speaks.

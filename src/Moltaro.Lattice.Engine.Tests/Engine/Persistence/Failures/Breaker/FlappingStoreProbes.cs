@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -54,6 +55,12 @@ public sealed class FlappingStoreProbes
                 catch (Exception failure) when (failure is IOException or ObjectDisposedException or OperationCanceledException)
                 {
                     // The save or the move failed, as the store does here, or the master closed.
+                }
+                catch (LatticeException failure) when (master.State == LatticeDatabaseStateEnum.Closed &&
+                    failure.Message == InstanceLifecycle.FaultedRefusal().Message)
+                {
+                    // The close ended a recovery of the store. That faults the master, which refuses a checkpoint begun
+                    // before the close. A master that faults while it is open fails the test.
                 }
 
                 await Task.Yield();

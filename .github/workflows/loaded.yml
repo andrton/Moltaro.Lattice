@@ -25,9 +25,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    # A run takes about 5 minutes without load and up to three times that under it, so three take up to 45.
-    # A run that hangs is ended here.
-    timeout-minutes: 75
+    # A run takes six to seven minutes without load and up to three times that under it. Three runs that each hang until
+    # their own limit, and the build before them, end below this one.
+    timeout-minutes: 90
     # The lane of the ordering stress, as in the job arm64 of ci.yml.
     env:
       LATTICE_ORDERING_STRESS: "1"
@@ -54,7 +54,14 @@ jobs:
           for run in 1 2 3; do
             echo "===== Run $run of 3 begins"
             code=0
-            dotnet test --project Moltaro.Lattice.Engine.Tests --configuration Release --no-build || code=$?
+
+            # A run that hangs ends by its own limit, with code 124 or 137, and the others still run. timeout leads a
+            # process group: what is left of the run is ended with it, a test host that outlives dotnet included.
+            timeout --kill-after=30s 25m \
+              dotnet test --project Moltaro.Lattice.Engine.Tests --configuration Release --no-build &
+            group=$!
+            wait "$group" || code=$?
+            kill -KILL -- "-$group" 2>/dev/null || true
             if [ "$code" -eq 0 ]; then
               result="Run $run of 3 passed"
             else

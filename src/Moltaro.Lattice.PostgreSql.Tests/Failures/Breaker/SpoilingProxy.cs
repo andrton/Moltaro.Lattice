@@ -48,8 +48,11 @@ internal sealed class SpoilingProxy : IAsyncDisposable
         try
         {
             await server.ConnectAsync(_host, _port, _listener.Stopping);
-            var toServer = UntilOneLeavesAsync(ToServerAsync(client.GetStream(), server.GetStream()));
-            var toClient = UntilOneLeavesAsync(server.GetStream().CopyToAsync(client.GetStream(), _listener.Stopping));
+
+            // Taken once: a TcpClient whose connection has failed gives no stream any more.
+            var (fromClient, fromServer) = (client.GetStream(), server.GetStream());
+            var toServer = UntilOneLeavesAsync(ToServerAsync(fromClient, fromServer));
+            var toClient = UntilOneLeavesAsync(fromServer.CopyToAsync(fromClient, _listener.Stopping));
             await Task.WhenAny(toServer, toClient);
             client.Dispose();
             server.Dispose();

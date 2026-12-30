@@ -76,6 +76,12 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
                 await VerifyAsync();
             }
         }
+        catch (Exception failure)
+        {
+            // An error that the proxy tells at its end replaces this one, and the report prints the steps.
+            Note($"failed with {failure}");
+            throw;
+        }
         finally
         {
             AppDomain.CurrentDomain.FirstChanceException -= OnThrown;
