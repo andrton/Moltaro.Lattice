@@ -4,10 +4,12 @@ using Moltaro.Lattice.Tests.Indexes.Walk;
 namespace Moltaro.Lattice.Tests.Indexes.ValueSets;
 
 // One search by a set of values through an index of WalkSchema: the index, by the number of its parts; the values
-// of the fields before the set; the set; the values of the fields after it; and where a range on the field after
-// those starts, if there is one. Key makes the IndexKey, Answer the matches of the rows by the rules of the order.
-internal sealed record SetSearch(int Parts, object?[] Before, object?[] Set, object?[] After, RangeEnd? From = null)
+// of the fields before the set; the set; the values of the fields after it; and a range on the field after those,
+// either end open, or none. Key makes the IndexKey, Answer the matches of the rows by the rules of the order.
+internal sealed record SetSearch(int Parts, object?[] Before, object?[] Set, object?[] After, RangeEnd? From = null, RangeEnd? To = null)
 {
+    private bool HasRange => From is not null || To is not null;
+
     public string Index => WalkSchema.Indexes[Parts - 1];
 
     public IndexModel Model => new WalkShape(Parts, 0, null, null, null, Reverse: false).Model;
@@ -31,7 +33,7 @@ internal sealed record SetSearch(int Parts, object?[] Before, object?[] Set, obj
             key = ThenEqual(key, Before.Length + 1 + place, After[place]);
         }
 
-        return From is null ? key : key.Range(From.Bound(), null);
+        return HasRange ? key.Range(From?.Bound(), To?.Bound()) : key;
     }
 
     public List<ModelEntry> Answer(IEnumerable<Row> rows, bool reverse)
@@ -54,7 +56,7 @@ internal sealed record SetSearch(int Parts, object?[] Before, object?[] Set, obj
         new(record.Get<long>("Id"), [record["A"], record["B"], record["C"], record["D"]]);
 
     public override string ToString() =>
-        $"{Index}({string.Join(", ", [.. Before.Select(ModelEntry.Show), $"in [{string.Join(", ", Set.Select(ModelEntry.Show))}]", .. After.Select(ModelEntry.Show)])}){(From is null ? "" : $" {From}")}";
+        $"{Index}({string.Join(", ", [.. Before.Select(ModelEntry.Show), $"in [{string.Join(", ", Set.Select(ModelEntry.Show))}]", .. After.Select(ModelEntry.Show)])}){(HasRange ? $" from {From} to {To}" : "")}";
 
     private bool Matches(ModelEntry entry)
     {
@@ -64,14 +66,21 @@ internal sealed record SetSearch(int Parts, object?[] Before, object?[] Set, obj
         return Before.Index().All(value => Model.ComparePart(value.Index, value.Item, entry.Key[value.Index]) == 0)
             && Set.Any(value => Model.ComparePart(place, value, entry.Key[place]) == 0)
             && After.Index().All(value => Model.ComparePart(place + 1 + value.Index, value.Item, entry.Key[place + 1 + value.Index]) == 0)
-            && (From is null || InRange(next, entry.Key[next]));
+            && (!HasRange || InRange(next, entry.Key[next]));
     }
 
+    // No range holds a null.
     private bool InRange(int part, object? value)
     {
-        var side = value is null ? -1 : Model.ComparePart(part, value, From!.Value);
+        if (value is null)
+        {
+            return false;
+        }
 
-        return side > 0 || (side == 0 && From!.Inclusive);
+        var fromSide = From is null ? 1 : Model.ComparePart(part, value, From.Value);
+        var toSide = To is null ? -1 : Model.ComparePart(part, value, To.Value);
+
+        return (fromSide > 0 || (fromSide == 0 && From!.Inclusive)) && (toSide < 0 || (toSide == 0 && To!.Inclusive));
     }
 
     // The fields of Row: A an Int32, B and D a String, C an Int64.

@@ -114,7 +114,8 @@ public sealed class SetSearchTests
     }
 
     // The searches with a set on the field at the place: as the last field of an index, with fields left free after it,
-    // followed by a value, by a range, and by a value and a range. The value 2 or "b" lies between those of the set.
+    // followed by a value, by a range, and by a value and a range. The value 2 or "b" lies between those of the set. A
+    // range has its lower end, its upper end or both.
     private static IEnumerable<SetSearch> SearchesAt(int place)
     {
         object?[] before = [.. new object?[] { 1, "a", 2L }.Take(place)];
@@ -126,7 +127,12 @@ public sealed class SetSearchTests
             _ => [["Y", "x"], [null, "X"], ["y", "none"]],
         };
         object?[] after = [.. new object?[] { "b", 3L, "X" }.Skip(place)];
-        RangeEnd[] ranges = [.. new[] { RangeEnd.Including("b"), RangeEnd.Excluding(1L), RangeEnd.Including("Y") }.Skip(place)];
+        (RangeEnd? From, RangeEnd? To)[][] ranges =
+        [
+            [(RangeEnd.Including("b"), null), (null, RangeEnd.Excluding("c")), (RangeEnd.Excluding("a"), RangeEnd.Including("b"))],
+            [(RangeEnd.Excluding(1L), null), (null, RangeEnd.Including(2L)), (RangeEnd.Including(2L), RangeEnd.Excluding(3L))],
+            [(RangeEnd.Including("Y"), null), (null, RangeEnd.Excluding("Y")), (RangeEnd.Including("X"), RangeEnd.Excluding("Y"))],
+        ];
 
         foreach (var set in sets)
         {
@@ -141,11 +147,20 @@ public sealed class SetSearchTests
             yield return new SetSearch(4, before, set, [after[0]]);
             yield return new SetSearch(4, before, set, after);
             yield return new SetSearch(4, before, set, [null]);
-            yield return new SetSearch(4, before, set, [], ranges[0]);
 
-            if (place < 2)
+            foreach (var (from, to) in ranges[place])
             {
-                yield return new SetSearch(4, before, set, [after[0]], ranges[1]);
+                yield return new SetSearch(4, before, set, [], from, to);
+            }
+
+            if (place == 2)
+            {
+                continue;
+            }
+
+            foreach (var (from, to) in ranges[place + 1])
+            {
+                yield return new SetSearch(4, before, set, [after[0]], from, to);
             }
         }
     }

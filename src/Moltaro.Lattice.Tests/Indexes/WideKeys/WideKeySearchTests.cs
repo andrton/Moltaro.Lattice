@@ -1,3 +1,5 @@
+using Moltaro.Lattice.Tests.Indexes.Model;
+
 namespace Moltaro.Lattice.Tests.Indexes.WideKeys;
 
 // A search by a key as wide as its index, of four, five and six fields, by name and through a class (IndexKey.ThenEqual).
@@ -5,6 +7,8 @@ namespace Moltaro.Lattice.Tests.Indexes.WideKeys;
 public sealed class WideKeySearchTests
 {
     private static readonly string[] Indexes = ["ByFour", "ByFive", "BySix"];
+
+    private static readonly IndexModel Order = new([.. Enumerable.Repeat(IndexModel.ByValue, 6)]);
 
     [Theory(Skip = SkipReason.NewSearches)]
     [InlineData(4)]
@@ -48,21 +52,68 @@ public sealed class WideKeySearchTests
     {
         await using var database = await OpenAsync();
         object?[] leading = [.. new object?[] { 1, null, 2L, "b", 2 }.Take(values)];
-        var range = values == 4 ? IndexBound.Inclusive(1) : IndexBound.Inclusive("a");
-        var key = WideSchema.Key(leading, inEqual: 4).Range(range, null);
 
-        // A null comes after every value of its field, and no range holds one.
-        var matches = WideSchema.Rows
-            .Where(row => row.Values().Take(values).SequenceEqual(leading) && row.Values()[values] is not null)
-            .OrderBy(row => row.E)
-            .ThenBy(row => row.F is null)
-            .ThenBy(row => row.F, StringComparer.Ordinal)
-            .Select(row => row.Id);
-        List<long> expected = [.. reverse ? matches.Reverse() : matches];
-        var options = new LatticeFindOptions { Reverse = reverse };
+        // With a third value of E and of F, a range can leave something out at both ends.
+        Wide[] beyond =
+        [
+            new() { Id = 1001, A = 1, C = 2, D = "b", E = 3, F = "b" },
+            new() { Id = 1002, A = 1, C = 2, D = "b", E = 2, F = "c" },
+        ];
+        await WideSchema.InsertAsync(database, beyond);
 
-        Assert.Equal(expected, database.Set<Wide>().Index("BySix").Find(key, options).Items.Select(row => row.Id));
-        Assert.Equal(expected, database.Set("Wide").Index("BySix").Find(key, options).Items.Select(record => record.Get<long>("Id")));
+        var low = RangeEnd.Excluding(values == 4 ? 1 : "a");
+        var high = RangeEnd.Excluding(values == 4 ? 3 : "c");
+        ModelEntry[] entries = [.. WideSchema.Rows.Concat(beyond).Select(EntryOf)];
+
+        foreach (var (from, to) in new (RangeEnd?, RangeEnd?)[] { (low, null), (null, high), (low, high) })
+        {
+            var expected = Order.Answer(entries, new ModelSearch(leading, from, to, reverse));
+            var key = WideSchema.Key(leading, inEqual: 4).Range(from?.Bound(), to?.Bound());
+
+            Expect(database, $"from {from} to {to}", key, reverse, expected);
+        }
+    }
+
+    [Theory(Skip = SkipReason.NewSearches)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Set_in_a_key_of_more_than_four_values_finds_the_union_in_the_order_of_the_index(bool reverse)
+    {
+        await using var database = await OpenAsync();
+        var four = IndexKey.Equal(1, (string?)null, 2L, "b");
+
+        // Each key and what it asks of the fields A to F.
+        (string What, IndexKey Key, Func<Wide, bool> Matches)[] searches =
+        [
+            ("a set on the fifth field", four.ThenIn<int?>([null, 2]),
+                row => IsInFour(row) && row.E is null or 2),
+            ("a set on the fifth field and a value after it", four.ThenIn([2, 1]).ThenEqual("b"),
+                row => IsInFour(row) && row.E is 1 or 2 && row.F == "b"),
+            ("a set on the fifth field and a range after it", four.ThenIn([2, 1]).Range(IndexBound.Exclusive("a"), null),
+                row => IsInFour(row) && row.E is 1 or 2 && row.F == "b"),
+            ("a set on the sixth field", four.ThenEqual(2).ThenIn<string?>([null, "a"]),
+                row => IsInFour(row) && row.E == 2 && row.F is null or "a"),
+            ("a set on the first field of six", IndexKey.In<int?>([2, 1]).ThenEqual<string?>(null).ThenEqual(2L).ThenEqual("b").ThenEqual<int?>(null).ThenEqual("a"),
+                row => row is { A: 1 or 2, B: null, C: 2, D: "b", E: null, F: "a" }),
+            ("a set on the third field of six", IndexKey.Equal(1, "a").ThenIn<long?>([null, 2, 1]).ThenEqual("b").ThenEqual(1).ThenEqual("a"),
+                row => row is { A: 1, B: "a", C: null or 1 or 2, D: "b", E: 1, F: "a" }),
+        ];
+
+        foreach (var (what, key, matches) in searches)
+        {
+            List<ModelEntry> expected = [.. WideSchema.Rows.Where(matches).Select(EntryOf)];
+
+            expected.Sort((left, right) => Order.CompareKeys(left.Key, right.Key));
+
+            if (reverse)
+            {
+                expected.Reverse();
+            }
+
+            Expect(database, what, key, reverse, expected);
+        }
+
+        static bool IsInFour(Wide row) => row is { A: 1, B: null, C: 2, D: "b" };
     }
 
     [Fact(Skip = SkipReason.NewSearches)]
@@ -116,6 +167,20 @@ public sealed class WideKeySearchTests
 
         return database;
     }
+
+    // The answer of BySix, where no two rows share a key, through the class and by name.
+    private static void Expect(ILatticeDatabase database, string what, IndexKey key, bool reverse, IReadOnlyList<ModelEntry> expected)
+    {
+        var options = new LatticeFindOptions { Reverse = reverse };
+
+        Order.Expect($"{what} through the class", expected, [.. database.Set<Wide>().Index("BySix").Find(key, options).Items.Select(EntryOf)]);
+        Order.Expect($"{what} by name", expected, [.. database.Set("Wide").Index("BySix").Find(key, options).Items.Select(EntryOf)]);
+    }
+
+    private static ModelEntry EntryOf(Wide row) => new(row.Id, row.Values());
+
+    private static ModelEntry EntryOf(LatticeRecord record) =>
+        new(record.Get<long>("Id"), [record["A"], record["B"], record["C"], record["D"], record["E"], record["F"]]);
 
     private static void ExpectRefused(ILatticeDatabase database, string index, IndexKey key, string what)
     {

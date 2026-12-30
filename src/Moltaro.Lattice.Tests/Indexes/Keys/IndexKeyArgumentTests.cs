@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.Tests.Indexes.Keys;
 //   whether it is inclusive is refused, as reading any member of a value that was never made, and a range
 //   with it is refused.
 // - The default of IndexKey is no key: a search with it is refused, and IndexKey.All is the one key that
-//   asks for every entry of an index. Its one member, Range, is refused as reading a member of a default
+//   asks for every entry of an index. A range added to it is refused as reading a member of a default
 //   bound is, while a key that All made takes a range.
 public sealed class IndexKeyArgumentTests
 {

@@ -38,10 +38,9 @@ public sealed class RefusedConditionTests
     public async Task Null_options_are_ArgumentNullException_before_anything_else()
     {
         await using var database = await TestDatabases.OpenMasterAsync(ShopSchema.Schema);
-        var byStatus = database.Set<Order>().Index("ByStatus");
 
-        Assert.Throws<ArgumentNullException>(() => byStatus.Find(IndexKey.Equal("new"), (LatticeFindOptions)null!, []));
-        Assert.Throws<ArgumentNullException>(() => byStatus.Find(default, (LatticeFindOptions)null!, (LatticeIndexCondition<Order>)null!));
+        ExpectNullOptionsRefused(database.Set<Order>().Index("ByStatus"));
+        ExpectNullOptionsRefused(database.Set("Order").Index("ByStatus"));
     }
 
     [Fact]
@@ -74,6 +73,15 @@ public sealed class RefusedConditionTests
 
         Assert.Equal("key", Assert.Throws<ArgumentException>(() => index.Find(key, none)).ParamName);
         Assert.Equal("key", Assert.Throws<ArgumentException>(() => index.Find(key, new LatticeFindOptions(), none)).ParamName);
+    }
+
+    private static void ExpectNullOptionsRefused<TEntity>(ILatticeIndex<TEntity> index)
+        where TEntity : class
+    {
+        LatticeIndexCondition<TEntity> none = null!;
+
+        Assert.Throws<ArgumentNullException>(() => index.Find(IndexKey.Equal("new"), null!, []));
+        Assert.Throws<ArgumentNullException>(() => index.Find(default, null!, none));
     }
 
     // At the call, and not at the first step of the lazy search.

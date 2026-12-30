@@ -1,11 +1,8 @@
 namespace Moltaro.Lattice.Tests.Indexes.SeveralIndexes;
 
-// The orders and the invoices of a shop:
-// - Order, bound to the class Order: Id, Region, Created and Total, and Status, which may have no value; the indexes
-//   ByRegionAndCreated (Region, Created), ByStatus and ByTotal;
-// - Invoice, by name: Id and Status, indexed by ByStatus.
-// Orders are 60 whose Created and Total differ in every order, so ByRegionAndCreated and ByTotal have no ties, and
-// whose regions and statuses meet in every combination.
+// The orders of a shop, bound to the class Order, and its invoices, by name. The 60 orders have a Created and a Total
+// that differ in every order, so ByRegionAndCreated and ByTotal have no ties, and their regions and statuses, one of
+// them no value, meet in every combination.
 internal static class ShopSchema
 {
     private const int Count = 60;

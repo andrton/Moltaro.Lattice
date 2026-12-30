@@ -51,6 +51,29 @@ public sealed class RefusedReadTests
         Assert.Contains(reason, refusal.Message, StringComparison.Ordinal);
     }
 
+    // Refused for the set itself, also when it has one value or none, or values equal to each other.
+    [Theory(Skip = SkipReason.NewSearches)]
+    [InlineData("a set of two values", "ByLogin")]
+    [InlineData("a set of one value", "ByLogin")]
+    [InlineData("a set of equal values", "ByLogin")]
+    [InlineData("an empty set", "ByLogin")]
+    [InlineData("a set on the first field", "ByTenantAndEmail")]
+    [InlineData("a set on the last field", "ByTenantAndEmail")]
+    public async Task Key_with_a_set_of_values_is_refused_by_every_read(string what, string index)
+    {
+        var key = what switch
+        {
+            "a set of two values" => IndexKey.In(["ada", "grace"]),
+            "a set of one value" => IndexKey.In(["ada"]),
+            "a set of equal values" => IndexKey.In(["ada", "ada"]),
+            "an empty set" => IndexKey.In<string>([]),
+            "a set on the first field" => IndexKey.In(["acme", "globex"]).ThenEqual("ada@acme"),
+            _ => IndexKey.Equal("acme").ThenIn(["ada@acme"]),
+        };
+
+        await ExpectRefusedAsync(index, key, what);
+    }
+
     [Fact]
     public async Task Null_viewer_is_ArgumentNullException_also_with_a_key_that_is_refused()
     {

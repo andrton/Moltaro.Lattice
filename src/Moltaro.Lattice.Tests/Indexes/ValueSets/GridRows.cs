@@ -1,4 +1,6 @@
-namespace Moltaro.Lattice.Tests.Indexes.Walk;
+using Moltaro.Lattice.Tests.Indexes.Walk;
+
+namespace Moltaro.Lattice.Tests.Indexes.ValueSets;
 
 // The rows of the searches by a set of values: every combination of a few values of the fields A to D of Row, a
 // null among them, each once. So every search has matches, no two rows share a whole key, and the order of

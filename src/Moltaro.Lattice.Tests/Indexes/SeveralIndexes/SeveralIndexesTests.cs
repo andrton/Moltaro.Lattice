@@ -34,7 +34,10 @@ public sealed class SeveralIndexesTests
     {
         await using var database = await ShopSchema.OpenAsync();
         var called = new Clause("ByRegionAndCreated", IndexKey.In(["EU", "US"]), order => order.Region is "EU" or "US");
-        var status = new Clause("ByStatus", IndexKey.In(["new", "paid"]), order => order.Status is "new" or "paid");
+
+        // At both ends of the matches of the key stand orders that this condition rejects, so a search that counts
+        // them says that more follow where nothing does.
+        var status = new Clause("ByStatus", IndexKey.In<string?>(["sent", null]), order => order.Status is "sent" or null);
         var count = ShopSchema.Orders.Count(order => called.Matches(order) && status.Matches(order));
 
         foreach (var (offset, limit) in new (int, int?)[] { (0, 1), (3, 4), (0, count), (0, count - 1), (count - 1, 1), (count - 1, 2), (4, null), (count, 1), (count + 5, null) })
@@ -100,6 +103,8 @@ public sealed class SeveralIndexesTests
     [
         new("ByRegionAndCreated", IndexKey.Equal("EU"), order => order.Region == "EU"),
         new("ByRegionAndCreated", IndexKey.In(["US", "EU"]).Range(IndexBound.Inclusive(20L), null), order => order.Region is "US" or "EU" && order.Created >= 20),
+        new("ByRegionAndCreated", IndexKey.In(["US", "EU"]).Range(null, IndexBound.Exclusive(40L)), order => order.Region is "US" or "EU" && order.Created < 40),
+        new("ByRegionAndCreated", IndexKey.In(["US", "EU"]).Range(IndexBound.Exclusive(10L), IndexBound.Inclusive(45L)), order => order.Region is "US" or "EU" && order.Created is > 10 and <= 45),
         new("ByTotal", IndexKey.All.Range(IndexBound.Exclusive(5m), IndexBound.Inclusive(50m)), order => order.Total is > 5 and <= 50),
         new("ByTotal", IndexKey.All, _ => true),
     ];

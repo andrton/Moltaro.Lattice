@@ -41,7 +41,7 @@ public sealed class FindWithOptionsTests
         var byClass = database.Users().Index("ByEmail");
         var byName = database.Set("User").Index("ByEmail");
 
-        Assert.Throws<ArgumentNullException>(() => byClass.Find(IndexKey.Equal("ada@example.org"), (LatticeFindOptions)null!));
-        Assert.Throws<ArgumentNullException>(() => byName.Find(IndexKey.Equal("ada@example.org"), (LatticeFindOptions)null!));
+        Assert.Throws<ArgumentNullException>(() => byClass.Find(IndexKey.Equal("ada@example.org"), null!));
+        Assert.Throws<ArgumentNullException>(() => byName.Find(IndexKey.Equal("ada@example.org"), null!));
     }
 }
