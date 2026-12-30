@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport.Diagnostics;
 using Xunit;
 
 namespace Moltaro.Lattice.TestSupport.Concurrency;
@@ -7,18 +8,30 @@ namespace Moltaro.Lattice.TestSupport.Concurrency;
 // Run callbacks outside it so they can dispose the timer or take an engine lock.
 // Asynchronous disposal joins running callbacks before their owner releases
 // resources they use, just as a system timer does.
-internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvider
+internal sealed class ControlledTime : TimeProvider
 {
     private readonly Lock _gate = new();
     private readonly HashSet<Expiry> _timers = [];
     private Action? _beforeNextTimestamp;
     private Action? _afterNextTimestamp;
-    private Action? _afterFirstTimer = afterFirstTimer;
+    private Action? _afterFirstTimer;
     private Action? _beforeNextDisposal;
     private long _timestamp;
     private long _utcAdjustment;
     private int _armCount;
     private int _lookCount;
+
+    // The timers that ended before they fell due while the clock stood at _endedAt, and when the nearest of them was due.
+    private int _ended;
+    private long _endedAt;
+    private long _nearestEnded;
+
+    // The clock notes itself for the test that makes it, whose failure then tells how it stood.
+    public ControlledTime(Action? afterFirstTimer = null)
+    {
+        _afterFirstTimer = afterFirstTimer;
+        TestClocksAttribute.Note(this);
+    }
 
     // Distinguish the next wait from an earlier one on the same connection.
     public int ArmCount => Volatile.Read(ref _armCount);
@@ -102,6 +115,21 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
         {
             var wait = _timers.FirstOrDefault(timer => timer.Armed && timer.ArmedFor == dueTime);
             return wait is null ? null : TimeSpan.FromTicks(wait.DueAt - Volatile.Read(ref _timestamp));
+        }
+    }
+
+    // How the clock stands. The timers that have ended count too: a test that fails closes its instances first.
+    public string Describe()
+    {
+        lock (_gate)
+        {
+            var now = Volatile.Read(ref _timestamp);
+            var armed = _timers.Where(timer => timer.Armed).Select(timer => timer.DueAt).ToArray();
+            var ended = _endedAt == now ? _ended : 0;
+            var nearest = armed.Append(ended > 0 ? _nearestEnded : long.MaxValue).Min();
+            var due = nearest == long.MaxValue ? "" : $", the nearest due in {TimeSpan.FromTicks(nearest - now)}";
+
+            return $"moved by {TimeSpan.FromTicks(now)} in all, {armed.Length} timers armed on it and {ended} ended before they fell due since it last moved{due}";
         }
     }
 
@@ -226,7 +254,7 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
             Interlocked.Exchange(ref owner._beforeNextDisposal, null)?.Invoke();
             lock (owner._gate)
             {
-                owner._timers.Remove(this);
+                End();
             }
         }
 
@@ -234,7 +262,7 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
         {
             lock (owner._gate)
             {
-                owner._timers.Remove(this);
+                End();
                 if (_running == 0)
                 {
                     return ValueTask.CompletedTask;
@@ -243,6 +271,25 @@ internal sealed class ControlledTime(Action? afterFirstTimer = null) : TimeProvi
                 _drained ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 return new ValueTask(_drained.Task);
             }
+        }
+
+        // Under the lock.
+        private void End()
+        {
+            if (!owner._timers.Remove(this) || !Armed)
+            {
+                return;
+            }
+
+            var now = Volatile.Read(ref owner._timestamp);
+
+            if (owner._ended == 0 || owner._endedAt != now)
+            {
+                (owner._ended, owner._endedAt, owner._nearestEnded) = (0, now, long.MaxValue);
+            }
+
+            owner._ended++;
+            owner._nearestEnded = Math.Min(owner._nearestEnded, _dueAt);
         }
     }
 }
