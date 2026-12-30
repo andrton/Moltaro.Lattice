@@ -27,9 +27,9 @@ internal sealed class ConnectedPeer : IDisposable
     public static async Task<ConnectedPeer> ConnectAsync()
     {
         using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
-        listener.Start(1);
+        SystemPort.Ask(() => listener.Start(1));
         var peer = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        await peer.ConnectAsync((IPEndPoint)listener.LocalEndpoint).WaitAsync(Bound);
+        await SystemPort.AskAsync(() => peer.ConnectAsync((IPEndPoint)listener.LocalEndpoint)).WaitAsync(Bound);
 
         return new ConnectedPeer(peer, await listener.AcceptSocketAsync().WaitAsync(Bound));
     }

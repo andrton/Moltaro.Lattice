@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Children;
 
@@ -115,7 +116,14 @@ internal static class ListenSockets
                 socket.DualMode = true;
             }
 
-            socket.Bind(new IPEndPoint(address, port));
+            try
+            {
+                socket.Bind(new IPEndPoint(address, port));
+            }
+            catch (SocketException failure) when (port == 0 && RefusedPort.Is(failure))
+            {
+                socket.Bind(new IPEndPoint(address, port));
+            }
 
             return socket;
         }

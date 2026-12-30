@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
@@ -224,7 +225,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
         await CreateAsync(store);
         await using (var connection = new NpgsqlConnection(database.ConnectionString))
         {
-            await connection.OpenAsync();
+            await SystemPort.AskAsync(() => connection.OpenAsync());
             await using var command = new NpgsqlCommand(damage, connection);
             await command.ExecuteNonQueryAsync();
         }
@@ -237,7 +238,7 @@ public sealed class RefusedOpenProbes(PostgreSqlDatabase database) : IClassFixtu
     {
         var provider = database.Provider(store);
         await using var watcher = new NpgsqlConnection(database.ConnectionString);
-        await watcher.OpenAsync();
+        await SystemPort.AskAsync(() => watcher.OpenAsync());
         await using var held = new NpgsqlCommand(PostgreSqlDatabase.StoreLockHeld, watcher);
         held.Parameters.AddWithValue(store);
         await held.PrepareAsync();

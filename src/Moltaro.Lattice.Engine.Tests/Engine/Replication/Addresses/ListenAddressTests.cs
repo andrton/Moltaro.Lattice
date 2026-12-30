@@ -41,7 +41,7 @@ public sealed class ListenAddressTests
     public async Task Master_whose_address_is_in_use_fails_its_open_with_InvalidConfiguration_that_gives_the_reason_of_the_system_and_is_closed()
     {
         using var other = new TcpListener(LoopbackAddresses.Next(), 0);
-        other.Start();
+        SystemPort.Ask(other.Start);
         var address = new Uri($"lattice://{other.LocalEndpoint}");
         var allocator = new CountingNativeAllocator();
         var master = EngineDatabase.Create(ReplicationNodes.MasterOptions(PieceSchema.Schema, address), new EngineTestInputs { Allocator = allocator });

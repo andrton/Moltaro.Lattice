@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies;
@@ -27,7 +28,7 @@ internal sealed class BlockingChild : IDisposable
 
     public BlockingChild(Uri master, WireFrame hello)
     {
-        _socket.Connect(new IPEndPoint(IPAddress.Parse(master.Host), master.Port));
+        SystemPort.Ask(() => _socket.Connect(new IPEndPoint(IPAddress.Parse(master.Host), master.Port)));
         Send(hello.Bytes);
     }
 

@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Standbys;
@@ -65,7 +66,7 @@ public sealed class StreamingPairTests
     private static async Task<int> PortAsync(string connectionString)
     {
         await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         return connection.Port;
     }
 }

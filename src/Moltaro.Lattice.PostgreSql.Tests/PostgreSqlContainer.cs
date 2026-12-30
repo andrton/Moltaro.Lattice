@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests;
@@ -219,7 +220,7 @@ internal sealed class PostgreSqlContainer : IAsyncDisposable
         var bound = (int)TestWait.Bound.TotalSeconds;
         var settings = new NpgsqlConnectionStringBuilder(ConnectionString) { Timeout = bound, CommandTimeout = bound };
         await using var connection = new NpgsqlConnection(settings.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var command = new NpgsqlCommand(sql, connection);
         return await run(command);
     }

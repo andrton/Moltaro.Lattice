@@ -1,6 +1,7 @@
 using System.Buffers;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -66,7 +67,7 @@ public sealed class UnendedAnswerTests(PostgreSqlDatabase database) : IClassFixt
             {
                 await session.CloseAsync(CancellationToken.None);
                 await using var connection = new NpgsqlConnection(database.ConnectionString);
-                await connection.OpenAsync();
+                await SystemPort.AskAsync(() => connection.OpenAsync());
                 await using var damage = new NpgsqlCommand($"DELETE FROM {store}.base_position", connection);
                 await damage.ExecuteNonQueryAsync();
             }, succeeds: false);

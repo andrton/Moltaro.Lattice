@@ -19,7 +19,9 @@
   127.0.0.1 to another test, and a peer that still dials it reaches a stranger there; nobody else has or
   had an address of its own. This assumes that every address of 127.0.0.0/8 is local, as on Windows and
   Linux. macOS has 127.0.0.1 alone, so there the tests that listen need the other addresses added to its
-  loopback interface first.
+  loopback interface first. A test asks for a port of the system's choice, by a bind to port 0, a connect or
+  a connection of Npgsql, through `SystemPort`, which asks once more after the refusal that *A master that
+  could not listen* below explains.
 - **One clock.** `EngineTestInputs.Time` is the clock of a whole instance. Once a test names any clock, every clock it does not
   name follows `Time`, or stands still without it; a part that has to run on the time of the machine is given
   `TimeProvider.System` by name. A test that keeps two clocks apart says why. It moves a clock only once the timer it is
@@ -47,10 +49,10 @@
   `IdleMasterTests` and `SilentPeerTests`; each then passed 50 of 50 under a loaded
   machine. The evidence is the margin of each wait, about 0.5 s before and at least 4.5 s
   now: the load of the author did not break the old tests either, so no failure was
-  reproduced and then cured. Two failures stay unexplained, with what was ruled out: a
+  reproduced and then cured. Two failures stayed unexplained then, with what was ruled out: a
   master that could not listen, "the system lacked sufficient buffer space" (the suite
-  holds about 28 listeners at its peak and leaves none behind a passing test; nothing is
-  retried, in the engine or in a test), and one failure of `AnnouncedLengthTests` in the
+  holds about 28 listeners at its peak and leaves none behind a passing test), whose cause
+  is given below since 30 December 2026, and one failure of `AnnouncedLengthTests` in the
   handshake, which has no short wait. The output of every repeat is kept, so that the
   next one has a name and a message.
 - **What became of it (closed on 20 November 2026).** By the rule of the owner nothing
@@ -62,22 +64,28 @@
     none: bounds of one minute, timeouts of 30 s). Done: a soak of 500 runs of the
     replication tests of the engine, 244 tests a run, 250 runs in Debug and 250 in
     Release, four loops in parallel beside burners on every logical processor, the output
-    of every run kept. It did not appear. Closed as not reproduced in 500 runs under load;
-    nothing is retried anywhere.
+    of every run kept. It did not appear. Closed as not reproduced in 500 runs under load.
   - *A master that could not listen.* `ClosedFrameTests.Closed_that_is_not_valid_ends_the_connection_and_a_request_without_a_reply_in_IndeterminateOutcome`
     failed once in ten repeats in Release on the same day under the same load: the bind
     of the listening socket reported that the system lacked sufficient buffer space or a
-    queue was full. Ruled out: a leak of the tests (about 28 listeners at the peak of the
+    queue was full. Ruled out then: a leak of the tests (about 28 listeners at the peak of the
     suite, none left behind a passing test) and the range of ports (510 connections
-    against about 14,000 ports under the heaviest load). Suspected and not shown: a
-    shortage of the system as a whole (the commit charge stood at 59 of 72 GB under
-    load). It did not appear again in the soak. The helpers through which tests open a
-    listening master now report, when a socket error ends the open, the state of the
-    system: the socket error, the commit charge and its limit, the available memory, the
-    handles and threads of the process, and the listeners and connections of the machine
-    (`ListenFailure` and `SystemState` in `Moltaro.Lattice.TestSupport`). It is diagnosis
-    only and nothing is retried, so that a recurrence explains itself. Closed as a
-    shortage of the system under load, instrumented.
+    against about 14,000 ports under the heaviest load). It did not appear again in the soak.
+    The cause of this error was shown on 30 December 2026, and it is no shortage. Windows
+    gives out the ports it chooses, for a bind to port 0 and for a connect without a port,
+    by one counter, from 49152 to 65534. When the counter comes to 65534 while a bound socket
+    of any process has that port, that one call fails with this error (10055,
+    `NoBufferSpaceAvailable`), and the next one gets 49152; an accepted connection whose
+    listener is gone does not cause it. Windows 11 and Windows Server 2025 do so, Windows
+    Server 2022 does not. The failure of 19 November fits it and was not itself examined
+    again. A master at port 0, a child that connects, the provider and the tests now ask
+    once more, at once (`RefusedPortTests`); a second refusal fails as before. The provider
+    does not when a host name has several addresses and the last one fails with another
+    error: Npgsql reports only that one. The helpers through which tests open a listening
+    master report, when a socket error ends the open, the state of the system: the socket
+    error, the commit charge and its limit, the available memory, the handles and threads of
+    the process, and the listeners and connections of the machine (`ListenFailure` and
+    `SystemState` in `Moltaro.Lattice.TestSupport`).
   - *A forwarded write the child did not apply in ten seconds.* `CancellationTests.Write_the_sender_has_not_taken_is_withdrawn_by_its_cancellation_and_never_executed`
     failed once in five repeats in Release on 19 November 2026, on the engine of `main`
     (the test and the engine unchanged by the change above), while another agent was

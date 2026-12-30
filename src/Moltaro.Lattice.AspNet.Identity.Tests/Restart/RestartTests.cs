@@ -1,6 +1,7 @@
 using Moltaro.Lattice.AspNet.Identity.Tests.Users;
 using Moltaro.Lattice.PostgreSql;
 using Moltaro.Lattice.TestSupport.Lanes;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.AspNet.Identity.Tests.Restart;
@@ -61,7 +62,7 @@ public sealed class RestartTests
     private static async Task DropAsync(string schemaName)
     {
         await using var connection = new NpgsqlConnection(PostgreSqlLane.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var drop = new NpgsqlCommand($"DROP SCHEMA IF EXISTS {schemaName} CASCADE", connection);
         await drop.ExecuteNonQueryAsync();
     }

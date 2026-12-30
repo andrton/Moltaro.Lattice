@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
@@ -97,7 +98,7 @@ internal sealed class WitnessProvider(
     private async Task<bool> IsStoredAsync(LatticeOperationId[] ids)
     {
         await using var connection = new NpgsqlConnection(direct);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var find = new NpgsqlCommand($"SELECT EXISTS (SELECT FROM {schema}.receipts WHERE operation_id = ANY($1))", connection);
         find.Parameters.AddWithValue(ids.Select(id => id.ToString()).ToArray());
         return await find.ExecuteScalarAsync() is true;
@@ -107,7 +108,7 @@ internal sealed class WitnessProvider(
     private async Task<Dictionary<string, string>> ReadBaseAsync()
     {
         await using var connection = new NpgsqlConnection(direct);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var read = new NpgsqlCommand($"""
             SELECT 'position', concat(sequence, ' ', md5(state)) FROM {schema}.base_position
             UNION ALL SELECT root_id::text, md5(data) FROM {schema}.base

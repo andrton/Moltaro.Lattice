@@ -65,7 +65,7 @@ public sealed class OpenTimeoutTests
     public async Task Child_whose_master_accepts_it_and_then_sends_nothing_fails_with_Unavailable_when_its_OpenTimeout_passes_and_holds_nothing()
     {
         using var silent = new TcpListener(LoopbackAddresses.Next(), 0);
-        silent.Start();
+        SystemPort.Ask(silent.Start);
         var address = new Uri($"lattice://{silent.LocalEndpoint}");
         var allocator = new CountingNativeAllocator();
         var child = EngineDatabase.Create(ReplicationNodes.ChildOptions(address, OpenTimeout), new EngineTestInputs { Allocator = allocator });
@@ -85,7 +85,7 @@ public sealed class OpenTimeoutTests
     public async Task Child_whose_every_connection_is_reset_keeps_trying_and_fails_with_Unavailable_when_its_OpenTimeout_passes()
     {
         using var resetting = new TcpListener(LoopbackAddresses.Next(), 0);
-        resetting.Start();
+        SystemPort.Ask(resetting.Start);
         var address = new Uri($"lattice://{resetting.LocalEndpoint}");
         using var ending = new CancellationTokenSource();
         var attempts = 0;

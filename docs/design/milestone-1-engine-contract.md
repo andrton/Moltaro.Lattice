@@ -932,7 +932,10 @@ the master there, and `localhost` can resolve to `::1` on a system without IPv6;
 no address of the machine fails the open. Any other failure fails it too, with
 `InvalidConfiguration`, the address and the reason of the system. For port 0 the system
 chooses the port at the first address bound; when another program has it at one of the
-addresses, the master closes what it opened and chooses again, ten choices in all. `0.0.0.0`
+addresses, the master closes what it opened and chooses again, ten choices in all. Windows 11
+and Windows Server 2025 refuse the one bind that meets the end of their ports while a socket has
+the last of them, with the error of a system out of buffers: the master asks once more, at once,
+which is none of the ten choices, and so does a child whose connect is refused in that way. `0.0.0.0`
 is every IPv4 address and `[::]` every address of both families. `ListenUri` reports the host
 as given with the port: the master cannot know which of its addresses a child reaches. The
 sockets are exclusive (`ExclusiveAddressUse`), as they always are on Linux: Windows would

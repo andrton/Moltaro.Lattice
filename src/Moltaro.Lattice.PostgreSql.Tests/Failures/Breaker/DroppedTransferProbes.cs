@@ -2,6 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
 
@@ -127,7 +128,7 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
     private async Task<long> CountAsync(string table)
     {
         await using var connection = new Npgsql.NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var count = new Npgsql.NpgsqlCommand($"SELECT count(*) FROM {table}", connection);
         return (long)(await count.ExecuteScalarAsync())!;
     }

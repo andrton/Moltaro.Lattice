@@ -1,5 +1,6 @@
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -149,7 +150,7 @@ public sealed class FailedOpenProbes(PostgreSqlDatabase database) : IClassFixtur
     private async Task<NpgsqlConnection> HoldCommitsOfOpensAsync(string store)
     {
         var gate = new NpgsqlConnection(database.ConnectionString);
-        await gate.OpenAsync();
+        await SystemPort.AskAsync(() => gate.OpenAsync());
         await using var hold = new NpgsqlCommand($"""
             CREATE FUNCTION {store}.pause() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
@@ -179,7 +180,7 @@ public sealed class FailedOpenProbes(PostgreSqlDatabase database) : IClassFixtur
     private async Task<string> StoredLeadershipsAsync(string store)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var command = new NpgsqlCommand($"""
             SELECT (SELECT number FROM {store}.leadership) || ' ' || (SELECT control::text FROM {store}.control) || ' ' ||
                 (SELECT string_agg('|' || start_sequence || ':' || number, '' ORDER BY start_sequence) FROM {store}.leaderships)
@@ -190,7 +191,7 @@ public sealed class FailedOpenProbes(PostgreSqlDatabase database) : IClassFixtur
     private async Task ExecuteAsync(string sql)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync();
     }

@@ -1,5 +1,6 @@
 using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -78,7 +79,7 @@ public sealed class CancelledCallerTests(PostgreSqlDatabase database) : IClassFi
     private async Task<NpgsqlConnection> LockReceiptsAsync(string store)
     {
         var holder = new NpgsqlConnection(database.ConnectionString);
-        await holder.OpenAsync();
+        await SystemPort.AskAsync(() => holder.OpenAsync());
         await using var take = new NpgsqlCommand($"BEGIN; LOCK TABLE {store}.receipts IN ACCESS EXCLUSIVE MODE", holder);
         await take.ExecuteNonQueryAsync();
         return holder;
@@ -94,7 +95,7 @@ public sealed class CancelledCallerTests(PostgreSqlDatabase database) : IClassFi
     private async Task BlockedAsync(NpgsqlConnection holder, int backend)
     {
         await using var observer = new NpgsqlConnection(database.ConnectionString);
-        await observer.OpenAsync();
+        await SystemPort.AskAsync(() => observer.OpenAsync());
         await using var blocked = new NpgsqlCommand("SELECT $1 = ANY(pg_blocking_pids($2))", observer);
         blocked.Parameters.AddWithValue(holder.ProcessID);
         blocked.Parameters.AddWithValue(backend);

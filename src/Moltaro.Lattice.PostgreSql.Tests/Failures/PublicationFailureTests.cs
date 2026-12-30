@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -39,7 +40,7 @@ public sealed class PublicationFailureTests(PostgreSqlDatabase database) : IClas
         // The checkpoint never saved the write it could not publish.
         await using (var connection = new NpgsqlConnection(database.ConnectionString))
         {
-            await connection.OpenAsync();
+            await SystemPort.AskAsync(() => connection.OpenAsync());
             await using var saved = new NpgsqlCommand("""
                 SELECT (SELECT sequence FROM unpublished.base_position), (SELECT count(*) FROM unpublished.base),
                     (SELECT count(*) FROM unpublished.journal WHERE operation_id = $1)

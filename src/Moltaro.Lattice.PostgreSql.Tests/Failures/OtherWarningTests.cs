@@ -1,4 +1,5 @@
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -13,7 +14,7 @@ public sealed class OtherWarningTests(PostgreSqlDatabase database) : IClassFixtu
     {
         const string Store = "other_warning";
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await ProviderWrites.InSessionAsync(database.Provider(Store), async (session, token) =>
         {
             await using var warn = new NpgsqlCommand($"""

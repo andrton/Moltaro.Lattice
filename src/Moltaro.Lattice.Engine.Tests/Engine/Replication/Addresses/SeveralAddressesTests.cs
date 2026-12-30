@@ -72,7 +72,7 @@ public sealed class SeveralAddressesTests
         var bound = LoopbackAddresses.Next();
         var second = LoopbackAddresses.Next();
         using var other = new TcpListener(second, 0);
-        other.Start();
+        SystemPort.Ask(other.Start);
         var port = ((IPEndPoint)other.LocalEndpoint).Port;
         var allocator = new CountingNativeAllocator();
         await using var master = EngineDatabase.Create(Options(port), Resolving([absent ? Absent : bound, second], allocator));

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.Progress.Blobs;
 
@@ -287,7 +288,7 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
     private async Task ExpectBaseAsync(string store, int bytes)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await SystemPort.AskAsync(() => connection.OpenAsync(TestContext.Current.CancellationToken));
         await using var command = new NpgsqlCommand(
             $"SELECT (SELECT sequence FROM {store}.base_position)::bigint, (SELECT coalesce(sum(length(data)), 0) FROM {store}.base)::bigint",
             connection);
