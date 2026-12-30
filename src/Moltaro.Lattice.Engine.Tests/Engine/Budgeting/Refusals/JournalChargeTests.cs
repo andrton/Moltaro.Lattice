@@ -5,6 +5,7 @@ using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication.Load;
@@ -92,6 +93,7 @@ public sealed class JournalChargeTests
         Assert.Equal(position, master.Position);
         Assert.Equal(journal, provider.Journal.Count);
         Assert.Equal(0, master.Counters.QueuedWrites);
+        await Settled.WaitAsync(master, nodes.Child);
         Assert.True(master.Budget.Charged <= charged, "The refused write left a charge in the budget.");
     }
 

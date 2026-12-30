@@ -7,8 +7,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory;
 
 // A child releases the request of a forwarded write when its send ends, which may come after the reply has
 // completed the call (docs/design/milestone-1-engine-contract.md, "Delivery evidence"), and sends its next Applied
-// only after that release. A reading of the child's memory at rest therefore waits until the nodes have settled
-// (Settled).
+// only after that release. A reading of the child's memory at rest waits for the end of that send itself, which Settled
+// asks for: a refused write has no next Applied.
 public sealed class ForwardedRequestReleaseTests
 {
     // The send of the request is held once its bytes have left the socket, and the next Applied before it is sent.
