@@ -21,7 +21,7 @@ internal sealed class PatternedInserts
     {
         var piece = Next(data);
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(piece).AsTask().WaitAsync(Bound);
-        await child.WaitForPositionAsync(written.Position, Bound);
+        await child.WaitForPositionAsync(written.Position, Bound).AsTask().WaitAsync(Bound);
         await Settled.WaitAsync(master, child);
 
         Assert.True(piece.Data.AsSpan().SequenceEqual(child.Set<PieceSchema.Piece>().Get(piece.Id)?.Data), $"The data of the piece {piece.Id} differs on the child.");

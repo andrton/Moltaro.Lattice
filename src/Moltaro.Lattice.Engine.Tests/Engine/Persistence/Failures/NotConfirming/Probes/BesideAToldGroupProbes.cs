@@ -27,7 +27,7 @@ public sealed class BesideAToldGroupProbes
             await pieces.InsertAsync(PieceSchema.Patterned(key, 1_000)).AsTask().WaitAsync(Bound);
         }
 
-        await master.CheckpointAsync();
+        await master.CheckpointAsync().WaitAsync(Bound);
         await pieces.ReplaceAsync(PieceSchema.Patterned(4, 2_000)).AsTask().WaitAsync(Bound);
         _store.LoseStandby(reaches);
         using var batch = master.CreateWriteBatch();

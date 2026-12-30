@@ -58,7 +58,7 @@ public sealed class ReconnectLoopTests
 
         link.Refusing = false;
         await ResumedAsync(child, link);
-        await InsertAsync(child, 2);
+        await InsertAsync(child, 2).WaitAsync(Bound);
         await waiting.WaitAsync(Bound);
     }
 

@@ -26,7 +26,7 @@ public sealed class RequestsAfterAReturnTests
         await using var link = ReturningLink.Start(master.ListenUri!);
         await using var child = await OpenChildAsync(link, ReturningByItself());
         var pieces = child.Set<PieceSchema.Piece>();
-        var early = await InsertAsync(child, 2);
+        var early = await InsertAsync(child, 2).WaitAsync(Bound);
 
         link.Cut(refusing: true);
         await MasterServesAsync(master, 0);
@@ -38,7 +38,7 @@ public sealed class RequestsAfterAReturnTests
         link.Refusing = false;
         await ResumedAsync(child, link);
 
-        Assert.True((await InsertAsync(child, 3)).Changed);
+        Assert.True((await InsertAsync(child, 3).WaitAsync(Bound)).Changed);
         Assert.True((await pieces.ReplaceAsync(PieceSchema.Of(3, 20)).AsTask().WaitAsync(Bound)).Changed);
         Assert.True((await pieces.UpsertAsync(PieceSchema.Of(4, 8)).AsTask().WaitAsync(Bound)).Changed);
         Assert.True((await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound)).Changed);

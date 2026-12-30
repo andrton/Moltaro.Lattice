@@ -19,7 +19,7 @@ public sealed class EndOfWindowTests
     {
         await using var master = await _store.OpenAsync(listens: true);
         await using var child = await _store.OpenChildAsync(master);
-        var stored = await Upsert(master, 1, name: 8);
+        var stored = await Upsert(master, 1, name: 8).WaitAsync(Bound);
         await child.WaitForPositionAsync(stored.Position, Bound).AsTask().WaitAsync(Bound);
 
         _store.LoseStandby(reaches);
@@ -47,7 +47,7 @@ public sealed class EndOfWindowTests
     public async Task A_write_of_which_nothing_was_sent_is_refused_at_the_end_of_the_window_and_everything_it_took_is_given_back()
     {
         await using var master = await _store.OpenAsync();
-        await Upsert(master, 1, name: 4);
+        await Upsert(master, 1, name: 4).WaitAsync(Bound);
         await master.Set<PieceSchema.Piece>().DeleteAsync(1L).AsTask().WaitAsync(Bound);
         var charged = master.Drained(() => master.Budget.Charged);
 
@@ -96,9 +96,9 @@ public sealed class EndOfWindowTests
     public async Task The_removal_of_expired_receipts_ends_with_the_window_and_is_made_when_the_master_does_it_again()
     {
         await using var master = await _store.OpenAsync();
-        var old = await Upsert(master, 1, name: 4);
+        var old = await Upsert(master, 1, name: 4).WaitAsync(Bound);
         _store.Time.Advance(new LatticeDatabaseOptions().OperationRetention + (3 * WriteCoordinator.GenerationDuration));
-        var recent = await Upsert(master, 2, name: 4);
+        var recent = await Upsert(master, 2, name: 4).WaitAsync(Bound);
         var removing = _store.Provider.Removing!;
         _store.Provider.Removing = (generation, token) =>
         {
