@@ -169,7 +169,7 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
             throw;
         }
 
-        var reported = await Record.ExceptionAsync(() => called.WaitAsync(TestWait.Bound));
+        var reported = await Eventually.EndsAsync(called);
         await using var writing = new NpgsqlCommand($"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = {backend} AND state = 'active')", gate);
         await Eventually.HoldsAsync(async limit => await writing.ExecuteScalarAsync(limit) is false, "The server did not end the commit.");
         return reported;

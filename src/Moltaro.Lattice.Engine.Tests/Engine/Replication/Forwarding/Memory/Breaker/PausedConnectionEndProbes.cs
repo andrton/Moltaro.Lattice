@@ -71,7 +71,7 @@ public sealed class PausedConnectionEndProbes
             attempts = nodes.PieceAttempts.Count;
         }
 
-        await Record.ExceptionAsync(() => writing.WaitAsync(Bound));
+        await Eventually.EndsAsync(writing);
 
         Assert.True(heartbeats == 0, $"The master still held the connection paused on a piece {Prompt} after the {end}, with no clock moved; it ended: {ended}, at heartbeat {heartbeats} of the master.");
         Assert.Equal(attempts, nodes.PieceAttempts.Count);

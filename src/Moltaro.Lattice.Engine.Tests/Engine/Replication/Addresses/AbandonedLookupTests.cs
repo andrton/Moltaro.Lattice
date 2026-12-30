@@ -76,7 +76,7 @@ public sealed class AbandonedLookupTests
                 break;
         }
 
-        await Assert.ThrowsAnyAsync<Exception>(() => opening.WaitAsync(Bound));
+        Assert.NotNull(await Eventually.EndsAsync(opening));
         await closing.WaitAsync(Bound);
         Assert.False(lookup.Task.IsCompleted);
         lookup.SetException(new InvalidOperationException(Failure));

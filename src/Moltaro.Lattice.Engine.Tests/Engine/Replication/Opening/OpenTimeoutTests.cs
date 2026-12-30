@@ -103,7 +103,7 @@ public sealed class OpenTimeoutTests
 
         var exception = await Assert.ThrowsAsync<LatticeException>(() => child.OpenAsync().AsTask().WaitAsync(Bound));
         await ending.CancelAsync();
-        await Record.ExceptionAsync(() => resets.WaitAsync(Bound));
+        await Eventually.EndsAsync(resets);
 
         Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
         Assert.True(waited.Elapsed >= OpenTimeout - Tolerance, $"The open failed after {waited.Elapsed}, before its timeout of {OpenTimeout}.");

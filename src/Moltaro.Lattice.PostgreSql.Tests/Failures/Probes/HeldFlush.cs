@@ -60,7 +60,7 @@ internal sealed class HeldFlush : IAsyncDisposable
         {
             await ExecuteAsync(_observer, $"SELECT pg_terminate_backend({_holder.ProcessID})");
             await SignalAsync($"kill -CONT {_holder.ProcessID}");
-            await Record.ExceptionAsync(() => _commits.WaitAsync(TestWait.Bound));
+            await Eventually.EndsAsync(_commits);
         }
 
         await _holder.DisposeAsync();

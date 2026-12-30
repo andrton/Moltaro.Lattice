@@ -63,8 +63,9 @@ internal sealed class PairRun(int seed)
         });
         await _over.CancelAsync();
         var ended = await Record.ExceptionAsync(() => Task.WhenAll(running).WaitAsync(2 * TestWait.Bound));
-        await CloseAsync(_master);
-        Assert.True(failure is null && ended is null, $"The run did not come to its end: {failure}\n{ended}\n{string.Join("\n", _broken)}");
+        var closed = await Record.ExceptionAsync(() => CloseAsync(_master));
+        Assert.True(failure is null && ended is null && closed is null,
+            $"The run did not come to its end: {failure}\n{ended}\n{closed}\n{string.Join("\n", _broken)}");
         await VerifyAsync();
         Assert.True(_broken.IsEmpty, string.Join("\n", _broken));
     }
@@ -305,7 +306,7 @@ internal sealed class PairRun(int seed)
     {
         if (master is not null)
         {
-            await Record.ExceptionAsync(() => master.CloseAsync().AsTask().WaitAsync(TestWait.Bound));
+            await Eventually.EndsAsync(master.CloseAsync().AsTask());
         }
     }
 

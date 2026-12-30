@@ -39,7 +39,8 @@ public sealed class PublicStatePrecedenceTests
         {
             notification.Release();
             link.Release();
-            await Record.ExceptionAsync(() => opening.WaitAsync(Bound));
         }
+
+        await Eventually.EndsAsync(opening);
     }
 }
