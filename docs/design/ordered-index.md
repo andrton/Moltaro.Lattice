@@ -1015,8 +1015,9 @@ So the set owns its memory and holds no pointer to an arena block.
 **The places.** An open-addressing table with linear probing: a power of two of places, 16 at
 first, at most three quarters of them taken, doubled when a key would take more. A key goes to
 the place the low bits of its hash give, or on to the next places while they are taken. The
-hash is the one of the primary index, which a step takes from the entry of the index it
-found, so a step hashes no key. A growth of the table hashes the integer and Guid keys again,
+hash is the one of the primary index: an enumeration takes it from the entry of that index it
+found and hashes no key, while a search meets an entity through another index and hashes the
+key its root stores, for every match once it remembers any. A growth of the table hashes the integer and Guid keys again,
 by the function of the index, and finds the hash of any other key in its place. A hash only
 names candidates; the keys are compared, part by part and by the comparison of each text.
 

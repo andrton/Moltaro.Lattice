@@ -118,7 +118,13 @@ The rest of this review, with its live entries, is in the [backlog](refactoring.
 
 ## After S33 and S34A
 
-The rest of this review, with its live entries, is in the [backlog](refactoring.md#after-s33-and-s34a).
+Architectural review of the whole engine at `fc96c847`, 18 December 2026. Paths are in
+`src/Moltaro.Lattice.Engine/Engine`. Sound on inspection: the folders of Writes,
+Persistence and Locks depend in one direction, and `LockBudget`, `ForwardedAttemptGroup`
+and `LockReplies` stand where that direction puts them. One sender orders a child's
+writes and lock requests. The registration cutoff holds. The two ways of waiting for
+earlier uncertain writes differ on purpose (A08, A09 of [S34A](epic-1/sprints/s34a.md)).
+`LoadTurn` and `LoadTurns` are the hardest part to follow and are sound.
 
 - **B1, done in [S33FR](epic-1/sprints/s33fr.md#record), `002329af` and `332b3cb6`.** The write coordinator's logic is split rightly: one lock, one
   `Hold`, one state machine of `PendingWrite`, `MemoryRefusal` its only separate owner.
@@ -138,6 +144,10 @@ The rest of this review, with its live entries, is in the [backlog](refactoring.
   sequence from the clock, as the durable commit does: its own counter `_next` always
   equals the clock's sequence plus one, since one group is in flight under the lock
   ([Q90](open-questions-answered.md#q90-should-the-held-memoryonly-completion-stay-a-test-seam)).
+- **B2, done in [S25Q](epic-1/sprints/s25q.md), part 2.** How an enumeration returns each
+  entity once is written only in the 71-line head of `Entities/ReturnedKeys.cs`. S25Q
+  extends that guarantee; it moves the text into the
+  [ordered index](../design/ordered-index.md) and cuts the heads it touches.
 - **B3, done in [S33R](epic-1/sprints/s33r.md#record), `23383bb3`.** `Locks/ChildLockConnection` and `Locks/MasterLockConnection` take
   a nullable budget, which S24B removed from the engine; four cost tests of locks build
   the master connection without one, a path the product never runs. The budget becomes

@@ -7,19 +7,10 @@ using Moltaro.Lattice.TestSupport.Enumeration;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 
-// A lazy search, Find, lets go of what it remembers once it is over (docs/decisions/queries.md, Q07.3.5,
-// released on completion, disposal or error; docs/design/ordered-index.md, "How a range is walked": the keys
-// it returned and the entries it stands at, its WalkProgress): at its end, when it is disposed, when a read
-// limit fails it, ReadTime as well as ReadMemory, and at its step after the close or after the database
-// faulted, since every later step fails the same way before it would read any of it. So an application that
-// keeps the enumerable after that keeps only the object of the search. The test walks the 50 entities of a
-// key of ByNumber of Counted (IndexSchema), takes a weak reference to what the search remembers once it has
-// returned two of them, ends the search one of the six ways, and collects the garbage while it holds the
-// enumerable: what the search remembered is collected. The database faults at a write whose publication a
-// fault point of the engine fails (EngineDatabase.ArmFault, BeforePublication). ReadTime is spent inside a
-// step held at a root it takes, through the switch of the engine (EngineDatabase.ArmReadSwitch), for longer
-// than the limit of ReadTimes; that step still returns its entity, and the next one fails. A search by a set of values
-// (MatchesByValues) lets go of its values as well.
+// A lazy search lets go of what it remembers, a search by a set of its bound values too, once it is over: at its end, on
+// Dispose, or at a step refused for good (docs/design/ordered-index.md, "How a range is walked" and "A set of values"). An
+// application that keeps the finished search then keeps its object and the key it was given, with the values of a set,
+// which a second enumeration needs. The test holds the search and weak references to what it remembered.
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class LazySearchLetGoTests
 {
@@ -69,6 +60,7 @@ public sealed class LazySearchLetGoTests
                 walk.Dispose();
                 break;
             case "failed with ReadTime":
+                // Held at a root it takes for longer than the limit, that step still returns its entity; the next one fails.
                 database.ArmReadSwitch(_ => Thread.Sleep(ReadTimes.BeyondTheLimit));
                 Assert.True(walk.MoveNext());
                 ExpectLimit(LatticeLimitEnum.ReadTime, Record.Exception(() => walk.MoveNext()));

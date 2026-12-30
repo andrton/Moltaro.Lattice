@@ -2,11 +2,10 @@ using System.Runtime.CompilerServices;
 
 namespace Moltaro.Lattice.Tests.Indexes.ValueBinding;
 
-// A key and a bound are small values (IndexKey), and a value that keeps the type of a null makes neither
-// larger: the type of a null lies in the padding of the value. The sizes are those of a 64-bit process: a
-// value of a key is 32 bytes, its bits, a reference, its type and the type of a null; a bound one value
-// and whether it is inclusive; a key four values, two optional bounds, their count and whether a factory
-// made it.
+// A key and a bound are small values (IndexKey), in a 64-bit process. A value of a key is 32 bytes: its bits, a reference,
+// its type and the type a null was given as, which lies in the padding. A bound is one value and whether it is inclusive. A
+// key is four values, two optional bounds, their count, whether a factory made it and whether one of its values is a set,
+// two flags that lie in the padding.
 public sealed class KeySizeTests
 {
     [Fact]
