@@ -18,7 +18,7 @@ public sealed class OneAnswerTests
     public async Task A_write_a_child_forwarded_gets_one_reply_also_when_its_group_is_settled_later(bool reaches)
     {
         await using var master = await _store.OpenAsync(MarkedRoot.Schema, listens: true);
-        await master.Set("Marked").InsertAsync(MarkedRoot.RecordOf(master.Set("Marked").EntityType, "code"));
+        await master.Set("Marked").InsertAsync(MarkedRoot.RecordOf(master.Set("Marked").EntityType, "code")).AsTask().WaitAsync(Bound);
         using var peer = await LoadedPeer.ConnectAsync(master);
         var before = LoadedPeer.RevisionOfCode(master);
 

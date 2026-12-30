@@ -51,7 +51,7 @@ public sealed class HeldGenerationTests
             PeerSilenceTimeout = SilenceTimeout,
             SynchronizationTimeout = Bound,
         }, new EngineTestInputs { SilenceTime = receiving });
-        await child.WaitForPositionAsync(first.Position, Bound);
+        await child.WaitForPositionAsync(first.Position, Bound).AsTask().WaitAsync(Bound);
         await AwaitReceiveAsync(receiving);
         await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The connection never went idle.");
         operation.Advance(Half);

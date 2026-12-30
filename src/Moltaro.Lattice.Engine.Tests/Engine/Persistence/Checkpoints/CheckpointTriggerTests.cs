@@ -34,7 +34,7 @@ public sealed class CheckpointTriggerTests
             await master.OpenAsync().AsTask().WaitAsync(Bound);
             var armed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             time.OnNextTimer(armed.SetResult);
-            await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+            await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
 
             // The worker waits for the age of the change it was woken for.
             await armed.Task.WaitAsync(Bound);

@@ -20,7 +20,7 @@ public sealed class ImpatientChildTests
     {
         var delivery = new ControlledTime();
         await using var master = await _store.OpenAsync(listens: true);
-        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
         await using var link = ReturningLink.Start(master.ListenUri!);
         await using var child = await _store.OpenChildAsync(master, link.Address, SlowPeer, delivery);
         var pieces = child.Set<PieceSchema.Piece>();

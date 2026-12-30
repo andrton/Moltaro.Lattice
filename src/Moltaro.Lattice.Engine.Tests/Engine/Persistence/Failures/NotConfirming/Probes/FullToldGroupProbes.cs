@@ -27,7 +27,7 @@ public sealed class FullToldGroupProbes
         var pieces = master.Set<PieceSchema.Piece>();
         for (var key = 1; key <= CommitGroup.MaxOperations; key++)
         {
-            await pieces.InsertAsync(PieceSchema.Of(key, 8));
+            await pieces.InsertAsync(PieceSchema.Of(key, 8)).AsTask().WaitAsync(Bound);
         }
 
         for (var round = 1; round <= Rounds; round++)
@@ -76,7 +76,7 @@ public sealed class FullToldGroupProbes
         }
 
         var last = await pieces.UpsertAsync(PieceSchema.Of(1, 5)).AsTask().WaitAsync(Bound);
-        await child.WaitForPositionAsync(last.Position, Bound);
+        await child.WaitForPositionAsync(last.Position, Bound).AsTask().WaitAsync(Bound);
         Assert.Equal((ulong)_store.Provider.Journal.Count, last.Position.Sequence);
         Assert.Equal(Described(master), Described(child));
     }

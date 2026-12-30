@@ -260,9 +260,8 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
-    // As Stall, for the connection opened last that the server has answered. A client of another test can reach the
-    // port after it, as a child does that dials the port its master freed; it speaks no PostgreSQL, and the server
-    // ends its connection without an answer.
+    // As Stall, for the connection opened last that the server has answered: a client that speaks no PostgreSQL can
+    // connect after it, and the server ends such a connection without an answer.
     public void StallLast()
     {
         lock (_gate)

@@ -48,8 +48,8 @@ public sealed class LeavesAgainProbes
         await using var master = await _store.OpenAsync(listens: true, interval: Interval);
         await using var child = await _store.OpenChildAsync(master);
         var pieces = master.Set<PieceSchema.Piece>();
-        var original = await pieces.InsertAsync(PieceSchema.Of(1, 8));
-        await pieces.InsertAsync(PieceSchema.Of(5, 8));
+        var original = await pieces.InsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
+        await pieces.InsertAsync(PieceSchema.Of(5, 8)).AsTask().WaitAsync(Bound);
         var generation = child.Forwarder!.Generation;
 
         // The refusal of a duplicate key, and beside it a replace through the child.
@@ -109,17 +109,17 @@ public sealed class LeavesAgainProbes
         Assert.Equal(_store.Provider.Journal.Count, _store.Provider.Journal.Select(entry => entry.OperationId).Distinct().Count());
         Assert.Equal((ulong)_store.Provider.Journal.Count, last.Position.Sequence);
         Assert.DoesNotContain(original.OperationId, _store.Provider.Receipts.Keys);
-        await child.WaitForPositionAsync(last.Position, Bound);
+        await child.WaitForPositionAsync(last.Position, Bound).AsTask().WaitAsync(Bound);
         foreach (var node in new[] { master, child })
         {
             ExpectContent(node, refusalsOnly);
         }
 
-        await child.CloseAsync();
-        await master.CloseAsync();
+        await child.CloseAsync().AsTask().WaitAsync(Bound);
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
         await using var reopened = await _store.OpenAsync();
         ExpectContent(reopened, refusalsOnly);
-        Assert.Equal(LatticeOperationStateEnum.Expired, (await reopened.GetOperationStatusAsync(refusedId)).State);
+        Assert.Equal(LatticeOperationStateEnum.Expired, (await reopened.GetOperationStatusAsync(refusedId).AsTask().WaitAsync(Bound)).State);
     }
 
     // A call that is refused at the end of a window, or told that its outcome is unknown, is made again.

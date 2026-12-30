@@ -39,13 +39,13 @@ public sealed class RequestsAfterAReturnTests
         await ResumedAsync(child, link);
 
         Assert.True((await InsertAsync(child, 3)).Changed);
-        Assert.True((await pieces.ReplaceAsync(PieceSchema.Of(3, 20))).Changed);
-        Assert.True((await pieces.UpsertAsync(PieceSchema.Of(4, 8))).Changed);
-        Assert.True((await pieces.DeleteAsync(1L)).Changed);
+        Assert.True((await pieces.ReplaceAsync(PieceSchema.Of(3, 20)).AsTask().WaitAsync(Bound)).Changed);
+        Assert.True((await pieces.UpsertAsync(PieceSchema.Of(4, 8)).AsTask().WaitAsync(Bound)).Changed);
+        Assert.True((await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound)).Changed);
         var batch = child.CreateWriteBatch();
         batch.Insert(PieceSchema.Of(5, 8));
         batch.Replace(PieceSchema.Of(4, 30));
-        var last = await batch.CommitAsync();
+        var last = await batch.CommitAsync().AsTask().WaitAsync(Bound);
         Assert.Equal(master.Position, last.Position);
         Assert.Equal([2, 3, 4, 5], KeysOf(child));
         Assert.Equal((20, 30), (pieces.Get(3L)!.Name.Length, pieces.Get(4L)!.Name.Length));

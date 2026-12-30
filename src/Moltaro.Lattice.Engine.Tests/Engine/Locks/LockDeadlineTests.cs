@@ -20,7 +20,7 @@ public sealed class LockDeadlineTests
         var time = new ControlledTime();
         await using var master = await OpenAsync(time);
         var locks = master.Locks;
-        var holder = await locks.AcquireExclusiveAsync(Name);
+        var holder = await locks.AcquireExclusiveAsync(Name).AsTask().WaitAsync(Bound);
         using var cancel = new CancellationTokenSource();
         var required = locks.AcquireSharedAsync(Name, DefaultWait, cancel.Token).AsTask();
         var optional = locks.TryAcquireSharedAsync(Name, DefaultWait, cancel.Token).AsTask();
@@ -57,7 +57,7 @@ public sealed class LockDeadlineTests
         var time = new ControlledTime();
         await using var master = await OpenAsync(time);
         var locks = master.Locks;
-        await using var holder = await locks.AcquireExclusiveAsync(Name);
+        await using var holder = await locks.AcquireExclusiveAsync(Name).AsTask().WaitAsync(Bound);
 
         var immediate = shared ? locks.TryAcquireSharedAsync(Name) : locks.TryAcquireExclusiveAsync(Name);
         Assert.Null(await immediate.AsTask().WaitAsync(Bound));
@@ -109,7 +109,7 @@ public sealed class LockDeadlineTests
         var time = new ControlledTime();
         await using var master = await OpenAsync(time);
         var locks = master.Locks;
-        var holder = await locks.AcquireExclusiveAsync(Name);
+        var holder = await locks.AcquireExclusiveAsync(Name).AsTask().WaitAsync(Bound);
         var reader = locks.AcquireSharedAsync(Name).AsTask();
         Assert.False(reader.IsCompleted);
         var late = time.QueueNotification();
@@ -140,7 +140,7 @@ public sealed class LockDeadlineTests
         var time = new ControlledTime();
         await using var master = await OpenAsync(time);
         var locks = master.Locks;
-        var holder = await locks.AcquireSharedAsync(Name);
+        var holder = await locks.AcquireSharedAsync(Name).AsTask().WaitAsync(Bound);
         var late = locks.TryAcquireExclusiveAsync(Name, Tick).AsTask();
         var live = locks.AcquireExclusiveAsync(Name).AsTask();
         Assert.False(late.IsCompleted);
@@ -158,7 +158,7 @@ public sealed class LockDeadlineTests
     {
         await using var master = await OpenAsync(new ControlledTime());
         var locks = master.Locks;
-        var reader = await locks.AcquireSharedAsync(Name);
+        var reader = await locks.AcquireSharedAsync(Name).AsTask().WaitAsync(Bound);
         using var cancel = new CancellationTokenSource();
         var writer = locks.TryAcquireExclusiveAsync(Name, DefaultWait, cancel.Token).AsTask();
         var next = locks.AcquireExclusiveAsync(Name).AsTask();

@@ -82,7 +82,7 @@ public sealed class LockBudgetTests
             }
             else
             {
-                await (await call).DisposeAsync();
+                await (await call).DisposeAsync().AsTask().WaitAsync(Bound);
             }
         }
 
@@ -110,7 +110,7 @@ public sealed class LockBudgetTests
         });
         await using var child = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         await Settled.WaitAsync(master, child);
-        await using var owner = await master.Locks.AcquireExclusiveAsync(Team);
+        await using var owner = await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var idle = master.Budget.Charged;
         using var sample = new CancellationTokenSource();
         var waiting = await QueueAsync(child, clock, cancellationToken: sample.Token);
@@ -159,7 +159,7 @@ public sealed class LockBudgetTests
         await WaitForAcknowledgementAsync(nodes.Master);
         await using (var holder = await OpenChildAsync(nodes.Master.ListenUri!, new EngineTestInputs { Time = new StillTime() }))
         {
-            await using var owner = await holder.Locks.AcquireExclusiveAsync(Team);
+            await using var owner = await holder.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
             try
             {
                 var original = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask();

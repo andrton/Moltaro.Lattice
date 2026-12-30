@@ -96,7 +96,7 @@ public sealed class EndsBeforeReadyTests
         Assert.Equal(2, nodes.Loads);
         await Eventually.HoldsAsync(() => nodes.Signs.Time.LiveTimers == 1, () => $"The child that follows its master has {nodes.Signs.Time.LiveTimers} timers of its signs of life.");
         Pieces.ExpectSameAt(nodes.Master, nodes.Child);
-        await nodes.Child.CloseAsync();
+        await nodes.Child.CloseAsync().AsTask().WaitAsync(Bound);
         ExpectNothingLeft(nodes);
     }
 
@@ -114,7 +114,7 @@ public sealed class EndsBeforeReadyTests
 
         await Eventually.HoldsAsync(() => nodes.Child.State == LatticeDatabaseStateEnum.Faulted, () => $"The child is not Faulted: {Returning.Describe(nodes.Child)}.");
         await Eventually.HoldsAsync(() => nodes.Signs.Time.LiveTimers == 0, "The child still gives signs of life after its fault.");
-        await nodes.Child.CloseAsync();
+        await nodes.Child.CloseAsync().AsTask().WaitAsync(Bound);
         ExpectNothingLeft(nodes);
     }
 
@@ -136,7 +136,7 @@ public sealed class EndsBeforeReadyTests
         nodes.Link.Refusing = false;
         await nodes.BackWithOneLoadAsync();
         await Eventually.HoldsAsync(() => nodes.Signs.Time.LiveTimers == 1, () => $"The child that follows its master has {nodes.Signs.Time.LiveTimers} timers of its signs of life.");
-        await nodes.Child.CloseAsync();
+        await nodes.Child.CloseAsync().AsTask().WaitAsync(Bound);
         ExpectNothingLeft(nodes);
     }
 
@@ -172,7 +172,7 @@ public sealed class EndsBeforeReadyTests
         {
             await nodes.FollowsAsync();
             Assert.Equal(2, nodes.Loads);
-            await nodes.Child.CloseAsync();
+            await nodes.Child.CloseAsync().AsTask().WaitAsync(Bound);
         }
         else
         {

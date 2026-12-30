@@ -11,7 +11,7 @@ public sealed class LockCancellationAllocationTests
     public async Task Cancelling_queued_requests_does_not_allocate_per_outstanding_write_on_each_cancel()
     {
         await using var master = await OpenAsync(new ControlledTime());
-        await using var blocker = await master.Locks.AcquireExclusiveAsync("team");
+        await using var blocker = await master.Locks.AcquireExclusiveAsync("team").AsTask().WaitAsync(Bound);
         var connection = Connect(master);
         ulong last = 0;
         await CancelQueuedAsync();

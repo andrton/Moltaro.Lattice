@@ -321,7 +321,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     {
         if (Child is not null)
         {
-            await Child.DisposeAsync();
+            await Child.DisposeAsync().AsTask().WaitAsync(Bound);
         }
 
         if (_relay is not null)
@@ -331,7 +331,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
 
         if (Master is not null)
         {
-            await Master.DisposeAsync();
+            await Master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 

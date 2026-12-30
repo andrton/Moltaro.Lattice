@@ -186,7 +186,7 @@ public sealed class ChildDeleteReserveProbes
         batch.Insert(RecordOf(nodes.Master.Set("Composite"), length, 1));
         batch.Insert(RecordOf(nodes.Master.Set("Composite"), length + 1, 1));
         var stored = await batch.CommitAsync().AsTask().WaitAsync(Bound);
-        await nodes.Child.WaitForPositionAsync(stored.Position, Bound);
+        await nodes.Child.WaitForPositionAsync(stored.Position, Bound).AsTask().WaitAsync(Bound);
 
         // LoadRoom reads the child's charge at rest. The child's sender releases the request of a delete when its send
         // ends, which may come after the reply.
@@ -262,7 +262,7 @@ public sealed class ChildDeleteReserveProbes
 
     private static async Task ExpectAtRestAsync(BreakerNodes nodes)
     {
-        await nodes.Child.WaitForPositionAsync(nodes.Master.Position, Bound);
+        await nodes.Child.WaitForPositionAsync(nodes.Master.Position, Bound).AsTask().WaitAsync(Bound);
         await Settled.WaitAsync(nodes.Master, nodes.Child);
         nodes.Child.ResetBudgetPeak();
         ExpectAtRest(nodes.Child, nodes.ChildAllocator);

@@ -28,9 +28,9 @@ public sealed class HeldRotationProbes
             PersistenceRecoveryTimeout = TimeSpan.FromMinutes(5),
         }, new EngineTestInputs { OperationTime = operation, SilenceTime = sending, DisableBackgroundMaintenance = true });
         await ListenFailure.ExplainAsync(master.OpenAsync().AsTask().WaitAsync(Bound));
-        var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+        var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         await using var following = await IdleLink.OpenAsync(master, DefaultTimeout);
-        await following.Child.WaitForPositionAsync(first.Position, Bound);
+        await following.Child.WaitForPositionAsync(first.Position, Bound).AsTask().WaitAsync(Bound);
 
         // The next commit is the rotation the write makes before it takes an ID; the store holds it.
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -66,8 +66,8 @@ public sealed class HeldRotationProbes
 
             answer.TrySetResult();
             var second = await writing.WaitAsync(Bound);
-            await loaded.Child.WaitForPositionAsync(second.Position, Bound);
-            await following.Child.WaitForPositionAsync(second.Position, Bound);
+            await loaded.Child.WaitForPositionAsync(second.Position, Bound).AsTask().WaitAsync(Bound);
+            await following.Child.WaitForPositionAsync(second.Position, Bound).AsTask().WaitAsync(Bound);
             Assert.True(second.OperationId.Generation > first.OperationId.Generation);
         }
         finally

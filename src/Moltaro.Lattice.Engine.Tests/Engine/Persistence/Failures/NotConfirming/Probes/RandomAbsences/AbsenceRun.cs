@@ -165,7 +165,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
         ExpectState(_master, state, "the master");
         foreach (var child in new[] { _child, _returning })
         {
-            await child.WaitForPositionAsync(_master.Position, Bound);
+            await child.WaitForPositionAsync(_master.Position, Bound).AsTask().WaitAsync(Bound);
             ExpectState(child, state, "a child");
         }
 
@@ -174,7 +174,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
         ExpectState(reopened, state, "a master opened after the run");
         foreach (var (id, position) in positions)
         {
-            var status = await reopened.GetOperationStatusAsync(id);
+            var status = await reopened.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound);
             if (status.State != LatticeOperationStateEnum.Expired)
             {
                 Assert.True(status.Result?.Position.Sequence == position, $"After a reopen the status of a write is {status.State}: {written[id]}. {Describe()}");
@@ -261,7 +261,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
         {
             if (node is not null)
             {
-                await node.DisposeAsync();
+                await node.DisposeAsync().AsTask().WaitAsync(Bound);
             }
         }
 
@@ -272,7 +272,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
 
         if (_master is not null)
         {
-            await _master.DisposeAsync();
+            await _master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 

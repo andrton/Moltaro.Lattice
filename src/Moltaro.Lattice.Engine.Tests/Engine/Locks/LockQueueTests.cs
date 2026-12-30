@@ -15,8 +15,8 @@ public sealed class LockQueueTests
     {
         await using var master = await OpenAsync(new ControlledTime());
         var locks = master.Locks;
-        var first = await locks.AcquireSharedAsync(Team);
-        var second = await locks.AcquireSharedAsync(Team);
+        var first = await locks.AcquireSharedAsync(Team).AsTask().WaitAsync(Bound);
+        var second = await locks.AcquireSharedAsync(Team).AsTask().WaitAsync(Bound);
         var editor = locks.AcquireExclusiveAsync(Team).AsTask();
         var left = locks.AcquireSharedAsync(Team).AsTask();
         var right = locks.TryAcquireSharedAsync(Team, Bound).AsTask();
@@ -59,7 +59,7 @@ public sealed class LockQueueTests
         using var front = new CancellationTokenSource();
         using var middle = new CancellationTokenSource();
 
-        await using var first = await locks.AcquireSharedAsync(Team);
+        await using var first = await locks.AcquireSharedAsync(Team).AsTask().WaitAsync(Bound);
         var editor = locks.TryAcquireExclusiveAsync(Team, interval * 2, front.Token).AsTask();
         var left = locks.AcquireSharedAsync(Team).AsTask();
         var next = locks.TryAcquireExclusiveAsync(Team, interval, middle.Token).AsTask();
@@ -106,7 +106,7 @@ public sealed class LockQueueTests
         var locks = master.Locks;
         async Task ReadAsync()
         {
-            await using var read = await locks.AcquireSharedAsync(Team);
+            await using var read = await locks.AcquireSharedAsync(Team).AsTask().WaitAsync(Bound);
             await Task.Yield();
             if (await locks.TryAcquireExclusiveAsync(Team) is null)
             {
@@ -117,9 +117,9 @@ public sealed class LockQueueTests
         }
 
         await ReadAsync();
-        var first = await locks.AcquireSharedAsync(Team);
+        var first = await locks.AcquireSharedAsync(Team).AsTask().WaitAsync(Bound);
         var lost = first.LockLostToken;
-        var second = await locks.AcquireSharedAsync(Team);
+        var second = await locks.AcquireSharedAsync(Team).AsTask().WaitAsync(Bound);
         var writer = locks.AcquireExclusiveAsync(Team).AsTask();
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task ReleaseAsync()
@@ -147,8 +147,8 @@ public sealed class LockQueueTests
     {
         await using var master = await OpenAsync(new ControlledTime());
         var locks = master.Locks;
-        var holder = await locks.AcquireExclusiveAsync(Team);
-        var other = await locks.AcquireSharedAsync("other");
+        var holder = await locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
+        var other = await locks.AcquireSharedAsync("other").AsTask().WaitAsync(Bound);
         var firstLost = holder.LockLostToken;
         var otherLost = other.LockLostToken;
         var waiting = locks.TryAcquireSharedAsync(Team, Bound).AsTask();
@@ -192,13 +192,13 @@ public sealed class LockQueueTests
         await using var master = await OpenAsync(time);
         var locks = master.Locks;
         var baseline = time.LiveTimers;
-        var held = await locks.AcquireExclusiveAsync(Team);
+        var held = await locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var blocked = locks.AcquireSharedAsync(Team).AsTask();
 
         for (var index = 0; index < 64; index++)
         {
             var name = $"turn:{index}";
-            var editing = await locks.AcquireExclusiveAsync(name);
+            var editing = await locks.AcquireExclusiveAsync(name).AsTask().WaitAsync(Bound);
             var attempt = locks.TryAcquireSharedAsync(name, TimeSpan.FromMilliseconds(1)).AsTask();
             time.Advance(TimeSpan.FromMilliseconds(1));
             time.DeliverDueTimers();
@@ -220,7 +220,7 @@ public sealed class LockQueueTests
     {
         await using var master = await OpenAsync(new ControlledTime());
         var locks = master.Locks;
-        var holder = await locks.AcquireExclusiveAsync(Team);
+        var holder = await locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         using var callback = new HeldEngineCallback();
         using var registration = holder.LockLostToken.Register(callback.Hold);
         var closing = Task.Run(async () => await master.CloseAsync());

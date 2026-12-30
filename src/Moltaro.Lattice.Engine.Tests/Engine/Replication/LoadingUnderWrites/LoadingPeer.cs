@@ -57,10 +57,10 @@ internal sealed class LoadingPeer : IAsyncDisposable
                 BeforeMasterSend = beforeSend,
             });
             nodes._handshake = await Handshake.RecordSettledAsync(nodes.Master);
-            await Pieces.InsertAsync(nodes.Master, 1, BasePieces, dataBytes: 16);
+            await Pieces.InsertAsync(nodes.Master, 1, BasePieces, dataBytes: 16).WaitAsync(TestWait.Bound);
             if (largeBase)
             {
-                await Pieces.InsertAsync(nodes.Master, 1 + BasePieces, 8, dataBytes: 1024 * 1024);
+                await Pieces.InsertAsync(nodes.Master, 1 + BasePieces, 8, dataBytes: 1024 * 1024).WaitAsync(TestWait.Bound);
             }
 
             nodes.Loaded = nodes.Master.Position;
@@ -159,7 +159,7 @@ internal sealed class LoadingPeer : IAsyncDisposable
 
         if (Master is not null)
         {
-            await Master.DisposeAsync();
+            await Master.DisposeAsync().AsTask().WaitAsync(TestWait.Bound);
         }
     }
 

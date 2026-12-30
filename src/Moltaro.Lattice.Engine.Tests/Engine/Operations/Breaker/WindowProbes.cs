@@ -44,7 +44,7 @@ public sealed class WindowProbes
         Assert.NotEqual(third.Generation, (await pieces.DeleteAsync(3L).AsTask().WaitAsync(Bound)).OperationId.Generation);
         if (ticks < 0)
         {
-            Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(unused)).State);
+            Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(unused).AsTask().WaitAsync(Bound)).State);
             Assert.Equal(unused, (await pieces.DeleteAsync(2L, unused).AsTask().WaitAsync(Bound)).OperationId);
             if (durable)
             {
@@ -106,7 +106,7 @@ public sealed class WindowProbes
             time.AdjustUtc(-Retention / 2);
             if (reopen)
             {
-                await master.DisposeAsync();
+                await master.DisposeAsync().AsTask().WaitAsync(Bound);
                 master = await OpenAsync(durable, provider, time, Retention);
             }
 
@@ -119,7 +119,7 @@ public sealed class WindowProbes
         }
         finally
         {
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 }

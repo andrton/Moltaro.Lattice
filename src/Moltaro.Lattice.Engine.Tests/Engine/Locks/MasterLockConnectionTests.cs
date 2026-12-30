@@ -83,7 +83,7 @@ public sealed class MasterLockConnectionTests
     {
         await using var master = await OpenAsync(new ControlledTime());
         var old = Connect(master);
-        await using var local = await master.Locks.AcquireSharedAsync("team");
+        await using var local = await master.Locks.AcquireSharedAsync("team").AsTask().WaitAsync(Bound);
         var waiting = old.AcceptAsync(Acquire(1, timeout: Bound)).AsTask();
         var later = master.Locks.AcquireSharedAsync("team").AsTask();
         Assert.False(later.IsCompleted);
@@ -132,7 +132,7 @@ public sealed class MasterLockConnectionTests
         await using var master = await OpenAsync(new ControlledTime());
         var connection = Connect(master);
         var child = new LockPeer(master.Position.History);
-        var local = await master.Locks.AcquireExclusiveAsync("team");
+        var local = await master.Locks.AcquireExclusiveAsync("team").AsTask().WaitAsync(Bound);
         var pending = child.Request(mode: mode, timeout: Bound);
         var grant = connection.AcceptAsync(await child.NextAsync()).AsTask();
         Assert.False(grant.IsCompleted);
@@ -172,7 +172,7 @@ public sealed class MasterLockConnectionTests
         await using var master = await OpenAsync(time);
         var connection = Connect(master);
         var child = new LockPeer(master.Position.History);
-        var local = await master.Locks.AcquireExclusiveAsync("team");
+        var local = await master.Locks.AcquireExclusiveAsync("team").AsTask().WaitAsync(Bound);
         var timeout = TimeSpan.FromSeconds(2);
         var tick = TimeSpan.FromTicks(1);
         var pending = child.Request(mode: mode, timeout: timeout, tryOnly: tryOnly);
@@ -216,7 +216,7 @@ public sealed class MasterLockConnectionTests
         await using var master = await OpenAsync(time);
         var connection = Connect(master);
         var child = new LockPeer(master.Position.History);
-        var local = await master.Locks.AcquireExclusiveAsync("team");
+        var local = await master.Locks.AcquireExclusiveAsync("team").AsTask().WaitAsync(Bound);
         var limit = TimeSpan.FromSeconds(2);
         var pending = child.Request(timeout: limit, tryOnly: true);
         var waiting = connection.AcceptAsync(await child.NextAsync()).AsTask();

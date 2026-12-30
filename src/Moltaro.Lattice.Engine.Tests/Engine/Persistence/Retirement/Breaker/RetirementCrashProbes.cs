@@ -193,22 +193,22 @@ public sealed class RetirementCrashProbes
         LatticeWriteResult first;
         await using (var master = await OpenAsync(provider, time, retention: Retention))
         {
-            first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+            first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(TestWait.Bound);
         }
 
         time.Advance(TimeSpan.FromSeconds(10));
         await using var reopened = await OpenAsync(provider, time, retention: longer);
         var pieces = reopened.Set<PieceSchema.Piece>();
-        var second = await pieces.InsertAsync(PieceSchema.Of(2, 4));
+        var second = await pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(TestWait.Bound);
         time.Advance(TimeSpan.FromMinutes(5));
-        await pieces.InsertAsync(PieceSchema.Of(3, 4));
+        await pieces.InsertAsync(PieceSchema.Of(3, 4)).AsTask().WaitAsync(TestWait.Bound);
 
         await reopened.RetireReceiptsAsync();
 
         Assert.False(provider.Receipts.ContainsKey(first.OperationId));
         Assert.True(provider.Receipts.ContainsKey(second.OperationId), "The receipt of a write promised ten minutes was removed after five.");
         var journaled = provider.Journal.Count;
-        var repeat = await pieces.InsertAsync(PieceSchema.Of(2, 4), second.OperationId);
+        var repeat = await pieces.InsertAsync(PieceSchema.Of(2, 4), second.OperationId).AsTask().WaitAsync(TestWait.Bound);
         Assert.Equal(second.Position, repeat.Position);
         Assert.Equal(journaled, provider.Journal.Count);
         Assert.Empty(guard.Violations);
@@ -228,13 +228,13 @@ public sealed class RetirementCrashProbes
         var pieces = master.Set<PieceSchema.Piece>();
         for (var write = 0; write < writes; write++)
         {
-            old.Add((await pieces.UpsertAsync(PieceSchema.Of(1, NameOf(write)))).OperationId);
+            old.Add((await pieces.UpsertAsync(PieceSchema.Of(1, NameOf(write))).AsTask().WaitAsync(TestWait.Bound)).OperationId);
         }
 
-        await pieces.DeleteAsync(1L);
+        await pieces.DeleteAsync(1L).AsTask().WaitAsync(TestWait.Bound);
         Assert.All(old, id => Assert.Equal(old[0].Generation, id.Generation));
         time.Advance(Expired);
-        var recent = await pieces.InsertAsync(PieceSchema.Of(2, 4));
+        var recent = await pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(TestWait.Bound);
         Assert.True(recent.OperationId.Generation > old[0].Generation + 1);
 
         await step(master, (old, recent));

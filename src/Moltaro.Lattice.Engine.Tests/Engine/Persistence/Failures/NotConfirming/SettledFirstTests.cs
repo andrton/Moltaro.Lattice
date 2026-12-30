@@ -28,7 +28,7 @@ public sealed class SettledFirstTests
     {
         await using var master = await _store.OpenAsync(interval: Interval);
         var pieces = master.Set<PieceSchema.Piece>();
-        var stored = await pieces.InsertAsync(PieceSchema.Of(1, 8));
+        var stored = await pieces.InsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
         _store.LoseStandby();
         var id = await _store.TellAsync(master, pieces.InsertAsync(PieceSchema.Of(refused ? 1 : 2, 4)).AsTask());
         var calls = _store.Provider.Calls.Count;
@@ -202,7 +202,7 @@ public sealed class SettledFirstTests
 
         var again = await _store.DriveToResultAsync(child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask());
         Assert.NotEqual(id, again.OperationId);
-        await child.WaitForPositionAsync(again.Position, Bound);
+        await child.WaitForPositionAsync(again.Position, Bound).AsTask().WaitAsync(Bound);
         await ExpectAsync(stored + 1, name: 4);
         Assert.Contains("never executed", refused.Message, StringComparison.Ordinal);
         Assert.Contains("again as a new write", refused.Message, StringComparison.Ordinal);
@@ -212,7 +212,7 @@ public sealed class SettledFirstTests
         {
             Assert.Equal(writes, _store.Provider.Journal.Count);
             Expect("master", master, writes, name);
-            await child.WaitForPositionAsync(master.Position, Bound);
+            await child.WaitForPositionAsync(master.Position, Bound).AsTask().WaitAsync(Bound);
             Expect("child", child, writes, name);
         }
 

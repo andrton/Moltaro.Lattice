@@ -48,7 +48,7 @@ internal static class UnlistedDeleteMaster
         }
         catch
         {
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(Bound);
             throw;
         }
     }

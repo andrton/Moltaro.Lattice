@@ -18,6 +18,8 @@ defaults:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # A test that never ends costs this long, not the six hours GitHub gives a job.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -39,6 +41,8 @@ jobs:
   # The same default lane on Windows.
   windows:
     runs-on: windows-latest
+    # A test that never ends costs this long, not the six hours GitHub gives a job.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -49,6 +53,8 @@ jobs:
 
   postgresql:
     runs-on: ubuntu-latest
+    # A test that never ends costs this long, not the six hours GitHub gives a job.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -76,6 +82,8 @@ jobs:
   # jobs do not show is a finding about the engine first and about the test second.
   arm64:
     runs-on: ubuntu-24.04-arm
+    # A test that never ends costs this long, not the six hours GitHub gives a job.
+    timeout-minutes: 45
     # The lane of the ordering stress: x64 keeps stores in their order, so a defect of the order of
     # stores of the engine shows only on hardware that orders them weakly.
     env:

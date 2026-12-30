@@ -31,7 +31,7 @@ public sealed class CheckpointFailureTests
         Assert.Equal(0, master.GetLocalStatus().CheckpointFailures);
         var pieces = master.Set<PieceSchema.Piece>();
 
-        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         await Eventually.HoldsAsync(() => master.GetLocalStatus().CheckpointFailures == 1,
             "The failed checkpoint did not show in the status.");
 
@@ -39,7 +39,7 @@ public sealed class CheckpointFailureTests
         // 100 ms; the deadline of an attempt, five seconds by default, is due later.
         var pause = TimeSpan.FromMilliseconds(100);
         await Eventually.HoldsAsync(() => time.HasTimerDueIn(pause), "The checkpoint did not pause before its next attempt.");
-        Assert.Equal(2UL, (await pieces.InsertAsync(PieceSchema.Of(2, 4))).Position.Sequence);
+        Assert.Equal(2UL, (await pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(Bound)).Position.Sequence);
         time.Advance(pause);
         time.DeliverDueTimers();
         await Eventually.HoldsAsync(() => master.GetLocalStatus().CheckpointFailures == 2,

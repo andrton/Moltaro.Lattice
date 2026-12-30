@@ -74,7 +74,7 @@ public sealed class MaintenanceFailureTests
             await using var relay = FrameRelay.Start(master.ListenUri!);
             await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
             await trial.PrepareAsync(master, master);
-            await child.WaitForPositionAsync(master.Position, Bound);
+            await child.WaitForPositionAsync(master.Position, Bound).AsTask().WaitAsync(Bound);
             var published = master.Position;
             var clock = master.Parts!.Clock;
             var pieces = master.Set<PieceSchema.Piece>();

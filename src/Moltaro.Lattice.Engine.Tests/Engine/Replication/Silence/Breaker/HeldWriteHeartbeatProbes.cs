@@ -142,7 +142,7 @@ public sealed class HeldWriteHeartbeatProbes
         {
             letLoadGo.TrySetResult();
             loaded ??= await loading.WaitAsync(Bound);
-            await loaded.DisposeAsync();
+            await loaded.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 
@@ -334,12 +334,12 @@ public sealed class HeldWriteHeartbeatProbes
 
             if (Late is not null)
             {
-                await Late.DisposeAsync();
+                await Late.DisposeAsync().AsTask().WaitAsync(Bound);
             }
 
             await Link.DisposeAsync();
 
-            await Master.DisposeAsync();
+            await Master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 }

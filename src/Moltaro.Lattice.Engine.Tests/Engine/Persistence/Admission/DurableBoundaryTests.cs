@@ -32,13 +32,13 @@ public sealed class DurableBoundaryTests
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         Assert.Single(provider.Journal);
         Assert.False(provider.Receipts.ContainsKey(id));
-        await master.CloseAsync();
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
 
         provider.Committing = null;
         time.AdjustUtc(-closed);
         await using var reopened = await OpenAsync(provider, time);
-        Assert.Equal(LatticeOperationStateEnum.Unknown, (await reopened.GetOperationStatusAsync(id)).State);
-        var retry = await reopened.Set<PieceSchema.Piece>().InsertAsync(piece, id);
+        Assert.Equal(LatticeOperationStateEnum.Unknown, (await reopened.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
+        var retry = await reopened.Set<PieceSchema.Piece>().InsertAsync(piece, id).AsTask().WaitAsync(Bound);
         Assert.Equal(id, retry.OperationId);
         Assert.Equal(2, provider.Journal.Count);
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);

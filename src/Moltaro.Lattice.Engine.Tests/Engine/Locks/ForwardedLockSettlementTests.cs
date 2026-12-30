@@ -93,8 +93,8 @@ public sealed class ForwardedLockSettlementTests
         var storage = new HeldPersistence(holding: false);
         await using var master = await OpenAsync(new ControlledTime(), storage: storage);
         var pieces = master.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, 8));
-        await pieces.InsertAsync(PieceSchema.Of(2, 8));
+        await pieces.InsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
+        await pieces.InsertAsync(PieceSchema.Of(2, 8)).AsTask().WaitAsync(Bound);
         var before = master.Position;
         storage.Hold();
         try

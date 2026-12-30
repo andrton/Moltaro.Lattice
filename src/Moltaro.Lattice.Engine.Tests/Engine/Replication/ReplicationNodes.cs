@@ -103,8 +103,9 @@ internal static class ReplicationNodes
     }
 
     // The options of a child of the master at the address, with the default open timeout. Its waits for a
-    // position have the patience of a test (TestWait); a write it forwards still ends at the default
-    // SlowPeerTimeout, 30 s. A test that states what such a timeout does gives its own value.
+    // position have the patience of a test (TestWait), and a write it forwards ends at the default
+    // SlowPeerTimeout, 30 s. A test that states what such a timeout does gives its own value. On a clock of the
+    // test (EngineTestInputs.Time) none of them ends by itself, so the test bounds each call: WaitAsync(Bound).
     public static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
     {
         DatabaseName = TestOptions.DatabaseName,

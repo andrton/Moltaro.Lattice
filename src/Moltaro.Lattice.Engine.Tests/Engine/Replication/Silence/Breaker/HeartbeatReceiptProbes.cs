@@ -62,7 +62,7 @@ public sealed class HeartbeatReceiptProbes
         }
         finally
         {
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 

@@ -130,8 +130,8 @@ public sealed class DurableRetryTests
     {
         var provider = new ControlledProvider();
         await using var master = await OpenAsync(provider);
-        var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 7));
-        await master.CloseAsync();
+        var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 7)).AsTask().WaitAsync(Bound);
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
 
         var time = new ControlledTime();
         await using var next = await OpenAsync(provider, time);
@@ -145,7 +145,7 @@ public sealed class DurableRetryTests
 
         Assert.Single(provider.Journal);
         var pieces = next.Set<PieceSchema.Piece>();
-        Assert.Equal(future, (await pieces.ReplaceAsync(PieceSchema.Of(1, 9))).Position);
+        Assert.Equal(future, (await pieces.ReplaceAsync(PieceSchema.Of(1, 9)).AsTask().WaitAsync(Bound)).Position);
         await next.WaitForPositionAsync(future).AsTask().WaitAsync(Bound);
         Assert.Equal(9, pieces.Get(1L)!.Name.Length);
     }

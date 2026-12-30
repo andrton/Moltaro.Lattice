@@ -120,7 +120,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
         }
 
         var stored = await batch.CommitAsync().AsTask().WaitAsync(Bound);
-        await Child.WaitForPositionAsync(stored.Position, Bound);
+        await Child.WaitForPositionAsync(stored.Position, Bound).AsTask().WaitAsync(Bound);
     }
 
     // The master holds no connection: the one of its child has ended.
@@ -153,7 +153,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
     {
         if (Child is not null)
         {
-            await Child.DisposeAsync();
+            await Child.DisposeAsync().AsTask().WaitAsync(Bound);
         }
 
         if (_relay is not null)
@@ -163,7 +163,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
 
         if (Master is not null)
         {
-            await Master.DisposeAsync();
+            await Master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 

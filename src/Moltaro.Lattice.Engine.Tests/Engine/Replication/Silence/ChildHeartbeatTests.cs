@@ -183,7 +183,7 @@ public sealed class ChildHeartbeatTests
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
         Assert.NotEqual(change.Position, child.Position);
         stopped.Dispose();
-        await child.WaitForPositionAsync(change.Position, Bound);
+        await child.WaitForPositionAsync(change.Position, Bound).AsTask().WaitAsync(Bound);
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
     }
 

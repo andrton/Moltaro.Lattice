@@ -55,7 +55,7 @@ internal sealed class FailedReclamation : IDisposable
         batch.Insert(PieceSchema.Of(50, 8, data: 100_000));
         await batch.CommitAsync().AsTask().WaitAsync(Bound);
         var deletion = await master.Set<PieceSchema.Piece>().DeleteAsync(50L);
-        await node.WaitForPositionAsync(deletion.Position, Bound);
+        await node.WaitForPositionAsync(deletion.Position, Bound).AsTask().WaitAsync(Bound);
         _retired = await MaintenanceStep.RunAfterAdmissionAsync(node, parts =>
         {
             node.Epochs.Advance();

@@ -85,7 +85,7 @@ public sealed class RepeatTests
     public async Task A_repeat_whose_receipt_the_master_could_not_read_is_told_that_the_earlier_call_may_have_run_and_to_send_the_same_ID_again(bool throughAChild)
     {
         await using var nodes = await OpenAsync(throughAChild);
-        var original = await nodes.Master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+        var original = await nodes.Master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         _store.LoseStandby();
         _store.Disconnect();
 
@@ -136,7 +136,7 @@ public sealed class RepeatTests
     public async Task A_repeat_of_an_older_ID_that_waits_behind_a_told_write_is_told_that_the_earlier_call_may_have_run()
     {
         await using var master = await _store.OpenAsync();
-        var original = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+        var original = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         _store.LoseStandby();
         await _store.TellAsync(master, master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4)).AsTask());
 
@@ -272,7 +272,7 @@ public sealed class RepeatTests
         }
         catch
         {
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(Bound);
             throw;
         }
     }
@@ -288,10 +288,10 @@ public sealed class RepeatTests
         {
             if (child is not null)
             {
-                await child.DisposeAsync();
+                await child.DisposeAsync().AsTask().WaitAsync(Bound);
             }
 
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 }

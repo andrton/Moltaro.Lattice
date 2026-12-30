@@ -29,8 +29,8 @@ public sealed class EndWhileToldProbes
         await using (var master = await _store.OpenAsync(listens: true))
         await using (var child = await _store.OpenChildAsync(master))
         {
-            await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(9, 8));
-            var handle = await master.Locks.AcquireExclusiveAsync(Team);
+            await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(9, 8)).AsTask().WaitAsync(Bound);
+            var handle = await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
             _store.LoseStandby(reaches);
             id = await _store.TellAsync(master, master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask());
 
@@ -90,7 +90,7 @@ public sealed class EndWhileToldProbes
             await using (var master = await store.OpenAsync(listens: true))
             await using (var child = await store.OpenChildAsync(master))
             {
-                var handle = await child.Locks.AcquireExclusiveAsync(Team);
+                var handle = await child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
                 using var held = new HeldEngineCallback();
                 store.LoseStandbyAfterTheNextCommit(held);
                 var before = master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(9, 8)).AsTask();
@@ -135,7 +135,7 @@ public sealed class EndWhileToldProbes
             Assert.Equal(3, store.Provider.Journal.Count);
             Assert.Equal(1, store.Sends(ofChild));
             Assert.Equal(1, store.Sends(ofMaster));
-            Assert.Equal(LatticeOperationStateEnum.Committed, (await reopened.GetOperationStatusAsync(ofChild)).State);
+            Assert.Equal(LatticeOperationStateEnum.Committed, (await reopened.GetOperationStatusAsync(ofChild).AsTask().WaitAsync(Bound)).State);
         }
     }
 
@@ -238,7 +238,7 @@ public sealed class EndWhileToldProbes
         Assert.Equal(1, _store.Sends(id));
         Assert.Equal(reaches ? 4 : null, reopened.Set<PieceSchema.Piece>().Get(1L)?.Name.Length);
         Assert.Equal(_store.Provider.Journal.Count, reopened.Set<PieceSchema.Piece>().Enumerate().Count());
-        Assert.Equal(reaches ? LatticeOperationStateEnum.Committed : LatticeOperationStateEnum.Unknown, (await reopened.GetOperationStatusAsync(id)).State);
+        Assert.Equal(reaches ? LatticeOperationStateEnum.Committed : LatticeOperationStateEnum.Unknown, (await reopened.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
         await using var free = await reopened.Locks.TryAcquireExclusiveAsync(Team);
         Assert.NotNull(free);
         Assert.True((await reopened.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(4, 4)).AsTask().WaitAsync(Bound)).Changed);

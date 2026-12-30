@@ -101,10 +101,10 @@ public sealed class CloseDuringTurnWaitTests
 
             if (holder is not null)
             {
-                await holder.DisposeAsync();
+                await holder.DisposeAsync().AsTask().WaitAsync(Bound);
             }
 
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 }

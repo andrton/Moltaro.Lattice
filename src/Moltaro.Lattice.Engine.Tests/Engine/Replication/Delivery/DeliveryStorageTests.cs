@@ -51,7 +51,7 @@ public sealed class DeliveryStorageTests
         pause.Dispose();
         if (committed > 0)
         {
-            await child.WaitForPositionAsync(position, Bound);
+            await child.WaitForPositionAsync(position, Bound).AsTask().WaitAsync(Bound);
             Assert.NotNull(child.Set<PieceSchema.Piece>().Get((long)committed));
             await Eventually.HoldsAsync(() =>
             {

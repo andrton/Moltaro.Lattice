@@ -25,7 +25,7 @@ public sealed class HeartbeatsBesideWritesProbes(ITestOutputHelper output)
             for (var write = 0; write < Writes; write++)
             {
                 var data = random.Next(3) switch { 0 => 8, 1 => random.Next(20_000), _ => random.Next(400_000) };
-                await child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Patterned((writer * 1000) + write, data));
+                await child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Patterned((writer * 1000) + write, data)).AsTask().WaitAsync(Bound);
                 if (random.Next(2) == 0)
                 {
                     await Task.Delay(random.Next(20));

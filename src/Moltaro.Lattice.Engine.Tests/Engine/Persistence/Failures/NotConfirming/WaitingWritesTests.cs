@@ -49,7 +49,7 @@ public sealed class WaitingWritesTests
         Assert.Equal(4, pieces.Get(1L)!.Name.Length);
         for (var key = 2L; key <= 4; key++)
         {
-            Assert.Equal(key, (long)(await pieces.InsertAsync(PieceSchema.Of(key, 7))).Position.Sequence);
+            Assert.Equal(key, (long)(await pieces.InsertAsync(PieceSchema.Of(key, 7)).AsTask().WaitAsync(Bound)).Position.Sequence);
         }
 
         Assert.All(waiting, refused => Assert.Equal(0, _store.Sends(refused.Id)));
@@ -172,7 +172,7 @@ public sealed class WaitingWritesTests
     {
         await using var master = await _store.OpenAsync(fourSegments: true);
         var pieces = master.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         using var read = await HeldRead.StartAsync(master, () => pieces.Get(1L)?.Id);
 
         // The index grows under the read, which holds the tables it retires.
@@ -211,8 +211,8 @@ public sealed class WaitingWritesTests
     {
         await using var master = await _store.OpenAsync(fourSegments: true);
         var pieces = master.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, 4));
-        await pieces.InsertAsync(PieceSchema.Of(2, 4));
+        await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
+        await pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(Bound);
         using var held = LeaveAbout(master, UnitEstimate(1) - 8, out _);
         _store.LoseStandby();
         var told = pieces.DeleteAsync(1L).AsTask();

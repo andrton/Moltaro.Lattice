@@ -56,7 +56,7 @@ public sealed class OperationSubmittingTests
             Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => write.WaitAsync(Bound)));
             Assert.Null(master.Set<PieceSchema.Piece>().Get(Key));
             Assert.NotNull(seen);
-            Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(seen.Value.Id)).State);
+            Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(seen.Value.Id).AsTask().WaitAsync(Bound)).State);
             if (durable)
             {
                 Assert.False(provider.Receipts.ContainsKey(seen.Value.Id));

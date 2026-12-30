@@ -74,8 +74,7 @@ public sealed class DatabaseNameProbes
     }
 
     // A child of a flood dials billing's address until its open timeout ends, also after billing has closed and freed
-    // its port; a master that another test opens there under the name tests give their masters refuses it as billing
-    // does.
+    // its port. A master of another name that opens at that address refuses it as billing does.
     [Fact]
     public async Task A_child_of_a_flood_that_reaches_a_master_of_another_test_at_the_freed_port_is_refused()
     {

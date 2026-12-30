@@ -256,13 +256,13 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
     {
         if (!batch)
         {
-            await child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1000L + round, 8));
+            await child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1000L + round, 8)).AsTask().WaitAsync(Bound);
             return;
         }
 
         using var changes = child.CreateWriteBatch();
         changes.Insert(PieceSchema.Patterned(1000L + round, 90_000));
         changes.Insert(PieceSchema.Of(1_000_000L + round, 8));
-        await changes.CommitAsync();
+        await changes.CommitAsync().AsTask().WaitAsync(Bound);
     }
 }

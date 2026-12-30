@@ -24,7 +24,7 @@ public sealed class LockTimeoutBoundaryTests
             PositionWaitTime = applying,
             AfterMasterTimeout = _ => frozen.Hold(),
         });
-        var owner = await child.Locks.AcquireExclusiveAsync(Team);
+        var owner = await child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var lost = owner.LockLostToken;
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
         var arms = applying.ArmCount;

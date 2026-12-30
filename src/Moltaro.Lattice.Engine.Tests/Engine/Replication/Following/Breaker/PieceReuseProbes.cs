@@ -73,7 +73,7 @@ public sealed class PieceReuseProbes
         var kept = buffer.Pieces.Count;
         link.Release();
         var (_, ofSecond) = await inserting;
-        await child.WaitForPositionAsync(ofSecond.Position, Bound);
+        await child.WaitForPositionAsync(ofSecond.Position, Bound).AsTask().WaitAsync(Bound);
         ExpectSame(ofSecond.Piece, child);
 
         Assert.True(found!.Length > FourPieces,
@@ -113,7 +113,7 @@ public sealed class PieceReuseProbes
         });
         var buffer = child.Follower!.Assembler.Large;
         var earlier = await InsertAsync(master, Mebibyte);
-        await child.WaitForPositionAsync(earlier.Position, Bound);
+        await child.WaitForPositionAsync(earlier.Position, Bound).AsTask().WaitAsync(Bound);
         var kept = buffer.Pieces.ToArray();
         Volatile.Write(ref target, master.Position.Sequence + 1);
         link.Arm(master.Position.Sequence + 1, frames, bytes: 0);
@@ -126,7 +126,7 @@ public sealed class PieceReuseProbes
         var pieces = buffer.Pieces.Count;
         link.Release();
         var written = await inserting;
-        await child.WaitForPositionAsync(written.Position, Bound);
+        await child.WaitForPositionAsync(written.Position, Bound).AsTask().WaitAsync(Bound);
 
         Assert.Equal(link.EffectsBeforeStop, length);
         Assert.InRange(pieces, (int)((length + Piece - 1) / Piece), int.MaxValue);
@@ -181,7 +181,7 @@ public sealed class PieceReuseProbes
                 "No byte of the second transaction arrived while the first waited to be applied.");
         }
 
-        await child.WaitForPositionAsync(second.Position, Bound);
+        await child.WaitForPositionAsync(second.Position, Bound).AsTask().WaitAsync(Bound);
         ExpectSame(first.Piece, child);
         ExpectSame(second.Piece, child);
         await Settled.WaitAsync(master, child);

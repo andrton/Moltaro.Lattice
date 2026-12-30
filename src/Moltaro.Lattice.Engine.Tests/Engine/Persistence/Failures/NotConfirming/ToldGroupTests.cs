@@ -19,7 +19,7 @@ public sealed class ToldGroupTests
         var pieces = master.Set<PieceSchema.Piece>();
         for (var key = 1L; key <= 3; key++)
         {
-            await pieces.InsertAsync(PieceSchema.Of(key, 8));
+            await pieces.InsertAsync(PieceSchema.Of(key, 8)).AsTask().WaitAsync(Bound);
         }
 
         using var held = new HeldEngineCallback();
@@ -37,7 +37,7 @@ public sealed class ToldGroupTests
         var batchedId = _store.LastId;
         held.Release();
         Assert.Equal(4UL, (await before.WaitAsync(Bound)).Position.Sequence);
-        await child.WaitForPositionAsync((await before).Position, Bound);
+        await child.WaitForPositionAsync((await before).Position, Bound).AsTask().WaitAsync(Bound);
 
         await _store.DriveToFailureAsync(replaced, LatticeErrorEnum.IndeterminateOutcome, replacedId);
         await FailureAsync(deleted, LatticeErrorEnum.IndeterminateOutcome, deletedId);
@@ -51,7 +51,7 @@ public sealed class ToldGroupTests
         _store.ReturnStandby();
         var last = await _store.DriveToResultAsync(later);
         Assert.Equal(8UL, last.Position.Sequence);
-        await child.WaitForPositionAsync(last.Position, Bound);
+        await child.WaitForPositionAsync(last.Position, Bound).AsTask().WaitAsync(Bound);
         Assert.Equal([6, null, null, 4], Names(master));
         Assert.Equal([6, null, null, 4], Names(child));
         Assert.Equal(last.Position, master.Position);
@@ -60,7 +60,7 @@ public sealed class ToldGroupTests
         LatticeOperationId[] sent = [replacedId, deletedId, batchedId, laterId];
         for (var place = 0; place < sent.Length; place++)
         {
-            var status = await master.GetOperationStatusAsync(sent[place]);
+            var status = await master.GetOperationStatusAsync(sent[place]).AsTask().WaitAsync(Bound);
             Assert.Equal(LatticeOperationStateEnum.Committed, status.State);
             Assert.Equal(5UL + (ulong)place, status.Result?.Position.Sequence);
             Assert.Equal(1, _store.Sends(sent[place]));
@@ -121,8 +121,8 @@ public sealed class ToldGroupTests
     {
         await using var master = await _store.OpenAsync(UniqueSchema.Schema);
         var accounts = master.Set<UniqueSchema.Account>();
-        await accounts.InsertAsync(UniqueSchema.Of(1, "ann", data: 1_000));
-        await accounts.DeleteAsync(1L);
+        await accounts.InsertAsync(UniqueSchema.Of(1, "ann", data: 1_000)).AsTask().WaitAsync(Bound);
+        await accounts.DeleteAsync(1L).AsTask().WaitAsync(Bound);
         var charged = master.Drained(() => master.Budget.Charged);
 
         _store.LoseStandby(reaches: false);
@@ -159,7 +159,7 @@ public sealed class ToldGroupTests
         await using var master = await _store.OpenAsync();
         for (var key = 1; key <= Count; key++)
         {
-            await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(key, 8));
+            await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(key, 8)).AsTask().WaitAsync(Bound);
         }
 
         // Replaces of the same size: what the structures need for one such group they have after the first.
@@ -217,7 +217,7 @@ public sealed class ToldGroupTests
     {
         await using var master = await _store.OpenAsync();
         var pieces = master.Set<PieceSchema.Piece>();
-        var stored = await pieces.InsertAsync(PieceSchema.Of(1, 8));
+        var stored = await pieces.InsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
         _store.LoseStandby();
         var told = pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask();
         var id = _store.LastId;
@@ -229,7 +229,7 @@ public sealed class ToldGroupTests
         await _store.DriveToFailureAsync(waiting, LatticeErrorEnum.DuplicateKey, id);
         await FailureAsync(pieces.InsertAsync(PieceSchema.Of(1, 4), id).AsTask(), LatticeErrorEnum.DuplicateKey, id);
         Assert.Equal(1, _store.Sends(id));
-        Assert.Equal(LatticeOperationStateEnum.Rejected, (await master.GetOperationStatusAsync(id)).State);
+        Assert.Equal(LatticeOperationStateEnum.Rejected, (await master.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
         Assert.Equal(stored.Position, master.Position);
         Assert.Equal(8, pieces.Get(1L)?.Name.Length);
     }

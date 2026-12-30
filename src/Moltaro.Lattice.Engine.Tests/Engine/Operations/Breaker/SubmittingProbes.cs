@@ -129,7 +129,7 @@ public sealed class SubmittingProbes
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write.WaitAsync(Bound));
         Assert.Equal(before, master.Position);
         Assert.Null(pieces.Get(Key));
-        Assert.NotEqual(LatticeOperationStateEnum.Expired, (await master.GetOperationStatusAsync(seen)).State);
+        Assert.NotEqual(LatticeOperationStateEnum.Expired, (await master.GetOperationStatusAsync(seen).AsTask().WaitAsync(Bound)).State);
 
         var repeat = await pieces.InsertAsync(PieceSchema.Of(Key, 8), seen).AsTask().WaitAsync(Bound);
         Assert.Equal(seen, repeat.OperationId);

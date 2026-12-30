@@ -3,8 +3,10 @@ using Xunit;
 
 namespace Moltaro.Lattice.TestSupport.Concurrency;
 
-// Tests move monotonic time and deliver notifications separately. Change can rearm a
-// one-shot timer even after it has fired. The lock protects registrations and deadlines.
+// Tests move monotonic time and deliver notifications separately. A timer armed at or past
+// its due time therefore fires at the next delivery too, where the clock of the system fires
+// it at once: a test that has moved the time decides what happens before the notification.
+// Change can rearm a one-shot timer even after it has fired. The lock protects registrations and deadlines.
 // Run callbacks outside it so they can dispose the timer or take an engine lock.
 // Asynchronous disposal joins running callbacks before their owner releases
 // resources they use, just as a system timer does.
