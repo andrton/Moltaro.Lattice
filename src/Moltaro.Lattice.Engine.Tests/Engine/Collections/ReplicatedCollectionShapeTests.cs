@@ -437,10 +437,8 @@ public sealed class ReplicatedCollectionShapeTests(ITestOutputHelper output)
             await pauseMaster.EnteredAsync(onMaster);
             await pauseChild.EnteredAsync(onChild);
             var result = await update.CommitAsync(revision).AsTask().WaitAsync(Bound);
-            master.DrainRetired();
-            child.DrainRetired();
-            Assert.True(master.Counters.Arena.RetiredBytes > 0);
-            Assert.True(child.Counters.Arena.RetiredBytes > 0);
+            Assert.True(master.DrainedCounters().Arena.RetiredBytes > 0);
+            Assert.True(child.DrainedCounters().Arena.RetiredBytes > 0);
             return result;
         }
         finally

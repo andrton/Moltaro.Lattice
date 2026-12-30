@@ -123,8 +123,7 @@ public sealed class ToldGroupTests
         var accounts = master.Set<UniqueSchema.Account>();
         await accounts.InsertAsync(UniqueSchema.Of(1, "ann", data: 1_000));
         await accounts.DeleteAsync(1L);
-        master.DrainRetired();
-        var charged = master.Budget.Charged;
+        var charged = master.Drained(() => master.Budget.Charged);
 
         _store.LoseStandby(reaches: false);
         var told = accounts.InsertAsync(UniqueSchema.Of(1, "ann", data: 1_000)).AsTask();
@@ -136,8 +135,7 @@ public sealed class ToldGroupTests
         var repeat = accounts.InsertAsync(UniqueSchema.Of(1, "ann", data: 1_000), id).AsTask();
         _store.ReturnStandby();
         await _store.DriveToFailureAsync(repeat, LatticeErrorEnum.Unavailable, id);
-        master.DrainRetired();
-        Assert.Equal(charged, master.Budget.Charged);
+        Assert.Equal(charged, master.Drained(() => master.Budget.Charged));
         Assert.Equal(0, master.Counters.QueuedWrites);
         Assert.Empty(UniqueSchema.OwnersOf(accounts, "ann"));
         Assert.Equal(2UL, master.Position.Sequence);
@@ -166,8 +164,7 @@ public sealed class ToldGroupTests
 
         // Replaces of the same size: what the structures need for one such group they have after the first.
         await Task.WhenAll(await ReplaceTogetherAsync(master, count: 1)).WaitAsync(Bound);
-        master.DrainRetired();
-        var charged = master.Budget.Charged;
+        var charged = master.Drained(() => master.Budget.Charged);
 
         var told = await ReplaceTogetherAsync(master, count: 2, sending: () => _store.LoseStandby());
         var id = _store.LastId;
@@ -187,8 +184,7 @@ public sealed class ToldGroupTests
         Assert.All(Enumerable.Range(1, Count), key => Assert.Equal(2, master.Set<PieceSchema.Piece>().Get((long)key)?.Count));
 
         await Task.WhenAll(await ReplaceTogetherAsync(master, count: 3)).WaitAsync(Bound);
-        master.DrainRetired();
-        Assert.Equal(charged, master.Budget.Charged);
+        Assert.Equal(charged, master.Drained(() => master.Budget.Charged));
         Assert.Equal(1, _store.Sends(id));
     }
 

@@ -46,9 +46,7 @@ public sealed class PausedSearchTests
             await counted.ReplaceAsync(new IndexSchema.Counted { Id = id, Number = 7 });
         }
 
-        database.DrainRetired();
-
-        Assert.Equal(0, database.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, database.DrainedCounters().Arena.RetiredBytes);
 
         var rest = new List<long>();
 

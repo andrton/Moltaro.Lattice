@@ -41,9 +41,8 @@ public sealed class RefusedUniqueWriteTests
         // An accepted insert of a new value and its delete, for comparison.
         await accounts.InsertAsync(UniqueSchema.Of(5, new string('w', 100)));
         await accounts.DeleteAsync(5L);
-        database.DrainRetired();
 
-        Assert.Equal(prepared, database.Counters.Arena.PreparedBytes);
+        Assert.Equal(prepared, database.DrainedCounters().Arena.PreparedBytes);
 
         // The publication of the delete took the one leaf it copied from the pool, and the next
         // preparation tops the pool up (docs/design/ordered-index.md, "The standing reserve").

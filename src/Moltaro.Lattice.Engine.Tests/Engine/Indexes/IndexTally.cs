@@ -50,10 +50,10 @@ internal sealed class IndexTally(string encoding)
     public int BytesOf(string text) => TextTally.EncodingOf(encoding).GetByteCount(text);
 
     // The entries of every index of Ranked are those of the live entities, in the order of the index.
-    public void ExpectEntriesOf(EngineDatabase database)
-    {
-        database.DrainRetired();
+    public void ExpectEntriesOf(EngineDatabase database) => database.Drained(() => ExpectDrainedEntries(database));
 
+    private void ExpectDrainedEntries(EngineDatabase database)
+    {
         ExpectEntries(database, "Ranked", "ByNumber", _live.Values.Select(ranked => ((object?)ranked.Number, ranked.Id)), ByNumber);
         ExpectEntries(database, "Ranked", "ByLogin", _live.Values.Select(ranked => ((object?)ranked.Login, ranked.Id)), (left, right) => string.CompareOrdinal((string)left!, (string)right!));
         ExpectEntries(database, "Ranked", "ByRegion", _live.Values.Select(ranked => ((object?)ranked.Region, ranked.Id)), (left, right) => string.CompareOrdinal(CaseRule.ToUpper((string)left!), CaseRule.ToUpper((string)right!)));
@@ -61,10 +61,10 @@ internal sealed class IndexTally(string encoding)
 
     // The text table holds one entry for each text a root or a node of an index refers to, with the
     // references the rule of a block gives, and no other.
-    public void ExpectReferencesOf(EngineDatabase database)
-    {
-        database.DrainRetired();
+    public void ExpectReferencesOf(EngineDatabase database) => database.Drained(() => ExpectDrainedReferences(database));
 
+    private void ExpectDrainedReferences(EngineDatabase database)
+    {
         var expected = new Dictionary<string, long>(StringComparer.Ordinal);
 
         foreach (var ranked in _live.Values)
@@ -101,10 +101,10 @@ internal sealed class IndexTally(string encoding)
     // After a drain: nothing retired, nothing prepared beyond the reserve of the indexes, and the live
     // bytes and the class slack of the roots, of the text entries and of the nodes of every index of the
     // schema.
-    public void ExpectHeldBy(EngineDatabase database)
-    {
-        database.DrainRetired();
+    public void ExpectHeldBy(EngineDatabase database) => database.Drained(() => ExpectDrainedHeld(database));
 
+    private void ExpectDrainedHeld(EngineDatabase database)
+    {
         var held = StoredBytes.Zero;
         var texts = new HashSet<string>(StringComparer.Ordinal);
 

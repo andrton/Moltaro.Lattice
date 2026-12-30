@@ -27,7 +27,7 @@ public sealed class RetiredNodeTests
     [Fact]
     public async Task Nodes_replaced_under_a_held_read_are_retired_bytes_until_the_read_leaves_and_a_drain_then_frees_them()
     {
-        await using var database = await EngineMaster.OpenAsync(IndexSchema.Utf8);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(IndexSchema.Utf8);
         var counted = database.Set<IndexSchema.Counted>();
         await InsertAsync(database, counted);
 
@@ -35,17 +35,14 @@ public sealed class RetiredNodeTests
 
         await Task.Run(() => MoveAsync(counted, HeldWrites)).WaitAsync(Bound);
 
-        database.DrainRetired();
-        var retiredNodes = database.Counters.Arena.RetiredBytes - (HeldWrites * IndexSchema.CountedFixedSize);
+        var retiredNodes = database.DrainedCounters().Arena.RetiredBytes - (HeldWrites * IndexSchema.CountedFixedSize);
 
         Assert.True(retiredNodes >= HeldWrites * IndexSchema.NodeBytes, $"{HeldWrites} writes that moved keys retired {retiredNodes} bytes of nodes.");
         Assert.Equal(0, retiredNodes % IndexSchema.NodeBytes);
 
         await held.ReleaseAsync();
 
-        database.DrainRetired();
-
-        Assert.Equal(0, database.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, database.DrainedCounters().Arena.RetiredBytes);
         Assert.True(database.Counters.Arena.PreparedBytes <= IndexReserve.BytesOf(database, "Counted"), "The arena holds prepared bytes beyond the reserve of ByNumber.");
     }
 

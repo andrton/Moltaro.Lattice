@@ -80,8 +80,7 @@ public sealed class DurableInventoryTests
         }
 
         Assert.NotNull(master.UnlistedSince);
-        master.DrainRetired();
-        ExpectAtRest(master, allocator);
+        master.Drained(() => ExpectAtRest(master, allocator));
 
         provider.Reading = _ => throw new LatticeException(LatticeErrorEnum.Unavailable, "The store refused the read.");
         await Assert.ThrowsAsync<LatticeException>(() => master.CheckpointAsync().WaitAsync(Bound));
@@ -93,7 +92,6 @@ public sealed class DurableInventoryTests
 
         Assert.Null(master.UnlistedSince);
         Assert.Equal(Stored - 1030, provider.Base.Count);
-        master.DrainRetired();
-        ExpectAtRest(master, allocator);
+        master.Drained(() => ExpectAtRest(master, allocator));
     }
 }

@@ -112,18 +112,15 @@ public sealed class NativeOutOfMemoryInsideATreeTests
         var items = database.Set("Item");
 
         await items.InsertAsync(WideTreeSchema.ItemOf(items, 1, ["small"]));
-        database.DrainRetired();
 
-        var before = (database.Counters.Arena.LiveBytes, database.Counters.Arena.PreparedBytes);
+        var before = database.Drained(() => (database.Counters.Arena.LiveBytes, database.Counters.Arena.PreparedBytes));
         var tags = ManyTexts(818 * 100);
 
         allocator.FailNextAllocation = true;
 
         await Assert.ThrowsAsync<OutOfMemoryException>(() => items.InsertAsync(WideTreeSchema.ItemOf(items, 2, tags)).AsTask().WaitAsync(Bound));
 
-        database.DrainRetired();
-
-        Assert.Equal(before, (database.Counters.Arena.LiveBytes, database.Counters.Arena.PreparedBytes));
+        Assert.Equal(before, database.Drained(() => (database.Counters.Arena.LiveBytes, database.Counters.Arena.PreparedBytes)));
         OwnershipAudit.Expect(database);
     }
 

@@ -27,12 +27,8 @@ internal sealed class HeldState
     }
 
     // What the database holds now, once a drain has freed what no read holds.
-    public static HeldState Of(EngineDatabase database)
-    {
-        database.DrainRetired();
-
-        return new HeldState(database.Counters, TextsOf(database), NodesOf(database));
-    }
+    public static HeldState Of(EngineDatabase database) =>
+        database.Drained(() => new HeldState(database.Counters, TextsOf(database), NodesOf(database)));
 
     // The database holds again what it held when this was taken.
     public void ExpectHeldBy(EngineDatabase database)

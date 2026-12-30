@@ -91,8 +91,7 @@ public sealed class TextMetadataAllocationRefusalTests(ITestOutputHelper output)
 
             var deleted = await delete.CommitAsync();
             await node.WaitForPositionAsync(deleted.Position);
-            node.DrainRetired();
-            Assert.Equal(1, node.Counters.TextEntries);
+            Assert.Equal(1, node.DrainedCounters().TextEntries);
             Assert.False(Capacity(node).Migrating);
             Assert.True(node.Counters.TextTableBytes > fresh);
 

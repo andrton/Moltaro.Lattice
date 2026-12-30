@@ -135,8 +135,7 @@ public sealed class ForwardedRequestRefusalTests
                 await nodes.Child.WaitForPositionAsync(ready.Position, Bound);
 
                 // The premise: nothing is retired that a resolution could free.
-                nodes.Master.DrainRetired();
-                Assert.Equal(0, nodes.Master.Counters.RetiredIndexBytes);
+                Assert.Equal(0, nodes.Master.DrainedCounters().RetiredIndexBytes);
                 Assert.Equal(0, nodes.Master.Counters.Arena.RetiredBytes);
                 return nodes;
             }

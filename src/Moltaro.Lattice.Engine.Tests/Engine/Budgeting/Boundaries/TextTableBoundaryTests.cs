@@ -48,11 +48,9 @@ public sealed class TextTableBoundaryTests
             before = 0;
             for (var key = 1; key <= MostInserts && found is null; key++)
             {
-                control.DrainRetired();
-                var earlier = ExpectAtRest(control, witness);
+                var earlier = control.Drained(() => ExpectAtRest(control, witness));
                 await depots.InsertAsync(Depot(key));
-                control.DrainRetired();
-                var later = ExpectAtRest(control, witness);
+                var later = control.Drained(() => ExpectAtRest(control, witness));
                 var more = Added(later.Arrays, earlier.Arrays);
                 if (key > 2 && more.Count == 1 && Added(earlier.Arrays, later.Arrays).Count == 0)
                 {
@@ -78,8 +76,7 @@ public sealed class TextTableBoundaryTests
             await set.InsertAsync(Depot(key));
         }
 
-        node.DrainRetired();
-        Assert.Equal(before, ExpectAtRest(node, allocator).Charged);
+        Assert.Equal(before, node.Drained(() => ExpectAtRest(node, allocator)).Charged);
         using var hold = node.HoldBudgetBacking(HeldLength);
         var texts = node.Counters.TextEntries;
         var insert = set.InsertAsync(Depot(growing)).AsTask();
@@ -88,15 +85,13 @@ public sealed class TextTableBoundaryTests
             await RefusedAsync(insert, LatticeLimitEnum.Memory);
             Assert.Null(set.Get((long)growing));
             Assert.Equal(texts, node.Counters.TextEntries);
-            node.DrainRetired();
-            Assert.Equal(before + held, ExpectAtRest(node, allocator).Charged);
+            Assert.Equal(before + held, node.Drained(() => ExpectAtRest(node, allocator)).Charged);
         }
         else
         {
             await insert;
             Assert.Equal(Text(growing), set.Get((long)growing)?.Area);
-            node.DrainRetired();
-            Assert.Equal(before + held + ArrayBytes(added), ExpectAtRest(node, allocator).Charged);
+            Assert.Equal(before + held + ArrayBytes(added), node.Drained(() => ExpectAtRest(node, allocator)).Charged);
         }
     }
 

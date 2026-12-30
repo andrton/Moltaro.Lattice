@@ -13,6 +13,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes;
 // is freed before it is counted; the retired bytes then are the blocks of the root it replaced and the
 // nodes it replaced. The read is let go and what was retired drained afterwards. Retired nodes are not
 // prepared memory, so the count does not depend on how many nodes the pool of an index keeps.
+// The caller keeps the background maintenance off (EngineMaster.OpenWithoutMaintenanceAsync): what it moves under
+// the held read would be counted.
 internal static class RetiredNodes
 {
     // The nodes the write retires; the root it replaces is of the entity type given and holds inline the

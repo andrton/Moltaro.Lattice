@@ -128,8 +128,7 @@ public sealed class PreparedInsertsTests
 
             var live = Existing - deletes.Count + inserts.Count;
 
-            database.DrainRetired();
-            var drained = database.Counters;
+            var drained = database.DrainedCounters();
 
             Assert.Equal(live, drained.RootEntries);
             Assert.Equal(live * OneClash.LiveBytes, drained.Arena.LiveBytes);

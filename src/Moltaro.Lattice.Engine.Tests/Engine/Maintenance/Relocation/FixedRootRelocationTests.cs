@@ -48,9 +48,8 @@ public sealed class FixedRootRelocationTests
         var neighbor = stage.Source[1];
         await RemoveAsync(master, stage.Spare.Concat(stage.Source.Skip(2)).Concat(stage.Destination.Skip(SlotsPerRegion - 2)));
         await FollowAsync(master, child);
-        node.DrainRetired();
 
-        var initial = node.Counters.Arena;
+        var initial = node.DrainedCounters().Arena;
         Assert.Equal(1, initial.ReservedSegments);
         Assert.Equal(0, initial.RetiredBytes);
         var position = node.Position;
@@ -206,8 +205,7 @@ public sealed class FixedRootRelocationTests
         // Free room in the source, then in an earlier region, then in a later one.
         // Returning a slot to a previously full region puts it first for the class.
         await RemoveAsync(database, stage.Source.Skip(1).Concat(stage.Destination.TakeLast(1)).Concat(stage.Spare.TakeLast(1)));
-        database.DrainRetired();
-        var initial = database.Counters;
+        var initial = database.DrainedCounters();
         var position = database.Position;
         var later = stage.Spare[0].Address;
         Assert.True(later.Segment > source.Address.Segment);

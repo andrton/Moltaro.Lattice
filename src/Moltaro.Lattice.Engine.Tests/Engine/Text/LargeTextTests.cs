@@ -45,7 +45,7 @@ public sealed class LargeTextTests
     [MemberData(nameof(Lengths))]
     public async Task Large_text_survives_the_delete_of_one_referrer_stays_while_a_read_is_held_and_is_freed_after_it(int bytes)
     {
-        var database = await EngineMaster.OpenAsync(TextSchema.Utf8);
+        var database = await EngineMaster.OpenWithoutMaintenanceAsync(TextSchema.Utf8);
 
         try
         {

@@ -17,7 +17,7 @@ public sealed class MovedEntryTests
     [Fact]
     public async Task Replace_that_changes_one_key_moves_its_entry_and_leaves_the_entries_of_the_other_indexes()
     {
-        await using var database = await EngineMaster.OpenAsync(UpkeepSchema.Schema);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(UpkeepSchema.Schema);
         var ranked = database.Set<IndexSchema.Ranked>();
         var tally = new IndexTally("Utf8");
 
@@ -45,7 +45,7 @@ public sealed class MovedEntryTests
     [Fact]
     public async Task Replace_that_swaps_two_parts_of_a_composite_key_moves_its_entry_to_the_other_order()
     {
-        await using var database = await EngineMaster.OpenAsync(UpkeepSchema.Schema);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(UpkeepSchema.Schema);
         var tripled = database.Set<IndexSchema.Tripled>();
 
         await tripled.InsertAsync(new IndexSchema.Tripled { Id = 1, First = "x", Second = "y", Third = "z" });
@@ -62,7 +62,7 @@ public sealed class MovedEntryTests
     [Fact]
     public async Task Replaces_that_swap_the_keys_of_two_entities_in_two_writes_leave_each_entity_under_the_key_of_the_other()
     {
-        await using var database = await EngineMaster.OpenAsync(UpkeepSchema.Schema);
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(UpkeepSchema.Schema);
         var counted = database.Set<IndexSchema.Counted>();
 
         await counted.InsertAsync(new IndexSchema.Counted { Id = 1, Number = 10 });

@@ -72,8 +72,7 @@ public sealed class PieceReadWaitTests
     {
         var master = await EngineMaster.OpenAsync(PieceSchema.Schema, new EngineTestInputs { DisableBackgroundMaintenance = true });
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(_next++, 8));
-        master.DrainRetired();
-        Assert.Equal(0, master.Counters.RetiredIndexBytes);
+        Assert.Equal(0, master.DrainedCounters().RetiredIndexBytes);
         return master;
     }
 

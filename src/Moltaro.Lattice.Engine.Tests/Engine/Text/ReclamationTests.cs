@@ -106,7 +106,7 @@ public sealed class ReclamationTests
     [MemberData(nameof(LastReferrerEnds))]
     public async Task Entry_whose_last_referrer_ends_while_a_read_is_held_stays_until_the_read_left_and_a_drain(string end)
     {
-        var database = await EngineMaster.OpenAsync(TextSchema.Utf8);
+        var database = await EngineMaster.OpenWithoutMaintenanceAsync(TextSchema.Utf8);
 
         try
         {
@@ -160,7 +160,7 @@ public sealed class ReclamationTests
     {
         const int Others = 64;
 
-        var database = await EngineMaster.OpenAsync(TextSchema.Utf8);
+        var database = await EngineMaster.OpenWithoutMaintenanceAsync(TextSchema.Utf8);
 
         try
         {
@@ -215,7 +215,7 @@ public sealed class ReclamationTests
     [Fact]
     public async Task Text_written_again_while_its_last_referrer_waits_for_a_held_read_takes_that_entry_and_keeps_it_after_the_drain()
     {
-        var database = await EngineMaster.OpenAsync(TextSchema.Utf8);
+        var database = await EngineMaster.OpenWithoutMaintenanceAsync(TextSchema.Utf8);
 
         try
         {
@@ -267,9 +267,8 @@ public sealed class ReclamationTests
 
         await places.InsertAsync(new TextSchema.Place { Id = 1, Region = "North", Label = "label" });
         await places.DeleteAsync(1L);
-        database.DrainRetired();
 
-        Assert.Equal(0, database.Counters.TextEntries);
+        Assert.Equal(0, database.DrainedCounters().TextEntries);
         tally.ExpectHeldBy(database);
 
         var again = new TextSchema.Place { Id = 2, Region = "North", Zone = "North", Label = "label" };

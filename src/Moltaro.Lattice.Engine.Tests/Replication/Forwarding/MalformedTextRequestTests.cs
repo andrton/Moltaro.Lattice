@@ -30,8 +30,7 @@ public sealed class MalformedTextRequestTests
 
         using var child = await LoadedPeer.ConnectAsync(master);
         await UpsertFillerAsync(master);
-        master.DrainRetired();
-        var before = master.Counters.Arena;
+        var before = master.DrainedCounters().Arena;
 
         var root = MarkedTextRoot.Damaged(child.Root.ToArray(), damage, rootLengthAt: -1);
 
@@ -44,8 +43,7 @@ public sealed class MalformedTextRequestTests
         Assert.Equal(revision, after);
         Assert.Equal(MarkedTextRoot.RegionFor(damage), code["Region"]);
 
-        master.DrainRetired();
-        var counters = master.Counters.Arena;
+        var counters = master.DrainedCounters().Arena;
 
         Assert.Equal((before.LiveBytes, before.ClassSlackBytes, 0L), (counters.LiveBytes, counters.ClassSlackBytes, counters.PreparedBytes));
     }

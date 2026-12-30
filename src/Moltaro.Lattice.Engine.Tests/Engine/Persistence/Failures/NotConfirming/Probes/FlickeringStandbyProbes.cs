@@ -139,10 +139,9 @@ public sealed class FlickeringStandbyProbes
             Assert.Equal(1, _store.Sends(told));
 
             // The list of what is retired grows with what one round leaves in it and not with the rounds.
-            master.DrainRetired();
         }
 
-        var held = master.InspectHeld();
+        var held = master.Drained(master.InspectHeld);
         Assert.True(held.Charged == warm.Charged, $"{held.Charged - warm.Charged:N0} bytes more after {Absences} absences than after {Warm}: " +
             $"{string.Join(", ", held.Arrays.Except(warm.Arrays))}, where there was {string.Join(", ", warm.Arrays.Except(held.Arrays))}.");
 

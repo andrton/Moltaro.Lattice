@@ -43,8 +43,7 @@ public sealed class TextMetadataMaintenanceTests
         }
 
         await deletes.CommitAsync();
-        node.DrainRetired();
-        Assert.Equal(1, node.Counters.TextEntries);
+        Assert.Equal(1, node.DrainedCounters().TextEntries);
         Assert.Equal(Bytes(grown.ActiveBuckets), Bytes(Capacity(node).ActiveBuckets));
 
         var text = new string('p', 48 * ValueBlocks.ChunkPayload);

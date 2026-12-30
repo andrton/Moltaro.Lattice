@@ -181,8 +181,7 @@ public sealed class TextWriterPageReuseTests
                 var replaced = await items.ReplaceAsync(new TextSchema.Depot { Id = key, Area = replacement }).AsTask().WaitAsync(Bound);
                 Assert.True(replaced.Changed);
                 await node.WaitForPositionAsync(replaced.Position);
-                node.DrainRetired();
-                Assert.Equal(Boundary + 1, node.Counters.TextEntries);
+                Assert.Equal(Boundary + 1, node.DrainedCounters().TextEntries);
                 Assert.NotNull(Entry(node, previousId));
                 var currentId = TextIds(node, "Depot", "Area", [key])[key];
                 Assert.NotEqual(previousId, currentId);

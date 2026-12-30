@@ -49,9 +49,7 @@ internal sealed class PieceTally
     // every piece. The drain is made here, so a caller only has to have ended its reads.
     public void ExpectHeldBy(EngineDatabase database)
     {
-        database.DrainRetired();
-
-        var counters = database.Counters;
+        var counters = database.DrainedCounters();
         var total = StoredBytes.Zero;
 
         foreach (var stored in _pieces.Values)

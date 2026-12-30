@@ -81,8 +81,7 @@ public sealed class MixedSegmentEvacuationWorkspaceTests
 
             // Advance past the anchor's retirement tag while the first view still protects it.
             // The next view can retain the later relocation without retaining the deleted anchor.
-            node.DrainRetired();
-            Assert.True(node.Counters.Arena.RetiredBytes >= RegionBytes);
+            Assert.True(node.DrainedCounters().Arena.RetiredBytes >= RegionBytes);
             second = HoldLarge(items, fullSource, expected, secondPause);
             await secondPause.EnteredAsync(second);
             Assert.False(arena.TryReadLiveHeader(largeTarget.Chunk, out _));

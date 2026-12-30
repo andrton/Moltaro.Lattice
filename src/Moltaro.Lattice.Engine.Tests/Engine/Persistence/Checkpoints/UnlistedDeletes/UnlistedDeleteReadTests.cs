@@ -301,8 +301,7 @@ public sealed class UnlistedDeleteReadTests
         var deleted = new List<long>(await FillThePageAsync(master, provider));
         deleted.AddRange(await DeleteUnlistedAsync(master, provider, Page + 1, 2 * Page));
         Assert.Equal(1, UnsavedPages(master));
-        master.DrainRetired();
-        var before = master.Budget.Charged;
+        var before = master.Drained(() => master.Budget.Charged);
         master.Budget.ResetPeak();
 
         await master.CheckpointAsync().WaitAsync(Bound);

@@ -149,10 +149,9 @@ public sealed class EntryTallyTests
         }
 
         ExpectEntriesAndSearches(database, live);
-        database.DrainRetired();
 
+        var counters = database.DrainedCounters();
         var empty = IndexContents.Of(database, "Counted", "ByNumber");
-        var counters = database.Counters;
 
         Assert.Equal((0, 0), (empty.Nodes, empty.Height));
         Assert.Equal((0L, 0L, 0L), (counters.Arena.LiveBytes, counters.Arena.ClassSlackBytes, counters.Arena.RetiredBytes));
@@ -163,8 +162,7 @@ public sealed class EntryTallyTests
     // keys is found with exactly its entities.
     private static void ExpectEntriesAndSearches(EngineDatabase database, Dictionary<long, long> live)
     {
-        database.DrainRetired();
-        IndexTally.ExpectEntries(database, "Counted", "ByNumber", live.Select(entry => ((object?)entry.Value, entry.Key)), IndexTally.ByNumber);
+        database.Drained(() => IndexTally.ExpectEntries(database, "Counted", "ByNumber", live.Select(entry => ((object?)entry.Value, entry.Key)), IndexTally.ByNumber));
 
         var byNumber = database.Set<IndexSchema.Counted>().Index("ByNumber");
 

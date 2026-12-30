@@ -132,8 +132,7 @@ public sealed class SettledInFullMemoryTests
         async Task<long> ChargedAtRestAsync(ILatticeSet<PieceSchema.Piece> set, long absent)
         {
             Assert.False((await set.DeleteAsync(absent).AsTask().WaitAsync(Bound)).Changed);
-            master.DrainRetired();
-            return master.Budget.Charged;
+            return master.Drained(() => master.Budget.Charged);
         }
     }
 

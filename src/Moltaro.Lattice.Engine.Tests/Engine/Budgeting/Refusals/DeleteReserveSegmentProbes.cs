@@ -50,8 +50,7 @@ public sealed class DeleteReserveSegmentProbes
 
         var deleted = await wide.DeleteAsync(1L).AsTask().WaitAsync(Bound);
 
-        database.DrainRetired();
-        var held = database.InspectHeld();
+        var held = database.Drained(database.InspectHeld);
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"{indexes} indexes: part {part} B, a segment with its metadata {GrantBytes(Region) + SegmentMetadataBytes(Region)} B, free before {left} B; " +
             $"segments {segments} -> {database.Counters.Arena.Segments}; peak {held.Peak - Limit:+#;-#;0} B and charge at rest {held.Charged - Limit:+#;-#;0} B against the limit; " +
@@ -106,8 +105,7 @@ public sealed class DeleteReserveSegmentProbes
 
         var deleted = await database.Set(entityType).DeleteAsync(1L).AsTask().WaitAsync(Bound);
 
-        database.DrainRetired();
-        var held = database.InspectHeld();
+        var held = database.Drained(database.InspectHeld);
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"{entityType}: part {part} B, free before {left} B; segments {segments} -> {database.Counters.Arena.Segments}; " +
             $"charge at rest {held.Charged - Limit:+#;-#;0} B against the limit; held blocks {string.Join(", ", whole)} -> {string.Join(", ", database.HeldNodeBlocks())}.");

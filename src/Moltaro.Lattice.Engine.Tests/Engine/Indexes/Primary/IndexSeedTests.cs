@@ -224,9 +224,7 @@ public sealed class IndexSeedTests
             await clashes.InsertAsync(ClashSchema.Of(key));
         }
 
-        database.DrainRetired();
-
-        return database.Counters.PrimaryIndexBytes;
+        return database.DrainedCounters().PrimaryIndexBytes;
     }
 
     private static Task<EngineDatabase> OpenAsync(LatticeSchema schema, string seed) => seed switch

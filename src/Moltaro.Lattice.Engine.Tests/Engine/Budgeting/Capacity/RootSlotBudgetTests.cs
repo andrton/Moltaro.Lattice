@@ -36,8 +36,7 @@ public sealed class RootSlotBudgetTests
         await pieces.InsertAsync(PieceSchema.Of(PageSlots, 8));
         Assert.Equal(PageSlots, node.Counters.RootEntries);
         // The full-page baseline excludes unrelated, reader-free primary generations.
-        node.DrainRetired();
-        var full = ExpectAtRest(node, allocator);
+        var full = node.Drained(() => ExpectAtRest(node, allocator));
         var current = node.Position;
         await RefusedAsync(pieces.InsertAsync(PieceSchema.Of(PageSlots + 1, 8)).AsTask(), LatticeLimitEnum.RootSlots);
         Assert.Equal(current, node.Position);

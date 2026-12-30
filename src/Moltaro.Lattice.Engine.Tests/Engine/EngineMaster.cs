@@ -21,6 +21,11 @@ internal static class EngineMaster
         return database;
     }
 
+    // For a test that counts exactly what a held read keeps retired, or compares every counter of two moments: a block
+    // the background maintenance moves meanwhile would be counted as well.
+    public static Task<EngineDatabase> OpenWithoutMaintenanceAsync(LatticeSchema schema) =>
+        OpenAsync(schema, new EngineTestInputs { DisableBackgroundMaintenance = true });
+
     public static Task<EngineDatabase> OpenAsync(LatticeSchema schema, ulong indexSeed) =>
         OpenAsync(schema, new EngineTestInputs { IndexSeed = indexSeed });
 

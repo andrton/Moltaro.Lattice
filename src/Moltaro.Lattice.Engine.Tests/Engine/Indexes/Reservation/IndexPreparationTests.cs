@@ -233,8 +233,7 @@ public sealed class IndexPreparationTests
             var uncounted = database.Set<IndexSchema.Uncounted>();
 
             await uncounted.InsertAsync(new IndexSchema.Uncounted { Id = 1, Number = 1 });
-            database.DrainRetired();
-            var before = database.Counters;
+            var before = database.DrainedCounters();
 
             storage.Hold();
             var first = uncounted.ReplaceAsync(new IndexSchema.Uncounted { Id = 1, Number = 2 }).AsTask();
@@ -256,8 +255,7 @@ public sealed class IndexPreparationTests
 
             storage.ReleaseAll();
             await first.WaitAsync(Bound);
-            database.DrainRetired();
-            var after = database.Counters;
+            var after = database.DrainedCounters();
 
             Assert.True(after.Arena.PreparedBytes <= IndexReserve.BytesOf(database, "Counted"), "The arena holds prepared bytes beyond the reserve of ByNumber.");
             Assert.Equal((before.Arena.LiveBytes, before.Arena.ClassSlackBytes, before.RootEntries), (after.Arena.LiveBytes, after.Arena.ClassSlackBytes, after.RootEntries));
@@ -295,8 +293,7 @@ public sealed class IndexPreparationTests
             }
 
             await uncounted.InsertAsync(new IndexSchema.Uncounted { Id = 1, Number = 1 });
-            database.DrainRetired();
-            var before = database.Counters;
+            var before = database.DrainedCounters();
 
             storage.Hold();
             var first = uncounted.ReplaceAsync(new IndexSchema.Uncounted { Id = 1, Number = 2 }).AsTask();
@@ -317,8 +314,7 @@ public sealed class IndexPreparationTests
 
             storage.ReleaseAll();
             await first.WaitAsync(Bound);
-            database.DrainRetired();
-            var after = database.Counters;
+            var after = database.DrainedCounters();
 
             Assert.True(after.Arena.PreparedBytes <= IndexReserve.BytesOf(database, "Ranked"), "The arena holds prepared bytes beyond the reserve of the indexes of Ranked.");
             Assert.Equal((before.Arena.LiveBytes, before.Arena.ClassSlackBytes, before.RootEntries, before.TextEntries), (after.Arena.LiveBytes, after.Arena.ClassSlackBytes, after.RootEntries, after.TextEntries));

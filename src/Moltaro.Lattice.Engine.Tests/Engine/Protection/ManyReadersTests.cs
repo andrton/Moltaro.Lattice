@@ -69,8 +69,7 @@ public sealed class ManyReadersTests
                 Assert.True((await stamps.DeleteAsync((long)key).AsTask().WaitAsync(Bound)).Changed);
             }
 
-            database.DrainRetired();
-            var counters = database.Counters;
+            var counters = database.DrainedCounters();
 
             Assert.Equal(0, counters.Arena.LiveBytes);
             Assert.Equal(0, counters.Arena.PreparedBytes);

@@ -61,8 +61,7 @@ public sealed class SegmentEvacuationResumptionTests
         Assert.Equal(extent, allocator.Outstanding);
         await DeleteAsync(master, [lastSinkKey, reserveKey]);
         await child.WaitForPositionAsync(master.Position, Bound);
-        node.DrainRetired();
-        Assert.Equal(1, node.Counters.Arena.FreeRegions);
+        Assert.Equal(1, node.DrainedCounters().Arena.FreeRegions);
         Assert.Equal(1, node.Counters.Arena.ReservedSegments);
         Assert.Equal(0, node.Counters.Arena.RetiredBytes);
         var anchor = SegmentAt(source.Arena, full[1].Chunk.Segment);

@@ -231,8 +231,7 @@ public sealed class OwnedValueRelocationTests
         }
 
         await RemoveAsync(items, removals);
-        master.DrainRetired();
-        var initial = master.Counters;
+        var initial = master.DrainedCounters();
         var position = master.Position;
         var requests = allocator.Requests;
         await ExpectEligibilityAsync(master, source.Value, destination, false);

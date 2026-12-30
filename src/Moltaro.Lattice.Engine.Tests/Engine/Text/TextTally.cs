@@ -130,9 +130,7 @@ internal sealed class TextTally(string encoding)
     {
         Assert.Empty(_prepared);
 
-        database.DrainRetired();
-
-        var counters = database.Counters;
+        var counters = database.DrainedCounters();
         var live = StoredBytes.Zero;
         var retired = StoredBytes.Zero;
 

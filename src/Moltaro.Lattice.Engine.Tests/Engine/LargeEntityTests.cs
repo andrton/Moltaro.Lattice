@@ -55,8 +55,7 @@ public sealed class LargeEntityTests
         await pieces.DeleteAsync(2L);
 
         Assert.Null(pieces.Get(2L));
-        database.DrainRetired();
-        Assert.Equal(before, Held(database.Counters.Arena));
+        Assert.Equal(before, Held(database.DrainedCounters().Arena));
     }
 
     // What the arena holds, and the segments it uses for it.

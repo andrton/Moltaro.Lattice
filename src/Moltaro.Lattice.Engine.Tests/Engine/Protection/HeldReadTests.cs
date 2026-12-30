@@ -40,7 +40,7 @@ public sealed class HeldReadTests
     [Fact]
     public async Task Replace_while_a_read_of_the_entity_is_held_returns_and_the_old_root_stays_retired_until_the_read_left_and_a_drain()
     {
-        var database = await StampSchema.OpenAsync();
+        var database = await EngineMaster.OpenWithoutMaintenanceAsync(StampSchema.Schema);
 
         try
         {
@@ -57,10 +57,9 @@ public sealed class HeldReadTests
 
             await WrittenAsync(() => stamps.ReplaceAsync(StampSchema.StampOf(1, 1)));
             Assert.True(stamps.TryGet(1L, out _, out var second));
-            database.DrainRetired();
 
             // The new root is live, and the old one is retired, whole, while the held read may reach it.
-            var during = database.Counters;
+            var during = database.DrainedCounters();
 
             Assert.Equal(root, during.Arena.LiveBytes + during.Arena.ClassSlackBytes);
             Assert.Equal(root, during.Arena.RetiredBytes);
@@ -85,7 +84,7 @@ public sealed class HeldReadTests
     [Fact]
     public async Task Entry_of_an_entity_deleted_while_a_read_of_it_is_held_is_given_out_again_only_after_the_read_left_and_a_drain()
     {
-        var database = await StampSchema.OpenAsync();
+        var database = await EngineMaster.OpenWithoutMaintenanceAsync(StampSchema.Schema);
 
         try
         {
@@ -101,11 +100,10 @@ public sealed class HeldReadTests
             await WrittenAsync(() => stamps.DeleteAsync(1L));
             await WrittenAsync(() => stamps.InsertAsync(StampSchema.StampOf(3, 0)));
             await WrittenAsync(() => stamps.InsertAsync(StampSchema.StampOf(1, 2)));
-            database.DrainRetired();
 
             // The entry of the deleted entity is counted beside the three live ones, and its old root is
             // retired; neither of the two inserted entities took its slot.
-            var during = database.Counters;
+            var during = database.DrainedCounters();
 
             Assert.Equal(4, during.RootEntries);
             Assert.Equal(root, during.Arena.RetiredBytes);
@@ -115,10 +113,10 @@ public sealed class HeldReadTests
             // The held read returns the state it found or absence, never the entity created again.
             Assert.Contains(await held.ReleaseAsync(), new long?[] { 0, null });
 
-            database.DrainRetired();
+            var freed = database.DrainedCounters();
 
-            Assert.Equal(3, database.Counters.RootEntries);
-            Assert.Equal(0, database.Counters.Arena.RetiredBytes);
+            Assert.Equal(3, freed.RootEntries);
+            Assert.Equal(0, freed.Arena.RetiredBytes);
 
             // Its slot is the only free one now, so the next insert takes it, with the next generation.
             await WrittenAsync(() => stamps.InsertAsync(StampSchema.StampOf(4, 0)));
@@ -223,11 +221,9 @@ public sealed class HeldReadTests
                 })
                 .WaitAsync(Bound);
 
-            database.DrainRetired();
-
             // The replacement is the index now; the old table is retired, whole, while the held read
             // may still use it, and nothing is being built.
-            var during = database.Counters;
+            var during = database.DrainedCounters();
 
             Assert.True(Volatile.Read(ref grown), "The main table of the index did not grow.");
             Assert.Equal(table, during.RetiredIndexBytes);
@@ -235,9 +231,7 @@ public sealed class HeldReadTests
 
             Assert.Equal<long?>(0, await held.ReleaseAsync());
 
-            database.DrainRetired();
-
-            Assert.Equal(0, database.Counters.RetiredIndexBytes);
+            Assert.Equal(0, database.DrainedCounters().RetiredIndexBytes);
 
             for (var key = 0; key < inserted; key++)
             {
@@ -290,9 +284,7 @@ public sealed class HeldReadTests
     // The live bytes and the class slack after a drain: what the entities hold.
     private static long HeldBytes(EngineDatabase database)
     {
-        database.DrainRetired();
-
-        var arena = database.Counters.Arena;
+        var arena = database.DrainedCounters().Arena;
 
         return arena.LiveBytes + arena.ClassSlackBytes;
     }

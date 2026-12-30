@@ -43,9 +43,8 @@ public sealed class RootEntryTests
         Assert.True(records.TryGet(4L, out _));
         await records.DeleteAsync(4L);
         await pieces.DeleteAsync(1L);
-        database.DrainRetired();
 
-        Assert.Equal(6, database.Counters.RootEntries);
+        Assert.Equal(6, database.DrainedCounters().RootEntries);
 
         // An entity inserted again, by an insert or an upsert, takes an entry again.
         await pieces.InsertAsync(PieceSchema.Of(1, name: 10));
@@ -97,9 +96,7 @@ public sealed class RootEntryTests
             });
 
         // The readers have ended.
-        database.DrainRetired();
-
-        Assert.Equal(Keys / 2, database.Counters.RootEntries);
+        Assert.Equal(Keys / 2, database.DrainedCounters().RootEntries);
 
         // Nor is anything of the deleted roots left in the arena.
         var tally = new PieceTally();

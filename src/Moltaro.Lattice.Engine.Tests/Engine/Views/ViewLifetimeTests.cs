@@ -14,7 +14,7 @@ public sealed class ViewLifetimeTests
     [Fact]
     public async Task A_reentrant_read_does_not_release_the_view_and_publication_keeps_its_original_state()
     {
-        await using var database = await StampSchema.OpenAsync();
+        await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(StampSchema.Schema);
         var stamps = database.Set("NamedStamp");
         var firstKey = StampSchema.NameOf(1);
         var otherKey = StampSchema.NameOf(2);
@@ -48,8 +48,7 @@ public sealed class ViewLifetimeTests
         await OwnThread.Run(() => OwnThread.Wait(stamps.ReplaceAsync(StampSchema.RecordOf(stamps.EntityType, 2, 1)))).WaitAsync(Bound);
         Assert.Equal(1L, stamps.Get(firstKey)!.Get<long>("Number"));
         Assert.Equal(1L, stamps.Get(otherKey)!.Get<long>("Number"));
-        database.DrainRetired();
-        Assert.Equal(twoRoots, database.Counters.Arena.RetiredBytes);
+        Assert.Equal(twoRoots, database.DrainedCounters().Arena.RetiredBytes);
 
         pause.Release();
 
@@ -57,8 +56,7 @@ public sealed class ViewLifetimeTests
         Assert.True(answer.Found);
         Assert.Equal((revision, 0L, copy.Get<string>("Label"), copy.Get<string>("Text")), (answer.Result.Revision, answer.Result.Number, answer.Result.Label, answer.Result.Text));
         Assert.Equal(copy.Get<byte[]>("Data"), answer.Result.Data);
-        database.DrainRetired();
-        Assert.Equal(0, database.Counters.Arena.RetiredBytes);
+        Assert.Equal(0, database.DrainedCounters().Arena.RetiredBytes);
     }
 
     [Fact]
@@ -88,8 +86,7 @@ public sealed class ViewLifetimeTests
         });
         await pause.EnteredAsync(reading);
         await OwnThread.Run(() => OwnThread.Wait(stamps.ReplaceAsync(StampSchema.RecordOf(stamps.EntityType, 1, 1)))).WaitAsync(Bound);
-        database.DrainRetired();
-        Assert.True(database.Counters.Arena.RetiredBytes > 0);
+        Assert.True(database.DrainedCounters().Arena.RetiredBytes > 0);
 
         pause.Release();
 
@@ -104,8 +101,7 @@ public sealed class ViewLifetimeTests
         bool ObserveRelease()
         {
             // A drain queries the older epochs and returns. It does not acquire or wait for a reader slot.
-            database.DrainRetired();
-            retiredInFilter = database.Counters.Arena.RetiredBytes;
+            retiredInFilter = database.DrainedCounters().Arena.RetiredBytes;
             filterRan = true;
             return true;
         }

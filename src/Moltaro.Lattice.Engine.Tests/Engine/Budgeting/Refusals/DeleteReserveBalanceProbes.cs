@@ -36,9 +36,8 @@ public sealed class DeleteReserveBalanceProbes
         using var holder = LeaveAbout(database, 0, out var left);
 
         Assert.True((await indexed.DeleteAsync(1L).AsTask().WaitAsync(Bound)).Changed);
-        database.DrainRetired();
 
-        var held = database.InspectHeld();
+        var held = database.Drained(database.InspectHeld);
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"Free before the delete: {left} B; places of the queue {places} -> {RetiredPlaces(database)}; charge at rest {held.Charged - Limit:+#;-#;0} B against the limit.");
 

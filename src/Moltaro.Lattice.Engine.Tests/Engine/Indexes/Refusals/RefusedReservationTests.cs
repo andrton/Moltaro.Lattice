@@ -26,8 +26,7 @@ public sealed class RefusedReservationTests
         await using var database = await FullArena.OpenAsync();
         var ranked = database.Set<IndexSchema.Ranked>();
 
-        database.DrainRetired();
-        var before = database.Counters;
+        var before = database.DrainedCounters();
         var texts = database.TextReferences();
 
         // The premise: the arena holds all it may, and no region is free.
@@ -39,8 +38,7 @@ public sealed class RefusedReservationTests
         Assert.Equal(LatticeLimitEnum.Memory, refused.Limit);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, database.State);
 
-        database.DrainRetired();
-        var after = database.Counters;
+        var after = database.DrainedCounters();
 
         Assert.Equal(before with { TextTableBytes = after.TextTableBytes }, after);
         Assert.True(after.TextTableBytes >= before.TextTableBytes, $"The text table held {before.TextTableBytes} managed bytes before the refusal and {after.TextTableBytes} after it.");

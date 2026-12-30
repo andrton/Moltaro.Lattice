@@ -61,8 +61,7 @@ public sealed class CollidingHashTests
             }
         }
 
-        database.DrainRetired();
-        var counters = database.Counters;
+        var counters = database.DrainedCounters();
         const int Entities = Shards * IdsPerShard;
 
         Assert.Equal(Entities, counters.RootEntries);
@@ -103,8 +102,7 @@ public sealed class CollidingHashTests
             await clashes.InsertAsync(ClashSchema.Of(key));
         }
 
-        database.DrainRetired();
-        var held = database.Counters;
+        var held = database.DrainedCounters();
 
         Assert.Equal(ZeroHashCodeCount, held.RootEntries);
         Assert.True(
@@ -116,8 +114,7 @@ public sealed class CollidingHashTests
             Assert.True((await clashes.DeleteAsync(key)).Changed);
         }
 
-        database.DrainRetired();
-        var after = database.Counters;
+        var after = database.DrainedCounters();
 
         Assert.Equal(0, after.RootEntries);
         Assert.Equal(0, after.Arena.LiveBytes);
@@ -137,8 +134,6 @@ public sealed class CollidingHashTests
             await clashes.InsertAsync(ClashSchema.Of(key));
         }
 
-        database.DrainRetired();
-
-        return database.Counters.PrimaryIndexBytes;
+        return database.DrainedCounters().PrimaryIndexBytes;
     }
 }

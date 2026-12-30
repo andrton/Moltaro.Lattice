@@ -40,8 +40,7 @@ public sealed class ChildTransactionEstimateTests
             });
         await using var owned = child;
         await child.WaitForPositionAsync(seeded.Position, Bound);
-        child.DrainRetired();
-        ExpectAtRest(child, allocator);
+        child.Drained(() => ExpectAtRest(child, allocator));
 
         Volatile.Write(ref armed, 1);
         var batch = master.CreateWriteBatch();

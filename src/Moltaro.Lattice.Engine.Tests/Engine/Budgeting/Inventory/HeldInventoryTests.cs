@@ -175,8 +175,7 @@ public sealed class HeldInventoryTests
             await set.InsertAsync(PieceSchema.Of(key, 8));
         }
 
-        node.DrainRetired();
-        var before = ExpectAtRest(node, allocator);
+        var before = node.Drained(() => ExpectAtRest(node, allocator));
         using var reader = await HeldRead.StartAsync(node, () => set.Get(keys[0])?.Id);
         var grew = false;
         node.ArmGrowthSwitch(set.EntityType, () => grew = true);
@@ -189,8 +188,7 @@ public sealed class HeldInventoryTests
         Assert.True(Arrays(both) > Arrays(before));
 
         Assert.Equal(keys[0], await reader.ReleaseAsync());
-        node.DrainRetired();
-        var released = ExpectAtRest(node, allocator);
+        var released = node.Drained(() => ExpectAtRest(node, allocator));
         Assert.Equal(0, node.Counters.RetiredIndexBytes);
         Assert.True(released.Charged < both.Charged);
         Assert.Equal(keys.Order(), set.Enumerate().Select(piece => piece.Id).Order());
@@ -306,8 +304,7 @@ public sealed class HeldInventoryTests
         }
 
         ExpectAtRest(node, allocator);
-        node.DrainRetired();
-        ExpectAtRest(node, allocator);
+        node.Drained(() => ExpectAtRest(node, allocator));
     }
 
     [Fact]
