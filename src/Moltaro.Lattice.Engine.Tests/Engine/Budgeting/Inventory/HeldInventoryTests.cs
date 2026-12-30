@@ -131,8 +131,7 @@ public sealed class HeldInventoryTests
         await using var master = await OpenAsync(Limit, allocator, listen: true);
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
         var handshake = await Handshake.RecordSettledAsync(master);
-        await Eventually.HoldsAsync(() => Settled(master.InspectHeld()),
-            "The master reports arrays it does not charge.");
+        await ComesToRestAsync(master);
         var before = ExpectAtRest(master, allocator);
         using (var peer = await Peer.ConnectAsync(master.ListenUri!))
         {
@@ -148,21 +147,18 @@ public sealed class HeldInventoryTests
 
             await peer.SendAsync(handshake.Hello);
             await peer.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.LoadEnd);
-            await Eventually.HoldsAsync(() => Settled(master.InspectHeld()), "The master reports arrays it does not charge.");
+            await ComesToRestAsync(master);
             var connected = ExpectAtRest(master, allocator);
             Assert.True(Buffers(connected) > Buffers(before), "The master did not charge the buffers of the peer at its turn.");
             Assert.InRange(connected.Charged - before.Charged, 192 * 1024, long.MaxValue);
         }
 
-        await Eventually.HoldsAsync(() => Buffers(master.InspectHeld()) == Buffers(before) && Settled(master.InspectHeld()),
+        await Eventually.HoldsAsync(() => Buffers(master.InspectHeld()) == Buffers(before) && IsAtRest(master.InspectHeld()),
             "The closed peer still holds its buffers.");
         Assert.Equal(before.Charged, ExpectAtRest(master, allocator).Charged);
 
         // The receive and send buffers of a connection are arrays of bytes of 64 KiB or more.
         static int Buffers(HeldMemory held) => held.Arrays.Count(array => array.ElementType == typeof(byte) && array.Length >= 64 * 1024);
-
-        // The arrays the master reports are what it charges (ExpectAtRest).
-        static bool Settled(HeldMemory held) => HeldInventory.Inventory(held) + held.Headroom == held.Charged;
     }
 
     [Fact]

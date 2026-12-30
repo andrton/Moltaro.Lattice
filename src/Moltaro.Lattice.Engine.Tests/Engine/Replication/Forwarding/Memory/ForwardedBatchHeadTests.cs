@@ -57,6 +57,7 @@ public sealed class ForwardedBatchHeadTests
         var array = (long)count * Unsafe.SizeOf<BatchMember>();
         Assert.True(allocated < array, $"A refused head of {count} members made the process allocate {allocated} bytes; their array takes {array}.");
         Assert.Equal(position, master.Position);
+        await ComesToRestAsync(master);
         ExpectAtRest(master, allocator);
 
         await peer.SendRequestAsync(2, LoadedPeer.DeleteOfCode());
@@ -107,6 +108,7 @@ public sealed class ForwardedBatchHeadTests
         Assert.True(allocated < array, $"A refused head of {count} members made the process allocate {allocated} bytes; their array takes {array}.");
         Assert.Equal(position, master.Position);
         Assert.Equal(revision, LoadedPeer.RevisionOfCode(master));
+        await ComesToRestAsync(master);
         ExpectAtRest(master, allocator);
 
         await peer.SendRequestAsync(2, LoadedPeer.DeleteOfCode());
