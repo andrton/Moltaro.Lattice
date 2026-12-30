@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Access;
 /// One written state of an entity, read in place for the duration of its synchronous viewer.
 /// </summary>
 /// <remarks>All fields of this view come from that same state, including while a later write is published.</remarks>
-public readonly ref struct LatticeRecordView
+public readonly ref struct LatticeRecordView : ILatticeEntityView<LatticeRecordView, LatticeRecord>
 {
     private readonly IViewStorage _storage;
     private readonly ViewRecord _row;
@@ -25,6 +25,11 @@ public readonly ref struct LatticeRecordView
         EntityType = entityType;
         _state = state;
     }
+
+    // A view by name finds each field when it is asked for, so it binds none beforehand.
+    static ReadOnlySpan<LatticeViewField> ILatticeEntityView<LatticeRecordView, LatticeRecord>.Fields => [];
+
+    static LatticeRecordView ILatticeEntityView<LatticeRecordView, LatticeRecord>.Create(LatticeRecordView record, ReadOnlySpan<LatticeField> fields) => record;
 
     /// <summary>The schema's declaration of this entity type.</summary>
     public LatticeEntityType EntityType { get; }

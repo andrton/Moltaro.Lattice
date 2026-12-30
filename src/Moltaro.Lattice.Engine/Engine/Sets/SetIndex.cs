@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Sets;
 using Moltaro.Lattice.Engine.Entities;
@@ -59,6 +60,9 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
                 $"Entity type '{entityType.Name}' declares no index '{indexName}'. Declare it in the schema; nothing is searched without an index.");
     }
 
+    public LatticeIndexCondition<TEntity> Condition(IndexKey key) =>
+        throw ConditionsNotImplemented();
+
     public IEnumerable<TEntity> Find(IndexKey key) =>
         new IndexMatches<TCopy, TEntity>(_operations, _place, IndexCriteria.Prepare(Definition, key), _prototype);
 
@@ -103,4 +107,34 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
         return new LatticeFindResult<TEntity>(items, hasMore);
     }
+
+    public IEnumerable<TEntity> Find(IndexKey key, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions) =>
+        throw ConditionsNotImplemented();
+
+    public LatticeFindResult<TEntity> Find(IndexKey key, LatticeFindOptions options, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions) =>
+        throw ConditionsNotImplemented();
+
+    public TEntity? Get(IndexKey key) =>
+        TryGet(key, out var entity, out _) ? entity : null;
+
+    public bool TryGet(IndexKey key, [MaybeNullWhen(false)] out TEntity entity) =>
+        TryGet(key, out entity, out _);
+
+    public bool TryGet(IndexKey key, [MaybeNullWhen(false)] out TEntity entity, out LatticeRevision revision) =>
+        throw UniqueReadNotImplemented();
+
+    public bool TryView<TView, TResult>(IndexKey key, LatticeViewFunc<TView, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
+        where TView : ILatticeEntityView<TView, TEntity>, allows ref struct =>
+        throw UniqueReadNotImplemented();
+
+    public bool TryView<TView, TState, TResult>(IndexKey key, TState state, LatticeViewFunc<TView, TState, TResult> viewer,
+        [MaybeNullWhen(false)] out TResult result)
+        where TView : ILatticeEntityView<TView, TEntity>, allows ref struct =>
+        throw UniqueReadNotImplemented();
+
+    private static NotSupportedException ConditionsNotImplemented() =>
+        new("A search over several indexes is not implemented yet.");
+
+    private static NotSupportedException UniqueReadNotImplemented() =>
+        new("A read by the full key of a unique index is not implemented yet.");
 }

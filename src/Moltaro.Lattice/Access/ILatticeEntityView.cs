@@ -2,10 +2,13 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Access;
 
-/// <summary>A generated protected projection for the .NET class of an entity type.</summary>
-/// <remarks>This interface is implemented by the source generator.</remarks>
-/// <typeparam name="TSelf">The generated view.</typeparam>
-/// <typeparam name="TEntity">The .NET class of the entity type.</typeparam>
+/// <summary>A protected projection of an entity: of the .NET class of its type, or of a record.</summary>
+/// <remarks>
+/// The source generator implements this interface for a .NET class, and <see cref="LatticeRecordView"/>
+/// implements it for a <see cref="LatticeRecord"/>, so that one <c>TryView</c> of an index serves both.
+/// </remarks>
+/// <typeparam name="TSelf">The view.</typeparam>
+/// <typeparam name="TEntity">The .NET class of the entity type, or <see cref="LatticeRecord"/>.</typeparam>
 public interface ILatticeEntityView<TSelf, TEntity>
     where TSelf : ILatticeEntityView<TSelf, TEntity>, allows ref struct
     where TEntity : class
