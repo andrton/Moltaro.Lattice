@@ -21,8 +21,7 @@ public sealed class ViewLifetimeTests
         await stamps.InsertAsync(StampSchema.RecordOf(stamps.EntityType, 1, 0));
         await stamps.InsertAsync(StampSchema.RecordOf(stamps.EntityType, 2, 0));
         Assert.True(stamps.TryGet(firstKey, out var copy, out var revision));
-        database.DrainRetired();
-        var twoRoots = database.Counters.Arena.LiveBytes + database.Counters.Arena.ClassSlackBytes;
+        var twoRoots = database.Drained(() => database.Counters.Arena.LiveBytes + database.Counters.Arena.ClassSlackBytes);
         using var pause = new ViewerPause();
         var state = (Pause: pause, Set: stamps, Other: otherKey);
         var reading = OwnThread.Run(() =>
