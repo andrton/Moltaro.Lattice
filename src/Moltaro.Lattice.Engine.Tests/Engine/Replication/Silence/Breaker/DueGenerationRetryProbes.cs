@@ -232,7 +232,7 @@ public sealed class DueGenerationRetryProbes
             try
             {
                 await ListenFailure.ExplainAsync(nodes.Master.OpenAsync().AsTask().WaitAsync(Bound));
-                nodes.First = await nodes.Master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+                nodes.First = await nodes.Master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
                 for (var index = 0; index < children; index++)
                 {
                     nodes._links.Add(await IdleLink.OpenAsync(nodes.Master, silenceTimeout));
@@ -315,7 +315,7 @@ public sealed class DueGenerationRetryProbes
                 await link.DisposeAsync();
             }
 
-            await Master.DisposeAsync();
+            await Master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 }

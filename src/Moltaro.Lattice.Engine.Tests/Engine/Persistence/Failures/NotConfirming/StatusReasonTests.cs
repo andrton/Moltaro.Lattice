@@ -55,14 +55,14 @@ public sealed class StatusReasonTests
         _store.ReturnStandby();
         await CommitOfItsOwnAsync(() => master.GetLocalStatus().Reason == LatticeStatusReasonEnum.None);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
-        Assert.Equal(1UL, (await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4))).Position.Sequence);
+        Assert.Equal(1UL, (await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound)).Position.Sequence);
     }
 
     [Fact]
     public async Task The_check_of_the_leadership_asks_once_at_each_interval_and_leaves_the_store_free_in_between()
     {
         await using var master = await _store.OpenAsync(interval: Interval);
-        var stored = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+        var stored = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         _store.LoseStandby();
         _store.Disconnect();
 

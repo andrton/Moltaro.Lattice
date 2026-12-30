@@ -17,7 +17,7 @@ public sealed class LockReplayTests
         var timeout = TimeSpan.FromSeconds(1);
         await using var nodes = await ForwardingNodes.OpenAsync(persistence: storage, admissionTimeout: timeout);
         await using var holder = await OpenChildAsync(nodes.Master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
-        var owner = await holder.Locks.AcquireExclusiveAsync(Team);
+        var owner = await holder.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         try
         {
             var original = nodes.Child.Set<PieceSchema.Piece>().DeleteAsync(1L).AsTask();
@@ -46,14 +46,14 @@ public sealed class LockReplayTests
 
             storage.ReleaseAll();
             await release.WaitAsync(Bound);
-            await using var next = await holder.Locks.AcquireSharedAsync(Team);
+            await using var next = await holder.Locks.AcquireSharedAsync(Team).AsTask().WaitAsync(Bound);
             Assert.Equal((await original.WaitAsync(Bound)).Position, holder.Position);
             Assert.Single(storage.Commits);
         }
         finally
         {
             storage.ReleaseAll();
-            await owner.DisposeAsync();
+            await owner.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 
@@ -64,7 +64,7 @@ public sealed class LockReplayTests
         var records = nodes.Child.Set<PieceSchema.Piece>();
         var original = await records.DeleteAsync(5L).AsTask().WaitAsync(Bound);
         await WaitForAcknowledgementAsync(nodes.Master);
-        var owner = await nodes.Child.Locks.AcquireExclusiveAsync(Team);
+        var owner = await nodes.Child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         using var full = LoadRoom.Leave(nodes.Master, 0);
         using var cancel = new CancellationTokenSource();
         var local = await OperationMaster.FillUntilWaitingAsync(nodes.Master.Set<PieceSchema.Piece>(), cancel.Token);

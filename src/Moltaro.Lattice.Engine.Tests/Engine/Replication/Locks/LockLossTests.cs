@@ -27,11 +27,11 @@ public sealed class LockLossTests
             ChildSocketSend = SendAsync,
         });
         await using var right = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
-        var owner = await left.Locks.AcquireExclusiveAsync(Team);
+        var owner = await left.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var lost = owner.LockLostToken;
-        var other = await left.Locks.AcquireExclusiveAsync("other");
+        var other = await left.Locks.AcquireExclusiveAsync("other").AsTask().WaitAsync(Bound);
         var otherLost = other.LockLostToken;
-        await using var blocker = await right.Locks.AcquireExclusiveAsync("blocked");
+        await using var blocker = await right.Locks.AcquireExclusiveAsync("blocked").AsTask().WaitAsync(Bound);
         var arms = masterTime.ArmCount;
         var pending = left.Locks.AcquireSharedAsync("blocked", Bound).AsTask();
         await Eventually.HoldsAsync(() => masterTime.ArmCount > arms, "The waiting reader never reached the master.");
@@ -39,7 +39,7 @@ public sealed class LockLossTests
         var work = WorkAsync();
         await dropped.Task.WaitAsync(Bound);
         var repeat = owner.DisposeAsync().AsTask();
-        var rival = await right.Locks.TryAcquireExclusiveAsync(Team);
+        var rival = await right.Locks.TryAcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         Assert.Equal(loseRequest, rival is null);
         await time.AdvanceOnceArmedAsync(options.SlowPeerTimeout, options.SlowPeerTimeout - Tick);
         Assert.False(work.IsCompleted);
@@ -58,7 +58,7 @@ public sealed class LockLossTests
         Assert.True(otherLost.IsCancellationRequested);
         await other.DisposeAsync().AsTask().WaitAsync(Bound);
         await using var next = rival ?? await right.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
-        await owner.DisposeAsync();
+        await owner.DisposeAsync().AsTask().WaitAsync(Bound);
         Assert.False(next.LockLostToken.IsCancellationRequested);
         Assert.Null(await master.Locks.TryAcquireExclusiveAsync(Team));
         Assert.Equal(LatticeConnectionStateEnum.Connected, right.GetLocalStatus().Connection);
@@ -158,7 +158,7 @@ public sealed class LockLossTests
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
             frame.Kind == FrameKindEnum.Transaction ? [Heartbeat(frame)] : [frame]);
         await using var child = await OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
-        var edit = await child.Locks.AcquireExclusiveAsync(Team);
+        var edit = await child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var lost = edit.LockLostToken;
         var waiting = await QueueAsync(child, operation, shared: true);
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
@@ -175,7 +175,7 @@ public sealed class LockLossTests
         Assert.True(lost.IsCancellationRequested);
         Assert.Equal(0, master.Counters.PendingDeliveryBytes);
         await using var next = await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
-        await edit.DisposeAsync();
+        await edit.DisposeAsync().AsTask().WaitAsync(Bound);
         Assert.Null(await master.Locks.TryAcquireSharedAsync(Team));
     }
 
@@ -188,7 +188,7 @@ public sealed class LockLossTests
             frame.Kind == Reply && LockCodec.ReadReply(frame.Payload, LeadershipLine.Empty).Id == 2 ? [Heartbeat(frame)] : [frame]);
         var options = ChildOptions(relay.Address);
         await using var child = await OpenChildAsync(options, new EngineTestInputs { OperationTime = time });
-        var owner = await child.Locks.AcquireSharedAsync("other");
+        var owner = await child.Locks.AcquireSharedAsync("other").AsTask().WaitAsync(Bound);
         var lost = owner.LockLostToken;
         using var cancel = new CancellationTokenSource();
         var waiting = child.Locks.AcquireExclusiveAsync(Team, cancel.Token).AsTask();
@@ -207,7 +207,7 @@ public sealed class LockLossTests
         Assert.True(lost.IsCancellationRequested);
         Assert.Equal(LatticeStatusReasonEnum.ConnectionLost, child.GetLocalStatus().Reason);
         Assert.Null(await master.Locks.TryAcquireSharedAsync(Team));
-        await owner.DisposeAsync();
+        await owner.DisposeAsync().AsTask().WaitAsync(Bound);
     }
 
     [Theory]
@@ -221,7 +221,7 @@ public sealed class LockLossTests
             IsReply(frame, LockReplyKindEnum.Busy) ? [Heartbeat(frame)] : [frame]);
         var options = ChildOptions(relay.Address);
         await using var child = await OpenChildAsync(options, new EngineTestInputs { OperationTime = time });
-        await using (await master.Locks.AcquireExclusiveAsync(Team))
+        await using (await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound))
         {
             var pending = shared
                 ? child.Locks.TryAcquireSharedAsync(Team).AsTask()

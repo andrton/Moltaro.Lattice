@@ -87,7 +87,7 @@ public sealed class LostTransactionProbes
     {
         var piece = PieceSchema.Patterned(++_ids, data);
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(piece).AsTask().WaitAsync(Bound);
-        await child.WaitForPositionAsync(written.Position, Bound);
+        await child.WaitForPositionAsync(written.Position, Bound).AsTask().WaitAsync(Bound);
         ExpectSame(piece, child);
     }
 

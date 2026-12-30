@@ -15,7 +15,7 @@ public sealed class OldConnectionTests
         await using var master = await OpenMasterAsync();
         await using var link = ReturningLink.Start(master.ListenUri!);
         await using var child = await OpenChildAsync(link, ReturningByItself());
-        await using var before = await child.Locks.AcquireExclusiveAsync(Team);
+        await using var before = await child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var lost = before.LockLostToken;
 
         link.Passes[0].LoseChildSide();
@@ -38,7 +38,7 @@ public sealed class OldConnectionTests
         await using var master = await OpenMasterAsync(_ => taking.Hold());
         await using var link = ReturningLink.Start(master.ListenUri!);
         await using var child = await OpenChildAsync(link, ReturningByItself());
-        await using var before = await child.Locks.AcquireExclusiveAsync(Team);
+        await using var before = await child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var writing = InsertAsync(child, 1);
         await taking.ReachedAsync(writing);
 
@@ -64,7 +64,7 @@ public sealed class OldConnectionTests
         await using var otherLink = ReturningLink.Start(master.ListenUri!);
         await using var child = await OpenChildAsync(link, ReturningByItself());
         await using var other = await OpenChildAsync(otherLink, ReturningByItself());
-        await using var held = await other.Locks.AcquireExclusiveAsync(Team);
+        await using var held = await other.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
 
         link.Passes[0].LoseChildSide();
         await ResumedAsync(child, link);
@@ -72,7 +72,7 @@ public sealed class OldConnectionTests
 
         await MasterServesAsync(master, 2);
         Assert.False(held.LockLostToken.IsCancellationRequested);
-        Assert.Null(await child.Locks.TryAcquireExclusiveAsync(Team));
+        Assert.Null(await child.Locks.TryAcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound));
         Assert.Equal(1, otherLink.Attempts);
     }
 

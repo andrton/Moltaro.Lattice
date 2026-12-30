@@ -24,7 +24,7 @@ public sealed class LeadershipLineTests
         await using var master = entries == 0
             ? await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() })
             : await OpenMasterAsync(store, time: new StillTime());
-        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(entries + 1, 8));
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(entries + 1, 8)).AsTask().WaitAsync(TestWait.Bound);
         var waits = new ControlledTime();
         await using var child = await OpenChildAsync(master, waits);
         var line = store.HeadAtOpen.Leaderships.ToArray();

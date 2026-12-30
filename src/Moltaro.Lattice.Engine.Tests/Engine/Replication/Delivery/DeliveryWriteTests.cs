@@ -76,7 +76,7 @@ public sealed class DeliveryWriteTests
         // Applied frames are ordered. Once the seed is acknowledged, no delayed
         // initial Applied can release the next claim in place of publication.
         var seed = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8)).AsTask().WaitAsync(Bound);
-        await child.WaitForPositionAsync(seed.Position, Bound);
+        await child.WaitForPositionAsync(seed.Position, Bound).AsTask().WaitAsync(Bound);
         await Eventually.HoldsAsync(() =>
         {
             lock (parts.Writes)
@@ -288,7 +288,7 @@ public sealed class DeliveryWriteTests
             {
                 Assert.Equal(large + 3 * DeliveryStreamTests.Small, master.Counters.PendingDeliveryBytes);
                 pause.Dispose();
-                await child.WaitForPositionAsync(master.Position, Bound);
+                await child.WaitForPositionAsync(master.Position, Bound).AsTask().WaitAsync(Bound);
                 Assert.Equal(second.Data, child.Set<PieceSchema.Piece>().Get(2L)?.Data);
                 Assert.NotNull(child.Set<PieceSchema.Piece>().Get(3L));
                 await Eventually.HoldsAsync(() => master.Counters.PendingDeliveryBytes == 0,

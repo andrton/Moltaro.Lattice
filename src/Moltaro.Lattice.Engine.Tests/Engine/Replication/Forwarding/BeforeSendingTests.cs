@@ -18,7 +18,7 @@ public sealed class BeforeSendingTests
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
 
         // Name holds a surrogate without its pair.
-        var exception = await Assert.ThrowsAsync<LatticeException>(async () => await child.Set<PieceSchema.Piece>().InsertAsync(new PieceSchema.Piece { Id = 1, Name = "a\uD83Db" }));
+        var exception = await Assert.ThrowsAsync<LatticeException>(async () => await child.Set<PieceSchema.Piece>().InsertAsync(new PieceSchema.Piece { Id = 1, Name = "a\uD83Db" }).AsTask().WaitAsync(TestWait.Bound));
 
         Assert.Equal(LatticeErrorEnum.ValidationFailed, exception.Error);
         ExpectNothingSent(relay);

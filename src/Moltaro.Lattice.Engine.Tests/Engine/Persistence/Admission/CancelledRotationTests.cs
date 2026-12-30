@@ -18,7 +18,7 @@ public sealed class CancelledRotationTests
         var time = new ControlledTime();
         await using var master = await OpenAsync(provider, time, leadership: new ControlledTime());
         var pieces = master.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
 
         // The generation is due, and the master's own work does not rotate it: its timers are not delivered.
         time.Advance(2 * WriteCoordinator.GenerationDuration);

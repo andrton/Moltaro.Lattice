@@ -43,7 +43,7 @@ public sealed class HundredLossesTests
             OperationTime = clocks[5],
             SilenceTime = clocks[6],
         });
-        await using var other = await master.Locks.AcquireExclusiveAsync("held by the master");
+        await using var other = await master.Locks.AcquireExclusiveAsync("held by the master").AsTask().WaitAsync(Bound);
         var missed = Ahead(master.Position, 1);
         var waiting = child.WaitForPositionAsync(missed, ReplicationNodes.BeyondTheBound).AsTask();
         var connections = new List<WeakReference>();

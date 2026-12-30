@@ -198,7 +198,7 @@ public sealed class ChildApplyBudgetTests
             }
 
             held!.Dispose();
-            await child.WaitForPositionAsync(later.Position, Bound);
+            await child.WaitForPositionAsync(later.Position, Bound).AsTask().WaitAsync(Bound);
             if (oversized)
             {
                 Assert.Equal(6 * 1024 * 1024, child.Set<IndexSchema.Ranked>().Get(17L)?.Login.Length);

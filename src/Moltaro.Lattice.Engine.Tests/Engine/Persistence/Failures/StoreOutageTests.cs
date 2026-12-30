@@ -53,7 +53,7 @@ public sealed class StoreOutageTests
         Assert.Equal(reached ? 1 : 2, provider.Commits.Count);
         Assert.Single(provider.Journal);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
-        Assert.Equal(2UL, (await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4))).Position.Sequence);
+        Assert.Equal(2UL, (await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(Bound)).Position.Sequence);
     }
 
     // The store answers again, but not the question whether the group is in it.
@@ -99,7 +99,7 @@ public sealed class StoreOutageTests
 
         provider.LookingUp = null;
         await using var reopened = await OpenAsync(provider);
-        Assert.Equal(LatticeOperationStateEnum.Committed, (await reopened.GetOperationStatusAsync(ids[0])).State);
+        Assert.Equal(LatticeOperationStateEnum.Committed, (await reopened.GetOperationStatusAsync(ids[0]).AsTask().WaitAsync(Bound)).State);
         Assert.Single(provider.Journal);
     }
 
@@ -110,7 +110,7 @@ public sealed class StoreOutageTests
         var leadership = new ControlledTime();
         await using var master = await OpenAsync(provider, leadership: leadership, interval: TimeSpan.FromDays(1));
         var pieces = master.Set<PieceSchema.Piece>();
-        var original = await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        var original = await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         provider.LookingUp = _ =>
         {
             provider.LookingUp = null;
@@ -142,7 +142,7 @@ public sealed class StoreOutageTests
             recovery: recovery, interval: TimeSpan.FromDays(1)))
         {
             var pieces = master.Set<PieceSchema.Piece>();
-            await pieces.InsertAsync(PieceSchema.Of(9, 9));
+            await pieces.InsertAsync(PieceSchema.Of(9, 9)).AsTask().WaitAsync(Bound);
             provider.Confirming = _ => throw new LatticeException(LatticeErrorEnum.Unavailable, "The store cannot be reached.");
             provider.Committed = () =>
             {
@@ -178,7 +178,7 @@ public sealed class StoreOutageTests
         provider.Confirming = null;
         await using var reopened = await OpenAsync(provider);
         var stored = reopened.Set<PieceSchema.Piece>();
-        Assert.Equal(LatticeOperationStateEnum.Committed, (await reopened.GetOperationStatusAsync(ids[1])).State);
+        Assert.Equal(LatticeOperationStateEnum.Committed, (await reopened.GetOperationStatusAsync(ids[1]).AsTask().WaitAsync(Bound)).State);
         Assert.NotNull(stored.Get(1L));
         Assert.Null(stored.Get(2L));
         Assert.Null(stored.Get(3L));

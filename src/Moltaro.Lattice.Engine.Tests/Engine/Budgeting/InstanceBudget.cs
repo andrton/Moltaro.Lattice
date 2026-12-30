@@ -44,7 +44,7 @@ internal static class InstanceBudget
         }
         catch
         {
-            await node.DisposeAsync();
+            await node.DisposeAsync().AsTask().WaitAsync(Bound);
             throw;
         }
     }

@@ -32,7 +32,7 @@ public sealed class RefusedCheckpointTests
         var pieces = master.Set<PieceSchema.Piece>();
         for (var id = 1; id <= 3; id++)
         {
-            await pieces.InsertAsync(PieceSchema.Of(id, 4));
+            await pieces.InsertAsync(PieceSchema.Of(id, 4)).AsTask().WaitAsync(Bound);
         }
 
         await Eventually.HoldsAsync(() => time.ArmedTimers == 1, "The worker did not wait for the age of the changes.");
@@ -69,7 +69,7 @@ public sealed class RefusedCheckpointTests
             var pieces = master.Set<PieceSchema.Piece>();
             for (var id = 1; id <= 3; id++)
             {
-                await pieces.InsertAsync(PieceSchema.Of(id, 4));
+                await pieces.InsertAsync(PieceSchema.Of(id, 4)).AsTask().WaitAsync(Bound);
             }
 
             using (LeaveAbout(master, RoomRefusing(refused), out _))
@@ -77,8 +77,8 @@ public sealed class RefusedCheckpointTests
                 await Assert.ThrowsAsync<BudgetRefusedException>(() => master.CheckpointAsync());
             }
 
-            await pieces.DeleteAsync(1L);
-            await pieces.InsertAsync(PieceSchema.Of(4, 5));
+            await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound);
+            await pieces.InsertAsync(PieceSchema.Of(4, 5)).AsTask().WaitAsync(Bound);
             var saved = await master.CheckpointAsync();
             Assert.Equal(master.Position.Sequence, saved.Position);
             Assert.Equal(saved.Position, provider.Head.BaseSequence);

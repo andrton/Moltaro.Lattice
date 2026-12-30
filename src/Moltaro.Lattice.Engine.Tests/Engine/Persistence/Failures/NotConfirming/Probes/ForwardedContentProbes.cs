@@ -25,7 +25,7 @@ public sealed class ForwardedContentProbes
         await using var link = ReturningLink.Start(master.ListenUri!);
         await using var child = await _store.OpenChildAsync(master, link.Address);
         await using var other = await _store.OpenChildAsync(master);
-        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(9, 8));
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(9, 8)).AsTask().WaitAsync(Bound);
 
         // Held behind one more commit, the write and the batch go to the store together.
         using var held = new HeldEngineCallback();
@@ -79,13 +79,13 @@ public sealed class ForwardedContentProbes
         Assert.Equal(1, _store.Sends(batchedId));
         foreach (var node in new[] { master, child, other })
         {
-            await node.WaitForPositionAsync(last.Position, Bound);
+            await node.WaitForPositionAsync(last.Position, Bound).AsTask().WaitAsync(Bound);
             ExpectSent(node, reaches);
         }
 
-        await child.CloseAsync();
-        await other.CloseAsync();
-        await master.CloseAsync();
+        await child.CloseAsync().AsTask().WaitAsync(Bound);
+        await other.CloseAsync().AsTask().WaitAsync(Bound);
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
         await using var reopened = await _store.OpenAsync();
         ExpectSent(reopened, reaches);
     }
@@ -110,7 +110,7 @@ public sealed class ForwardedContentProbes
         {
             return await (repeatOf.IsValid
                 ? child.Set<PieceSchema.Piece>().UpsertAsync(piece, repeatOf)
-                : child.Set<PieceSchema.Piece>().UpsertAsync(piece));
+                : child.Set<PieceSchema.Piece>().UpsertAsync(piece)).AsTask().WaitAsync(Bound);
         }
         finally
         {
@@ -127,7 +127,7 @@ public sealed class ForwardedContentProbes
         batch.Upsert(pieces[1]);
         try
         {
-            return await (repeatOf.IsValid ? batch.CommitAsync(repeatOf) : batch.CommitAsync());
+            return await (repeatOf.IsValid ? batch.CommitAsync(repeatOf) : batch.CommitAsync()).AsTask().WaitAsync(Bound);
         }
         finally
         {

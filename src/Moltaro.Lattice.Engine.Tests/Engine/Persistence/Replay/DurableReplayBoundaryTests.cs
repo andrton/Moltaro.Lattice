@@ -36,9 +36,9 @@ public sealed class DurableReplayBoundaryTests
         var time = new ControlledTime();
         await using var master = await OpenAsync(provider, time);
         var pieces = master.Set<PieceSchema.Piece>();
-        var first = await pieces.InsertAsync(PieceSchema.Of(1, 3));
-        var second = await pieces.InsertAsync(PieceSchema.Of(2, 4));
-        await master.CloseAsync();
+        var first = await pieces.InsertAsync(PieceSchema.Of(1, 3)).AsTask().WaitAsync(Bound);
+        var second = await pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(Bound);
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
 
         // Keep the entry internally consistent so only the repeated operation ID is wrong.
         var entry = provider.Journal[1];

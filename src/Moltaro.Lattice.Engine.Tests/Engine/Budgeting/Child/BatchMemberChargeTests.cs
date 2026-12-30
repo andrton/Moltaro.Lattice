@@ -60,7 +60,7 @@ public sealed class BatchMemberChargeTests
                 }
             },
         });
-        await child.WaitForPositionAsync(ready.Position, Bound);
+        await child.WaitForPositionAsync(ready.Position, Bound).AsTask().WaitAsync(Bound);
         var idle = ExpectAtRest(child, allocator).Charged;
         PieceSchema.Piece[] members = [PieceSchema.Patterned(2, First), PieceSchema.Patterned(3, Second)];
         var batch = child.CreateWriteBatch();

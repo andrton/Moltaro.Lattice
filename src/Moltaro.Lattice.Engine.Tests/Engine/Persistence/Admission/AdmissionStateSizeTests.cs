@@ -21,7 +21,7 @@ public sealed class AdmissionStateSizeTests
         // A write in each of 50 generations, all within the retention of the first.
         for (var generation = 1; generation <= 50; generation++)
         {
-            var written = await pieces.UpsertAsync(PieceSchema.Of(1, 4));
+            var written = await pieces.UpsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(TestWait.Bound);
             generations.Add(written.OperationId.Generation);
             lengths.Add(provider.Head.AdmissionState.Length);
             time.Advance(WriteCoordinator.GenerationDuration);

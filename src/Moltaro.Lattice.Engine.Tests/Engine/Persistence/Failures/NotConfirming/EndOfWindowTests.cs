@@ -20,7 +20,7 @@ public sealed class EndOfWindowTests
         await using var master = await _store.OpenAsync(listens: true);
         await using var child = await _store.OpenChildAsync(master);
         var stored = await Upsert(master, 1, name: 8);
-        await child.WaitForPositionAsync(stored.Position, Bound);
+        await child.WaitForPositionAsync(stored.Position, Bound).AsTask().WaitAsync(Bound);
 
         _store.LoseStandby(reaches);
         var write = Upsert(master, 1, name: 4);
@@ -48,7 +48,7 @@ public sealed class EndOfWindowTests
     {
         await using var master = await _store.OpenAsync();
         await Upsert(master, 1, name: 4);
-        await master.Set<PieceSchema.Piece>().DeleteAsync(1L);
+        await master.Set<PieceSchema.Piece>().DeleteAsync(1L).AsTask().WaitAsync(Bound);
         master.DrainRetired();
         var charged = master.Budget.Charged;
 

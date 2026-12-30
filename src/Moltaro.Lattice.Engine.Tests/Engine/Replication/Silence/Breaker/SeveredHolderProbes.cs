@@ -125,15 +125,15 @@ public sealed class SeveredHolderProbes
         switch (form)
         {
             case "insert":
-                await pieces.InsertAsync(PieceSchema.Of(2, 8));
+                await pieces.InsertAsync(PieceSchema.Of(2, 8)).AsTask().WaitAsync(Bound);
                 break;
 
             case "upsert":
-                await pieces.UpsertAsync(PieceSchema.Of(1, 3));
+                await pieces.UpsertAsync(PieceSchema.Of(1, 3)).AsTask().WaitAsync(Bound);
                 break;
 
             case "delete":
-                await pieces.DeleteAsync(1L);
+                await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound);
                 break;
 
             case "batch":
@@ -141,13 +141,13 @@ public sealed class SeveredHolderProbes
                 {
                     changes.Upsert(PieceSchema.Of(1, 3));
                     changes.Insert(PieceSchema.Of(2, 8));
-                    await changes.CommitAsync();
+                    await changes.CommitAsync().AsTask().WaitAsync(Bound);
                 }
 
                 break;
 
             default:
-                await pieces.InsertAsync(PieceSchema.Patterned(2, 8 * 1024 * 1024));
+                await pieces.InsertAsync(PieceSchema.Patterned(2, 8 * 1024 * 1024)).AsTask().WaitAsync(Bound);
                 break;
         }
     }

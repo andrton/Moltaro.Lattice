@@ -58,7 +58,7 @@ public sealed class CheckpointScheduleTests
         // While the first save is open, a write puts more than the size that starts a checkpoint into the
         // journal: the clock stands still, and the checkpoint is still behind.
         await saving.Task.WaitAsync(Bound);
-        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(5, 4));
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(5, 4)).AsTask().WaitAsync(Bound);
         release.SetResult();
 
         await moved.WaitAsync(Bound);
@@ -106,7 +106,7 @@ public sealed class CheckpointScheduleTests
             batch.Insert(PieceSchema.Of(id, 4));
         }
 
-        await batch.CommitAsync();
+        await batch.CommitAsync().AsTask().WaitAsync(Bound);
     }
 
     // Writes four roots, lets the change reach its age, and starts the checkpoint; the task ends once the

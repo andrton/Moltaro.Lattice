@@ -21,7 +21,7 @@ public sealed class ToldLockTests
     {
         await using var master = await _store.OpenAsync();
         var pieces = master.Set<PieceSchema.Piece>();
-        var handle = await master.Locks.AcquireExclusiveAsync(Team);
+        var handle = await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var lost = handle.LockLostToken;
         _store.LoseStandby(reaches);
         await _store.TellAsync(master, pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask());
@@ -56,7 +56,7 @@ public sealed class ToldLockTests
         await using var master = await _store.OpenAsync(listens: true);
         await using var child = await _store.OpenChildAsync(master, slowPeer: linkEnds ? SlowPeer : null, delivery: delivery);
         await using var other = await _store.OpenChildAsync(master);
-        var handle = await child.Locks.AcquireExclusiveAsync(Team);
+        var handle = await child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         _store.LoseStandby(reaches);
         var write = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask();
         var id = _store.LastId;
@@ -96,10 +96,10 @@ public sealed class ToldLockTests
         await using var master = await _store.OpenAsync(listens: true);
         await using var child = await _store.OpenChildAsync(master, slowPeer: SlowPeer, delivery: new ControlledTime(), operations: operations);
         await using var other = await _store.OpenChildAsync(master);
-        var given = await child.Locks.AcquireExclusiveAsync(Team);
-        var kept = await child.Locks.AcquireExclusiveAsync("kept");
-        var shared = await child.Locks.AcquireSharedAsync("shared");
-        await using var elsewhere = await other.Locks.AcquireSharedAsync("shared");
+        var given = await child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
+        var kept = await child.Locks.AcquireExclusiveAsync("kept").AsTask().WaitAsync(Bound);
+        var shared = await child.Locks.AcquireSharedAsync("shared").AsTask().WaitAsync(Bound);
+        await using var elsewhere = await other.Locks.AcquireSharedAsync("shared").AsTask().WaitAsync(Bound);
         _store.LoseStandby();
         await _store.TellAsync(master, child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask());
         Assert.False(kept.LockLostToken.IsCancellationRequested, "A lock was lost before anything was released.");

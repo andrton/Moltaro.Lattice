@@ -13,7 +13,7 @@ public sealed class DurableClockTests
         var tick = TimeSpan.FromTicks(1);
         await using var master = await OpenAsync(provider, time, retention: 2 * tick);
         var pieces = master.Set("Piece");
-        var old = await pieces.DeleteAsync(1L);
+        var old = await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound);
         time.Advance(tick);
         using var held = new HeldEngineCallback();
         provider.Committing = _ => held.HoldAsync();
@@ -32,10 +32,10 @@ public sealed class DurableClockTests
         await blocker.WaitAsync(Bound);
         await FailureAsync(expired, LatticeErrorEnum.OperationExpired, old.OperationId);
         Assert.Equal(2, provider.Journal.Count);
-        await master.CloseAsync();
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
 
         await using var next = await OpenAsync(provider, time, retention: 2 * tick);
-        Assert.Equal(LatticeOperationStateEnum.Expired, (await next.GetOperationStatusAsync(old.OperationId)).State);
+        Assert.Equal(LatticeOperationStateEnum.Expired, (await next.GetOperationStatusAsync(old.OperationId).AsTask().WaitAsync(Bound)).State);
     }
 
     [Fact]
@@ -45,7 +45,7 @@ public sealed class DurableClockTests
         var provider = new ControlledProvider();
         var second = TimeSpan.FromSeconds(1);
         await using var master = await OpenAsync(provider, time, retention: second, attempt: 3 * second);
-        var original = await master.Set("Piece").DeleteAsync(1L);
+        var original = await master.Set("Piece").DeleteAsync(1L).AsTask().WaitAsync(Bound);
         provider.LookingUp = _ =>
         {
             time.Advance(2 * second);

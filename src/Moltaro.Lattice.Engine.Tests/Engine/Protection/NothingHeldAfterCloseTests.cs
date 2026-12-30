@@ -58,7 +58,7 @@ public sealed class NothingHeldAfterCloseTests
         var database = await EngineMaster.OpenAsync(TextSchema.Utf8, StoppedClocks());
         var parts = WriteAndReference(database);
 
-        await database.CloseAsync();
+        await database.CloseAsync().AsTask().WaitAsync(Bound);
 
         await ExpectNoneHeldAsync(parts);
         GC.KeepAlive(database);
@@ -96,7 +96,7 @@ public sealed class NothingHeldAfterCloseTests
         await using var master = await ReplicationNodes.OpenMasterAsync(IndexSchema.Utf8, new EngineTestInputs { Time = new StillTime() });
         await master.Set<IndexSchema.Ranked>().InsertAsync(new IndexSchema.Ranked { Id = 1, Number = 1, Login = "one", Region = "North" });
         var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, StoppedClocks());
-        await child.Set<IndexSchema.Ranked>().InsertAsync(new IndexSchema.Ranked { Id = 2, Number = 2, Login = "two", Region = "South" });
+        await child.Set<IndexSchema.Ranked>().InsertAsync(new IndexSchema.Ranked { Id = 2, Number = 2, Login = "two", Region = "South" }).AsTask().WaitAsync(Bound);
         var parts = ReferenceChild(child);
 
         await child.CloseAsync().AsTask().WaitAsync(Bound);

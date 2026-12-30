@@ -78,9 +78,9 @@ public sealed class DurableWaiterTests
         Assert.Equal(result, await matching.WaitAsync(Bound));
         await FailureAsync(different, LatticeErrorEnum.OperationExpired, id);
         Assert.Single(provider.Journal);
-        await master.CloseAsync();
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
         await using var next = await OpenAsync(provider, time, retention: retention);
-        Assert.Equal(LatticeOperationStateEnum.Expired, (await next.GetOperationStatusAsync(id)).State);
+        Assert.Equal(LatticeOperationStateEnum.Expired, (await next.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
     }
 
     [Fact]
@@ -119,7 +119,7 @@ public sealed class DurableWaiterTests
         var provider = new ControlledProvider();
         await using var master = await OpenAsync(provider, new ControlledTime());
         var pieces = master.Set<PieceSchema.Piece>();
-        var original = await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        var original = await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         var turns = new List<string>();
         var groups = Channel.CreateUnbounded<TaskCompletionSource>();
         provider.LookingUp = _ =>

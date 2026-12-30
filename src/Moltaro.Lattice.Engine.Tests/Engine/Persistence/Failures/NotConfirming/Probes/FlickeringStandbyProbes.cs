@@ -22,7 +22,7 @@ public sealed class FlickeringStandbyProbes
         await using var master = await _store.OpenAsync(listens: true);
         await using var child = await _store.OpenChildAsync(master);
         var node = throughAChild ? child : master;
-        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
         _store.LoseStandby(reaches);
         var id = await _store.TellAsync(master, node.Set<PieceSchema.Piece>().ReplaceAsync(PieceSchema.Of(1, 4)).AsTask());
 
@@ -156,12 +156,12 @@ public sealed class FlickeringStandbyProbes
             var account = UniqueSchema.Of(id, login, data: Length);
             if (!batched)
             {
-                return await accounts.InsertAsync(account);
+                return await accounts.InsertAsync(account).AsTask().WaitAsync(Bound);
             }
 
             using var batch = node.CreateWriteBatch();
             batch.Insert(account);
-            return await batch.CommitAsync();
+            return await batch.CommitAsync().AsTask().WaitAsync(Bound);
         }
     }
 }

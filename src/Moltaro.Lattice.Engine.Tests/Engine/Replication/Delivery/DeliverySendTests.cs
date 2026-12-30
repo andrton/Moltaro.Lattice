@@ -39,7 +39,7 @@ public sealed class DeliverySendTests
         Assert.False(request.IsAlive);
         Assert.True(master.Counters.PendingDeliveryBytes > 0);
         pause.Dispose();
-        await child.WaitForPositionAsync(master.Position, Bound);
+        await child.WaitForPositionAsync(master.Position, Bound).AsTask().WaitAsync(Bound);
     }
 
     private static async Task<WeakReference> WriteInRequestAsync(EngineDatabase master, bool suppressFlow)
@@ -349,7 +349,7 @@ public sealed class DeliverySendTests
             for (var id = 2; id <= 4; id++)
             {
                 var committed = await source.InsertAsync(PieceSchema.Of(id, 8, data: half - DeliveryStreamTests.Small)).AsTask().WaitAsync(Bound);
-                await healthy.WaitForPositionAsync(committed.Position, Bound);
+                await healthy.WaitForPositionAsync(committed.Position, Bound).AsTask().WaitAsync(Bound);
                 Assert.Equal(half - DeliveryStreamTests.Small, healthy.Set<PieceSchema.Piece>().Get((long)id)?.Data?.Length);
                 if (id < 4)
                 {

@@ -81,7 +81,7 @@ internal sealed class IdleLink : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await Child.DisposeAsync();
+        await Child.DisposeAsync().AsTask().WaitAsync(Bound);
         await Relay.DisposeAsync();
     }
 }

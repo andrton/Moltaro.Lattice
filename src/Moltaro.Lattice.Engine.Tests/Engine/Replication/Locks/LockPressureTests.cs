@@ -25,7 +25,7 @@ public sealed class LockPressureTests
         var constrained = childFull ? nodes.Child : nodes.Master;
         var before = constrained.Budget.Charged;
         using var cancel = new CancellationTokenSource();
-        var edit = await nodes.Child.Locks.AcquireExclusiveAsync(Team);
+        var edit = await nodes.Child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var lost = edit.LockLostToken;
         var pending = await QueueAsync(nodes.Child, nodes.Time, cancellationToken: cancel.Token);
         Assert.True(constrained.Budget.Charged > before);
@@ -47,7 +47,7 @@ public sealed class LockPressureTests
         }
 
         await Eventually.HoldsAsync(() => constrained.Budget.Charged == before, "The connection retained its claim budget.");
-        await using var next = await nodes.Child.Locks.AcquireExclusiveAsync(Team, TimeSpan.Zero);
+        await using var next = await nodes.Child.Locks.AcquireExclusiveAsync(Team, TimeSpan.Zero).AsTask().WaitAsync(Bound);
         await nodes.ExpectTheChildKeptItsMasterAsync(1);
     }
 
@@ -57,9 +57,9 @@ public sealed class LockPressureTests
         var storage = new HeldPersistence();
         await using var nodes = await ForwardingNodes.OpenAsync(persistence: storage);
         await using var other = await OpenChildAsync(nodes.Master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
-        var independent = await other.Locks.AcquireSharedAsync("other");
+        var independent = await other.Locks.AcquireSharedAsync("other").AsTask().WaitAsync(Bound);
         var otherLost = independent.LockLostToken;
-        var owner = await nodes.Child.Locks.AcquireExclusiveAsync(Team);
+        var owner = await nodes.Child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         try
         {
             Task<LatticeWriteResult> writing;
@@ -82,7 +82,7 @@ public sealed class LockPressureTests
             await using var marker = await nodes.Child.Locks.AcquireExclusiveAsync("marker").AsTask().WaitAsync(Bound);
             Assert.False(release.IsCompleted);
             Assert.False(writing.IsCompleted);
-            Assert.Null(await other.Locks.TryAcquireSharedAsync(Team));
+            Assert.Null(await other.Locks.TryAcquireSharedAsync(Team).AsTask().WaitAsync(Bound));
             storage.ReleaseAll();
             await release.WaitAsync(Bound);
             await using var next = await other.Locks.AcquireSharedAsync(Team).AsTask().WaitAsync(Bound);
@@ -103,7 +103,7 @@ public sealed class LockPressureTests
         await using var nodes = await ForwardingNodes.OpenAsync(relay: true, lockReply: HoldTheSecondAnswer);
         await WaitForAcknowledgementAsync(nodes.Master);
         var child = nodes.Child;
-        await using var owner = await child.Locks.AcquireExclusiveAsync(Team);
+        await using var owner = await child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         using var cancel = new CancellationTokenSource();
         var waiting = await QueueAsync(child, nodes.Time, cancellationToken: cancel.Token);
         var pieces = child.Set<PieceSchema.Piece>();
@@ -127,7 +127,7 @@ public sealed class LockPressureTests
         var masterBudget = nodes.Master.Budget.Charged;
         for (var index = 0; index < 32; index++)
         {
-            await using var hold = await child.Locks.AcquireExclusiveAsync($"completed:{index}");
+            await using var hold = await child.Locks.AcquireExclusiveAsync($"completed:{index}").AsTask().WaitAsync(Bound);
         }
 
         await Eventually.HoldsAsync(() => child.Budget.Charged == initial && nodes.Master.Budget.Charged == masterBudget,
@@ -158,7 +158,7 @@ public sealed class LockPressureTests
                 }
             },
         });
-        var edit = await child.Locks.AcquireExclusiveAsync(Team);
+        var edit = await child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var pieces = child.Set<PieceSchema.Piece>();
         var first = pieces.InsertAsync(PieceSchema.Of(1, 8)).AsTask();
         Task<LatticeWriteResult> second;

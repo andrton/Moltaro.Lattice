@@ -113,10 +113,10 @@ public sealed class IncompleteRequestChargeTests
         {
             if (healthy is not null)
             {
-                await healthy.DisposeAsync();
+                await healthy.DisposeAsync().AsTask().WaitAsync(Bound);
             }
 
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 

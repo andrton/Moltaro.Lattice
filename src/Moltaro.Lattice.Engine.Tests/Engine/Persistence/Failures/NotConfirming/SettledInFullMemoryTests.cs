@@ -28,7 +28,7 @@ public sealed class SettledInFullMemoryTests
         await using var child = await _store.OpenChildAsync(master);
         var accounts = master.Set<UniqueSchema.Account>();
         var stored = await StoreThreeAsync(accounts);
-        await child.WaitForPositionAsync(stored, Bound);
+        await child.WaitForPositionAsync(stored, Bound).AsTask().WaitAsync(Bound);
         _store.LoseStandby();
         using var batch = OneOfEach(throughAChild ? child : master);
         var id = await _store.TellAsync(master, batch.CommitAsync().AsTask());
@@ -37,7 +37,7 @@ public sealed class SettledInFullMemoryTests
         {
             await RefuseForTheStoreAsync(master, () => accounts.InsertAsync(UniqueSchema.Of(5, "eve")));
             await SettleAsync(master);
-            await child.WaitForPositionAsync(master.Position, Bound);
+            await child.WaitForPositionAsync(master.Position, Bound).AsTask().WaitAsync(Bound);
             foreach (var node in new[] { master, child })
             {
                 var seen = node.Set<UniqueSchema.Account>();
@@ -85,7 +85,7 @@ public sealed class SettledInFullMemoryTests
         await using var master = await _store.OpenAsync(fourSegments: true, indexSeed: 0);
         var pieces = master.Set<PieceSchema.Piece>();
         var keys = CollidingKeys.Of(Full + 1);
-        await pieces.InsertAsync(PieceSchema.Of(keys[0], 4));
+        await pieces.InsertAsync(PieceSchema.Of(keys[0], 4)).AsTask().WaitAsync(Bound);
         _store.LoseStandby();
         await TellInsertsAsync(master, keys[1..Full]);
         using (var read = await HeldRead.StartAsync(master, () => pieces.Get(keys[0])?.Id))
@@ -108,7 +108,7 @@ public sealed class SettledInFullMemoryTests
         await using var master = await _store.OpenAsync(fourSegments: true, indexSeed: 0);
         var pieces = master.Set<PieceSchema.Piece>();
         var keys = CollidingKeys.Of(Full + 1);
-        await pieces.InsertAsync(PieceSchema.Of(keys[0], 4));
+        await pieces.InsertAsync(PieceSchema.Of(keys[0], 4)).AsTask().WaitAsync(Bound);
         _store.LoseStandby(reaches: false);
         await TellInsertsAsync(master, keys[1..Full]);
         await SettleAsync(master);
@@ -139,9 +139,9 @@ public sealed class SettledInFullMemoryTests
 
     private static async Task<LatticePosition> StoreThreeAsync(ILatticeSet<UniqueSchema.Account> accounts)
     {
-        await accounts.InsertAsync(UniqueSchema.Of(1, "ann"));
-        await accounts.InsertAsync(UniqueSchema.Of(2, "bob"));
-        return (await accounts.InsertAsync(UniqueSchema.Of(3, "cid"))).Position;
+        await accounts.InsertAsync(UniqueSchema.Of(1, "ann")).AsTask().WaitAsync(Bound);
+        await accounts.InsertAsync(UniqueSchema.Of(2, "bob")).AsTask().WaitAsync(Bound);
+        return (await accounts.InsertAsync(UniqueSchema.Of(3, "cid")).AsTask().WaitAsync(Bound)).Position;
     }
 
     private static ILatticeWriteBatch OneOfEach(EngineDatabase node)

@@ -85,9 +85,9 @@ internal sealed class SeveredPair : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _held.DisposeAsync().AsTask().WaitAsync(Bound);
-        await _child.DisposeAsync();
+        await _child.DisposeAsync().AsTask().WaitAsync(Bound);
         await Link.DisposeAsync();
-        await _master.DisposeAsync();
+        await _master.DisposeAsync().AsTask().WaitAsync(Bound);
     }
 
     private async Task StillHeldAsync()

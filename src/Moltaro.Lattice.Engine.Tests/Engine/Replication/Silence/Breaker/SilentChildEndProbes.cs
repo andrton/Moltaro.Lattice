@@ -27,7 +27,7 @@ public sealed class SilentChildEndProbes
         await using var link = SeveredLink.Start(master.ListenUri!);
         await using var silent = await OpenStandingStillAsync(link.Address);
         await MasterWaitsAsync(silence);
-        await using var holder = await master.Locks.AcquireSharedAsync(Team);
+        await using var holder = await master.Locks.AcquireSharedAsync(Team).AsTask().WaitAsync(Bound);
         var asking = await QueueAsync(silent, operations);
         await MasterWaitsAsync(silence);
         link.Sever();
@@ -39,7 +39,7 @@ public sealed class SilentChildEndProbes
         PassTheLastTick(silence);
 
         await BoundedWait.ForAsync(behind, "The shared request behind that of the silent child");
-        await (await behind).DisposeAsync();
+        await (await behind).DisposeAsync().AsTask().WaitAsync(Bound);
         link.HealToChild();
         await ErrorAsync(asking, LatticeErrorEnum.Unavailable);
     }
@@ -107,7 +107,7 @@ public sealed class SilentChildEndProbes
             storage.ReleaseAll();
             foreach (var child in children)
             {
-                await child.DisposeAsync();
+                await child.DisposeAsync().AsTask().WaitAsync(Bound);
             }
 
             foreach (var link in links)

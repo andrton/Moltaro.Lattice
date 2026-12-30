@@ -136,7 +136,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
         catch
         {
             peer?.Dispose();
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(TestWait.Bound);
             throw;
         }
     }
@@ -249,7 +249,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Peer.Dispose();
-        await Master.DisposeAsync();
+        await Master.DisposeAsync().AsTask().WaitAsync(TestWait.Bound);
     }
 
     private static long RetiredRingBytes(HeldMemory held) =>

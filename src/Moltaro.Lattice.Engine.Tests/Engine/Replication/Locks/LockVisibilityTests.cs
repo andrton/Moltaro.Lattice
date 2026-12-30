@@ -34,7 +34,7 @@ public sealed class LockVisibilityTests
         var time = new ControlledTime();
         await using var right = await OpenChildAsync(relay.Address, new EngineTestInputs { PositionWaitTime = time });
         var items = right.Set<Item>();
-        await using (await left.Locks.AcquireExclusiveAsync(Team))
+        await using (await left.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound))
         {
             if (batch)
             {
@@ -43,7 +43,7 @@ public sealed class LockVisibilityTests
             }
             else
             {
-                await left.Set<Item>().ReplaceAsync(Of(1, "new", 2));
+                await left.Set<Item>().ReplaceAsync(Of(1, "new", 2)).AsTask().WaitAsync(Bound);
             }
         }
 
@@ -57,7 +57,7 @@ public sealed class LockVisibilityTests
         var frame = Assert.Single(relay.ToChild, frame => IsReply(frame, LockReplyKindEnum.Granted));
         Assert.Equal(atGrant, LockCodec.ReadReply(frame.Payload, LeadershipLine.Empty).Position);
         Assert.False(pending.IsCompleted);
-        Assert.Null(await left.Locks.TryAcquireExclusiveAsync(Team));
+        Assert.Null(await left.Locks.TryAcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound));
         Assert.Equal(104UL, right.Position.Sequence);
         Assert.Equal("old", items.Get(1L)!.Tag);
         Assert.Empty(items.Index("ByTag").Find(IndexKey.Equal("new")));
@@ -93,7 +93,7 @@ public sealed class LockVisibilityTests
         var time = new ControlledTime();
         await using var child = await OpenChildAsync(relay.Address, new EngineTestInputs { PositionWaitTime = time });
         var items = child.Set<Item>();
-        await using (await master.Locks.AcquireExclusiveAsync(Team))
+        await using (await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound))
         {
             using var batch = Members(master);
             await batch.CommitAsync();

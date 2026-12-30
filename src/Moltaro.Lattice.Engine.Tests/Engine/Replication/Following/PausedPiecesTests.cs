@@ -91,9 +91,9 @@ public sealed class PausedPiecesTests
         var forwarded = _inserts.Next(1_000);
         try
         {
-            await child.WaitForPositionAsync(small.Position, Bound);
+            await child.WaitForPositionAsync(small.Position, Bound).AsTask().WaitAsync(Bound);
             written = await child.Set<PieceSchema.Piece>().InsertAsync(forwarded).AsTask().WaitAsync(Bound);
-            await child.WaitForPositionAsync(written.Position, Bound);
+            await child.WaitForPositionAsync(written.Position, Bound).AsTask().WaitAsync(Bound);
         }
         finally
         {

@@ -17,7 +17,7 @@ public sealed class LeadershipCheckTests
         var provider = new ControlledProvider();
         var leadership = new ControlledTime();
         await using var master = await OpenAsync(provider, leadership: leadership, interval: Interval);
-        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(TestWait.Bound);
         await Eventually.HoldsAsync(() => leadership.ArmCount > 0, "The master armed no check of its leadership.");
         provider.Confirming = _ => Task.FromResult(false);
 
@@ -59,7 +59,7 @@ public sealed class LeadershipCheckTests
         await back;
 
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
-        Assert.Equal(1UL, (await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4))).Position.Sequence);
+        Assert.Equal(1UL, (await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(TestWait.Bound)).Position.Sequence);
     }
 
     [Fact]

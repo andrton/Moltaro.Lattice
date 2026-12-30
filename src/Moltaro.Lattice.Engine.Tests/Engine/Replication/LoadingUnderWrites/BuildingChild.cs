@@ -195,7 +195,7 @@ internal sealed class BuildingChild : IAsyncDisposable
         Release();
         if (Child is not null)
         {
-            await Child.DisposeAsync();
+            await Child.DisposeAsync().AsTask().WaitAsync(Bound);
             await Opening.WaitAsync(Bound).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 
@@ -206,7 +206,7 @@ internal sealed class BuildingChild : IAsyncDisposable
 
         if (Master is not null)
         {
-            await Master.DisposeAsync();
+            await Master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 
