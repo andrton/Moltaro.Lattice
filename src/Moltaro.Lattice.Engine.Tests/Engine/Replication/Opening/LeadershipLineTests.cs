@@ -21,7 +21,9 @@ public sealed class LeadershipLineTests
     public async Task A_child_takes_every_leadership_up_to_its_end_and_refuses_the_next_position_as_its_master_does(int entries)
     {
         var store = entries > 1 ? (await LedByAsync(entries - 1)).Store : new ControlledProvider();
-        await using var master = entries == 0 ? await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema) : await OpenMasterAsync(store);
+        await using var master = entries == 0
+            ? await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() })
+            : await OpenMasterAsync(store, time: new StillTime());
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(entries + 1, 8));
         var waits = new ControlledTime();
         await using var child = await OpenChildAsync(master, waits);

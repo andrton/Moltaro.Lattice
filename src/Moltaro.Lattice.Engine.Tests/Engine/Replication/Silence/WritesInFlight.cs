@@ -21,7 +21,7 @@ internal sealed class WritesInFlight : IAsyncDisposable
 
     private WritesInFlight(bool finalByte) => _finalByte = finalByte;
 
-    // The clock of the child's silence, and the clock of its forwarded calls.
+    // The clock of the child's silence, and the clock of its forwarded calls, whose deadlines do not come due with it.
     public ControlledTime Time { get; } = new();
     public ControlledTime Delivery { get; } = new();
 
@@ -83,7 +83,7 @@ internal sealed class WritesInFlight : IAsyncDisposable
 
     private async Task OpenAsync()
     {
-        Master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        Master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         _relay = FrameRelay.Start(Master.ListenUri!, frame =>
             frame.Kind == FrameKindEnum.WriteReply ? [] : [frame]);
         Child = await ReplicationNodes.OpenChildAsync(Options(_relay.Address), new EngineTestInputs

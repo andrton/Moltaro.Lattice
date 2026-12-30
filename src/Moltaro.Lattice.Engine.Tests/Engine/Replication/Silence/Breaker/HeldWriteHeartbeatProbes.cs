@@ -12,7 +12,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
 // An idle child receives its heartbeat within its interval whatever a write on the master holds
 // (docs/design/milestone-1-engine-contract.md, "Heartbeats"): no send to a child waits for the lock of the writes.
 // The write that holds it revokes an expired claim at its publication, or the tail's timer after it; nothing is lost
-// or applied twice. The master's senders and the children's silence run on clocks of the test.
+// or applied twice. The master's senders and the children's silence run on clocks of the test,
+// apart from the clock of the generation or of the claim that comes due while the write is held.
 public sealed class HeldWriteHeartbeatProbes
 {
     private static readonly TimeSpan Interval = DefaultInterval;
@@ -104,7 +105,7 @@ public sealed class HeldWriteHeartbeatProbes
         Volatile.Write(ref holdLoad, 1);
         // The open outlasts the bound: the load ends only once the write is let go, also when the probe fails first.
         var loading = ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound),
-            new EngineTestInputs { SilenceTime = new ControlledTime() }, ReplicationNodes.BeyondTheBound);
+            new EngineTestInputs { Time = new StillTime() }, ReplicationNodes.BeyondTheBound);
         EngineDatabase? loaded = null;
         try
         {
@@ -273,7 +274,6 @@ public sealed class HeldWriteHeartbeatProbes
             {
                 SilenceTime = sending,
                 DeliveryTime = delivery,
-                OperationTime = new ControlledTime(),
             });
             var nodes = new LateAndIdle(master)
             {
@@ -283,7 +283,7 @@ public sealed class HeldWriteHeartbeatProbes
             };
             try
             {
-                nodes.Late = await ReplicationNodes.OpenChildAsync(nodes.Link.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
+                nodes.Late = await ReplicationNodes.OpenChildAsync(nodes.Link.Address, new EngineTestInputs { Time = new StillTime() });
                 nodes._suspension = nodes.Late.SuspendApplying();
                 await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The late child's connection never went idle.");
                 var arms = sending.ArmCount;
@@ -294,7 +294,7 @@ public sealed class HeldWriteHeartbeatProbes
                 await Eventually.HoldsAsync(() => sending.ArmCount > arms && sending.ArmedTimers == 1,
                     "The late child's connection did not wait idle again after sending piece 2.");
                 nodes.Relay = FrameRelay.Start(master.ListenUri!);
-                nodes.Idle = await ReplicationNodes.OpenChildAsync(nodes.Relay.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
+                nodes.Idle = await ReplicationNodes.OpenChildAsync(nodes.Relay.Address, new EngineTestInputs { Time = new StillTime() });
                 await Eventually.HoldsAsync(() => sending.ArmedTimers == 2, "The connections never went idle.");
                 await Acknowledged.FirstAsync(master);
                 return nodes;

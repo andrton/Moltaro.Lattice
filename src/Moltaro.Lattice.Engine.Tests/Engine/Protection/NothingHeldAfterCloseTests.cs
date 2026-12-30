@@ -93,7 +93,7 @@ public sealed class NothingHeldAfterCloseTests
     [Fact]
     public async Task Closed_child_that_is_kept_alive_holds_neither_its_follower_nor_its_arena_nor_its_indexes_nor_its_text_table()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(IndexSchema.Utf8);
+        await using var master = await ReplicationNodes.OpenMasterAsync(IndexSchema.Utf8, new EngineTestInputs { Time = new StillTime() });
         await master.Set<IndexSchema.Ranked>().InsertAsync(new IndexSchema.Ranked { Id = 1, Number = 1, Login = "one", Region = "North" });
         var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, StoppedClocks());
         await child.Set<IndexSchema.Ranked>().InsertAsync(new IndexSchema.Ranked { Id = 2, Number = 2, Login = "two", Region = "South" });
@@ -112,7 +112,7 @@ public sealed class NothingHeldAfterCloseTests
     {
         var pause = TimeSpan.FromSeconds(3);
         var time = new ControlledTime();
-        await using var master = await Returning.OpenMasterAsync();
+        await using var master = await Returning.OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await Returning.InsertAsync(master, 1);
         await using var link = ReturningLink.Start(master.ListenUri!);
         var child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(link.Address, pause, pause), StoppedClocks(time));
@@ -139,7 +139,7 @@ public sealed class NothingHeldAfterCloseTests
         using var answered = new HeldEngineCallback();
         var followed = 0;
         var asked = 0;
-        await using var master = await Returning.OpenMasterAsync();
+        await using var master = await Returning.OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await Returning.InsertAsync(master, 1);
         await using var link = ReturningLink.Start(master.ListenUri!);
         link.FromMaster = async (pass, frame) =>
@@ -328,23 +328,14 @@ public sealed class NothingHeldAfterCloseTests
     }
 
     // An instance whose clocks stand still: a timer that keeps a part for some time after the close keeps it for good.
-    private static EngineTestInputs StoppedClocks(ControlledTime? clock = null, ControlledTime? delivery = null, Action? following = null)
+    private static EngineTestInputs StoppedClocks(ControlledTime? clock = null, ControlledTime? delivery = null, Action? following = null) => new()
     {
-        var time = clock ?? new ControlledTime();
+        Time = clock ?? new ControlledTime(),
 
-        return new EngineTestInputs
-        {
-            OperationTime = time,
-            LeadershipTime = time,
-            PositionWaitTime = time,
-            DeliveryTime = delivery ?? time,
-            SilenceTime = time,
-            ChildSilenceTime = time,
-            MaintenanceTimeProvider = time,
-            CheckpointTime = time,
-            BeforeChildFollowing = following,
-        };
-    }
+        // The attempts of a child to come back, which its test lets pass while everything else stands still.
+        DeliveryTime = delivery,
+        BeforeChildFollowing = following,
+    };
 
     private static TextSchema.Depot Depot(int key) => new() { Id = key, Area = $"area-{key:D6}" };
 

@@ -125,6 +125,8 @@ public sealed class CapacityDuringFailureTests
         }, new EngineTestInputs
         {
             OperationTime = time,
+
+            // Apart: the admission deadline of a write passes while the master goes on waiting for its store.
             LeadershipTime = leadership,
             DisableBackgroundMaintenance = true,
         });

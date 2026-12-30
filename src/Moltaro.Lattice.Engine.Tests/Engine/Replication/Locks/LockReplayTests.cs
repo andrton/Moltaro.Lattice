@@ -16,7 +16,7 @@ public sealed class LockReplayTests
         var storage = new HeldPersistence();
         var timeout = TimeSpan.FromSeconds(1);
         await using var nodes = await ForwardingNodes.OpenAsync(persistence: storage, admissionTimeout: timeout);
-        await using var holder = await OpenChildAsync(nodes.Master.ListenUri!);
+        await using var holder = await OpenChildAsync(nodes.Master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var owner = await holder.Locks.AcquireExclusiveAsync(Team);
         try
         {

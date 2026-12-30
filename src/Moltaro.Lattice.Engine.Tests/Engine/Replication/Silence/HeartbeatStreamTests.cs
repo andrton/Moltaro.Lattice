@@ -80,7 +80,7 @@ public sealed class HeartbeatStreamTests
             OperationTime = operation,
         });
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
         await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The connection never went idle.");
 
         await ExpectHeartbeatWhileAWriteHoldsTheLockAsync(master, relay, sending, connections: 1,
@@ -97,15 +97,14 @@ public sealed class HeartbeatStreamTests
         {
             SilenceTime = sending,
             DeliveryTime = delivery,
-            OperationTime = new ControlledTime(),
         });
 
         // The late child acknowledges nothing, so its change stays in the tail; the idle child loads after it.
-        await using var late = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var late = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         using var suspended = late.SuspendApplying();
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var idle = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var idle = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
         await Eventually.HoldsAsync(() => sending.ArmedTimers == 2, "The connections never went idle.");
         await Acknowledged.FirstAsync(master);
 
@@ -145,8 +144,8 @@ public sealed class HeartbeatStreamTests
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = sending });
         var original = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var idle = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
-        await using var busy = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var idle = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
+        await using var busy = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         await Eventually.HoldsAsync(() => sending.ArmedTimers == 2, "Both connections must be waiting for work.");
 
         // Dispatch no timer. Only the shared wake from the other child's reply
@@ -184,6 +183,7 @@ public sealed class HeartbeatStreamTests
         var held = new HeldMasterSend(FrameKindEnum.Heartbeat);
         await using var master = await DeliveryMaster.OpenAsync(timeout: Interval, inputs: new EngineTestInputs
         {
+            // Apart: the idle interval passes to a tick while no send runs out of time, and then the send alone does.
             SilenceTime = sending,
             DeliveryTime = delivery,
             BeforeMasterSend = held.WaitAsync,
@@ -191,7 +191,7 @@ public sealed class HeartbeatStreamTests
 
         // Behind a link the child stays without its master.
         await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
-        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { Time = new StillTime() });
         using (held)
         {
             await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The master did not start the idle interval.");
@@ -229,11 +229,7 @@ public sealed class HeartbeatStreamTests
     [InlineData("reply")]
     public async Task A_bad_or_misplaced_heartbeat_ends_the_link_without_confirming_a_write(string damage)
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
-        {
-            SilenceTime = new ControlledTime(),
-            DeliveryTime = new ControlledTime(),
-        });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
         {
             if (frame.Kind == FrameKindEnum.Transaction)
@@ -262,11 +258,7 @@ public sealed class HeartbeatStreamTests
                 _ => throw new ArgumentOutOfRangeException(nameof(damage)),
             };
         });
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs
-        {
-            DeliveryTime = new ControlledTime(),
-            SilenceTime = new ControlledTime(),
-        });
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
         var original = child.Position;
         await ExpectFailureAsync(child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask(),
             LatticeErrorEnum.IndeterminateOutcome);

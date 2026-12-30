@@ -322,9 +322,6 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
         {
             DeliveryTime = _delivery,
             ChildSilenceTime = _silence,
-
-            // Never moves: a sign of life of the master under way while the time passes would count as one not taken.
-            SilenceTime = new ControlledTime(),
             DisableBackgroundMaintenance = true,
             BeforeMasterSend = (bytes, _) => BeforeMasterSendAsync(bytes),
             BeforeMasterAcknowledgement = _ => At(LoadPlaceEnum.Confirmed),
@@ -411,13 +408,14 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
     {
         (_memory, _childTime, _signs, _opening) = (new CountingNativeAllocator(), new CountedTime(), new SignsOfLife(), new CancellationTokenSource());
 
-        // It bears the silence of its idle master for a day: a child that came back for it would confirm by that alone.
-        var options = Returning.ChildOptions(_link.Address, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(10), reloadRead: TimeSpan.FromHours(1), silence: TimeSpan.FromDays(1));
+        var options = Returning.ChildOptions(_link.Address, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(10), reloadRead: TimeSpan.FromHours(1));
         var child = EngineDatabase.Create(options, new EngineTestInputs
         {
             Allocator = _memory,
+
+            // It comes back by itself, on the time of the machine. The silence of its idle master stands still: a child that
+            // came back for that would confirm by it alone.
             DeliveryTime = _childTime,
-            SilenceTime = _childTime,
             ChildSilenceTime = _signs.Time,
             BeforeChildPreparationMember = _ => At(LoadPlaceEnum.Change),
             AtReloadStep = step =>

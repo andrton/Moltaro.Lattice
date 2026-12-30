@@ -18,8 +18,8 @@ public sealed class DeliveryStorageTests
     public async Task A_fault_during_publication_discards_only_the_uncommitted_delivery_blocks(int committed)
     {
         await using var master = await DeliveryMaster.OpenAsync(memory: 128L * Block,
-            inputs: new EngineTestInputs { DeliveryTime = new ControlledTime() });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+            inputs: new EngineTestInputs { Time = new StillTime() });
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         using var pause = child.SuspendApplying();
         var pieces = master.Set<PieceSchema.Piece>();
         for (var id = 1; id <= committed; id++)

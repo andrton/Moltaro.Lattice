@@ -103,7 +103,7 @@ public sealed class LockWriteHandoffTests
     {
         var provider = new ControlledProvider();
         await using var nodes = await ForwardingNodes.OpenAsync(store: provider, relay: true);
-        await using var reader = await OpenChildAsync(nodes.Master.ListenUri!);
+        await using var reader = await OpenChildAsync(nodes.Master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         using var held = new HeldEngineCallback();
         if (rollback)
         {
@@ -200,7 +200,7 @@ public sealed class LockWriteHandoffTests
             MasterUri = nodes.Master.ListenUri,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             OperationSubmitting = value => id = value,
-        }, new EngineTestInputs { DeliveryTime = new ControlledTime() });
+        }, new EngineTestInputs { Time = new StillTime() });
         using var commit = new HeldEngineCallback();
         provider.Committing = _ => commit.HoldAsync();
         var edit = await nodes.Child.Locks.AcquireExclusiveAsync(Team);
@@ -260,7 +260,7 @@ public sealed class LockWriteHandoffTests
     {
         var storage = new HeldPersistence();
         await using var nodes = await ForwardingNodes.OpenAsync(persistence: storage);
-        await using var reader = await OpenChildAsync(nodes.Master.ListenUri!);
+        await using var reader = await OpenChildAsync(nodes.Master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var edit = await nodes.Child.Locks.AcquireExclusiveAsync(Team);
         var lost = edit.LockLostToken;
         try

@@ -56,7 +56,7 @@ public sealed class LockPressureTests
     {
         var storage = new HeldPersistence();
         await using var nodes = await ForwardingNodes.OpenAsync(persistence: storage);
-        await using var other = await OpenChildAsync(nodes.Master.ListenUri!);
+        await using var other = await OpenChildAsync(nodes.Master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var independent = await other.Locks.AcquireSharedAsync("other");
         var otherLost = independent.LockLostToken;
         var owner = await nodes.Child.Locks.AcquireExclusiveAsync(Team);
@@ -198,7 +198,7 @@ public sealed class LockPressureTests
         var delivery = new ControlledTime();
         using var held = new HeldEngineCallback();
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var master = await OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
 
         // Behind a link the child stays without its master.
         await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
@@ -206,7 +206,6 @@ public sealed class LockPressureTests
         await using var child = await OpenChildAsync(options, new EngineTestInputs
         {
             DeliveryTime = delivery,
-            OperationTime = new ControlledTime(),
             AfterMasterLost = () => lost.TrySetResult(),
             ChildSocketSend = SendAsync,
         });

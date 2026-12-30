@@ -239,9 +239,9 @@ internal sealed class AbsenceRun : IAsyncDisposable
         await ReplicationNodes.OpenListeningAsync(_master);
         await DurableMaster.WatchingAsync(_store.Time);
         await DurableMaster.WatchingAsync(_store.Leadership, waits: 1);
-        _child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(_master.ListenUri!, submitting: Submitting), new EngineTestInputs());
+        _child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(_master.ListenUri!, submitting: Submitting), new EngineTestInputs { Time = new StillTime() });
         _link = ReturningLink.Start(_master.ListenUri!);
-        _returning = await Returning.OpenChildAsync(_link, submitting: Submitting);
+        _returning = await Returning.OpenChildAsync(_link, Returning.ReturningByItself(), submitting: Submitting);
     }
 
     private async Task CloseAsync()

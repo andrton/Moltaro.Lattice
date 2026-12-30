@@ -11,7 +11,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 
 // What becomes of the locks and the accepted writes of a child whose bytes stop although its connection never ends
 // (docs/decisions/advisory-locks.md). The master is idle but for the children, whose own clocks stand still unless a
-// test moves them, so that nothing but the master's wait for the silent child can end its connection.
+// test moves them, so that nothing but the master's wait for the silent child can end its connection. The clock of the
+// operations is apart: a request for a lock is seen by the timer it arms there, and keeps its time while the silence passes.
 public sealed class SilentChildLockTests
 {
     [Fact]
@@ -237,7 +238,7 @@ public sealed class SilentChildLockTests
 
     // A child that sends no sign of life by its own clock, which stands still.
     private static Task<EngineDatabase> OpenStandingStillAsync(Uri address) =>
-        ReplicationNodes.OpenChildAsync(ChildSilence.ChildOptions(address), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+        ReplicationNodes.OpenChildAsync(ChildSilence.ChildOptions(address), new EngineTestInputs { Time = new StillTime() });
 
     private static async Task AcquireAsync(Peer peer)
     {

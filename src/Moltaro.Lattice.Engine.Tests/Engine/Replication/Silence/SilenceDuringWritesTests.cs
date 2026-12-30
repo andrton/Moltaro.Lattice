@@ -11,6 +11,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 
+// What a child does with its writes under way when its master falls silent. The clock of the silence is apart from those of
+// the deadlines of the writes and of their waits for application, so that a test decides which of them passes first.
 public sealed class SilenceDuringWritesTests
 {
     [Theory]
@@ -112,7 +114,7 @@ public sealed class SilenceDuringWritesTests
         var thirdFrames = 0;
         var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allocator = new CountingNativeAllocator();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
             frame.Kind == FrameKindEnum.Transaction || frame.Kind == FrameKindEnum.WriteReply && frame.CorrelationId != 1 ? [] : [frame]);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
@@ -191,7 +193,7 @@ public sealed class SilenceDuringWritesTests
         var frames = 0;
         long body = 0;
         long arrays = 0;
-        await using var master = await OpenAsync(4L * Segment, new CountingNativeAllocator(), listen: true);
+        await using var master = await OpenAsync(4L * Segment, new CountingNativeAllocator(), listen: true, delivery: new StillTime());
         await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(link.Address), new EngineTestInputs
         {
@@ -253,7 +255,7 @@ public sealed class SilenceDuringWritesTests
     {
         var time = new ControlledTime();
         var delivery = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame => frame.Kind switch
         {
             FrameKindEnum.WriteReply => [Heartbeat(frame.StreamSequence)],

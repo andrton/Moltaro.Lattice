@@ -76,7 +76,7 @@ public sealed class SilentChildTests
             },
         });
         await using var link = HeldChildLink.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(link.Address), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+        await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(link.Address), new EngineTestInputs { Time = new StillTime() });
         await MasterWaitsAsync(silence);
         await using var first = await child.Locks.AcquireExclusiveAsync("first").AsTask().WaitAsync(Bound);
         await MasterWaitsAsync(silence);
@@ -110,8 +110,6 @@ public sealed class SilentChildTests
         await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema, memoryLimit: 16L * InstanceBudget.Segment), new EngineTestInputs
         {
             ChildSilenceTime = silence,
-            OperationTime = new ControlledTime(),
-            DeliveryTime = new ControlledTime(),
             DisableBackgroundMaintenance = true,
         });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
@@ -168,7 +166,7 @@ public sealed class SilentChildTests
     [Fact]
     public async Task A_heartbeat_of_a_child_passes_between_two_whole_requests()
     {
-        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { Time = new StillTime() });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
         await loaded.SendRequestAsync(1, loaded.UpsertOfCode());
         Assert.Null((await loaded.ReceiveReplyAsync(1)).Refusal);
@@ -221,7 +219,7 @@ public sealed class SilentChildTests
     [InlineData("inside a request")]
     public async Task A_damaged_or_misplaced_heartbeat_of_a_child_ends_its_connection(string damage)
     {
-        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+        await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema), new EngineTestInputs { Time = new StillTime() });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
         if (damage == "inside a request")
         {

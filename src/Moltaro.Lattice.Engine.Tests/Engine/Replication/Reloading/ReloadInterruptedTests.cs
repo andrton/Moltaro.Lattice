@@ -76,7 +76,7 @@ public sealed class ReloadInterruptedTests
     public async Task The_first_connection_for_a_load_comes_at_once_and_after_each_load_that_fails_the_child_pauses_for_longer(ushort lostAt)
     {
         await using var nodes = await PausedNodes.OpenAsync(100, 400);
-        await using var next = await OpenMasterAsync();
+        await using var next = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         var written = await InsertAsync(next, 2);
         var failing = true;
         nodes.Link.FromMaster = (pass, frame) =>

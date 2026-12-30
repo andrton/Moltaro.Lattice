@@ -81,7 +81,7 @@ public sealed class ChildWritePrecedenceTests
         // The relay resets each attempt of the child to come back, so that none holds the buffers of a connection while the
         // test measures.
         var delivery = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var link = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(
             ReplicationNodes.ChildOptions(link.Address, ReplicationNodes.BeyondTheBound, SmallMemoryLimit), new EngineTestInputs { DeliveryTime = delivery });
@@ -219,9 +219,9 @@ public sealed class ChildWritePrecedenceTests
     [Fact]
     public async Task A_write_the_sender_has_taken_whose_token_is_cancelled_reports_Unavailable_when_its_connection_is_cut()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var link = HeldChildLink.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { DeliveryTime = new ControlledTime() });
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { Time = new StillTime() });
         using var cancellation = new CancellationTokenSource();
         await link.HoldOnceAcknowledgedAsync();
 
@@ -238,11 +238,11 @@ public sealed class ChildWritePrecedenceTests
     public async Task A_write_sent_whole_and_not_answered_whose_token_is_cancelled_reports_IndeterminateOutcome_when_the_child_closes()
     {
         var storage = new HeldPersistence(holding: false);
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Persistence = storage });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime(), Persistence = storage });
 
         try
         {
-            await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { DeliveryTime = new ControlledTime() });
+            await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
             using var cancellation = new CancellationTokenSource();
 
             storage.Hold();
@@ -265,9 +265,9 @@ public sealed class ChildWritePrecedenceTests
     [Fact]
     public async Task A_write_sent_whole_whose_token_is_cancelled_reports_Unavailable_when_the_frame_Closed_of_its_master_arrives()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var link = HeldChildLink.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { DeliveryTime = new ControlledTime() });
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { Time = new StillTime() });
         using var cancellation = new CancellationTokenSource();
         await link.HoldOnceAcknowledgedAsync();
 
@@ -297,7 +297,7 @@ public sealed class ChildWritePrecedenceTests
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         using var notification = new HeldEngineCallback();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
         {
             PositionWaitTime = time,
@@ -402,7 +402,7 @@ public sealed class ChildWritePrecedenceTests
 
             admission.Hold();
         }, time: new ControlledTime());
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address, inputs);
         var pieces = child.Set<PieceSchema.Piece>();
@@ -496,7 +496,7 @@ public sealed class ChildWritePrecedenceTests
         // by the test can decide the queued write.
         using var admission = new HeldEngineCallback();
         var inputs = HoldEnd(end, held, time: time, admission: admission);
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address, inputs);
         var pieces = child.Set<PieceSchema.Piece>();

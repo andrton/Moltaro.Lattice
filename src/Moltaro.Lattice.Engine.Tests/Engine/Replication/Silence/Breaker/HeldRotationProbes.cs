@@ -27,7 +27,7 @@ public sealed class HeldRotationProbes
         }, new EngineTestInputs { OperationTime = operation, DisableBackgroundMaintenance = true });
         await ListenFailure.ExplainAsync(master.OpenAsync().AsTask().WaitAsync(Bound));
         var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
-        await using var following = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var following = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         await following.WaitForPositionAsync(first.Position, Bound);
 
         // The next commit is the rotation the write makes before it takes an ID; the store holds it.
@@ -51,7 +51,7 @@ public sealed class HeldRotationProbes
             await reached.Task.WaitAsync(Bound);
             Assert.Equal(commits + 1, provider.StateCommits);
 
-            await using var loaded = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+            await using var loaded = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
 
             Assert.Equal(first.Position, loaded.Position);
             Assert.Equal(LatticeConnectionStateEnum.Connected, loaded.GetLocalStatus().Connection);

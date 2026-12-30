@@ -40,10 +40,8 @@ public sealed class IncompleteRequestChargeTests
             SlowPeerTimeout = SlowPeerTimeout,
         }, new EngineTestInputs
         {
+            // Nothing else has a time that passes, so that no silence ends the hand-made child in place of what the case names.
             DeliveryTime = time,
-
-            // Stands still, so that no silence ends the hand-made child in place of what the case names.
-            ChildSilenceTime = new ControlledTime(),
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
             ObserveMasterRequestFrame = _ => Interlocked.Increment(ref requestFrames),
@@ -61,7 +59,7 @@ public sealed class IncompleteRequestChargeTests
                 await loaded.ConfirmLoadAsync(master);
                 await master.Set("Marked").InsertAsync(MarkedRoot.RecordOf(master.Set("Marked").EntityType, "claimed"));
                 var alone = ConnectionArrays(master);
-                healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+                healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
                 healthyArrays = HeldInventory.Added(ConnectionArrays(master), alone);
 
                 await HoldIncompleteRequestAsync(loaded, () => Volatile.Read(ref requestFrames));
@@ -76,7 +74,7 @@ public sealed class IncompleteRequestChargeTests
             }
             else
             {
-                healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+                healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
                 healthyArrays = ConnectionArrays(master);
                 using var loaded = await LoadedPeer.ConnectAsync(master, handshake);
                 await HoldIncompleteRequestAsync(loaded, () => Volatile.Read(ref requestFrames));

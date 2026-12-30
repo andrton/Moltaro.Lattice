@@ -15,10 +15,11 @@ public sealed class LockTimeoutBoundaryTests
         var applying = new ControlledTime();
         using var frozen = new HeldEngineCallback();
         var delay = new DelayedTransactions();
-        await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, delay.Pass);
         await using var child = await OpenChildAsync(relay.Address, new EngineTestInputs
         {
+            // Apart: the silence passes while the wait for the position of a grant, seen by the timer it arms, has time left.
             SilenceTime = silence,
             PositionWaitTime = applying,
             AfterMasterTimeout = _ => frozen.Hold(),

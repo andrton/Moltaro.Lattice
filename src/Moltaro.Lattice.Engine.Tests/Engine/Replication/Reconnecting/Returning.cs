@@ -17,7 +17,7 @@ internal static class Returning
     // the bound: a request that ends within the bound did not end because its time was up.
     public static LatticeDatabaseOptions ChildOptions(Uri address, TimeSpan? shortest = null, TimeSpan? longest = null,
         TimeSpan? openTimeout = null, TimeSpan? synchronization = null, Action<LatticeOperationId>? submitting = null, long? memoryLimit = null,
-        TimeSpan? reloadRead = null, TimeSpan? silence = null) => new()
+        TimeSpan? reloadRead = null) => new()
         {
             DatabaseName = TestOptions.DatabaseName,
             Role = LatticeRoleEnum.Child,
@@ -31,26 +31,29 @@ internal static class Returning
             OperationSubmitting = submitting,
             MemoryLimit = memoryLimit,
             ReloadReadTimeout = reloadRead ?? new LatticeDatabaseOptions().ReloadReadTimeout,
-            PeerSilenceTimeout = silence,
         };
 
     public static Task<EngineDatabase> OpenChildAsync(ReturningLink link, EngineTestInputs? inputs = null, TimeSpan? synchronization = null,
         Action<LatticeOperationId>? submitting = null) =>
         ReplicationNodes.OpenChildAsync(ChildOptions(link.Address, synchronization: synchronization, submitting: submitting), inputs ?? new EngineTestInputs());
 
+    // For a child beside nodes on clocks of the test: its attempts to come back and the pauses between them run on the time of
+    // the machine, so that it comes back by itself. Nothing else of it does.
+    public static EngineTestInputs ReturningByItself() => new() { DeliveryTime = TimeProvider.System };
+
     // It keeps what a lost child lacks, and waits for a child's Hello, for longer than any test takes.
     public static Task<EngineDatabase> OpenMasterAsync(EngineTestInputs? inputs = null) =>
         DeliveryMaster.OpenAsync(timeout: ReplicationNodes.BeyondTheBound, inputs: inputs);
 
     // Another master, which holds nothing and has a history of its own. It serves a database of another name, or one with
-    // the other schema given, or differs in nothing else.
+    // the other schema given, or differs in nothing else. Its clock stands still, as those of the children that meet it do.
     public static Task<EngineDatabase> OpenStrangerAsync(string difference, LatticeSchema otherSchema) => ReplicationNodes.OpenMasterAsync(new LatticeDatabaseOptions
     {
         DatabaseName = difference == "name" ? "another" : TestOptions.DatabaseName,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         Schema = difference == "schema" ? otherSchema : PieceSchema.Schema,
         ListenUri = LoopbackAddresses.NextListenUri(),
-    }, new EngineTestInputs());
+    }, new EngineTestInputs { Time = new StillTime() });
 
     public static Task<LatticeWriteResult> InsertAsync(EngineDatabase node, long key, CancellationToken token = default) =>
         node.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(key, 8), token).AsTask();

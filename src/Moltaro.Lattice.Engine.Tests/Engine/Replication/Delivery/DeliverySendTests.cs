@@ -19,9 +19,10 @@ public sealed class DeliverySendTests
     [InlineData(true)]
     public async Task An_outstanding_delivery_deadline_does_not_keep_the_first_writers_context(bool suppressFlow)
     {
+        // A timer of the system holds the context in which it was made; one of a clock of the tests holds none.
         await using var master = await DeliveryMaster.OpenAsync(timeout: ReplicationNodes.BeyondTheBound,
             inputs: new EngineTestInputs { DeliveryTime = TimeProvider.System });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
 
         // While the child loads, a write arms no deadline.
         await Acknowledged.FirstAsync(master);
@@ -102,7 +103,7 @@ public sealed class DeliverySendTests
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(
             ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.BeyondTheBound, 32L * Block),
-            new EngineTestInputs { ObserveChildPressure = _ => paused.TrySetResult(), DisableBackgroundMaintenance = true });
+            new EngineTestInputs { Time = new StillTime(), ObserveChildPressure = _ => paused.TrySetResult(), DisableBackgroundMaintenance = true });
         await Acknowledged.FirstAsync(master);
         var position = child.Position;
         using var pressure = HeldInventory.LeaveAbout(child, 0, out _);
@@ -131,7 +132,7 @@ public sealed class DeliverySendTests
         await using var master = await DeliveryMaster.OpenAsync(timeout: Second,
             inputs: new EngineTestInputs { DeliveryTime = time, BeforeMasterSend = held.WaitAsync });
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 9)).AsTask();
         using (held)
         {
@@ -162,7 +163,7 @@ public sealed class DeliverySendTests
         });
         var source = master.Set<PieceSchema.Piece>();
         await source.InsertAsync(PieceSchema.Of(1, 8, data: 100_000));
-        await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound));
+        await using var child = EngineDatabase.Create(ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound), new EngineTestInputs { Time = new StillTime() });
         var opening = child.OpenAsync().AsTask();
 
         using (held)
@@ -211,7 +212,7 @@ public sealed class DeliverySendTests
             inputs: new EngineTestInputs { DeliveryTime = time, BeforeMasterSend = held.WaitAsync });
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8, data: 100_000));
         await using var link = FrameRelay.Start(master.ListenUri!);
-        await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(link.Address, ReplicationNodes.BeyondTheBound));
+        await using var child = EngineDatabase.Create(ReplicationNodes.ChildOptions(link.Address, ReplicationNodes.BeyondTheBound), new EngineTestInputs { Time = new StillTime() });
         var opening = child.OpenAsync().AsTask();
 
         using (held)
@@ -256,7 +257,7 @@ public sealed class DeliverySendTests
             BeforeMasterSend = held.WaitAsync,
         });
         await using var link = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(link.Address);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { Time = new StillTime() });
         await Acknowledged.FirstAsync(master);
         var position = child.Position;
         Task? closing = null;
@@ -317,6 +318,7 @@ public sealed class DeliverySendTests
         await using var link = ReturningLink.Start(master.ListenUri!);
         await using var slow = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
         {
+            Time = new StillTime(),
             AfterMasterLost = () =>
             {
                 link.Refusing = true;
@@ -343,7 +345,7 @@ public sealed class DeliverySendTests
                 Blocks(parts.Delivery).Select(block => new WeakReference(block.Bytes)).ToArray());
             Assert.True(watched.Length >= 3);
 
-            await using var healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+            await using var healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
             for (var id = 2; id <= 4; id++)
             {
                 var committed = await source.InsertAsync(PieceSchema.Of(id, 8, data: half - DeliveryStreamTests.Small)).AsTask().WaitAsync(Bound);
@@ -382,7 +384,7 @@ public sealed class DeliverySendTests
         Assert.Equal(LatticeDatabaseStateEnum.Ready, slow.State);
         Assert.Equal(start, slow.Position);
         Assert.Null(slow.Set<PieceSchema.Piece>().Get(1L));
-        await using var reopened = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var reopened = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         Assert.Equal(master.Position, reopened.Position);
         Assert.NotNull(reopened.Set<PieceSchema.Piece>().Get(5L));
     }

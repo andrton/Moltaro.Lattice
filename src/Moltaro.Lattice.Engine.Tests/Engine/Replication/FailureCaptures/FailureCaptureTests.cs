@@ -50,7 +50,7 @@ public sealed class FailureCaptureTests
     {
         var time = new ControlledTime();
         using var reply = new HeldMasterSend(FrameKindEnum.HelloReply);
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { BeforeMasterSend = reply.WaitAsync });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime(), BeforeMasterSend = reply.WaitAsync });
         var opening = ReplicationNodes.OpenChildAsync(
             ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.ShortOpenTimeout), new EngineTestInputs { DeliveryTime = time });
         await reply.EnteredAsync();

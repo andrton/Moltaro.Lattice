@@ -33,7 +33,7 @@ public sealed class DescriptorReserveTests
         await using var master = await OpenAsync(waits, numbers, limit);
         using var silent = await numbers.ConnectSilentAsync(waits, master);
 
-        await using var child = await ReplicationNodes.OpenChildAsync(numbers.AtFirst(master));
+        await using var child = await ReplicationNodes.OpenChildAsync(numbers.AtFirst(master), new EngineTestInputs { Time = new StillTime() });
 
         Assert.Equal(2, numbers.Accepted);
         Assert.Equal(1, waits.Time.TimersDueIn(HelloDeadline));
@@ -62,7 +62,7 @@ public sealed class DescriptorReserveTests
         before.Dispose();
         await Eventually.HoldsAsync(() => waits.Time.TimersDueIn(HelloDeadline) == 1 || numbers.Accepted == 3,
             "The master did not end the connection its peer left.");
-        await using var elsewhere = await ReplicationNodes.OpenChildAsync(numbers.AtSecond(master));
+        await using var elsewhere = await ReplicationNodes.OpenChildAsync(numbers.AtSecond(master), new EngineTestInputs { Time = new StillTime() });
         Assert.Equal(2, numbers.Accepted);
 
         if (atItsDeadline)
@@ -77,7 +77,7 @@ public sealed class DescriptorReserveTests
 
         await numbers.AcceptedAsync(3);
         next.Dispose();
-        await using var child = await ReplicationNodes.OpenChildAsync(numbers.AtFirst(master));
+        await using var child = await ReplicationNodes.OpenChildAsync(numbers.AtFirst(master), new EngineTestInputs { Time = new StillTime() });
         Assert.Equal(LatticeConnectionStateEnum.Connected, elsewhere.GetLocalStatus().Connection);
     }
 
@@ -145,8 +145,8 @@ public sealed class DescriptorReserveTests
         using var replies = new HeldReplies();
         await using var master = await OpenAsync(waits, numbers, Limit, replies: replies);
         var options = ReplicationNodes.ChildOptions(numbers.AtFirst(master), ReplicationNodes.BeyondTheBound);
-        await using var loading = EngineDatabase.Create(options, new EngineTestInputs());
-        await using var waiting = EngineDatabase.Create(options, new EngineTestInputs());
+        await using var loading = EngineDatabase.Create(options, new EngineTestInputs { Time = new StillTime() });
+        await using var waiting = EngineDatabase.Create(options, new EngineTestInputs { Time = new StillTime() });
         replies.Hold();
         var first = loading.OpenAsync().AsTask();
         await replies.EnteredAsync(1);
@@ -169,8 +169,8 @@ public sealed class DescriptorReserveTests
         var numbers = new DescriptorNumbers(FirstOfReserve, Limit - 1);
         await using var master = await OpenAsync(waits, numbers, Limit);
 
-        await using var first = await ReplicationNodes.OpenChildAsync(numbers.AtFirst(master));
-        await using var second = await ReplicationNodes.OpenChildAsync(numbers.AtFirst(master));
+        await using var first = await ReplicationNodes.OpenChildAsync(numbers.AtFirst(master), new EngineTestInputs { Time = new StillTime() });
+        await using var second = await ReplicationNodes.OpenChildAsync(numbers.AtFirst(master), new EngineTestInputs { Time = new StillTime() });
 
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask().WaitAsync(Bound);
         await first.WaitForPositionAsync(written.Position).AsTask().WaitAsync(Bound);
@@ -207,13 +207,13 @@ public sealed class DescriptorReserveTests
         using var silent = await numbers.ConnectSilentAsync(waits, master);
         using var next = await Peer.ConnectAsync(numbers.AtFirst(master));
 
-        await using var first = await ReplicationNodes.OpenChildAsync(numbers.AtSecond(master));
-        await using var second = await ReplicationNodes.OpenChildAsync(numbers.AtSecond(master));
+        await using var first = await ReplicationNodes.OpenChildAsync(numbers.AtSecond(master), new EngineTestInputs { Time = new StillTime() });
+        await using var second = await ReplicationNodes.OpenChildAsync(numbers.AtSecond(master), new EngineTestInputs { Time = new StillTime() });
         Assert.Equal(1, waits.Time.TimersDueIn(HelloDeadline));
 
         silent.Dispose();
         next.Dispose();
-        await using var later = await ReplicationNodes.OpenChildAsync(numbers.AtFirst(master));
+        await using var later = await ReplicationNodes.OpenChildAsync(numbers.AtFirst(master), new EngineTestInputs { Time = new StillTime() });
     }
 
     private static Task<EngineDatabase> OpenAsync(HelloWaits waits, DescriptorNumbers numbers, int? limit, CountingNativeAllocator? allocator = null,

@@ -22,6 +22,7 @@ public sealed class HundredLossesTests
     [Fact]
     public async Task A_child_that_lost_its_master_a_hundred_times_and_its_master_hold_what_they_held_after_the_first_time()
     {
+        // One clock for each part, so that the test counts the timers that each part of a node holds.
         var clocks = Enumerable.Range(0, 7).Select(_ => new ControlledTime()).ToArray();
         await using var master = await OpenMasterAsync(new EngineTestInputs
         {

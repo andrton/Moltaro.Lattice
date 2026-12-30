@@ -9,7 +9,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 
 // A loss ends no wait for a position: the child may come back within the time of the wait. The waits run on a clock that
-// only the test moves.
+// only the test moves; the child tries to come back by itself, on the time of the machine (Returning).
 public sealed class PositionWaitsOverALossTests
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
@@ -49,10 +49,10 @@ public sealed class PositionWaitsOverALossTests
     public async Task A_wait_on_a_child_that_does_not_come_back_ends_when_its_own_time_is_up_and_not_a_tick_before(bool begunBeforeTheLoss)
     {
         var waits = new ControlledTime();
-        await using var master = await OpenMasterAsync();
+        await using var master = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await InsertAsync(master, 1);
         await using var link = ReturningLink.Start(master.ListenUri!);
-        await using var child = await OpenChildAsync(link, new EngineTestInputs { PositionWaitTime = waits });
+        await using var child = await OpenChildAsync(link, new EngineTestInputs { PositionWaitTime = waits, DeliveryTime = TimeProvider.System });
         var ahead = Ahead(master.Position, 1);
         var waiting = begunBeforeTheLoss ? child.WaitForPositionAsync(ahead, Patience).AsTask() : null;
         link.Cut(refusing: true);
@@ -70,10 +70,10 @@ public sealed class PositionWaitsOverALossTests
         var waits = new ControlledTime();
         var patience = TimeSpan.FromDays(1);
         var last = TimeSpan.FromMilliseconds(1);
-        await using var master = await OpenMasterAsync();
+        await using var master = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await InsertAsync(master, 1);
         await using var link = ReturningLink.Start(master.ListenUri!);
-        await using var child = await OpenChildAsync(link, new EngineTestInputs { PositionWaitTime = waits });
+        await using var child = await OpenChildAsync(link, new EngineTestInputs { PositionWaitTime = waits, DeliveryTime = TimeProvider.System });
         var waiting = child.WaitForPositionAsync(Ahead(master.Position, 1), patience).AsTask();
         await Eventually.HoldsAsync(() => waits.HasTimerDueIn(patience), "The wait armed no timer for its own time.");
         waits.Advance(patience - last);
@@ -179,13 +179,14 @@ public sealed class PositionWaitsOverALossTests
         public static Task<CommittedWrite> OpenAsync(TimeSpan synchronization) => OpenAsync(new CommittedWrite(), async nodes =>
         {
             using var waiting = new HeldEngineCallback();
-            nodes.Master = await OpenMasterAsync();
+            nodes.Master = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
             nodes.Link = ReturningLink.Start(nodes.Master.ListenUri!);
             nodes.Link.FromMaster = (pass, frame) =>
                 ValueTask.FromResult<WireFrame?>(pass.Number == 1 && frame.Kind == FrameKindEnum.Transaction ? Heartbeat(frame) : frame);
             nodes.Child = await OpenChildAsync(nodes.Link, new EngineTestInputs
             {
                 PositionWaitTime = nodes.Waits,
+                DeliveryTime = TimeProvider.System,
                 BeforeChildApplicationWait = waiting.Hold,
             }, synchronization);
             nodes.Writing = InsertAsync(nodes.Child, 1);

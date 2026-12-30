@@ -110,6 +110,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
             MemoryLimit = 16L * InstanceBudget.Segment,
         }, new EngineTestInputs
         {
+            // Apart: a request runs out of time while the peer that reads no reply does not grow too slow.
             OperationTime = operations,
             DeliveryTime = delivery,
             DisableBackgroundMaintenance = true,

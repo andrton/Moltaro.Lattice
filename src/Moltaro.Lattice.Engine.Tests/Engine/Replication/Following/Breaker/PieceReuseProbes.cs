@@ -39,7 +39,7 @@ public sealed class PieceReuseProbes
     [Fact]
     public async Task A_transaction_whose_first_bytes_arrived_with_the_end_of_the_one_before_takes_its_pieces()
     {
-        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
+        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true, delivery: new StillTime());
         await using var link = StoppingLink.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
         var silence = new ControlledTime();
@@ -92,7 +92,7 @@ public sealed class PieceReuseProbes
     [InlineData(16)]
     public async Task A_pause_inside_a_transaction_of_several_frames_leaves_its_pieces_and_it_arrives_whole(int frames)
     {
-        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
+        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true, delivery: new StillTime());
         await using var link = StoppingLink.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
         var silence = new ControlledTime();
@@ -197,7 +197,7 @@ public sealed class PieceReuseProbes
     [Fact]
     public async Task A_connection_cut_inside_the_second_of_two_transactions_arriving_back_to_back_returns_every_piece()
     {
-        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
+        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true, delivery: new StillTime());
         await using var link = StoppingLink.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
         var suspended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

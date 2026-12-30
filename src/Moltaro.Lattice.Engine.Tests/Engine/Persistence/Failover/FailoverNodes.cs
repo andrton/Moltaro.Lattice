@@ -9,7 +9,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failover;
 
 // The nodes of the tests of a failover. A master leads a store, or the copy of it that a standby holds
-// (ControlledProvider.Copy), and listens for children. It runs no checkpoint of its own, and takes the random half of its
+// (ControlledProvider.Copy), and listens for children. Its clock is the one given. It runs no checkpoint of its own, and takes the random half of its
 // leadership from the test where the test has to tell two leaderships of one place in the order apart.
 internal static class FailoverNodes
 {
@@ -18,7 +18,8 @@ internal static class FailoverNodes
 
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(1);
 
-    public static async Task<EngineDatabase> OpenMasterAsync(ControlledProvider store, uint? nonce = null, LatticeSchema? schema = null)
+    public static async Task<EngineDatabase> OpenMasterAsync(ControlledProvider store, uint? nonce = null, LatticeSchema? schema = null,
+        TimeProvider? time = null)
     {
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
@@ -29,6 +30,7 @@ internal static class FailoverNodes
             OpenTimeout = Bound,
         }, new EngineTestInputs
         {
+            Time = time,
             LeadershipNonce = nonce is { } given ? () => given : null,
             DisableBackgroundMaintenance = true,
         });

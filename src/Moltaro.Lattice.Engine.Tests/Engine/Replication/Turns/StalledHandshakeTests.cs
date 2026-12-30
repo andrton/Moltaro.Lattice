@@ -29,7 +29,7 @@ public sealed class StalledHandshakeTests
         using var silent = await waits.ConnectAsync(master);
         using var partial = await waits.ConnectAsync(master);
         await waits.SendPartAsync(partial, handshake.Hello.Bytes.AsMemory(..^1));
-        await using var healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         await healthy.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, name: 8)).AsTask().WaitAsync(Bound);
         await ReplicationNodes.WaitForAcknowledgementAsync(master);
         var beside = master.InspectHeld();

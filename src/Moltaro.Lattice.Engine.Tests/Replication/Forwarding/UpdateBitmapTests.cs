@@ -27,7 +27,7 @@ public sealed class UpdateBitmapTests
     {
         // The operation clock of the master stands still: a new operation ID is admitted only in its generation
         // or the next (docs/design/operation-retry-protocol.md), which a commit as slow as above can outlast.
-        await using var master = await ReplicationNodes.OpenMasterAsync(UpdateSchema.Schema, new EngineTestInputs { OperationTime = new ControlledTime() });
+        await using var master = await ReplicationNodes.OpenMasterAsync(UpdateSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await master.Set<UpdateItem>().InsertAsync(UpdateSchema.Item("ada"));
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
@@ -38,7 +38,7 @@ public sealed class UpdateBitmapTests
             MasterUri = relay.Address,
             SynchronizationTimeout = Bound,
             SlowPeerTimeout = LargeCommitBound,
-        }, new EngineTestInputs());
+        }, new EngineTestInputs { Time = new StillTime() });
         var update = child.Set("Item").CreateUpdate("ada");
         var count = Protocol.MaxDataPayload * 8 + 1;
         var commands = new LatticeCommandResult[count];

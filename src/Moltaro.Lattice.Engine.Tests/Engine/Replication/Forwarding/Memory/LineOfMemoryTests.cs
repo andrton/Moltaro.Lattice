@@ -47,7 +47,7 @@ public sealed class LineOfMemoryTests
             Assert.True(master.Budget.TryReserveWithinLimit(left));
             filler += left;
 
-            await using var newer = TurnChild.Start(master);
+            await using var newer = TurnChild.Start(master, new EngineTestInputs { Time = new StillTime() });
             await Eventually.HoldsAsync(() => nodes.Loads == 2 && master.Budget.HasWaiter,
                 "The newer child did not come to its wait for the memory of its load.");
             var loadBytes = nodes.LoadReservations.Last();
@@ -102,7 +102,7 @@ public sealed class LineOfMemoryTests
 
         try
         {
-            await using var running = TurnChild.Start(master);
+            await using var running = TurnChild.Start(master, new EngineTestInputs { Time = new StillTime() });
             await running.LoadingAsync();
 
             Assert.True(master.Budget.TryReserveWithinLimit(PieceBytes), "No room for the piece released later.");
@@ -166,7 +166,7 @@ public sealed class LineOfMemoryTests
             Assert.True(master.Budget.TryReserveWithinLimit(left));
             filler += left;
 
-            await using var newer = TurnChild.Start(master);
+            await using var newer = TurnChild.Start(master, new EngineTestInputs { Time = new StillTime() });
             await Eventually.HoldsAsync(() => nodes.Loads == 2 && master.Budget.HasWaiter,
                 "The newer child did not come to its wait for the memory of its load.");
             var loadBytes = nodes.LoadReservations.Last();

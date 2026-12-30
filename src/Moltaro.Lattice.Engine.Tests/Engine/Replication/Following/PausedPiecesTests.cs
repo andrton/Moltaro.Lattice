@@ -141,7 +141,7 @@ public sealed class PausedPiecesTests
     [Fact]
     public async Task The_end_of_the_connection_releases_every_piece_kept_through_a_pause()
     {
-        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
+        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true, delivery: new StillTime());
         await using var relay = FrameRelay.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
         var delivery = new ControlledTime();

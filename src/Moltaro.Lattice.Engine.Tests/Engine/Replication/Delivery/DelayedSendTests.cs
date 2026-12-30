@@ -39,7 +39,7 @@ public sealed class DelayedSendTests
         }
 
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(relay.Address));
+        await using var child = EngineDatabase.Create(ReplicationNodes.ChildOptions(relay.Address), new EngineTestInputs { Time = new StillTime() });
         var opening = child.OpenAsync().AsTask();
         using (held)
         {
@@ -104,9 +104,11 @@ public sealed class DelayedSendTests
             BeforeChildLoadReservation = _ => time.OnNextTimestamp(() => time.Advance(Interval)),
         });
         // A child retries a disconnect before HelloReply. The relay accepts exactly
-        // one connection so a subsequent attempt cannot hide the expired first one.
+        // one connection so a subsequent attempt cannot hide the expired first one. The open ends by its timeout, which has
+        // to pass, so it runs on the time of the machine.
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.ShortOpenTimeout));
+        await using var child = EngineDatabase.Create(ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.ShortOpenTimeout),
+            new EngineTestInputs { DeliveryTime = TimeProvider.System });
         var opening = child.OpenAsync().AsTask();
 
         using (held)
@@ -138,7 +140,7 @@ public sealed class DelayedSendTests
         });
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
         var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 9)).AsTask();
         Task? closing = null;
 
@@ -187,7 +189,7 @@ public sealed class DelayedSendTests
             inputs: new EngineTestInputs { DeliveryTime = time, BeforeMasterSend = held.WaitAsync });
         // Withhold the change so no Applied can decide the outcome in place of the sender.
         await using var relay = FrameRelay.Start(master.ListenUri!, frame => frame.Kind == FrameKindEnum.Transaction ? [] : [frame]);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
         if (earlierHistory)
         {
             await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);

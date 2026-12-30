@@ -31,7 +31,7 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
         var shortSend = end == "short count after expiry";
         var seenReply = end == "reply before failure";
         var failSend = seenReply || end == "failure without reply";
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
             !seenReply && frame.Kind is FrameKindEnum.WriteReply or FrameKindEnum.Transaction ? [] : [frame]);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
@@ -120,7 +120,7 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
         var time = new ControlledTime();
         using var held = new HeldEngineCallback();
         var attempts = 0;
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
             frame.Kind is FrameKindEnum.WriteReply or FrameKindEnum.Transaction ? [] : [frame]);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
@@ -200,7 +200,7 @@ public sealed class ForwardingSendTests(ITestOutputHelper output)
         var frames = 0;
         var expectedFrames = 0;
         ForwardedCall? next = null;
-        await using var master = await OpenAsync(4L * Segment, new CountingNativeAllocator(), listen: true);
+        await using var master = await OpenAsync(4L * Segment, new CountingNativeAllocator(), listen: true, delivery: new StillTime());
         await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(link.Address), new EngineTestInputs
         {

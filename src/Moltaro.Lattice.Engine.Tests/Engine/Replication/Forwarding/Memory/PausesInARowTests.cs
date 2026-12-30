@@ -25,10 +25,9 @@ public sealed class PausesInARowTests
             ChildSilence.MasterOptions(MarkedRoot.Schema, memoryLimit: ForwardingNodes.Limit),
             new EngineTestInputs
             {
+                // Apart: the age of the change passes before the end of a pause (PauseForHalfOfTheTimeoutAsync).
                 OperationTime = operations,
                 DeliveryTime = delivery,
-                ChildSilenceTime = new ControlledTime(),
-                SilenceTime = new ControlledTime(),
             });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master), receiveBuffer: null);
         await loaded.ConfirmLoadAsync(master);

@@ -28,7 +28,7 @@ public sealed class RefusedLoadTests
         string difference, bool atTheLoad, LatticeStatusReasonEnum reason)
     {
         await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
-        await using var before = await OpenMasterAsync();
+        await using var before = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await using var other = await OpenStrangerAsync(difference, ReloadSchema.Schema);
         var waiting = nodes.Child.WaitForPositionAsync(Ahead(nodes.Master.Position, 1), ReplicationNodes.BeyondTheBound).AsTask();
         await MeetAsync(nodes, atTheLoad ? before : other, other);
@@ -66,7 +66,7 @@ public sealed class RefusedLoadTests
         string difference, bool atTheLoad, LatticeStatusReasonEnum reason)
     {
         await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
-        await using var before = await OpenMasterAsync();
+        await using var before = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await using var other = await OpenStrangerAsync(difference, ReloadSchema.Schema);
         await MeetAsync(nodes, atTheLoad ? before : other, other);
         await AwayAsync(nodes.Child, reason);
@@ -92,7 +92,7 @@ public sealed class RefusedLoadTests
         var time = new ControlledTime();
         var (store, _) = await FailoverNodes.LedByAsync(1);
         await using var changed = await OpenStrangerAsync("schema", ReloadSchema.Schema);
-        await using var master = await FailoverNodes.OpenMasterAsync(store);
+        await using var master = await FailoverNodes.OpenMasterAsync(store, time: new StillTime());
         await using var link = ReturningLink.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(
             ChildOptions(link.Address, TimeSpan.FromMilliseconds(Shortest), TimeSpan.FromMilliseconds(Longest)),
@@ -106,7 +106,7 @@ public sealed class RefusedLoadTests
         await PausedNodes.PauseArmedAsync(time, Longest);
         await ExpectAwayAsync(child, LatticeStatusReasonEnum.SchemaChanged, held: 2, waiting);
 
-        await using var again = await FailoverNodes.OpenMasterAsync(store);
+        await using var again = await FailoverNodes.OpenMasterAsync(store, time: new StillTime());
         link.LeadTo(again.ListenUri!);
         await PausedNodes.PassPauseAsync(link, time, Longest);
 
@@ -126,7 +126,7 @@ public sealed class RefusedLoadTests
     {
         await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
         await using var changed = await OpenStrangerAsync("schema", ReloadSchema.Schema);
-        await using var next = await OpenMasterAsync();
+        await using var next = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await MeetAsync(nodes, changed, changed);
         await AwayAsync(nodes.Child, LatticeStatusReasonEnum.SchemaChanged);
 
@@ -152,7 +152,7 @@ public sealed class RefusedLoadTests
         string difference, LatticeStatusReasonEnum reason)
     {
         await using var nodes = await PausedNodes.OpenAsync(Shortest, Longest);
-        await using var next = await OpenMasterAsync();
+        await using var next = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await using var other = await OpenStrangerAsync(difference, ReloadSchema.Schema);
         var written = await InsertAsync(next, 2);
         var pieces = nodes.Child.Set<PieceSchema.Piece>();

@@ -81,7 +81,7 @@ public sealed class ChildCloseTests
         var delivery = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { DeliveryTime = delivery });
         await using var link = HeldChildLink.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(link.Address);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { Time = new StillTime() });
         var pieces = child.Set<PieceSchema.Piece>();
         await link.HoldOnceAcknowledgedAsync();
 

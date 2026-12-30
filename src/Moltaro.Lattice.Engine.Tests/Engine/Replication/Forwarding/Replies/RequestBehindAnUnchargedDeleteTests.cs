@@ -131,7 +131,7 @@ public sealed class RequestBehindAnUnchargedDeleteTests
     {
         var store = new ControlledProvider();
         await using var nodes = await ReplyNodes.OpenAsync(store: store);
-        await using var child = await ReplicationNodes.OpenChildAsync(nodes.Master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(nodes.Master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var marked = child.Set("Marked");
         var written = await marked.InsertAsync(MarkedRoot.RecordOf(marked.EntityType, "filler")).AsTask().WaitAsync(Bound);
         using var held = new HeldEngineCallback();

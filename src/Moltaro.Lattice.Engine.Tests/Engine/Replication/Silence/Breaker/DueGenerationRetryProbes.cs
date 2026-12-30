@@ -224,9 +224,9 @@ public sealed class DueGenerationRetryProbes
                 : ReplicationNodes.MasterOptions(PieceSchema.Schema, LoopbackAddresses.NextListenUri());
             var nodes = new IdleNodes(EngineDatabase.Create(options, new EngineTestInputs
             {
+                // Apart, although they move together: a probe counts the waits of the senders.
                 OperationTime = operation,
                 SilenceTime = sending,
-                DeliveryTime = new ControlledTime(),
                 DisableBackgroundMaintenance = durable,
             }), operation, sending);
             try

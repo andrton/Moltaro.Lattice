@@ -81,9 +81,9 @@ public sealed class WritesWithChildrenTests
         // prevents acknowledgement of the entire burst. Elapsed delivery
         // time is controlled independently in the delivery deadline tests.
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema,
-            new EngineTestInputs { BeforeMasterSend = held.WaitAsync, DeliveryTime = new ControlledTime() });
+            new EngineTestInputs { BeforeMasterSend = held.WaitAsync, Time = new StillTime() });
         var childOptions = ReplicationNodes.ChildOptions(master.ListenUri!, ReplicationNodes.BeyondTheBound);
-        await using var child = (EngineDatabase)LatticeDatabase.Create(childOptions);
+        await using var child = EngineDatabase.Create(childOptions, new EngineTestInputs { Time = new StillTime() });
         var published = new ConcurrentBag<long>();
         var started = Enumerable.Range(0, Writers).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
 

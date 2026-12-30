@@ -151,7 +151,7 @@ public sealed class ChildOpenBudgetTests
 
         // What a loaded child holds on the master: the buffers of its connection and its receiver of requests.
         long connected;
-        await using (var witness = await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+        await using (var witness = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() }))
         {
             connected = ExpectAtRest(master, allocator).Charged - before.Charged;
         }

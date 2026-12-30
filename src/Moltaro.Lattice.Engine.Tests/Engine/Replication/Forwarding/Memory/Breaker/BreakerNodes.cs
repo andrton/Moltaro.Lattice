@@ -68,9 +68,9 @@ internal sealed class BreakerNodes : IAsyncDisposable
                 Allocator = nodes.Allocator,
                 DisableBackgroundMaintenance = true,
                 OperationTime = nodes.Time,
+
+                // Apart: a heartbeat comes due while the time a request may wait stands still.
                 SilenceTime = nodes.Silence,
-                // Nobody moves it: a request of several frames has as long as the test needs to be whole.
-                ChildSilenceTime = new ControlledTime(),
                 BeforeForwardedPieceReservation = nodes.OnPiece,
             });
             await ReplicationNodes.OpenListeningAsync(nodes.Master);

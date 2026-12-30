@@ -13,6 +13,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
 
 // What others wait for when a child is ended for its silence, and what that end leaves
 // (docs/design/milestone-1-engine-contract.md, "A connection on the master").
+// The clock of the operations is apart from that of the silence: a request for a lock is seen by the timer it arms there.
 public sealed class SilentChildEndProbes
 {
     // A shared request behind a waiting exclusive one waits for it, although the holder is shared too.
@@ -125,8 +126,6 @@ public sealed class SilentChildEndProbes
         await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema, memoryLimit: 16L * InstanceBudget.Segment), new EngineTestInputs
         {
             ChildSilenceTime = silence,
-            OperationTime = new ControlledTime(),
-            DeliveryTime = new ControlledTime(),
             DisableBackgroundMaintenance = true,
             ObserveMasterRequestFrame = _ => Interlocked.Increment(ref taken),
         });
@@ -170,6 +169,8 @@ public sealed class SilentChildEndProbes
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs
         {
             ChildSilenceTime = silence,
+
+            // Apart, to count the timers of the sender alone.
             SilenceTime = sends,
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
@@ -196,5 +197,5 @@ public sealed class SilentChildEndProbes
     }
 
     private static Task<EngineDatabase> OpenStandingStillAsync(Uri address) =>
-        ReplicationNodes.OpenChildAsync(ChildOptions(address), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+        ReplicationNodes.OpenChildAsync(ChildOptions(address), new EngineTestInputs { Time = new StillTime() });
 }

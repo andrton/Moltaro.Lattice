@@ -36,7 +36,6 @@ public sealed class IdleRotationTests
         }, new EngineTestInputs
         {
             OperationTime = operation,
-            LeadershipTime = new ControlledTime(),
             SilenceTime = sending,
             DisableBackgroundMaintenance = true,
         });

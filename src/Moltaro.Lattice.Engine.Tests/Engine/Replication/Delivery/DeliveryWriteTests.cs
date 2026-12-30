@@ -22,7 +22,7 @@ public sealed class DeliveryWriteTests
         // The relay passes one connection, so the child stays away once its master has given it up.
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address,
-            new EngineTestInputs { AfterMasterLost = () => lost.TrySetResult() });
+            new EngineTestInputs { Time = new StillTime(), AfterMasterLost = () => lost.TrySetResult() });
         await Acknowledged.FirstAsync(master);
         using var pause = child.SuspendApplying();
         await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "The master still has a pending send.");
@@ -62,13 +62,15 @@ public sealed class DeliveryWriteTests
         await using var master = await DeliveryMaster.OpenAsync(timeout: timeout, inputs: new EngineTestInputs
         {
             DeliveryTime = time,
+
+            // Apart: its reading, under the lock of the writes, is the moment at which the age of the delivery passes.
             PositionWaitTime = waitTime,
             BeforeMasterSend = held.WaitAsync,
         });
 
         // The relay passes one connection, so the child stays away once its master has given it up.
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
         var parts = master.Parts!;
 
         // Applied frames are ordered. Once the seed is acknowledged, no delayed

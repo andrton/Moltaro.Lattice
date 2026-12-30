@@ -28,6 +28,7 @@ public sealed class CloseDuringTurnWaitTests
         var childTime = new ControlledTime();
         var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs
         {
+            Time = new StillTime(),
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
             BeforeChildLoadReservation = _ => Interlocked.Increment(ref attempts),
@@ -50,7 +51,7 @@ public sealed class CloseDuringTurnWaitTests
         {
             if (waitingFor == "turn")
             {
-                holder = TurnChild.Start(master);
+                holder = TurnChild.Start(master, new EngineTestInputs { Time = new StillTime() });
                 await holder.LoadingAsync();
             }
             else
@@ -91,7 +92,7 @@ public sealed class CloseDuringTurnWaitTests
             Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
             Assert.False(child.Replied);
 
-            await using var second = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, address);
+            await using var second = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, address, new EngineTestInputs { Time = new StillTime() });
             Assert.Equal(address, second.ListenUri);
         }
         finally

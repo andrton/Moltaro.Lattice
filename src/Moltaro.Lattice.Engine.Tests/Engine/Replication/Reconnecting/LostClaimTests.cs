@@ -102,7 +102,7 @@ public sealed class LostClaimTests
     {
         await using var nodes = await ClaimNodes.OpenAsync();
         await using var otherLink = ReturningLink.Start(nodes.Master.ListenUri!);
-        await using var other = await OpenChildAsync(otherLink);
+        await using var other = await OpenChildAsync(otherLink, ReturningByItself());
         await MasterServesAsync(nodes.Master, 2);
         await Acknowledged.FirstAsync(nodes.Master);
         var silenced = true;
@@ -145,7 +145,7 @@ public sealed class LostClaimTests
         await nodes.LoseAsync();
         await InsertAsync(nodes.Master, 2);
         await using var aheadLink = ReturningLink.Start(nodes.Master.ListenUri!);
-        await using var ahead = await OpenChildAsync(aheadLink);
+        await using var ahead = await OpenChildAsync(aheadLink, ReturningByItself());
         aheadLink.Cut(refusing: true);
         await MasterServesAsync(nodes.Master, 0);
         var missed = await InsertAsync(nodes.Master, 3);
@@ -202,10 +202,12 @@ public sealed class LostClaimTests
         public static Task<ClaimNodes> OpenAsync(long? limit = null, ControlledTime? silence = null) => OpenAsync(new ClaimNodes(), async nodes =>
         {
             nodes.Master = await DeliveryMaster.OpenAsync(limit, timeout: Timeout,
-                inputs: new EngineTestInputs { DeliveryTime = nodes._delivery, SilenceTime = new ControlledTime() });
+                inputs: new EngineTestInputs { DeliveryTime = nodes._delivery });
             await InsertAsync(nodes.Master, 1);
             nodes.Link = ReturningLink.Start(nodes.Master.ListenUri!);
-            nodes.Child = await OpenChildAsync(nodes.Link, new EngineTestInputs { SilenceTime = silence ?? new ControlledTime() });
+
+            // It comes back by itself, on the time of the machine; the test alone moves its silence.
+            nodes.Child = await OpenChildAsync(nodes.Link, new EngineTestInputs { SilenceTime = silence, DeliveryTime = TimeProvider.System });
             await ReplicationNodes.WaitForAcknowledgementAsync(nodes.Master);
         });
 

@@ -198,12 +198,15 @@ public sealed class PositionWaitsOverAReloadTests
         var steps = new List<ReloadStepEnum>();
         var (store, _) = await FailoverNodes.LedByAsync(1);
         var twinStore = store.Copy();
-        await using var first = await FailoverNodes.OpenMasterAsync(store, Nonce);
-        await using var twin = await FailoverNodes.OpenMasterAsync(twinStore, Nonce);
+        await using var first = await FailoverNodes.OpenMasterAsync(store, Nonce, time: new StillTime());
+        await using var twin = await FailoverNodes.OpenMasterAsync(twinStore, Nonce, time: new StillTime());
         await using var link = ReturningLink.Start(first.ListenUri!);
         await using var child = await OpenChildAsync(link, new EngineTestInputs
         {
             ReloadReadTime = reads,
+
+            // It tries again by itself, on the time of the machine; the time of its reads stands still.
+            DeliveryTime = TimeProvider.System,
             AtReloadStep = step =>
             {
                 lock (steps)

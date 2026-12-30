@@ -24,7 +24,7 @@ public sealed class ForwardingApplicationTests
         var parked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var beforeWait = new HeldEngineCallback();
         using var token = new CancellationTokenSource();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var original = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs

@@ -34,7 +34,7 @@ internal sealed class Handshake
     {
         await using var relay = FrameRelay.Start(master.ListenUri!);
 
-        await using (await ReplicationNodes.OpenChildAsync(relay.Address))
+        await using (await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() }))
         {
         }
 

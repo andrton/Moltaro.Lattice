@@ -96,7 +96,13 @@ internal sealed class ReloadingNodes : ReturningNodes
             ListenUri = LoopbackAddresses.NextListenUri(),
             PendingDeliveryByteLimit = KeptForAChild,
             SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
-        }, new EngineTestInputs { OperationTime = _setup.MasterTime, BeforeMasterSend = (bytes, _) => WriteDuringTheLoadAsync(master, bytes) });
+        }, new EngineTestInputs
+        {
+            // As the child (ReloadSetup.Time), so that each hears the signs of life of the other.
+            Time = TimeProvider.System,
+            OperationTime = _setup.MasterTime,
+            BeforeMasterSend = (bytes, _) => WriteDuringTheLoadAsync(master, bytes),
+        });
         await ReloadSchema.WriteRoundAsync(master, round, _setup.Data);
         return master;
     }
@@ -338,6 +344,7 @@ internal sealed class ReloadingNodes : ReturningNodes
 
     private EngineTestInputs ChildInputs(ReloadSetup setup) => new()
     {
+        Time = setup.Time,
         ReloadReadTime = ReadTime,
         PositionWaitTime = PositionTime,
         AtReloadStep = AtStep,
@@ -346,9 +353,6 @@ internal sealed class ReloadingNodes : ReturningNodes
         Allocator = setup.Allocator,
         Arena = setup.Arena,
         RootPageLimit = setup.RootPageLimit,
-        DeliveryTime = setup.Time,
-        OperationTime = setup.Time,
-        SilenceTime = setup.Time,
         BeforeMaintenanceWrites = setup.BeforeMaintenanceWrites,
         BeforeChildWriteAdmission = setup.BeforeWriteAdmission,
     };

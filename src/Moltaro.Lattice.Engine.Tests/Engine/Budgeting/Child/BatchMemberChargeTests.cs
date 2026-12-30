@@ -34,7 +34,7 @@ public sealed class BatchMemberChargeTests
     [InlineData("connection")]
     public async Task A_forwarded_batch_charges_its_builder_and_the_head_of_its_request_while_it_is_sent_and_returns_to_rest(string end)
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var ready = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
         await using var link = HeldChildLink.Start(master.ListenUri!);
         using var held = new HeldEngineCallback();

@@ -29,7 +29,7 @@ public sealed class LockFrameTests
             MasterUri = relay.Address,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             LockAcquisitionTimeout = timeout,
-        }, new EngineTestInputs { OperationTime = new ControlledTime() });
+        }, new EngineTestInputs { Time = new StillTime() });
         await using var owner = await master.Locks.AcquireExclusiveAsync(Team);
         var before = clock.ArmCount;
         var pending = shared

@@ -66,6 +66,8 @@ public sealed class ChildReceiveBudgetTests
         {
             Allocator = allocator,
             DeliveryTime = delivery,
+
+            // Apart: the wait of a write for its position runs out while the child stays away, in the pause before an attempt.
             PositionWaitTime = waits,
             DisableBackgroundMaintenance = true,
             BeforeChildTransactionFrame = (sequence, received) =>
@@ -399,6 +401,7 @@ public sealed class ChildReceiveBudgetTests
         var allocator = new CountingNativeAllocator();
         await using var control = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs
         {
+            Time = new StillTime(),
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
         });

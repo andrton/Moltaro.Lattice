@@ -19,11 +19,7 @@ public sealed class ReceiveDeadlineTests
     public async Task Each_short_read_of_one_frame_starts_the_wait_again_so_a_frame_as_slow_as_the_timeout_is_applied(int ticks)
     {
         var time = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
-        {
-            SilenceTime = new ControlledTime(),
-            DeliveryTime = new ControlledTime(),
-        });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame => frame.Kind == FrameKindEnum.Transaction ? [] : [frame]);
         await using var link = new FrameInShortReads(relay.Address, time, ticks);
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
@@ -49,11 +45,7 @@ public sealed class ReceiveDeadlineTests
     public async Task A_frame_whose_parts_come_less_than_the_timeout_apart_is_applied_although_it_takes_longer_than_the_timeout()
     {
         var time = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
-        {
-            SilenceTime = new ControlledTime(),
-            DeliveryTime = new ControlledTime(),
-        });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var held = HeldFrames.Start(master.ListenUri!, frame => frame.Kind != FrameKindEnum.Transaction);
         await using var child = await ReplicationNodes.OpenChildAsync(held.Address, new EngineTestInputs
         {
@@ -91,18 +83,13 @@ public sealed class ReceiveDeadlineTests
     public async Task A_malformed_reply_read_in_short_reads_ends_the_link_for_its_own_reason_and_confirms_no_write(string damage, int ticks)
     {
         var time = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
-        {
-            SilenceTime = new ControlledTime(),
-            DeliveryTime = new ControlledTime(),
-        });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
             frame.Kind is FrameKindEnum.WriteReply or FrameKindEnum.Transaction ? [] : [frame]);
         await using var link = new FrameInShortReads(relay.Address, time, ticks);
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
         {
             SilenceTime = time,
-            DeliveryTime = new ControlledTime(),
             BeforeChildReceiveCompletion = link.ObserveAsync,
         });
         await AwaitReceiveAsync(time);
@@ -142,9 +129,9 @@ public sealed class ReceiveDeadlineTests
         var arrived = false;
         var nextWait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allocator = new CountingNativeAllocator();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var original = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
-        await using var healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var frames = 0;
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
         {
@@ -163,6 +150,7 @@ public sealed class ReceiveDeadlineTests
         });
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs
         {
+            // Each apart: the silence ends the connection, while the waits for a position and the pause after the loss stand still.
             SilenceTime = time,
             DeliveryTime = delivery,
             PositionWaitTime = waits,
@@ -244,7 +232,7 @@ public sealed class ReceiveDeadlineTests
     {
         var time = new ControlledTime();
         using var held = new HeldEngineCallback();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
 
         // Behind a link the child stays without its master.
         await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
@@ -283,7 +271,7 @@ public sealed class ReceiveDeadlineTests
         var time = new ControlledTime();
         var complete = 0;
         var advancedAfter = -1;
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs
         {
             SilenceTime = time,
@@ -317,7 +305,7 @@ public sealed class ReceiveDeadlineTests
     {
         var time = new ControlledTime();
         var paused = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var source = master.Set<PieceSchema.Piece>();
         var original = await source.InsertAsync(PieceSchema.Of(1, 8));
         await using var child = await ReplicationNodes.OpenChildAsync(
@@ -378,11 +366,7 @@ public sealed class ReceiveDeadlineTests
     {
         var time = new ControlledTime();
         var transaction = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
-        {
-            SilenceTime = new ControlledTime(),
-            DeliveryTime = new ControlledTime(),
-        });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var held = HeldFrames.Start(master.ListenUri!, frame => frame.Kind != FrameKindEnum.Transaction);
         await using var child = await ReplicationNodes.OpenChildAsync(held.Address, new EngineTestInputs
         {
@@ -430,7 +414,7 @@ public sealed class ReceiveDeadlineTests
         var suspended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var nextWait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resumed = false;
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
 
         // Behind a link the child stays without its master.
         await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);

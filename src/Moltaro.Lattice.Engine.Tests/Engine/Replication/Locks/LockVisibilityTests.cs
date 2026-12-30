@@ -19,7 +19,7 @@ public sealed class LockVisibilityTests
     [InlineData(false, false)]
     public async Task A_grant_at_105_waits_for_the_child_at_104_to_apply_the_write_and_indexes(bool shared, bool batch)
     {
-        await using var master = await OpenMasterAsync(BatchSchema.Schema);
+        await using var master = await OpenMasterAsync(BatchSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var source = master.Set<Item>();
         await InsertBeforeAsync(source);
         for (var index = 7; index < 104; index++)
@@ -28,7 +28,7 @@ public sealed class LockVisibilityTests
         }
 
         Assert.Equal(104UL, master.Position.Sequence);
-        await using var left = await OpenChildAsync(master.ListenUri!);
+        await using var left = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var delay = new DelayedTransactions();
         await using var relay = FrameRelay.Start(master.ListenUri!, delay.Pass);
         var time = new ControlledTime();
@@ -80,7 +80,7 @@ public sealed class LockVisibilityTests
     [Fact]
     public async Task The_first_owner_returns_with_the_batch_and_its_index_at_105_before_any_later_publication()
     {
-        await using var master = await OpenMasterAsync(BatchSchema.Schema);
+        await using var master = await OpenMasterAsync(BatchSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var source = master.Set<Item>();
         await InsertBeforeAsync(source);
         for (var index = 7; index < 104; index++)
@@ -130,7 +130,7 @@ public sealed class LockVisibilityTests
     [InlineData("cut")]
     public async Task Losing_a_grant_during_application_never_delivers_an_invisible_owner(string outcome)
     {
-        await using var master = await OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var delay = new DelayedTransactions();
         await using var relay = FrameRelay.Start(master.ListenUri!, delay.Pass);
         var time = new ControlledTime();

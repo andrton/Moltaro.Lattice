@@ -18,7 +18,7 @@ public sealed class ForwardingEvidenceTests
     {
         var time = new ControlledTime();
         using var decision = new HeldEngineCallback();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
         {
             DeliveryTime = time,
@@ -57,12 +57,14 @@ public sealed class ForwardingEvidenceTests
         var time = new ControlledTime();
         var signs = new SignsOfLife();
         using var decision = new HeldEngineCallback();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var relay = FrameRelay.Start(link.Address);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
         {
             DeliveryTime = time,
+
+            // Apart: the calls age to a tick while no sign of life comes due.
             ChildSilenceTime = signs.Time,
             BeforeChildSendAdmission = signs.Sending,
             BeforeChildEvidenceDecision = id =>
@@ -114,7 +116,7 @@ public sealed class ForwardingEvidenceTests
     public async Task Reversed_refusals_end_the_matching_requests_and_retire_the_only_deadline()
     {
         var time = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var original = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
         WireFrame? held = null;
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
@@ -156,7 +158,7 @@ public sealed class ForwardingEvidenceTests
         var time = new ControlledTime();
         using var decision = new HeldEngineCallback();
         using var completion = new HeldEngineCallback();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var omitted = 0UL;
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
         {

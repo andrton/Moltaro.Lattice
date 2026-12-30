@@ -50,6 +50,7 @@ internal sealed class LoadingPeer : IAsyncDisposable
         {
             nodes.Master = await DeliveryMaster.OpenAsync(limit, silence: SilenceTimeout, store: nodes.Store, inputs: new EngineTestInputs
             {
+                // Each apart, so that a test shows which of them ends a child that loads, and which does not.
                 DeliveryTime = nodes.Delivery,
                 ChildSilenceTime = nodes.Silence,
                 SilenceTime = nodes.Sends,

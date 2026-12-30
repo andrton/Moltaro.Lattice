@@ -11,8 +11,8 @@ public sealed class LockOrderingTests
     {
         var time = new ControlledTime();
         await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { OperationTime = time });
-        await using var left = await OpenChildAsync(master.ListenUri!);
-        await using var right = await OpenChildAsync(master.ListenUri!);
+        await using var left = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
+        await using var right = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var first = await left.Locks.AcquireSharedAsync(Team);
         var second = await left.Locks.AcquireSharedAsync(Team);
         var writer = await QueueAsync(right, time);
@@ -50,7 +50,7 @@ public sealed class LockOrderingTests
     {
         var time = new ControlledTime();
         await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { OperationTime = time });
-        await using var child = await OpenChildAsync(master.ListenUri!);
+        await using var child = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         await using var existing = await master.Locks.AcquireSharedAsync(Team);
         using var cancel = new CancellationTokenSource();
         var timeout = TimeSpan.FromSeconds(3);
@@ -95,7 +95,7 @@ public sealed class LockOrderingTests
     {
         var time = new ControlledTime();
         await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { OperationTime = time });
-        await using var child = await OpenChildAsync(master.ListenUri!);
+        await using var child = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var local = await master.Locks.AcquireExclusiveAsync(Team);
         var arms = time.ArmCount;
         var timeout = TimeSpan.FromSeconds(7);
@@ -116,7 +116,7 @@ public sealed class LockOrderingTests
     {
         var time = new ControlledTime();
         await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { OperationTime = time });
-        await using var child = await OpenChildAsync(master.ListenUri!);
+        await using var child = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var held = await child.Locks.AcquireExclusiveAsync(Team);
         var lost = held.LockLostToken;
         var waiting = await QueueAsync(child, time, shared: true);

@@ -122,6 +122,9 @@ internal sealed class ForwardingNodes : IAsyncDisposable
             }, new EngineTestInputs
             {
                 DeliveryTime = nodes.ChildTime,
+
+                // The SynchronizationTimeout a test gives passes by itself.
+                PositionWaitTime = TimeProvider.System,
                 DisableBackgroundMaintenance = true,
                 BeforeChildWriteAdmission = (_, _) => Interlocked.Exchange(ref nodes._atChildAdmission, null)?.Invoke(),
             });
@@ -335,8 +338,10 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         DisableBackgroundMaintenance = true,
         OperationTime = Time,
         DeliveryTime = delivery,
-        // Nobody moves it: a request of several frames has as long as the test needs to be whole.
-        ChildSilenceTime = new ControlledTime(),
+
+        // Its heartbeats go out by themselves: a master that waits for memory reads nothing from its child, and learns that
+        // the connection was reset by the next one it sends.
+        SilenceTime = TimeProvider.System,
         Persistence = persistence,
         BeforeChildLoadReservation = bytes =>
         {

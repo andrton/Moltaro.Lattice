@@ -55,7 +55,7 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
         var watched = new List<WeakReference>();
         ChildSender? sender = null;
         var allocator = new CountingNativeAllocator();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
         {
             Allocator = allocator,
@@ -160,16 +160,10 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
     public async Task A_write_that_comes_between_the_senders_look_at_its_queue_and_its_wait_is_sent_at_once_and_not_with_the_next_heartbeat()
     {
         var signs = new SignsOfLife();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
-        {
-            SilenceTime = new ControlledTime(),
-            ChildSilenceTime = new ControlledTime(),
-        });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
         {
             ChildSilenceTime = signs.Time,
-            SilenceTime = new ControlledTime(),
-            DeliveryTime = new ControlledTime(),
             BeforeChildSendAdmission = signs.Sending,
         });
         await signs.CountFromTheLastSendAsync();
@@ -193,7 +187,7 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
         using var token = new CancellationTokenSource();
         ChildSender? sender = null;
         WeakReference? watched = null;
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
             frame.Kind is FrameKindEnum.WriteReply or FrameKindEnum.Transaction ? [] : [frame]);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(relay.Address), new EngineTestInputs
@@ -257,8 +251,8 @@ public sealed class ForwardingQueueTests(ITestOutputHelper output)
         using var admission = new HeldEngineCallback();
         var allocator = new CountingNativeAllocator();
         ChildSender? sender = null;
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
-        await using var healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
+        await using var healthy = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(link.Address), new EngineTestInputs
         {

@@ -23,7 +23,7 @@ public sealed class SendDeadlineProbes
         var time = new ControlledTime();
         using var withheld = new HeldEngineCallback();
         var holding = false;
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
         {
             DeliveryTime = time,
@@ -69,7 +69,7 @@ public sealed class SendDeadlineProbes
         using var withheld = new HeldEngineCallback();
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var holding = false;
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
 
         // Behind a link the child stays without its master.
         await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
@@ -139,6 +139,7 @@ public sealed class SendDeadlineProbes
         var holdReceive = 0;
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
         {
+            Time = new StillTime(),
             BeforeMasterReplyDrain = async _ =>
             {
                 if (Volatile.Read(ref holdReply))
@@ -208,7 +209,7 @@ public sealed class SendDeadlineProbes
     public async Task An_idle_child_after_completed_sends_stays_connected_however_far_its_clock_moves()
     {
         var time = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
         {
             DeliveryTime = time,

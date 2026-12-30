@@ -24,7 +24,7 @@ public sealed class RequestsAfterAReturnTests
         await using var master = await OpenMasterAsync(new EngineTestInputs { OperationTime = operations });
         await InsertAsync(master, 1);
         await using var link = ReturningLink.Start(master.ListenUri!);
-        await using var child = await OpenChildAsync(link);
+        await using var child = await OpenChildAsync(link, ReturningByItself());
         var pieces = child.Set<PieceSchema.Piece>();
         var early = await InsertAsync(child, 2);
 
@@ -88,7 +88,7 @@ public sealed class RequestsAfterAReturnTests
     {
         using var taking = new HeldEngineCallback();
         var delivery = new ControlledTime();
-        await using var master = await OpenMasterAsync(new EngineTestInputs { ObserveMasterRequestFrame = _ => taking.Hold() });
+        await using var master = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime(), ObserveMasterRequestFrame = _ => taking.Hold() });
         await InsertAsync(master, 1);
         await InsertAsync(master, 2);
         await using var link = ReturningLink.Start(master.ListenUri!);
