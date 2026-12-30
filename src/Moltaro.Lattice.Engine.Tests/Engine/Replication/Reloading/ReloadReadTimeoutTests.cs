@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Moltaro.Lattice.TestSupport.Diagnostics;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -10,7 +11,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 // that clock.
 public sealed class ReloadReadTimeoutTests
 {
-    // The pool adds two threads a second for blocked ones it only notices, so it would need longer than the bound for these.
+    // Many more than the processors of a machine, for each of which the pool has a thread by itself.
     private const int PoolThreads = 200;
 
     private static readonly TimeSpan Timeout = new LatticeDatabaseOptions().ReloadReadTimeout;
@@ -325,22 +326,35 @@ public sealed class ReloadReadTimeoutTests
     public async Task Two_hundred_threads_of_the_pool_that_wait_in_a_read_do_not_hold_the_reload_they_wait_for() =>
         await TestApplication.RunAloneAsync(
             $"{typeof(ReloadReadTimeoutTests).FullName}.{nameof(Two_hundred_threads_of_the_pool_wait_in_a_read_and_the_reload_goes_on_where_nothing_else_runs)}", cases: 1,
-            environment: TestApplication.PoolThatMakesUpFor(PoolThreads));
+            environment: TestApplication.PoolThatAddsForWaitsAlone);
 
-    // The reload needs threads of the pool the reads block. The pool makes up for a thread that is blocked in the wait for a
-    // task, here at once, and has to notice one that is blocked in any other wait.
+    // The reload needs a thread of the pool, and the reads block every one it has. The pool makes up for a thread that is
+    // blocked in the wait for a task, and here for no other: after any other wait the reload would never go on.
     [Fact(Explicit = true)]
     public async Task Two_hundred_threads_of_the_pool_wait_in_a_read_and_the_reload_goes_on_where_nothing_else_runs()
     {
         await using var nodes = await ReloadingNodes.OpenAsync();
         var reads = new EntryReads(nodes.Child);
         using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
-        var waiting = Enumerable.Range(0, PoolThreads).Select(_ => ReadingThread.Run(() => reads.Read("get by class"), TaskCreationOptions.None)).ToArray();
-        await nodes.WaitingAsync(waiting);
+        Assert.True(ThreadPool.SetMinThreads(PoolThreads, 1));
 
-        held.Release();
+        var answered = await OwnThread.Run(() =>
+        {
+            var waiting = HoldThePool(reads, PoolThreads, PoolThreads);
+
+            held.Release();
+            SpinWait.SpinUntil(() => waiting.All(read => read.IsCompleted), Bound);
+            var left = waiting.Count(read => !read.IsCompleted);
+            var pool = PoolWatch.Describe();
+
+            // Ends the reads that hold the reload, if any do: the end of the test needs the pool as well.
+            nodes.PassReadTime(Timeout);
+            Assert.True(left == 0, $"{left} of {waiting.Length} reads hold the reload they wait for: {pool}.");
+            return waiting;
+        });
+
         await nodes.ReloadedAsync();
-        Assert.All(await Task.WhenAll(waiting).WaitAsync(Bound), read => Assert.Equal([2], read));
+        Assert.All(await Task.WhenAll(answered), read => Assert.Equal([2], read));
     }
 
     // In a process of its own, whose pool the test may take whole.
@@ -364,17 +378,7 @@ public sealed class ReloadReadTimeoutTests
 
         var refused = await OwnThread.Run(() =>
         {
-            var waiting = Enumerable.Range(0, 10 * largest).Select(_ => ReadingThread.Run(() => reads.Read("get by class"), TaskCreationOptions.None)).ToArray();
-
-            // A read seen blocked holds its thread for as long as it has not ended.
-            var holding = new HashSet<Task>();
-            var allHeld = SpinWait.SpinUntil(() =>
-            {
-                holding.UnionWith(waiting.Where(ReadingThread.IsBlocked));
-                return holding.Count == largest;
-            }, Bound / 2);
-            Assert.True(allHeld, $"{holding.Count} reads hold a thread of the pool, not {largest}.");
-            ReadingThread.ExpectWaiting(waiting);
+            var waiting = HoldThePool(reads, 10 * largest, largest);
 
             nodes.PassReadTime(Timeout);
             Assert.True(SpinWait.SpinUntil(() => waiting.All(read => read.IsCompleted), Bound / 2),
@@ -386,5 +390,24 @@ public sealed class ReloadReadTimeoutTests
         held.Release();
         await nodes.ReloadedAsync();
         await reads.ExpectRoundAsync(2);
+    }
+
+    // Begins the reads on the pool and returns once so many of them hold a thread of it. The pool has to have that many by
+    // itself (SetMinThreads), so that they begin side by side: a thread it adds for a read that waits comes only once that
+    // read waits, and on a busy machine no bound is long enough for such a chain. Runs on a thread of the test's own.
+    private static Task<long[]>[] HoldThePool(EntryReads reads, int count, int threads)
+    {
+        var waiting = Enumerable.Range(0, count).Select(_ => ReadingThread.Run(() => reads.Read("get by class"), TaskCreationOptions.None)).ToArray();
+
+        // A read seen blocked holds its thread for as long as it has not ended.
+        var holding = new HashSet<Task>();
+        var allHeld = SpinWait.SpinUntil(() =>
+        {
+            holding.UnionWith(waiting.Where(ReadingThread.IsBlocked));
+            return holding.Count == threads;
+        }, Bound / 2);
+        Assert.True(allHeld, $"{holding.Count} reads hold a thread of the pool, not {threads}: {PoolWatch.Describe()}.");
+        ReadingThread.ExpectWaiting(waiting);
+        return waiting;
     }
 }
