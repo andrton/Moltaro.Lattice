@@ -83,6 +83,15 @@ Limit and Offset, duplicates and nulls are the contract of
 [S25Q](../work/epic-1/sprints/s25q.md). A partial index, which holds only the entities
 that meet a condition, is not planned (the owner, 5 December 2026).
 
+**Their contract, approved by the owner on 30 December 2026.** It is written out in
+[S25Q](../work/epic-1/sprints/s25q.md#the-contract); none of it is implemented yet.
+
+- The results of a search over several indexes come in the order of the index the search is
+  called on, and Offset and Limit count in that order.
+- An entity is read by the full key of a unique index as by its primary key. Such a read
+  says "absent" only when at some moment during it no entity had the value.
+- A key may give a value to every field of its index, however many the index has.
+
 An index on (Section, Name) supports Section equality plus a Name range. It does not
 give an efficient Name-only lookup: declare another index or explicitly enumerate
 in application code. Do not silently present a whole-index/table scan as a selective
