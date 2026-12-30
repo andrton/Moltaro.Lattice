@@ -59,7 +59,7 @@ public sealed class HundredLossesTests
         await RestAsync(first);
         Assert.False(waiting.IsCompleted);
         Volatile.Write(ref withheld, false);
-        Assert.Equal(missed, (await InsertAsync(child, 2)).Position);
+        Assert.Equal(missed, (await InsertAsync(child, 2).WaitAsync(Bound)).Position);
         await waiting.WaitAsync(Bound);
         ConnectionProbe.ExpectCollected(connections);
 

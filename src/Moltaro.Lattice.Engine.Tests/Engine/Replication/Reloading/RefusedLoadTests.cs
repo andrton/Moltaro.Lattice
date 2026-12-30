@@ -97,7 +97,7 @@ public sealed class RefusedLoadTests
         await using var child = await ReplicationNodes.OpenChildAsync(
             ChildOptions(link.Address, TimeSpan.FromMilliseconds(Shortest), TimeSpan.FromMilliseconds(Longest)),
             new EngineTestInputs { DeliveryTime = time, AtReloadStep = _ => Interlocked.Increment(ref steps) });
-        var last = await InsertAsync(master, 2);
+        var last = await InsertAsync(master, 2).WaitAsync(Bound);
         await Eventually.AtAsync(child, last.Position);
         var waiting = child.WaitForPositionAsync(Ahead(last.Position, 1), ReplicationNodes.BeyondTheBound).AsTask();
 

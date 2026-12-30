@@ -41,7 +41,7 @@ public sealed class RefusedCheckpointTests
         using (LeaveAbout(master, RoomRefusing(refused), out _))
         {
             var held = master.Budget.Charged;
-            var refusal = await Assert.ThrowsAsync<BudgetRefusedException>(() => master.CheckpointAsync());
+            var refusal = await Assert.ThrowsAsync<BudgetRefusedException>(() => master.CheckpointAsync().WaitAsync(Bound));
             Assert.Equal(LatticeLimitEnum.Memory, refusal.Limit);
             Assert.Equal(held, master.Budget.Charged);
         }
@@ -74,12 +74,12 @@ public sealed class RefusedCheckpointTests
 
             using (LeaveAbout(master, RoomRefusing(refused), out _))
             {
-                await Assert.ThrowsAsync<BudgetRefusedException>(() => master.CheckpointAsync());
+                await Assert.ThrowsAsync<BudgetRefusedException>(() => master.CheckpointAsync().WaitAsync(Bound));
             }
 
             await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound);
             await pieces.InsertAsync(PieceSchema.Of(4, 5)).AsTask().WaitAsync(Bound);
-            var saved = await master.CheckpointAsync();
+            var saved = await master.CheckpointAsync().WaitAsync(Bound);
             Assert.Equal(master.Position.Sequence, saved.Position);
             Assert.Equal(saved.Position, provider.Head.BaseSequence);
         }

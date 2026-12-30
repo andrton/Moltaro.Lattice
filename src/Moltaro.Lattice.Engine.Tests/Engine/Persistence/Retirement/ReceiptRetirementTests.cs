@@ -98,7 +98,7 @@ public sealed class ReceiptRetirementTests
         time.Advance(Expired);
         var recent = await pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(Bound);
 
-        Assert.Equal(1, await master.RetireReceiptsAsync());
+        Assert.Equal(1, await master.RetireReceiptsAsync().WaitAsync(Bound));
 
         Assert.False(provider.Receipts.ContainsKey(old.OperationId));
         Assert.True(provider.Receipts.ContainsKey(recent.OperationId));
@@ -179,7 +179,7 @@ public sealed class ReceiptRetirementTests
             id = committed ? first.OperationId : new LatticeOperationId(first.OperationId.History, first.OperationId.Generation, Guid.NewGuid());
             time.Advance(Expired);
             await pieces.InsertAsync(PieceSchema.Of(6, 4)).AsTask().WaitAsync(Bound);
-            await master.RetireReceiptsAsync();
+            await master.RetireReceiptsAsync().WaitAsync(Bound);
             Assert.False(provider.Receipts.ContainsKey(first.OperationId));
 
             await ExpectNotExecutedAsync(master, provider, id);
@@ -207,7 +207,7 @@ public sealed class ReceiptRetirementTests
         var pieces = master.Set<PieceSchema.Piece>();
         time.Advance(TimeSpan.FromMinutes(5));
         await pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(Bound);
-        await master.RetireReceiptsAsync();
+        await master.RetireReceiptsAsync().WaitAsync(Bound);
         Assert.True(provider.Receipts.ContainsKey(written.OperationId));
         var journaled = provider.Journal.Count;
         var repeat = await pieces.InsertAsync(PieceSchema.Of(1, 4), written.OperationId).AsTask().WaitAsync(Bound);
@@ -216,7 +216,7 @@ public sealed class ReceiptRetirementTests
 
         time.Advance(promised + Generation);
         await pieces.InsertAsync(PieceSchema.Of(3, 4)).AsTask().WaitAsync(Bound);
-        await master.RetireReceiptsAsync();
+        await master.RetireReceiptsAsync().WaitAsync(Bound);
         Assert.False(provider.Receipts.ContainsKey(written.OperationId));
         Assert.Equal(LatticeOperationStateEnum.Expired, (await master.GetOperationStatusAsync(written.OperationId).AsTask().WaitAsync(Bound)).State);
     }
@@ -241,14 +241,14 @@ public sealed class ReceiptRetirementTests
             time.AdjustUtc(-TimeSpan.FromHours(1));
             time.Advance(TimeSpan.FromMinutes(5));
             await pieces.InsertAsync(PieceSchema.Of(3, 4)).AsTask().WaitAsync(Bound);
-            await master.RetireReceiptsAsync();
+            await master.RetireReceiptsAsync().WaitAsync(Bound);
             Assert.True(provider.Receipts.ContainsKey(id));
             Assert.Equal(LatticeOperationStateEnum.Committed, (await master.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
             await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound);
 
             time.Advance(TimeSpan.FromHours(1));
             await pieces.InsertAsync(PieceSchema.Of(4, 4)).AsTask().WaitAsync(Bound);
-            await master.RetireReceiptsAsync();
+            await master.RetireReceiptsAsync().WaitAsync(Bound);
             Assert.False(provider.Receipts.ContainsKey(id));
 
             time.AdjustUtc(-TimeSpan.FromHours(2));
@@ -292,7 +292,7 @@ public sealed class ReceiptRetirementTests
             };
             provider.Confirming = _ => Task.FromResult(false);
 
-            Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()));
+            Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()).AsTask().WaitAsync(Bound));
             Assert.True(reached, "The retirement did not reach the removal of the receipts.");
             Assert.True(markedFirst, "The retirement removed receipts before a commit marked their generations retired.");
             await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not stop with its store.");
@@ -308,7 +308,7 @@ public sealed class ReceiptRetirementTests
             await ExpectNotExecutedAsync(reopened, provider, written.OperationId, PieceSchema.Of(key, 4));
         }
 
-        Assert.True(await reopened.RetireReceiptsAsync() >= old.Length);
+        Assert.True(await reopened.RetireReceiptsAsync().WaitAsync(Bound) >= old.Length);
         Assert.All(old, written => Assert.False(provider.Receipts.ContainsKey(written.OperationId)));
     }
 
@@ -326,6 +326,6 @@ public sealed class ReceiptRetirementTests
 
         Assert.Equal(journaled, provider.Journal.Count);
         Assert.Null(pieces.Get(piece.Id));
-        Assert.Equal(LatticeOperationStateEnum.Expired, (await master.GetOperationStatusAsync(id)).State);
+        Assert.Equal(LatticeOperationStateEnum.Expired, (await master.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
     }
 }
