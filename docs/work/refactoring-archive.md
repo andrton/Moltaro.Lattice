@@ -192,7 +192,7 @@ earlier uncertain writes differ on purpose (A08, A09 of [S34A](epic-1/sprints/s3
 - **[Q90](open-questions-answered.md#q90-should-the-held-memoryonly-completion-stay-a-test-seam), answered.**
   The held MemoryOnly completion stays as the seam that holds a commit; its redundant
   counter goes with B1.
-- **B5, done in [S34, part 3](epic-1/sprints/s34.md#part-3--moves-only), except `tryOnly`, which stays in the backlog.** The lock endpoint of a child is
+- **B5, done in [S34, part 3](epic-1/sprints/s34.md#part-3--moves-only), except `tryOnly`, done in part 4A (above).** The lock endpoint of a child is
   attached after construction (`EngineDatabase`, the settable `PendingRequests.Locks`
   read as `Locks!` in `Follower`), and `ChildLockConnection.AcquireAsync` with
   `tryOnly: false` is used only by tests. S34 rewrites this construction: it builds the

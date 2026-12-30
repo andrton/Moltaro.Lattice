@@ -2,7 +2,7 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 
-// The schema of EveryType with the indexes given, in the string encoding given.
+// The schema of EveryEntity with the indexes given, in the string encoding given.
 internal static class EverySchema
 {
     public static LatticeSchema Compile<TKey>(string keyType, string encoding, IEnumerable<EveryIndex> indexes)
@@ -27,7 +27,7 @@ internal static class EverySchema
           ],
           "EntityTypes": [
             {
-              "Id": 1, "Name": "Every", "ClrType": "{{typeof(EveryType<TKey>).FullName}}",
+              "Id": 1, "Name": "Every", "ClrType": "{{typeof(EveryEntity<TKey>).FullName}}",
               "Fields": [
                 { "Id": 1, "Name": "Id", "Type": "{{keyType}}" },
                 { "Id": 2, "Name": "Boolean", "Type": "Boolean", "Nullable": true },

@@ -5,16 +5,16 @@ internal sealed record EveryRow(object Id, IReadOnlyDictionary<string, object?> 
 {
     public object? this[EveryField field] => Values[field.Name];
 
-    public EveryType<TKey> ToEntity<TKey>()
+    public EveryEntity<TKey> ToEntity<TKey>()
         where TKey : notnull
     {
-        var entity = new EveryType<TKey> { Id = (TKey)Id };
+        var entity = new EveryEntity<TKey> { Id = (TKey)Id };
 
         foreach (var (name, value) in Values)
         {
             if (!name.StartsWith("Home.", StringComparison.Ordinal))
             {
-                typeof(EveryType<TKey>).GetProperty(name)!.SetValue(entity, value);
+                typeof(EveryEntity<TKey>).GetProperty(name)!.SetValue(entity, value);
             }
         }
 

@@ -3,15 +3,16 @@ using Moltaro.Lattice.Access;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 
 // Holds the answers of a node to one search of the model against a plain filter over the rows, in every form of Find, and a
-// set against the searches by each of its values, one after the other. Rows of equal values have no order the contract
-// states, so those are compared as the searches by one value give them.
+// set against the searches by each of its values, one after the other. Rows of equal values must come in one order
+// in all of them: the contract states none, but the entries have one (docs/design/ordered-index.md, "Entries and their
+// order" and "A set of values").
 internal static class EveryAnswer
 {
     // How many different values of the set have matches.
     public static int Expect<TKey>(ILatticeDatabase node, string where, IReadOnlyList<EveryRow> known, EverySearch search, Random random)
         where TKey : notnull
     {
-        var byClass = node.Set<EveryType<TKey>>().Index(search.Index.Name);
+        var byClass = node.Set<EveryEntity<TKey>>().Index(search.Index.Name);
         var byName = node.Set("Every").Index(search.Index.Name);
         var rows = known.ToDictionary(row => row.Id);
         var expected = known.Where(search.Matches).Select(row => row.Id).ToHashSet();

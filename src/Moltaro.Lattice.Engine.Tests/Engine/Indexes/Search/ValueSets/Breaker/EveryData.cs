@@ -2,7 +2,7 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 
-// What one seed gives: indexes of one to fourteen fields that cover nearly every field of EveryType, one of them unique, a
+// What one seed gives: indexes of one to fourteen fields that cover nearly every field of EveryEntity, one of them unique, a
 // schema with them, and rows of which many differ in one or two fields of one index, so that a set has matches.
 internal sealed class EveryData<TKey>
     where TKey : notnull

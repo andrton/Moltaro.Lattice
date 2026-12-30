@@ -125,13 +125,13 @@ public sealed class SetsOverNodesProbes
     {
         foreach (var row in data.Rows)
         {
-            await master.Set<EveryType<long>>().InsertAsync(row.ToEntity<long>());
+            await master.Set<EveryEntity<long>>().InsertAsync(row.ToEntity<long>());
         }
     }
 
     private static async Task ChangeAsync(EngineDatabase master, EveryData<long> data)
     {
-        var set = master.Set<EveryType<long>>();
+        var set = master.Set<EveryEntity<long>>();
 
         for (var change = 0; change < Rows / 2; change++)
         {

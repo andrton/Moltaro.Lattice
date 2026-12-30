@@ -41,7 +41,7 @@ public sealed class SetsAgainstAFilterProbes(ITestOutputHelper output)
         where TKey : notnull
     {
         await using var database = await EngineMaster.OpenAsync(data.Schema);
-        var set = database.Set<EveryType<TKey>>();
+        var set = database.Set<EveryEntity<TKey>>();
         var ofSeveral = 0;
 
         foreach (var row in data.Rows)
@@ -62,7 +62,7 @@ public sealed class SetsAgainstAFilterProbes(ITestOutputHelper output)
         return ofSeveral;
     }
 
-    private static async Task ChangeAsync<TKey>(ILatticeSet<EveryType<TKey>> set, EveryData<TKey> data)
+    private static async Task ChangeAsync<TKey>(ILatticeSet<EveryEntity<TKey>> set, EveryData<TKey> data)
         where TKey : notnull
     {
         for (var change = 0; change < Rows; change++)

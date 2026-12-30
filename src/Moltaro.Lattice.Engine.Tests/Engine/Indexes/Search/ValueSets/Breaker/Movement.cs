@@ -127,8 +127,15 @@ internal sealed class Movement(EngineDatabase master)
     private static MoverState StateOf(long id, long version, int? slot)
     {
         var step = id + version;
+        var group = (int)(step % 6);
+        var tag = (step % 3) switch
+        {
+            0 => null,
+            1 => "a",
+            _ => "B",
+        };
 
-        return new MoverState(id, step % 6 is var group and > 0 ? (int)group : null, (step % 3) switch { 0 => null, 1 => "a", _ => "B" }, step % 4, slot, version);
+        return new MoverState(id, group == 0 ? null : group, tag, step % 4, slot, version);
     }
 
     internal sealed record Mark(LatticePosition Position, long[] Versions);

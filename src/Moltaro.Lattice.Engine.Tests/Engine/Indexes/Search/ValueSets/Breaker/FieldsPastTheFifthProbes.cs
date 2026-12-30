@@ -1,8 +1,8 @@
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 
-// Every type in the sixth place of an index of seven fields, which a search reads from its key and not from its scratch
-// (SearchKey). Entities that differ in that field alone, one group for each value of its pool and one for a null, are told
-// apart by a value, by a set there or before it, and by a range there or after it.
+// A key as wide as its index tells every type apart in every place, also past the four fields Equal takes. Here the type is
+// in the sixth of seven: entities that differ in that field alone, one group for each value of its pool and one for a null,
+// are told apart by a value, by a set there or before it, and by a range there or after it.
 public sealed class FieldsPastTheFifthProbes
 {
     private const int Sixth = 5;
@@ -19,7 +19,7 @@ public sealed class FieldsPastTheFifthProbes
 
         foreach (var row in rows)
         {
-            await database.Set<EveryType<long>>().InsertAsync(row.ToEntity<long>());
+            await database.Set<EveryEntity<long>>().InsertAsync(row.ToEntity<long>());
         }
 
         foreach (var search in indexes.SelectMany(Searches))

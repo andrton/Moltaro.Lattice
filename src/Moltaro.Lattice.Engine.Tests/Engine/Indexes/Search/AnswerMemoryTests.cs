@@ -24,7 +24,7 @@ public sealed class AnswerMemoryTests
     // The keys a search remembers while it holds 12 or fewer Int64 keys (ReturnedKeys): the 16 places of the
     // first table, one word of 8 bytes each, of which three quarters are taken at most, and the reference of
     // 8 bytes of their one page.
-    private const long KeysBytes = (16 * sizeof(long)) + sizeof(long);
+    internal const long KeysBytes = (16 * sizeof(long)) + sizeof(long);
 
     // The entities of Ranked of the tests of the storage forms, and the Login each has, which lies inline.
     private const int RankedRows = 4;

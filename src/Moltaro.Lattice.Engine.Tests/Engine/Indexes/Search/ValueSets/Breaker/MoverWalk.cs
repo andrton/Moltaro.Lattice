@@ -1,8 +1,9 @@
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 
 // What one search by a set of movers returned, held step by step against the states the model has while the step walks: no
-// other thread writes. A step owes every match of the values it has not come to yet. Of the value it is at it owes only what
-// kept its place, since a step can see the end of a value with the last entity it returns of it.
+// other thread writes. A step owes every match of the values it has not come to yet, and of the value it is at only what kept
+// its place, since it can see the end of a value with the last entity it returns of it. The contract owes only what keeps its
+// indexed values; the rest holds by docs/design/ordered-index.md ("Entries and their order", "A set of values").
 internal sealed class MoverWalk(MoverSearch search, bool reverse, bool skips, string what)
 {
     private readonly List<MoverState> _returned = [];

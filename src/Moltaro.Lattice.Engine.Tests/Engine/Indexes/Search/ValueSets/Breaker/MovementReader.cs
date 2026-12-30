@@ -19,6 +19,8 @@ internal sealed class MovementReader(Movement movement, EngineDatabase node, boo
         new("BySlot", [MoverPartEnum.Slot], [[.. Enumerable.Range(1, Movement.Slots).Reverse().Select(slot => (object?)slot)]], 0, null),
     ];
 
+    private static readonly string[] Forms = ["lazy", "with options", "in reverse"];
+
     // One key for every reader.
     private static readonly IndexKey[] Keys = [.. Searched.Select(search => search.Key())];
 
@@ -33,9 +35,9 @@ internal sealed class MovementReader(Movement movement, EngineDatabase node, boo
         var number = reader + _read++;
         var search = Searched[number % Searched.Length];
         var key = Keys[number % Searched.Length];
-        var form = number / Searched.Length % 3;
+        var form = number / Searched.Length % Forms.Length;
         var returned = new List<MoverState>();
-        var what = $"Reader {reader} on the {(isChild ? "child" : "master")} at {node.Position}, {search}, {(form == 0 ? "lazy" : form == 1 ? "with options" : "in reverse")}";
+        var what = $"Reader {reader} on the {(isChild ? "child" : "master")} at {node.Position}, {search}, {Forms[form]}";
         var byClass = node.Set<Mover>().Index(search.Index);
 
         Searches++;

@@ -10,9 +10,7 @@ public sealed class SetMemoryProbes
     // The array of the values and each of them, equal ones and those without a match as well.
     private const long SetBytes = 24 + (6 * 32);
 
-    // The first table of the keys a search returned, which holds 12 Int64 keys, and the one after it (ReturnedKeys).
-    private const long FirstKeys = (16 * 8) + 8;
-
+    // The table of the keys a search returned that follows its first (AnswerMemoryTests.KeysBytes), for the thirteenth key.
     private const long MoreKeys = (32 * 8) + 8;
 
     // Twelve entities have a number of the set, five of them the first.
@@ -23,15 +21,15 @@ public sealed class SetMemoryProbes
     [Fact]
     public async Task Lazy_search_by_a_set_needs_its_values_and_the_keys_it_returned()
     {
-        Assert.Equal(12, await LazyAsync(Twelve, SetBytes + FirstKeys, refused: false));
-        Assert.Equal(0, await LazyAsync(Twelve, SetBytes + FirstKeys - 1, refused: true));
+        Assert.Equal(12, await LazyAsync(Twelve, SetBytes + AnswerMemoryTests.KeysBytes, refused: false));
+        Assert.Equal(0, await LazyAsync(Twelve, SetBytes + AnswerMemoryTests.KeysBytes - 1, refused: true));
         Assert.Equal(0, await LazyAsync(Twelve, SetBytes - 1, refused: true));
 
         // The thirteenth, of the last value, needs a larger table beside the first.
         long[] thirteen = [.. Twelve, 5];
 
-        Assert.Equal(12, await LazyAsync(thirteen, SetBytes + FirstKeys + MoreKeys - 1, refused: true));
-        Assert.Equal(13, await LazyAsync(thirteen, SetBytes + FirstKeys + MoreKeys, refused: false));
+        Assert.Equal(12, await LazyAsync(thirteen, SetBytes + AnswerMemoryTests.KeysBytes + MoreKeys - 1, refused: true));
+        Assert.Equal(13, await LazyAsync(thirteen, SetBytes + AnswerMemoryTests.KeysBytes + MoreKeys, refused: false));
     }
 
     [Theory]
@@ -40,13 +38,13 @@ public sealed class SetMemoryProbes
     public async Task Find_with_options_by_a_set_needs_its_values_and_everything_its_answer_holds(bool reverse)
     {
         // A list of 16 references for the twelve.
-        const long answer = SetBytes + FirstKeys + (16 * 8) + (12 * (long)IndexSchema.CountedFixedSize);
+        const long answer = SetBytes + AnswerMemoryTests.KeysBytes + (16 * 8) + (12 * (long)IndexSchema.CountedFixedSize);
 
         Assert.Equal(12, await PageAsync(answer, new LatticeFindOptions { Reverse = reverse }));
         Assert.Null(await PageAsync(answer - 1, new LatticeFindOptions { Reverse = reverse }));
 
         // Seven of them with a list of 8, and the look for more over the border of a value needs nothing.
-        const long seven = SetBytes + FirstKeys + (8 * 8) + (7 * (long)IndexSchema.CountedFixedSize);
+        const long seven = SetBytes + AnswerMemoryTests.KeysBytes + (8 * 8) + (7 * (long)IndexSchema.CountedFixedSize);
 
         Assert.Equal(7, await PageAsync(seven, new LatticeFindOptions { Reverse = reverse, Offset = 1, Limit = 7 }));
         Assert.Null(await PageAsync(seven - 1, new LatticeFindOptions { Reverse = reverse, Offset = 1, Limit = 7 }));

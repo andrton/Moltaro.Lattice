@@ -2,7 +2,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 
 // An entity with a nullable field of every type an index can hold, two that are never null, and an owned value that can be
 // absent. EveryField names its fields.
-internal sealed class EveryType<TKey>
+internal sealed class EveryEntity<TKey>
     where TKey : notnull
 {
     public TKey Id { get; set; } = default!;
