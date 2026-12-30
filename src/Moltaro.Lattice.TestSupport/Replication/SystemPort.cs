@@ -31,7 +31,12 @@ internal static class SystemPort
         }
     }
 
-    // Whether the failure is this refusal or holds it.
-    public static bool IsRefused(Exception failure) =>
-        failure.GetBaseException() is SocketException { SocketErrorCode: SocketError.NoBufferSpaceAvailable };
+    // Whether the failure is this refusal or holds it, among those of several hosts too.
+    public static bool IsRefused(Exception? failure) => failure switch
+    {
+        null => false,
+        SocketException error => error.SocketErrorCode == SocketError.NoBufferSpaceAvailable,
+        AggregateException several => several.InnerExceptions.Any(IsRefused),
+        _ => IsRefused(failure.InnerException),
+    };
 }

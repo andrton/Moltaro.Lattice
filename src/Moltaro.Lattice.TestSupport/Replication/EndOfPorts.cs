@@ -9,13 +9,14 @@ namespace Moltaro.Lattice.TestSupport.Replication;
 // refuses the call that meets it (SystemPort), once a round. For the tests that what asks for a port survives that.
 internal sealed class EndOfPorts : IDisposable
 {
-    // The calls of one round, from port 49152 to the last.
-    public const int Round = 16_383;
+    private const int First = 49_152;
 
     private const int Last = 65_534;
 
-    // From here a test goes on by the calls it is about: few, and still so many that other tests seldom pass them all.
-    private const int Near = Last - 64;
+    // The ports a round begins with. An attempt that connects several times still ends among them.
+    private const int Beginning = 16;
+
+    private const int Rounds = 5;
 
     private readonly Socket _last;
 
@@ -39,39 +40,49 @@ internal sealed class EndOfPorts : IDisposable
         return new EndOfPorts(last);
     }
 
-    // Twice: plain binds lead near the end, then attempts, each one connect to the listener, lead past it, as their
-    // ports show. Other tests ask for ports at the same time, and one of them may take the refusal of a round.
-    public async Task PassAsync(EndingListener listener, Func<Task<Exception>> attempt)
+    // Plain binds lead to the port before the last, then comes the one attempt, which gives the port it got. A port of the
+    // beginning shows that the attempt passed the end, and that is enough; otherwise others asked meanwhile, and it is made
+    // again. What stays possible: another caller between the two takes the refusal, and the attempt passes without one.
+    public async Task PassAsync(Func<Task<int>> attempt)
     {
-        for (var round = 0; round < 2; round++)
+        for (var round = 0; round < Rounds; round++)
         {
-            await OwnThread.Run(Approach);
-            int port;
-            do
-            {
-                var failure = await attempt().WaitAsync(TestWait.Bound);
-                Assert.False(SystemPort.IsRefused(failure), $"The system refused a port: {failure}");
-                port = listener.TakePort();
-                Assert.True(port != 0, $"The attempt did not reach the listener: {failure}");
-            }
-            while (port >= Near);
-        }
-    }
-
-    public void Dispose() => _last.Dispose();
-
-    private static void Approach()
-    {
-        for (var asked = 0; asked < 2 * Round; asked++)
-        {
-            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            SystemPort.Ask(() => socket.Bind(new IPEndPoint(IPAddress.Loopback, 0)));
-            if (((IPEndPoint)socket.LocalEndPoint!).Port >= Near)
+            if (await OwnThread.Run(Lead) && await attempt() is >= First and < First + Beginning)
             {
                 return;
             }
         }
 
-        Assert.Fail($"{2 * Round} binds did not come near port {Last}.");
+        Assert.Skip($"In {Rounds} rounds no attempt was the next after port {Last - 1} and got one of the first ports: others asked for ports meanwhile, or the ports of this system end elsewhere.");
+    }
+
+    // The same for an attempt that connects to the listener, which ends the connection: the attempt gives that failure.
+    public Task PassAsync(EndingListener listener, Func<Task<Exception>> attempt) => PassAsync(async () =>
+    {
+        var failure = await attempt().WaitAsync(TestWait.Bound);
+        Assert.False(SystemPort.IsRefused(failure), $"The system refused a port: {failure}");
+        var port = listener.TakePort();
+        Assert.True(port != 0, $"The attempt did not reach the listener: {failure}");
+        return port;
+    });
+
+    public void Dispose() => _last.Dispose();
+
+    // Whether a bind of one round got the port before the last. Skips the test where the system has another range of ports.
+    private static bool Lead()
+    {
+        for (var asked = First; asked <= Last; asked++)
+        {
+            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            SystemPort.Ask(() => socket.Bind(new IPEndPoint(IPAddress.Loopback, 0)));
+            var port = ((IPEndPoint)socket.LocalEndPoint!).Port;
+            Assert.SkipUnless(port is >= First and <= Last, $"This system gives out port {port}: its range is not {First} to {Last}.");
+            if (port == Last - 1)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

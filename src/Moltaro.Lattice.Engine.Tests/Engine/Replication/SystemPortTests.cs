@@ -13,6 +13,8 @@ public sealed class SystemPortTests
     {
         Assert.Equal((2, null), await AskAsync(new SocketException(Refused)));
         Assert.Equal((2, null), await AskAsync(new IOException("The driver could not connect.", new SocketException(Refused))));
+        Assert.Equal((2, null), await AskAsync(new IOException("The driver could not connect to any host.",
+            new AggregateException(new TimeoutException(), new IOException("One host.", new SocketException(Refused))))));
     }
 
     [Fact]

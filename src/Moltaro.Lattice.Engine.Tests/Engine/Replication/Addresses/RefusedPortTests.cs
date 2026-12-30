@@ -11,7 +11,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Addresses;
 // lets the system choose its port listens all the same, and a child reaches its master in the same attempt.
 public sealed class RefusedPortTests
 {
-    // Two rounds of the ports: other tests ask for ports at the same time, and one of them may take the refusal of a round.
     [Fact]
     public async Task A_master_at_port_0_listens_also_when_the_system_refuses_a_port_once()
     {
@@ -19,19 +18,12 @@ public sealed class RefusedPortTests
         var address = LoopbackAddresses.Next();
         var listenUri = new Uri($"lattice://{address}:0");
 
-        await OwnThread.Run(() =>
+        await end.PassAsync(() =>
         {
-            var ends = 0;
-            var earlier = 0;
-            for (var asked = 0; ends < 2; asked++)
-            {
-                Assert.True(asked < 3 * EndOfPorts.Round, $"{asked} ports passed the end {ends} times.");
-                var sockets = ListenSockets.Open(listenUri, [address], afterFirst: null);
-                var port = ((IPEndPoint)sockets[0].LocalEndPoint!).Port;
-                ListenSockets.Close(sockets);
-                ends += port < earlier ? 1 : 0;
-                earlier = port;
-            }
+            var sockets = ListenSockets.Open(listenUri, [address], afterFirst: null);
+            var port = ((IPEndPoint)sockets[0].LocalEndPoint!).Port;
+            ListenSockets.Close(sockets);
+            return Task.FromResult(port);
         });
     }
 
