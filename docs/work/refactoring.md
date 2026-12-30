@@ -23,11 +23,13 @@ path says otherwise.
 For the architect's review, from the reviews of [S34T](epic-1/sprints/s34t.md). Paths are in `src/Moltaro.Lattice.Engine.Tests`.
 
 - **B27, open.** A test whose clocks stand still or are moved by the test closes its nodes by `await using`, without a bound of the test.
-  No clock then ends a close that hangs: only the 45 minutes of the CI job do, and nothing names the test or the node. There are 681 such
-  statements in 174 files. Counted is every `await using` whose value comes from a call named `Create`, `Open…Async` or `Reopen…Async`, in a
-  member of a test class that names a `ControlledTime` or a `StillTime` itself; nodes whose clocks a fixture names are not in it. To decide:
-  whether the shared opening of a node (`ReplicationNodes`, `EngineMaster` and those like them) should give a node whose close has the bound
-  of the test and is named when it reaches it.
+  If such a close hangs, nothing in the test ends it: the run stops until the 45 minutes of the CI job are up, and nothing names the test
+  or the node. There are 681 such statements in 174 files. This is a count by text: every `await using` whose value comes from a call named
+  `Create`, `Open…Async` or `Reopen…Async`, in a member of a test class that names a `ControlledTime` or a `StillTime` itself. Nodes whose
+  clocks a fixture names are not in it, and about 15 of the counted ones open nodes whose own close has the bound already
+  (`ForwardingNodes`, `IdleLink`, `BreakerNodes`, `ReplyNodes`, `ReloadingNodes`). To decide: whether the shared opening of a node
+  (`ReplicationNodes`, `EngineMaster` and those like them) should give a node whose close has the bound of the test
+  and is named when it reaches it.
 
 ## Found in S34D, 29 December 2026
 

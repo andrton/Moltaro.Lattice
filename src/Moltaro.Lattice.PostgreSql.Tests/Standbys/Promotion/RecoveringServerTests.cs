@@ -72,7 +72,8 @@ public sealed class RecoveringServerTests
             Assert.Equal([1, 2], _items.Enumerate().Select(item => item.Get<int>("Product")).Order());
         }
 
-        // Neither end may replace the failure of the test: a release over a connection to the killed server fails.
+        // Neither end may replace the failure of the test: a release over a connection to the killed server fails. A release that only the
+        // bound ends is therefore seen by nobody.
         public async ValueTask DisposeAsync()
         {
             using var closing = new CancellationTokenSource(TestWait.Bound);
