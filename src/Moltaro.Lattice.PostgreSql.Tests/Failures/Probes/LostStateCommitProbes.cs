@@ -1,4 +1,5 @@
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -20,7 +21,7 @@ public sealed class LostStateCommitProbes(PostgreSqlDatabase database) : IClassF
         }
 
         await using var standby = new NpgsqlConnection(database.ConnectionString);
-        await standby.OpenAsync();
+        await SystemPort.AskAsync(() => standby.OpenAsync());
         await ExecuteAsync(standby, $"CREATE TEMP TABLE control_before AS SELECT * FROM {store}.control");
 
         await using (var master = await LatticeDatabase.OpenAsync(Options(database.ConnectionString, store,

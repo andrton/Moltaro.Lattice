@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication;
@@ -52,7 +53,7 @@ internal sealed class Peer : IDisposable
     {
         var peer = new Peer(receiveBuffer);
 
-        await peer._socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(masterUri.Host), masterUri.Port)).WaitAsync(Bound);
+        await SystemPort.AskAsync(() => peer._socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(masterUri.Host), masterUri.Port))).WaitAsync(Bound);
         return peer;
     }
 

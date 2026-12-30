@@ -206,7 +206,7 @@ public sealed class JournalReplayTests
             using var connection = new TcpClient();
             using var deadline = new CancellationTokenSource(TestWait.Bound);
             var refusal = await Assert.ThrowsAsync<SocketException>(() =>
-                connection.ConnectAsync(IPAddress.Parse(address.Host), address.Port, deadline.Token).AsTask());
+                SystemPort.AskAsync(() => connection.ConnectAsync(IPAddress.Parse(address.Host), address.Port, deadline.Token).AsTask()));
             Assert.Equal(SocketError.ConnectionRefused, refusal.SocketErrorCode);
         }
     }

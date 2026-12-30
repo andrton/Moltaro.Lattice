@@ -1,5 +1,6 @@
 using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -196,7 +197,7 @@ public sealed class SessionSettingsTests(PostgreSqlDatabase database) : IClassFi
     private async Task AdministerAsync(string sql)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync();
     }

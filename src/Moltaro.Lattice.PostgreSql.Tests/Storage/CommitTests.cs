@@ -1,5 +1,6 @@
 using System.Buffers;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
@@ -267,7 +268,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
         {
             // The deferred trigger can run only after COMMIT arrives at PostgreSQL.
             await using var observer = new NpgsqlConnection(database.ConnectionString);
-            await observer.OpenAsync(token);
+            await SystemPort.AskAsync(() => observer.OpenAsync(token));
             await using var hold = new NpgsqlCommand($"""
                 CREATE FUNCTION {name}.pause() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
@@ -503,7 +504,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
     private async Task ExecuteAsync(string sql, CancellationToken token)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync(token);
+        await SystemPort.AskAsync(() => connection.OpenAsync(token));
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync(token);
     }
@@ -511,7 +512,7 @@ public sealed class CommitTests(PostgreSqlDatabase database) : IClassFixture<Pos
     private async Task<long> CountAsync(string sql, CancellationToken token)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync(token);
+        await SystemPort.AskAsync(() => connection.OpenAsync(token));
         await using var command = new NpgsqlCommand(sql, connection);
         return (long)(await command.ExecuteScalarAsync(token))!;
     }

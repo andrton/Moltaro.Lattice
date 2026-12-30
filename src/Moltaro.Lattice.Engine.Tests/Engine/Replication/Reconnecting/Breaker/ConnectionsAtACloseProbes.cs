@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Storage.Budgeting;
 using Moltaro.Lattice.TestSupport.Lanes;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
@@ -101,7 +102,7 @@ public sealed class ConnectionsAtACloseProbes(ITestOutputHelper output)
         try
         {
             using var closed = new CancellationTokenSource(Refused);
-            await peer.ConnectAsync(address, closed.Token);
+            await SystemPort.AskAsync(() => peer.ConnectAsync(address, closed.Token).AsTask());
         }
         catch (Exception exception) when (exception is SocketException or OperationCanceledException)
         {

@@ -24,7 +24,7 @@ internal sealed class ProxyListener : IAsyncDisposable
             _listener.Server.ReceiveBufferSize = size;
         }
 
-        _listener.Start();
+        SystemPort.Ask(_listener.Start);
         var address = (IPEndPoint)_listener.LocalEndpoint;
         settings.Host = address.Address.ToString();
         settings.Port = address.Port;

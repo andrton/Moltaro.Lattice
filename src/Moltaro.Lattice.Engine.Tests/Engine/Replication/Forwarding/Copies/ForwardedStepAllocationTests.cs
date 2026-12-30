@@ -129,9 +129,9 @@ public sealed class ForwardedStepAllocationTests
         var lifecycle = ReadyLifecycle.Of(this);
         var budget = new MemoryBudget();
         using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
-        listener.Start(1);
+        SystemPort.Ask(() => listener.Start(1));
         using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await socket.ConnectAsync((IPEndPoint)listener.LocalEndpoint).WaitAsync(Bound);
+        await SystemPort.AskAsync(() => socket.ConnectAsync((IPEndPoint)listener.LocalEndpoint)).WaitAsync(Bound);
         using var masterSocket = await listener.AcceptSocketAsync().WaitAsync(Bound);
         using var master = new FrameConnection(masterSocket, new MemoryBudget());
         using var connection = new FrameConnection(socket, budget);

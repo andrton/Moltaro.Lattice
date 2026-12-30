@@ -2,6 +2,7 @@ using System.Buffers;
 using Moltaro.Lattice.PostgreSql.Tests.Failures;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
@@ -407,7 +408,7 @@ public sealed class BaseTests(PostgreSqlDatabase database) : IClassFixture<Postg
     private async Task<NpgsqlConnection> ConnectAsync()
     {
         var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         return connection;
     }
 }

@@ -17,7 +17,7 @@ public sealed class OldMasterFormatProbes
     public async Task Child_refuses_a_master_that_replies_with_the_wire_format_9_and_its_open_fails_naming_it()
     {
         using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
-        listener.Start();
+        SystemPort.Ask(listener.Start);
         var address = new Uri($"lattice://{listener.LocalEndpoint}");
         var child = EngineDatabase.Create(ReplicationNodes.ChildOptions(address), new EngineTestInputs());
 

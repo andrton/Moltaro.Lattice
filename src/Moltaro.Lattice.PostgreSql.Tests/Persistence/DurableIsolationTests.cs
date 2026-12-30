@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Moltaro.Lattice.TestSupport.Positions;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Persistence;
@@ -36,7 +37,7 @@ public sealed class DurableIsolationTests(PostgreSqlDatabase database) : IClassF
 
         // The fixture owns this physical database. Remove only the east store.
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var remove = new NpgsqlCommand("DROP SCHEMA east CASCADE", connection);
         await remove.ExecuteNonQueryAsync();
         await CheckDirectoryAsync(west, second, 20, replacement.Position, 21, first.OperationId);

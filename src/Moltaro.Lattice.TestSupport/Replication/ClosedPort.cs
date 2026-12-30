@@ -13,7 +13,7 @@ internal sealed class ClosedPort : IDisposable
 
     public ClosedPort()
     {
-        _socket.Bind(new IPEndPoint(LoopbackAddresses.Next(), 0));
+        SystemPort.Ask(() => _socket.Bind(new IPEndPoint(LoopbackAddresses.Next(), 0)));
 
         Address = new Uri($"lattice://{_socket.LocalEndPoint}");
     }

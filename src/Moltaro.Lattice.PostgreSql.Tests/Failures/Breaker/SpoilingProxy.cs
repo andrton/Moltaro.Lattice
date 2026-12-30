@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Net.Sockets;
 using System.Text;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
@@ -47,7 +48,7 @@ internal sealed class SpoilingProxy : IAsyncDisposable
         var server = new TcpClient();
         try
         {
-            await server.ConnectAsync(_host, _port, _listener.Stopping);
+            await SystemPort.AskAsync(() => server.ConnectAsync(_host, _port, _listener.Stopping).AsTask());
 
             // Taken once: a TcpClient whose connection has failed gives no stream any more.
             var (fromClient, fromServer) = (client.GetStream(), server.GetStream());

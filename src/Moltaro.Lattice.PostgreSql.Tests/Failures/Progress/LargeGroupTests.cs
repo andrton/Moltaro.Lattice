@@ -2,6 +2,7 @@ using System.Buffers;
 using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
@@ -136,7 +137,7 @@ public sealed class LargeGroupTests(PostgreSqlDatabase database) : IClassFixture
     private async Task<long> ReceiptsAsync(string store, CancellationToken cancellationToken)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync(cancellationToken);
+        await SystemPort.AskAsync(() => connection.OpenAsync(cancellationToken));
         await using var command = new NpgsqlCommand($"SELECT count(*) FROM {store}.receipts", connection);
         return (long)(await command.ExecuteScalarAsync(cancellationToken))!;
     }

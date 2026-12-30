@@ -1,6 +1,7 @@
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Moltaro.Lattice.TestSupport.Positions;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -66,7 +67,7 @@ public sealed class LostBaseProbes(PostgreSqlDatabase database) : IClassFixture<
     private async Task<long> SavedAsync(string store)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var count = new NpgsqlCommand($"SELECT count(*) FROM {store}.base", connection);
 
         return (long)(await count.ExecuteScalarAsync())!;

@@ -1,4 +1,5 @@
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
@@ -10,7 +11,7 @@ public sealed class InitializationTests
     {
         await using var server = await PostgreSqlContainer.StartAsync();
         await using var observer = new NpgsqlConnection(server.ConnectionString);
-        await observer.OpenAsync();
+        await SystemPort.AskAsync(() => observer.OpenAsync());
 
         // On this isolated server interrupt the opening backend after it creates both tables.
         // The sequence survives rollback and proves the disconnect happened at that point.

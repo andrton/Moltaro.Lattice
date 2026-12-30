@@ -43,7 +43,7 @@ internal sealed class FailingLink : IAsyncDisposable
         _longest = longest;
         _damages = damages;
         _listener = new TcpListener(LoopbackAddresses.Next(), 0);
-        _listener.Start();
+        SystemPort.Ask(_listener.Start);
         Address = new Uri($"lattice://{_listener.LocalEndpoint}");
         _accepting = AcceptAsync();
     }
@@ -176,7 +176,7 @@ internal sealed class FailingLink : IAsyncDisposable
             }
 
             var address = Volatile.Read(ref _master);
-            await master.ConnectAsync(new IPEndPoint(IPAddress.Parse(address.Host), address.Port), cut);
+            await SystemPort.AskAsync(() => master.ConnectAsync(new IPEndPoint(IPAddress.Parse(address.Host), address.Port), cut).AsTask());
 
             // The direction whose bytes are counted ends first; the other goes on until the connection is over.
             using var over = CancellationTokenSource.CreateLinkedTokenSource(cut);

@@ -1,6 +1,7 @@
 using Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -86,7 +87,7 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
         var refusedAt = Enum.Parse<RefusedAtEnum>(at);
         var store = $"{at}_{change}_{values}".ToLowerInvariant();
         await using var reading = new NpgsqlConnection(database.ConnectionString);
-        await reading.OpenAsync(TestContext.Current.CancellationToken);
+        await SystemPort.AskAsync(() => reading.OpenAsync(TestContext.Current.CancellationToken));
         await ProviderWrites.InSessionAsync(database.Provider(store), async (session, token) =>
         {
             await StoreChange.PrepareAsync(session, change, token);
@@ -145,7 +146,7 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
     {
         var store = $"unproved_{change}_{values}_{(cut ? "cut" : "token")}";
         await using var reading = new NpgsqlConnection(database.ConnectionString);
-        await reading.OpenAsync(TestContext.Current.CancellationToken);
+        await SystemPort.AskAsync(() => reading.OpenAsync(TestContext.Current.CancellationToken));
         await using var proxy = new NetworkProxy(database.ConnectionString);
         await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), async (session, token) =>
         {
@@ -182,7 +183,7 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
     {
         var store = $"superseded_{change}";
         await using var reading = new NpgsqlConnection(database.ConnectionString);
-        await reading.OpenAsync(TestContext.Current.CancellationToken);
+        await SystemPort.AskAsync(() => reading.OpenAsync(TestContext.Current.CancellationToken));
         await using var proxy = new NetworkProxy(database.ConnectionString);
         await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(proxy.ConnectionString, store), async (session, token) =>
         {
