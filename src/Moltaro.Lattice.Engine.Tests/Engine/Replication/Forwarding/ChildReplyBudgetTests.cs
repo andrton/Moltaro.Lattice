@@ -178,7 +178,6 @@ public sealed class ChildReplyBudgetTests
         }
 
         Assert.Single(relay.FromChild, frame => frame.Kind == FrameKindEnum.WriteRequest);
-        await Settled.WaitAsync(master, child);
         Assert.DoesNotContain(ExpectAtRest(child, allocator).Arrays, array => array.Owner == "MessageAssembler");
     }
 }

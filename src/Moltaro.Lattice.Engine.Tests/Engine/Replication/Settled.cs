@@ -8,8 +8,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 internal static class Settled
 {
     // Waits until two readings in a row find nothing under way at any node, with no frame between them. Every child of the
-    // master is given: a connection of another one, as of a child that has closed, is still under way. The clocks are the
-    // test's: what only a clock would end has to end first.
+    // master is given: a connection of another one, as of a child that has closed, is still under way. Every node is open
+    // and every child connected: a child that has lost its master is at rest once it pauses (PausesAsync). The clocks are
+    // the test's: what only a clock would end has to end first.
     public static async Task WaitAsync(EngineDatabase master, params EngineDatabase[] children)
     {
         ulong[]? before = null;

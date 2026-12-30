@@ -139,6 +139,7 @@ public sealed class FlickeringStandbyProbes
             Assert.Equal(1, _store.Sends(told));
 
             // The list of what is retired grows with what one round leaves in it and not with the rounds.
+            master.DrainRetired();
         }
 
         var held = master.Drained(master.InspectHeld);
