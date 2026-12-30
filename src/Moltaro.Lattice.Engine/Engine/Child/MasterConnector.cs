@@ -83,28 +83,12 @@ internal sealed class MasterConnector(LatticeDatabaseOptions options, MemoryBudg
     // passed during the connect, TimeoutException when it passed after it.
     private async Task<MasterAnswer> AttemptAsync(HelloBody hello, Patience patience, CancellationToken cancellationToken)
     {
-        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+        var socket = await ConnectAsync(patience, cancellationToken).ConfigureAwait(false);
         FrameConnection? connection = null;
         MasterLink? link = null;
 
         try
         {
-            // A deadline that ends early is read again by the next round of an open.
-            using (var timeLeft = new CancellationTokenSource(PeerDeadline.TimerDelay(patience.Left), _time))
-            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeLeft.Token))
-            {
-                var endPoint = EndPointOf(_address);
-
-                try
-                {
-                    await socket.ConnectAsync(endPoint, deadline.Token).ConfigureAwait(false);
-                }
-                catch (SocketException failure) when (RefusedPort.Is(failure))
-                {
-                    await socket.ConnectAsync(endPoint, deadline.Token).ConfigureAwait(false);
-                }
-            }
-
             connection = new FrameConnection(socket, budget);
             connection.AddHello(FrameKindEnum.Hello, hello);
             await connection.SendAsync(cancellationToken).ConfigureAwait(false);
@@ -149,6 +133,42 @@ internal sealed class MasterConnector(LatticeDatabaseOptions options, MemoryBudg
                 connection?.ReleaseBacking();
                 socket.Dispose();
             }
+        }
+    }
+
+    // The connected socket of one attempt. A port the system refuses is asked for once more (RefusedPort).
+    private async Task<Socket> ConnectAsync(Patience patience, CancellationToken cancellationToken)
+    {
+        // A deadline that ends early is read again by the next round of an open.
+        using var timeLeft = new CancellationTokenSource(PeerDeadline.TimerDelay(patience.Left), _time);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeLeft.Token);
+        var endPoint = EndPointOf(_address);
+
+        try
+        {
+            return await ConnectOnceAsync(endPoint, deadline.Token).ConfigureAwait(false);
+        }
+        catch (SocketException failure) when (RefusedPort.OfConnect(failure))
+        {
+            return await ConnectOnceAsync(endPoint, deadline.Token).ConfigureAwait(false);
+        }
+    }
+
+    // The socket is the caller's once it is connected, and is disposed here when it does not connect.
+    private static async Task<Socket> ConnectOnceAsync(EndPoint endPoint, CancellationToken cancellationToken)
+    {
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+
+        try
+        {
+            await socket.ConnectAsync(endPoint, cancellationToken).ConfigureAwait(false);
+
+            return socket;
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
         }
     }
 

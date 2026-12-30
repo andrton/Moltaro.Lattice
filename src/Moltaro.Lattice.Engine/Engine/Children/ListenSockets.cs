@@ -120,7 +120,7 @@ internal static class ListenSockets
             {
                 socket.Bind(new IPEndPoint(address, port));
             }
-            catch (SocketException failure) when (port == 0 && RefusedPort.Is(failure))
+            catch (SocketException failure) when (port == 0 && RefusedPort.OfBind(failure))
             {
                 socket.Bind(new IPEndPoint(address, port));
             }
