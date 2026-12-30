@@ -9,8 +9,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies;
 
-// A child made by hand that blocks the thread of the test and allocates nothing while it sends and receives, so that what
-// the process allocates meanwhile is its master's. Every wait ends by the bound of the tests.
+// A child made by hand that sends and receives on the thread of the test and blocks it meanwhile, so that a test can
+// subtract what this thread allocates from what the process does. Every wait ends by the bound of the tests.
 internal sealed class BlockingChild : IDisposable
 {
     private readonly Socket _socket;

@@ -939,12 +939,15 @@ which is none of the ten choices. They refuse a connect in that way too, and a c
 over the end as an address in use, when they still remember a connection from the first port to the
 same server, as they do for two minutes. That socket is refused again every time. So a child whose
 connect is refused with either error, and the provider, ask once more, at once, by a new socket and
-within the same attempt; a second refusal fails the attempt. For a bind an address in use still
-means that the port is taken. `0.0.0.0` is every IPv4 address and `[::]` every address of both
-families. `ListenUri` reports the host as given with the port: the master cannot know which of its
-addresses a child reaches. The sockets are exclusive (`ExclusiveAddressUse`), as they always are
-on Linux: Windows would otherwise let a master listen at a wildcard while another program has the
-port at one address, and the children that connect there would reach that program.
+within the same attempt; a second refusal fails the attempt. When a name has several addresses,
+only the failure at the last one is reported, so when that is another error, a child refused with
+an address in use at an earlier one does not ask again, nor does the provider after either error:
+the attempt fails and the usual pause follows. For a bind an address in use still means that the
+port is taken. `0.0.0.0` is every IPv4 address and `[::]` every address of both families.
+`ListenUri` reports the host as given with the port: the master cannot know which of its addresses
+a child reaches. The sockets are exclusive (`ExclusiveAddressUse`), as they always are on Linux:
+Windows would otherwise let a master listen at a wildcard while another program has the port at one
+address, and the children that connect there would reach that program.
 
 **Accepting.** Each socket has a task of its own that accepts until the close. A failure
 that concerns one connection, reset by its peer before it was accepted or not set up, ends

@@ -81,32 +81,40 @@
     Server 2022 does not. The failure of 19 November fits it and was not itself examined
     again. A master at port 0, a child that connects, the provider and the tests now ask
     once more, at once (`RefusedPortTests`); a second refusal fails as before. The provider
-    does not when a host name has several addresses and the last one fails with another
-    error: Npgsql reports only that one. The helpers through which tests open a listening
-    master report, when a socket error ends the open, the state of the system: the socket
-    error, the commit charge and its limit, the available memory, the handles and threads of
-    the process, and the listeners and connections of the machine (`ListenFailure` and
-    `SystemState` in `Moltaro.Lattice.TestSupport`).
+    does not, after this error or the next one, when a host name has several addresses and the
+    last one fails with another error: Npgsql reports only that one. Nor does a child after the
+    next one, 10048: .NET goes on to the next address and reports only the last failure, so with
+    a master named `localhost` that listens at `::1` alone the child sees 127.0.0.1 refuse the
+    connection, its attempt fails and the usual pause follows. The helpers through which tests
+    open a listening master report, when a socket error ends the open, the state of the system:
+    the socket error, the commit charge and its limit, the available memory, the handles and
+    threads of the process, and the listeners and connections of the machine (`ListenFailure`
+    and `SystemState` in `Moltaro.Lattice.TestSupport`).
   - *A connect refused as an address in use* (10048, `AddressAlreadyInUse`). The end of the same
     counter has a second refusal, also shown on 30 December 2026. When a program ends a connection
-    before its server does, Windows remembers the two addresses for two minutes. A connect without
-    a port that runs over the end, from 65534 on to 49152, is refused with this error when the
-    system still remembers a connection from 49152 to the same server. The same socket is then
-    refused again every time, and a new one gets a port. A connection that is still open there does
-    not cause it. Windows 11 and Windows Server 2025 did so each time it was forced, Windows Server
-    2022 did not. In an application it takes a whole round of about 16,400 ports in those two
-    minutes, some 137 a second over the whole computer. It made a test stand still for a minute
-    while the ports were under pressure: the child's connect was refused, and its pause before the
-    next attempt runs on a clock that stands still in that test. A child, the provider and the
-    tests now ask once more after either error, by a new socket. A bind does not after this one: to
-    a bind it says that the port is taken.
-  - *No port left for one server: the same error, and not mended.* A program that opens and ends
-    about 1,000 connections a second to one server, and ends each itself, has used up the ports for
-    that server after some 16,100 connections, about 16 s. Every connect after that fails with
-    10048, on Windows 11, Windows Server 2025 and Windows Server 2022 alike, until the system
-    forgets the first connections after two minutes. It is a limit of the system, and a second ask
-    does not help. The next connect tells the two apart: here every connect fails, and in the case
-    above the next one by a new socket succeeds.
+    before its server does, Windows remembers the two addresses: Windows 11 and Windows Server 2025
+    for two minutes, Windows Server 2022 for less than 35 s. A connect without a port that runs over
+    the end, from 65534 on to 49152, is refused with this error when the system still remembers a
+    connection from 49152 to the same server. The same socket is then refused again every time, and
+    a new one gets a port. A connection that is still open there does not cause it. Windows 11 and
+    Windows Server 2025 did so each time it was forced, Windows Server 2022 did not. In an
+    application it takes a whole round of about 16,400 ports in those two minutes, some 137 a second
+    over the whole computer. It made a test stand still for a minute while the ports were under
+    pressure: the child's connect was refused, and its pause before the next attempt runs on a clock
+    that stands still in that test. A child, the provider and the tests now ask once more after
+    either error, by a new socket. A bind does not after this one: to a bind it says that the port
+    is taken.
+  - *Every port remembered: the same error, to any server, and not mended.* Measured on 30 December
+    2026 with a program that for 300 s opened up to 1,000 connections a second to one server and
+    ended each itself. On all three systems connects began to fail with 10048 after some 16,100
+    connections, about 16 s. Of 299,993 connects 48,313 succeeded on Windows 11 and 48,474 on
+    Windows Server 2025; on Windows Server 2022, which forgets sooner, 161,918 of 276,399 did. The
+    program then turned to a new server, at 60 connects a second. Windows 11 and Windows Server 2025
+    refused it from its second connect on, 3,547 and 3,557 times, for about 59 s, until the first of
+    the earlier connections were forgotten; Windows Server 2022 refused none. So once every port is
+    remembered, those two refuse a connect to any server. It is a limit of the system, and a second
+    ask does not help. The next connects tell the two cases apart: here they fail as well, and in
+    the case above the next one by a new socket succeeds.
   - *A forwarded write the child did not apply in ten seconds.* `CancellationTests.Write_the_sender_has_not_taken_is_withdrawn_by_its_cancellation_and_never_executed`
     failed once in five repeats in Release on 19 November 2026, on the engine of `main`
     (the test and the engine unchanged by the change above), while another agent was
