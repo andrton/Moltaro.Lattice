@@ -27,7 +27,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
     private readonly StoreWithStandby _store = new();
     private readonly ConcurrentQueue<RandomWrite> _writes = new();
     private readonly ConcurrentQueue<(RandomWrite Write, LatticeOperationStateEnum State, ulong? Position)> _statuses = new();
-    private readonly ConcurrentQueue<(long Key, int? Count, ulong Since)> _reads = new();
+    private readonly ConcurrentQueue<(string Node, RandomWrite Write, long Key, int? Count, ulong? Told)> _reads = new();
     private readonly ConcurrentQueue<string> _log = new();
     private readonly AsyncLocal<RandomWrite?> _submitted = new();
     private readonly CancellationTokenSource _stop = new();
@@ -213,18 +213,19 @@ internal sealed class AbsenceRun : IAsyncDisposable
         // A child whose link was cut comes back in real time. Once it is connected and has the last generation, its writes
         // reach the master with an ID that is taken.
         var generation = await _master.Parts!.Coordinator.GenerationAsync(CancellationToken.None).AsTask().WaitAsync(Bound);
-        await ExpectTakenAsync(_master, "the master");
-        foreach (var (child, name) in new[] { (_child, "the child"), (_returning, "the child whose link broke") })
+        await ExpectTakenAsync(_master);
+        foreach (var child in new[] { _child, _returning })
         {
             await Eventually.HoldsAsync(
                 () => child.Forwarder!.Generation >= generation && Returning.IsIn(child, LatticeConnectionStateEnum.Connected, LatticeStatusReasonEnum.None),
-                () => $"Of {name}: {Returning.Describe(child)}, generation {child.Forwarder!.Generation}, and the master has {generation}. {Describe()}");
-            await ExpectTakenAsync(child, name);
+                () => $"Of {NameOf(child)}: {Returning.Describe(child)}, generation {child.Forwarder!.Generation}, and the master has {generation}. {Describe()}");
+            await ExpectTakenAsync(child);
         }
     }
 
-    private async Task ExpectTakenAsync(EngineDatabase node, string name)
+    private async Task ExpectTakenAsync(EngineDatabase node)
     {
+        var name = NameOf(node);
         var last = new RandomWrite(RandomWriteKindEnum.Upsert, (Keys + 1, Interlocked.Increment(ref _counts)));
         var write = CallAsync(node, last);
         await Eventually.HoldsAsync(() => write.IsCompleted, () => $"The store confirms and a write through {name} has no answer. {Describe()}");
@@ -488,7 +489,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
         {
             var result = await write.CallAsync(node, repeatOf: default, CancellationToken.None);
             write.Id = result.OperationId;
-            write.Succeeded(result);
+            write.Succeeded(NameOf(node), result);
         }
         catch (LatticeException failure)
         {
@@ -513,11 +514,11 @@ internal sealed class AbsenceRun : IAsyncDisposable
         using var leaves = new CancellationTokenSource(random.Next(3) == 0 ? TimeSpan.FromMilliseconds(random.Next(1, 20)) : Timeout.InfiniteTimeSpan);
         try
         {
-            write.Succeeded(await write.CallAsync(node, write.Id, leaves.Token));
+            write.Succeeded(NameOf(node), await write.CallAsync(node, write.Id, leaves.Token));
         }
         catch (OperationCanceledException)
         {
-            write.Failed("cancelled", mayHaveRun: true, groups: null);
+            write.Failed(NameOf(node), "cancelled", mayHaveRun: true, groups: null);
         }
         catch (LatticeException failure)
         {
@@ -532,7 +533,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
         var mayHaveRun = failure.Error is LatticeErrorEnum.IndeterminateOutcome or LatticeErrorEnum.SynchronizationTimeout
             || (repeats && failure.Error == LatticeErrorEnum.OperationExpired);
         var cause = failure.InnerException is { } inner ? $" from {inner.GetType().Name} '{inner.Message}'" : "";
-        write.Failed($"{failure.Error} '{failure.Message}'{cause}", mayHaveRun, node == _returning ? null : _store.Provider.Commits.Count);
+        write.Failed(NameOf(node), $"{failure.Error} '{failure.Message}'{cause}", mayHaveRun, node == _returning ? null : _store.Provider.Commits.Count);
     }
 
     private async Task AskAsync(EngineDatabase node, RandomWrite write)
@@ -553,11 +554,13 @@ internal sealed class AbsenceRun : IAsyncDisposable
         }
     }
 
-    // What the node shows of the keys of a write once its call has ended.
+    // What the node shows of the keys of a write once its call has ended, and the position it owed before the read: a caller
+    // that is told later says nothing of what the read had to show.
     private void Read(EngineDatabase node, RandomWrite write)
     {
         foreach (var (key, _) in write.Effects)
         {
+            var told = PositionOwed(node, write);
             PieceSchema.Piece? piece;
             try
             {
@@ -569,9 +572,15 @@ internal sealed class AbsenceRun : IAsyncDisposable
             }
 
             Assert.True(piece is null || RandomWrite.IsWhole(piece), $"A node shows a piece {key} with the content of another write. {Describe()}");
-            _reads.Enqueue((key, piece?.Count, write.Position ?? 0));
+            _reads.Enqueue((NameOf(node), write, key, piece?.Count, told));
         }
     }
+
+    // The master publishes a write before it tells anybody, on any node. A child applies one before it tells its own callers,
+    // and may still lag behind what the callers of another node were told.
+    private ulong? PositionOwed(EngineDatabase node, RandomWrite write) => node == _master ? write.Position : write.PositionToldOn(NameOf(node));
+
+    private string NameOf(EngineDatabase node) => node == _master ? "the master" : node == _child ? "the child" : "the child whose link breaks";
 
     private async Task CheckpointAsync()
     {
@@ -625,20 +634,23 @@ internal sealed class AbsenceRun : IAsyncDisposable
         }
     }
 
-    // A node shows only what the store holds, and after a write succeeded nothing older than it.
+    // A node shows only what the store holds, and nothing older than a write whose position it owed (PositionOwed).
     private void ExpectReads(Dictionary<ulong, RandomWrite> journal)
     {
         var byKey = journal.SelectMany(entry => entry.Value.Effects.Select(effect => (effect.Key, effect.Count, Sequence: entry.Key)))
             .GroupBy(effect => effect.Key).ToDictionary(group => group.Key, group => group.ToList());
-        foreach (var (key, count, since) in _reads)
+        foreach (var (node, write, key, count, told) in _reads)
         {
-            if (count is null && since == 0)
+            if (count is null && told is null)
             {
                 continue;
             }
 
-            var shown = byKey.GetValueOrDefault(key, []).Any(effect => effect.Count == count && effect.Sequence >= (since == 0 ? 0 : LastBefore(byKey[key], since)));
-            Assert.True(shown, $"A node showed piece {key} with the count {count?.ToString() ?? "none"} after position {since}, which the store does not have. {Describe()}");
+            var changes = byKey.GetValueOrDefault(key, []);
+            var oldest = told is { } position ? LastBefore(changes, position) : 0;
+            var held = string.Join(", ", changes.Select(change => $"{change.Count?.ToString() ?? "none"} at {change.Sequence}"));
+            Assert.True(changes.Any(change => change.Count == count && change.Sequence >= oldest),
+                $"Piece {key} had the count {count?.ToString() ?? "none"} on {node}, which owed {(told is null ? "no position" : $"position {told}")} before the read. The store has: {held}. The write read: {write}. {Describe()}");
         }
     }
 

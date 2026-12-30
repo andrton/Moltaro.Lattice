@@ -10,6 +10,10 @@ internal sealed class RandomWrite(RandomWriteKindEnum kind, params (long Key, in
 
     private readonly Lock _lock = new();
     private readonly List<string> _answers = [];
+
+    // By the name of the node.
+    private readonly Dictionary<string, ulong> _positions = [];
+    private ulong? _position;
     private bool _mayHaveRun;
     private bool _repeated;
 
@@ -20,8 +24,17 @@ internal sealed class RandomWrite(RandomWriteKindEnum kind, params (long Key, in
 
     public LatticeOperationId Id { get; set; }
 
-    // The position a caller was told, or null.
-    public ulong? Position { get; private set; }
+    // The position a caller was told so far, on any node, or null.
+    public ulong? Position
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _position;
+            }
+        }
+    }
 
     // The number of groups the store had been given when the first caller was told by the master that the outcome is
     // unknown; null when none was, or when the ID was used again.
@@ -34,8 +47,17 @@ internal sealed class RandomWrite(RandomWriteKindEnum kind, params (long Key, in
         {
             lock (_lock)
             {
-                return Position is null && !_mayHaveRun;
+                return _position is null && !_mayHaveRun;
             }
+        }
+    }
+
+    // The position a caller on the node given was told so far, or null.
+    public ulong? PositionToldOn(string node)
+    {
+        lock (_lock)
+        {
+            return _positions.TryGetValue(node, out var position) ? position : null;
         }
     }
 
@@ -67,26 +89,27 @@ internal sealed class RandomWrite(RandomWriteKindEnum kind, params (long Key, in
         }
     }
 
-    public void Succeeded(LatticeWriteResult result)
+    public void Succeeded(string node, LatticeWriteResult result)
     {
         lock (_lock)
         {
-            _answers.Add($"position {result.Position.Sequence}");
-            if (Position is { } earlier && earlier != result.Position.Sequence)
+            _answers.Add($"position {result.Position.Sequence} on {node}");
+            if (_position is { } earlier && earlier != result.Position.Sequence)
             {
                 Assert.Fail($"One write was given two positions: {this}.");
             }
 
-            Position = result.Position.Sequence;
+            _position = result.Position.Sequence;
+            _positions[node] = result.Position.Sequence;
         }
     }
 
     // What a caller was told instead of a result, and the number of groups the store had been given by then.
-    public void Failed(string answer, bool mayHaveRun, int? groups)
+    public void Failed(string node, string answer, bool mayHaveRun, int? groups)
     {
         lock (_lock)
         {
-            _answers.Add(answer);
+            _answers.Add($"{answer} on {node}");
             _mayHaveRun |= mayHaveRun;
             if (mayHaveRun && !_repeated)
             {
