@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Storage.Probes;
@@ -200,7 +201,7 @@ public sealed class CompetingOpenProbes(PostgreSqlDatabase database, ITestOutput
         Assert.True(_opens.Max(open => open.Number) >> 32 < line[^1].Number >> 32, "The last open did not take the highest number.");
 
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var receipts = new NpgsqlCommand($"SELECT operation_id, sequence FROM {Store}.receipts ORDER BY sequence", connection);
         await using var reader = await receipts.ExecuteReaderAsync();
         var stored = 0;

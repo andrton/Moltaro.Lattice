@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Connections;
@@ -35,7 +36,7 @@ internal static class SeenSettings
     {
         var names = string.Join(", ", Pinned.Keys.Concat(TcpDefaults.Keys).Select(name => $"'{name}'"));
         await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var watch = new NpgsqlCommand($"""
             CREATE TABLE IF NOT EXISTS public.seen_settings (store text, at text, pid integer, name text, value text);
             CREATE OR REPLACE FUNCTION public.record_settings() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
@@ -58,7 +59,7 @@ internal static class SeenSettings
     public static async Task<List<(string At, int Pid, string Name, string? Value)>> ReadAsync(string connectionString, string store)
     {
         await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var read = new NpgsqlCommand("SELECT at, pid, name, value FROM public.seen_settings WHERE store = $1", connection);
         read.Parameters.AddWithValue(store);
         await using var reader = await read.ExecuteReaderAsync();
@@ -75,7 +76,7 @@ internal static class SeenSettings
     public static async Task<bool> HasTransactionTimeoutAsync(string connectionString)
     {
         await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         return connection.PostgreSqlVersion.Major >= 17;
     }
 

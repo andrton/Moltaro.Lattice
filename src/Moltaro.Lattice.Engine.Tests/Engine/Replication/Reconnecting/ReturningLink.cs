@@ -37,7 +37,7 @@ internal sealed class ReturningLink : IAsyncDisposable
         _master = EndPointOf(masterUri);
         _listener = new TcpListener(LoopbackAddresses.Next(), 0);
         _listener.Server.ReceiveBufferSize = LoopbackLink.ReceiveBuffer;
-        _listener.Start();
+        SystemPort.Ask(_listener.Start);
         Address = new Uri($"lattice://{_listener.LocalEndpoint}");
         _accepting = AcceptAsync();
     }
@@ -164,7 +164,7 @@ internal sealed class ReturningLink : IAsyncDisposable
         var master = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ReceiveBufferSize = LoopbackLink.ReceiveBuffer };
         try
         {
-            await master.ConnectAsync(endPoint, _ended.Token);
+            await SystemPort.AskAsync(() => master.ConnectAsync(endPoint, _ended.Token).AsTask());
         }
         catch (Exception exception) when (EndsAConnection(exception))
         {

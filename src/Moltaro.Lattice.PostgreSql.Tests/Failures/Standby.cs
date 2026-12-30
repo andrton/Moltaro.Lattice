@@ -1,4 +1,5 @@
 using System.Data;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -89,7 +90,7 @@ internal sealed class Standby(string connectionString, string store) : IAsyncDis
     {
         if (_connection.State == ConnectionState.Closed)
         {
-            await _connection.OpenAsync();
+            await SystemPort.AskAsync(() => _connection.OpenAsync());
         }
 
         return new NpgsqlCommand(sql, _connection);

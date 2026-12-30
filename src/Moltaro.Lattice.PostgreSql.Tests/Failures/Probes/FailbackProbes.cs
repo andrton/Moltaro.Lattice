@@ -150,7 +150,7 @@ public sealed class FailbackProbes(PostgreSqlDatabase database) : IClassFixture<
     private static async Task AdministerAsync(string sql, CancellationToken token)
     {
         await using var connection = new NpgsqlConnection(PostgreSqlLane.ConnectionString);
-        await connection.OpenAsync(token);
+        await SystemPort.AskAsync(() => connection.OpenAsync(token));
         await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = 300 };
         await command.ExecuteNonQueryAsync(token);
     }

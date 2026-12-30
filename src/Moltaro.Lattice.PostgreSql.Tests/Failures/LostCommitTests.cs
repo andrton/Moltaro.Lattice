@@ -1,5 +1,6 @@
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -85,7 +86,7 @@ public sealed class LostCommitTests(PostgreSqlDatabase database) : IClassFixture
     private async Task<long> ReceiptsAsync(string store, string operationId)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var count = new NpgsqlCommand($"SELECT count(*) FROM {store}.receipts WHERE operation_id = '{operationId}'", connection);
 
         return (long)(await count.ExecuteScalarAsync())!;

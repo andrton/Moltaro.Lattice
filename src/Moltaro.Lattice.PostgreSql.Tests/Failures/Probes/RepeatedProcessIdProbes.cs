@@ -1,5 +1,6 @@
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
@@ -69,7 +70,7 @@ public sealed class RepeatedProcessIdProbes
     private static async Task<NpgsqlConnection> ConnectedAsync(PostgreSqlContainer server)
     {
         var connection = new NpgsqlConnection(server.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         return connection;
     }
 

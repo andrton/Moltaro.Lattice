@@ -22,7 +22,7 @@ public sealed class ReplyResetTests
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
         using var front = new TcpListener(LoopbackAddresses.Next(), 0);
-        front.Start();
+        SystemPort.Ask(front.Start);
         var address = new Uri($"lattice://{front.LocalEndpoint}");
         await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(address, ReplicationNodes.BeyondTheBound));
         var opening = child.OpenAsync().AsTask();
@@ -44,7 +44,7 @@ public sealed class ReplyResetTests
         // The next connection passes both ways.
         using var next = await front.AcceptSocketAsync().WaitAsync(Bound);
         using var toMaster = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await toMaster.ConnectAsync(new IPEndPoint(IPAddress.Parse(master.ListenUri!.Host), master.ListenUri.Port)).WaitAsync(Bound);
+        await SystemPort.AskAsync(() => toMaster.ConnectAsync(new IPEndPoint(IPAddress.Parse(master.ListenUri!.Host), master.ListenUri.Port))).WaitAsync(Bound);
         using var ending = new CancellationTokenSource();
         var copies = Task.WhenAll(LoopbackLink.CopyAsync(next, toMaster, ending.Token), LoopbackLink.CopyAsync(toMaster, next, ending.Token));
 

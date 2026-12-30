@@ -4,6 +4,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
@@ -362,7 +363,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
     private async Task<bool> CommittingAsync(CancellationToken over)
     {
         await using var connection = new NpgsqlConnection(direct);
-        await connection.OpenAsync(CancellationToken.None);
+        await SystemPort.AskAsync(() => connection.OpenAsync(CancellationToken.None));
         await using var find = new NpgsqlCommand(
             $"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = '{_store}' AND state = 'active' AND query = 'COMMIT')", connection);
         while (!over.IsCancellationRequested)
@@ -420,7 +421,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
     private async Task<TimeSpan> CarriedAsync()
     {
         await using var connection = new NpgsqlConnection(direct);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var send = new NpgsqlCommand("SELECT length($1)", connection) { Parameters = { new() { Value = new byte[Transfer.LargeGroupBytes] } } };
         var began = Stopwatch.GetTimestamp();
         await send.ExecuteScalarAsync();
@@ -466,7 +467,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
     private void AdministerLeader(string call, string which)
     {
         using var connection = new NpgsqlConnection(direct);
-        connection.Open();
+        SystemPort.Ask(connection.Open);
         using var command = new NpgsqlCommand(
             $"SELECT {call} FROM pg_stat_activity WHERE application_name = '{_store}' AND datname = current_database() {which}", connection);
         command.ExecuteNonQuery();
@@ -663,7 +664,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
     private async Task<object?> RunAsync(string sql)
     {
         await using var connection = new NpgsqlConnection(direct);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var command = new NpgsqlCommand(sql, connection);
         return await command.ExecuteScalarAsync();
     }

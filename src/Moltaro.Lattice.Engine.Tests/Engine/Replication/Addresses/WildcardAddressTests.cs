@@ -39,7 +39,7 @@ public sealed class WildcardAddressTests
         var listened = IPAddress.Parse(wildcard);
         Assert.SkipUnless(listened.AddressFamily == AddressFamily.InterNetwork || IPv6Loopback.Exists, IPv6Loopback.Missing);
         using var other = new TcpListener(IPAddress.Parse(taken), 0);
-        other.Start();
+        SystemPort.Ask(other.Start);
         var port = ((IPEndPoint)other.LocalEndpoint).Port;
         var allocator = new CountingNativeAllocator();
         await using var master = EngineDatabase.Create(new LatticeDatabaseOptions

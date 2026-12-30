@@ -2,6 +2,7 @@ using System.Buffers;
 using Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
@@ -108,7 +109,7 @@ public sealed class SpoiledStatementProbes(PostgreSqlDatabase database) : IClass
     private async Task<string> StoredAsync(string store)
     {
         await using var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var read = new NpgsqlCommand($"""
             SELECT format('receipts %s, journal %s, control %s, base %s, position %s',
                 (SELECT count(*) FROM {store}.receipts), (SELECT count(*) FROM {store}.journal),

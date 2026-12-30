@@ -2,6 +2,7 @@ using System.Buffers;
 using Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -209,7 +210,7 @@ public sealed class CommittedErrorProbes(PostgreSqlDatabase database) : IClassFi
     private async Task<NpgsqlConnection> GateAsync()
     {
         var gate = new NpgsqlConnection(database.ConnectionString);
-        await gate.OpenAsync(TestContext.Current.CancellationToken);
+        await SystemPort.AskAsync(() => gate.OpenAsync(TestContext.Current.CancellationToken));
         await ExecuteAsync(gate, $"ALTER DATABASE {gate.Database} SET log_min_duration_statement = 0");
         return gate;
     }

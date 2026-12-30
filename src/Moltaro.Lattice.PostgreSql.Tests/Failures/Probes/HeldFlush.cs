@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
@@ -34,8 +35,8 @@ internal sealed class HeldFlush : IAsyncDisposable
         var held = new HeldFlush(connectionString);
         try
         {
-            await held._holder.OpenAsync(TestContext.Current.CancellationToken);
-            await held._observer.OpenAsync(TestContext.Current.CancellationToken);
+            await SystemPort.AskAsync(() => held._holder.OpenAsync(TestContext.Current.CancellationToken));
+            await SystemPort.AskAsync(() => held._observer.OpenAsync(TestContext.Current.CancellationToken));
 
             // For a holder whose test has gone.
             await ExecuteAsync(held._holder, "SET statement_timeout = '2min'");

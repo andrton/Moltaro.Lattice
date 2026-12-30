@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Probes;
@@ -123,7 +124,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         var proxied = new NpgsqlConnectionStringBuilder(proxy.ConnectionString);
         var connections = proxy.Connections;
         using var stranger = new TcpClient();
-        await stranger.ConnectAsync(proxied.Host!, proxied.Port, token);
+        await SystemPort.AskAsync(() => stranger.ConnectAsync(proxied.Host!, proxied.Port, token).AsTask());
         await Eventually.HoldsAsync(() => proxy.Connections > connections, "The stranger did not reach the proxy.");
 
         proxy.StallLast();
@@ -184,7 +185,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
     private async Task<NpgsqlConnection> ConnectAsync(CancellationToken token)
     {
         var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync(token);
+        await SystemPort.AskAsync(() => connection.OpenAsync(token));
         return connection;
     }
 }

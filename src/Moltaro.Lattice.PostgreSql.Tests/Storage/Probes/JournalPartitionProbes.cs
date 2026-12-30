@@ -2,6 +2,7 @@ using System.Buffers;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Storage.Probes;
@@ -173,7 +174,7 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
     private async Task<NpgsqlConnection> ConnectAsync()
     {
         var connection = new NpgsqlConnection(database.ConnectionString);
-        await connection.OpenAsync();
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         return connection;
     }
 }

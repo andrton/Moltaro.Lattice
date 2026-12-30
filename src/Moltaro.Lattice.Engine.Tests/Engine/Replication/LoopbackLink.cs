@@ -72,7 +72,7 @@ internal sealed class LoopbackLink : IAsyncDisposable
 
             // Set on the listening socket, so that the accepted one has it from its first segment.
             _listener.Server.ReceiveBufferSize = ReceiveBuffer;
-            _listener.Start(1);
+            SystemPort.Ask(() => _listener.Start(1));
         }
         catch (SocketException exception)
         {
@@ -183,7 +183,7 @@ internal sealed class LoopbackLink : IAsyncDisposable
                 master = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ReceiveBufferSize = ReceiveBuffer };
 
                 Track(master);
-                await master.ConnectAsync(_master, _ended.Token);
+                await SystemPort.AskAsync(() => master.ConnectAsync(_master, _ended.Token).AsTask());
             }
             // A test that ends the link during the setup still ends it: DisposeAsync cancels _ended before
             // it stops the listener and cuts the sockets, so their failures come after the cancellation.

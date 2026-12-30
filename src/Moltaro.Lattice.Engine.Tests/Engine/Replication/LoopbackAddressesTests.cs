@@ -47,14 +47,14 @@ public sealed class LoopbackAddressesTests
     public async Task A_port_freed_at_an_address_of_its_own_leads_to_nobody_while_a_stranger_has_it_elsewhere()
     {
         using var freed = new TcpListener(LoopbackAddresses.Next(), 0);
-        freed.Start();
+        SystemPort.Ask(freed.Start);
         var address = (IPEndPoint)freed.LocalEndpoint;
         freed.Stop();
         using var stranger = new TcpListener(LoopbackAddresses.Next(), address.Port);
         stranger.Start();
 
         using var late = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        var refusal = await Assert.ThrowsAsync<SocketException>(() => late.ConnectAsync(address).WaitAsync(Bound));
+        var refusal = await Assert.ThrowsAsync<SocketException>(() => SystemPort.AskAsync(() => late.ConnectAsync(address)).WaitAsync(Bound));
 
         Assert.Equal(SocketError.ConnectionRefused, refusal.SocketErrorCode);
     }
