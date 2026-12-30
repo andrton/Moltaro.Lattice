@@ -87,7 +87,7 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
         // The close may report that it could not release the store, which it no longer reaches.
         var ended = await Record.ExceptionAsync(() => master.CloseAsync().AsTask().WaitAsync(TestWait.Bound));
         Assert.False(ended is TimeoutException, "The close did not end.");
-        Assert.True(Volatile.Read(ref cut), "The close ended before the cut.");
+        Assert.True(Volatile.Read(ref cut), $"The close ended before the cut, with {ended?.ToString() ?? "success"}.");
 
         Assert.Equal(0, await CountAsync($"{Store}.base"));
         await ExpectStoredAsync(Store, 1);

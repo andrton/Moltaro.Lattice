@@ -140,12 +140,14 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
             var there = random.Next(2) == 0 ? random.Next(1_000) : random.Next(20_000);
             var here = random.Next(2) == 0 ? random.Next(300) : random.Next(5_000);
             using var ready = new ManualResetEventSlim();
-            Volatile.Write(ref race, Task.Run(() =>
+            var resetting = new Task(() =>
             {
                 ready.Set();
                 Thread.SpinWait(there);
                 reset();
-            }));
+            });
+            Volatile.Write(ref race, resetting);
+            resetting.Start(TaskScheduler.Default);
             ready.Wait(Bound);
             Thread.SpinWait(here);
         }

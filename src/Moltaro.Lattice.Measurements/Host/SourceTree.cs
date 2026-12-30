@@ -34,6 +34,10 @@ internal sealed record SourceTree(string Commit, bool Dirty)
             started = "not known";
         }
 
-        return [$"Commit the program was built from: {built}", $"Commit of the working tree at the start: {started}"];
+        return
+        [
+            $"Commit checked out when the program was built (changes not committed then are not recorded): {built}",
+            $"Commit of the working tree at the start: {started}",
+        ];
     }
 }

@@ -60,7 +60,9 @@ public sealed class LocksOverLossesProbes(ITestOutputHelper output)
         {
             DeliveryTime = delivery,
 
-            // Each time a child comes back, everything it lacks is of age.
+            // Each time a child comes back, everything any child lacks is of age, and the master gives up each that lacks a
+            // change. The timers of this clock are never delivered: the wait for the Hello, a third of the timeout, would
+            // otherwise end every child that comes back.
             BeforeHelloRead = () => delivery.Advance(options.SlowPeerTimeout),
         });
         var loadedAgain = 0;
