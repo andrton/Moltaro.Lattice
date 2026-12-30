@@ -15,13 +15,13 @@ internal static class InstanceBudget
     public const long OneSegmentWithReceive = 2L * Segment - 256 * 1024;
 
     public static EngineDatabase Master(long limit, CountingNativeAllocator allocator, int? rootPageLimit = null, bool listen = false,
-        LatticeSchema? schema = null, IPersistence? persistence = null, TimeProvider? delivery = null) =>
+        LatticeSchema? schema = null, IPersistence? persistence = null, TimeProvider? delivery = null, Uri? listenUri = null) =>
         EngineDatabase.Create(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
             Schema = schema ?? PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            ListenUri = listen ? LoopbackAddresses.NextListenUri() : null,
+            ListenUri = listenUri ?? (listen ? LoopbackAddresses.NextListenUri() : null),
             MemoryLimit = limit,
         }, new EngineTestInputs
         {
@@ -34,9 +34,9 @@ internal static class InstanceBudget
         });
 
     public static async Task<EngineDatabase> OpenAsync(long limit, CountingNativeAllocator allocator, int? rootPageLimit = null,
-        bool listen = false, LatticeSchema? schema = null, IPersistence? persistence = null, TimeProvider? delivery = null)
+        bool listen = false, LatticeSchema? schema = null, IPersistence? persistence = null, TimeProvider? delivery = null, Uri? listenUri = null)
     {
-        var node = Master(limit, allocator, rootPageLimit, listen, schema, persistence, delivery);
+        var node = Master(limit, allocator, rootPageLimit, listen, schema, persistence, delivery, listenUri);
         try
         {
             await node.OpenAsync().AsTask().WaitAsync(Bound);

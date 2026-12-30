@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Allocation;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -108,13 +109,16 @@ public sealed class HeadroomTests
 
     private static async Task ExpectMasterCoveredAsync(LatticeSchema schema, bool listen)
     {
-        await (await OpenAsync(Limit, new CountingNativeAllocator(), listen: listen, schema: schema)).DisposeAsync();
+        // The address belongs to the test, not to the instance: one for all opens, which no child dials, made and first used outside
+        // every window. ArrayPool keeps about 1,000 bytes for each thread that writes its first address.
+        var address = listen ? LoopbackAddresses.NextListenUri() : null;
+        await (await OpenAsync(Limit, new CountingNativeAllocator(), schema: schema, listenUri: address)).DisposeAsync();
         var besides = new List<long>();
         var headroom = 0L;
         for (var open = 0; open < MeasuredOpens; open++)
         {
             var heap = await StillAsync();
-            var node = await OpenAsync(Limit, new CountingNativeAllocator(), listen: listen, schema: schema);
+            var node = await OpenAsync(Limit, new CountingNativeAllocator(), schema: schema, listenUri: address);
             try
             {
                 var retained = await StillAsync() - heap;
