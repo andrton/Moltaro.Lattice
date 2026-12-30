@@ -2,7 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.TestSupport.Indexes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.SearchAllocation;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets;
 
 // What a key of many values and a search by it allocate, measured as SearchObjectAllocationTests measures. A value of a
 // key is 32 bytes and the head of an array 24.
