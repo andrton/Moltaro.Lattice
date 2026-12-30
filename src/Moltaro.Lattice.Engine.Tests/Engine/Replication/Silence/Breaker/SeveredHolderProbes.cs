@@ -9,6 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
 
 // A child that runs on behind a network that went away, with an exclusive lock its master hands on meanwhile
 // (docs/decisions/advisory-locks.md, "Release, uncertain writes and loss").
+// The clock of the operations is apart from that of the silence: a request for a lock is seen by the timer it arms there.
 public sealed class SeveredHolderProbes
 {
     private static readonly TimeSpan Tick = ChildSilence.Tick;
@@ -116,7 +117,7 @@ public sealed class SeveredHolderProbes
     }
 
     private static Task<EngineDatabase> OpenStandingStillAsync(Uri address) =>
-        ReplicationNodes.OpenChildAsync(ChildOptions(address), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+        ReplicationNodes.OpenChildAsync(ChildOptions(address), new EngineTestInputs { Time = new StillTime() });
 
     private static async Task WriteAsync(EngineDatabase child, string form)
     {
@@ -124,15 +125,15 @@ public sealed class SeveredHolderProbes
         switch (form)
         {
             case "insert":
-                await pieces.InsertAsync(PieceSchema.Of(2, 8));
+                await pieces.InsertAsync(PieceSchema.Of(2, 8)).AsTask().WaitAsync(Bound);
                 break;
 
             case "upsert":
-                await pieces.UpsertAsync(PieceSchema.Of(1, 3));
+                await pieces.UpsertAsync(PieceSchema.Of(1, 3)).AsTask().WaitAsync(Bound);
                 break;
 
             case "delete":
-                await pieces.DeleteAsync(1L);
+                await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound);
                 break;
 
             case "batch":
@@ -140,13 +141,13 @@ public sealed class SeveredHolderProbes
                 {
                     changes.Upsert(PieceSchema.Of(1, 3));
                     changes.Insert(PieceSchema.Of(2, 8));
-                    await changes.CommitAsync();
+                    await changes.CommitAsync().AsTask().WaitAsync(Bound);
                 }
 
                 break;
 
             default:
-                await pieces.InsertAsync(PieceSchema.Patterned(2, 8 * 1024 * 1024));
+                await pieces.InsertAsync(PieceSchema.Patterned(2, 8 * 1024 * 1024)).AsTask().WaitAsync(Bound);
                 break;
         }
     }

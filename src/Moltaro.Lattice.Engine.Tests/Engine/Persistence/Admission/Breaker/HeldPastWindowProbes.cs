@@ -53,7 +53,7 @@ public sealed class HeldPastWindowProbes
         time.DeliverDueTimers();
         await Eventually.HoldsAsync(() => Volatile.Read(ref waitingForTurn) >= 2,
             "The rotation and the retirement did not wait for the turn of the store.");
-        Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(ids[1])).State);
+        Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(ids[1]).AsTask().WaitAsync(Bound)).State);
         held.Release();
 
         Assert.Equal(ids[0], (await holding.WaitAsync(Bound)).OperationId);

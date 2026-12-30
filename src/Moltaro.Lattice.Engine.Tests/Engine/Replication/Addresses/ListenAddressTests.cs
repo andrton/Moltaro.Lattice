@@ -1,6 +1,6 @@
-using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Addresses;
@@ -20,7 +20,7 @@ public sealed class ListenAddressTests
     [Fact]
     public async Task Master_opened_at_port_0_reports_the_port_it_listens_at_and_a_child_connects_to_that_address()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new Uri("lattice://127.0.0.1:0"));
         var address = master.ListenUri;
 
         Assert.NotNull(address);
@@ -40,9 +40,9 @@ public sealed class ListenAddressTests
     [Fact]
     public async Task Master_whose_address_is_in_use_fails_its_open_with_InvalidConfiguration_that_gives_the_reason_of_the_system_and_is_closed()
     {
-        using var other = new TcpListener(IPAddress.Loopback, 0);
+        using var other = new TcpListener(LoopbackAddresses.Next(), 0);
         other.Start();
-        var address = new Uri($"lattice://127.0.0.1:{((IPEndPoint)other.LocalEndpoint).Port}");
+        var address = new Uri($"lattice://{other.LocalEndpoint}");
         var allocator = new CountingNativeAllocator();
         var master = EngineDatabase.Create(ReplicationNodes.MasterOptions(PieceSchema.Schema, address), new EngineTestInputs { Allocator = allocator });
 

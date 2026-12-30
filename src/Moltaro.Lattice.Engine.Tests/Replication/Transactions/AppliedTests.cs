@@ -114,12 +114,12 @@ public sealed class AppliedTests
     [Fact]
     public async Task Child_acknowledges_the_sequences_it_has_applied_in_their_order_and_none_before_its_readiness_position()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await Pieces.InsertBeyondALinkAsync(master);
         await using var link = HeldLink.Start(master.ListenUri!);
         await using var relay = FrameRelay.Start(link.Address);
         await using var child = EngineDatabase.Create(ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.BeyondTheBound),
-            new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+            new EngineTestInputs { Time = new StillTime() });
         var pieces = master.Set<PieceSchema.Piece>();
 
         var opening = child.OpenAsync().AsTask();

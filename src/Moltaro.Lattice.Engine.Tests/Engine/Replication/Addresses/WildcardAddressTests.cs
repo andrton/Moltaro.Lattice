@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Addresses;
@@ -57,7 +58,7 @@ public sealed class WildcardAddressTests
 
         // A socket the master left at the wildcard would have the port at this address as well.
         other.Stop();
-        using var free = new TcpListener(IPAddress.Parse(ReplicationNodes.SeparateLoopback().Host), port);
+        using var free = new TcpListener(LoopbackAddresses.Next(), port);
         free.Start();
     }
 }

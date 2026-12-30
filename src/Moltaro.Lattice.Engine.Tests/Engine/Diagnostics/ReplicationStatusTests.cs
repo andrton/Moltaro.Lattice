@@ -11,10 +11,10 @@ public sealed class ReplicationStatusTests
     [Fact]
     public async Task Polling_adds_no_frames_and_one_batch_counts_once_until_both_children_acknowledge()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var first = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
-        await using var second = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var first = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
+        await using var second = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         await Eventually.HoldsAsync(() => relay.FromChild.Any(frame => frame.Kind == FrameKindEnum.Applied),
             "The first child did not acknowledge readiness.");
         using var holdFirst = first.SuspendApplying();
@@ -34,14 +34,14 @@ public sealed class ReplicationStatusTests
         Allocation(first, 0);
         Allocation(master, 0);
         holdFirst.Dispose();
-        await first.WaitForPositionAsync(committed.Position, Bound);
+        await first.WaitForPositionAsync(committed.Position, Bound).AsTask().WaitAsync(Bound);
         await Eventually.HoldsAsync(() => relay.FromChild.Count(frame => frame.Kind == FrameKindEnum.Applied) >= 2,
             "The first child did not acknowledge the batch.");
         Assert.Equal([FrameKindEnum.Hello, FrameKindEnum.Heartbeat], relay.FromChild.Take(2).Select(frame => frame.Kind));
         Assert.All(relay.FromChild.Skip(2), frame => Assert.Equal(FrameKindEnum.Applied, frame.Kind));
         Assert.Equal((long)payload.Length, master.GetLocalStatus().PendingDeliveryBytes);
         holdSecond.Dispose();
-        await second.WaitForPositionAsync(committed.Position, Bound);
+        await second.WaitForPositionAsync(committed.Position, Bound).AsTask().WaitAsync(Bound);
         await Eventually.HoldsAsync(() => master.Counters.PendingDeliveryBytes == 0, "Both acknowledgements did not arrive.");
         Assert.Equal(0L, master.GetLocalStatus().PendingDeliveryBytes);
     }
@@ -53,7 +53,7 @@ public sealed class ReplicationStatusTests
     {
         var time = new ControlledTime();
         using var cancellation = new CancellationTokenSource();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame => frame.Kind == FrameKindEnum.Transaction ? [] : [frame]);
         var synchronizationTimeout = TimeSpan.FromSeconds(7);
         var childOptions = new LatticeDatabaseOptions

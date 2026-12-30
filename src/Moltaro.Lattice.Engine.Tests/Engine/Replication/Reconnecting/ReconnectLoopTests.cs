@@ -36,10 +36,12 @@ public sealed class ReconnectLoopTests
     public async Task A_child_says_how_it_lost_its_master_until_it_is_back(LatticeStatusReasonEnum reason)
     {
         var silence = new ControlledTime();
-        await using var master = await OpenMasterAsync();
+        await using var master = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await InsertAsync(master, 1);
         await using var link = ReturningLink.Start(master.ListenUri!);
-        await using var child = await OpenChildAsync(link, new EngineTestInputs { SilenceTime = silence });
+
+        // It tries again by itself, on the time of the machine; the test alone moves its silence.
+        await using var child = await OpenChildAsync(link, new EngineTestInputs { SilenceTime = silence, DeliveryTime = TimeProvider.System });
         var waiting = child.WaitForPositionAsync(Ahead(master.Position, 1), ReplicationNodes.BeyondTheBound).AsTask();
 
         if (reason == LatticeStatusReasonEnum.MasterTimeout)
@@ -56,7 +58,7 @@ public sealed class ReconnectLoopTests
 
         link.Refusing = false;
         await ResumedAsync(child, link);
-        await InsertAsync(child, 2);
+        await InsertAsync(child, 2).WaitAsync(Bound);
         await waiting.WaitAsync(Bound);
     }
 
@@ -227,7 +229,7 @@ public sealed class ReconnectLoopTests
     [Fact]
     public async Task An_opening_child_pauses_between_its_attempts_as_its_options_say()
     {
-        await using var master = await OpenMasterAsync();
+        await using var master = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await using var link = ReturningLink.Start(master.ListenUri!);
         link.Refusing = true;
         var delivery = new ControlledTime();

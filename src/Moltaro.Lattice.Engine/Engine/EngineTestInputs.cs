@@ -19,6 +19,9 @@ namespace Moltaro.Lattice.Engine;
 // without inputs pays nothing for them.
 internal sealed class EngineTestInputs
 {
+    // What the clocks a test does not name stand on once it names one without Time.
+    private StillTime? _still;
+
     // The options of the arena, so that a test can bound the arena to a few segments. When they are
     // given they are the options of the arena, and LatticeDatabaseOptions.MemoryLimit is not read;
     // EngineCounters.MemoryLimit reports the limit in force. Tests of a small arena use these; tests of
@@ -47,13 +50,22 @@ internal sealed class EngineTestInputs
     // exercise exhaustion of stored root IDs without synthesizing the journal.
     public long? InitialStoredRootId { get; init; }
 
+    // The clock of the whole instance. Each clock named below is that of its part alone, for a test that needs it apart.
+    // A test that names any clock leaves none on the time of the machine, which would end something the test did not mean
+    // once the machine is busy: a clock it does not name follows Time, and without Time it stands still. A part that has to
+    // run on the time of the machine is given TimeProvider.System by name. An instance whose test names none runs on it.
+    // Three waits take no clock and always run on the time of the machine: the worker of the maintenance between two passes,
+    // which DisableBackgroundMaintenance stops, the pause of the listener after a failed accept, and that of ReadEpochs
+    // between two looks.
+    public TimeProvider? Time { get; init; }
+
     // The master's UTC admission clock and monotonic timeout clock, also of the time a forwarded write has
-    // left: its arrival and the timer of its deadline. Null uses system time.
-    public TimeProvider? OperationTime { get; init; }
+    // left: its arrival and the timer of its deadline.
+    public TimeProvider? OperationTime { get => ClockOf(field); init => field = Named(value); }
 
     // The clock of the leadership check of a Durable master, of its wait for the store and of the pauses
-    // between its attempts, so that a test can step through them. Null uses system time.
-    public TimeProvider? LeadershipTime { get; init; }
+    // between its attempts, so that a test can step through them.
+    public TimeProvider? LeadershipTime { get => ClockOf(field); init => field = Named(value); }
 
     // Outside locks, each time a caller on a Durable master begins to wait for the turn of its store, so that a test
     // knows the wait has begun before it moves a clock: the wait's bound counts from no later than this call.
@@ -66,21 +78,21 @@ internal sealed class EngineTestInputs
     public Func<long>? ReadTimestamps { get; init; }
 
     // The monotonic clock and timers of pending position waits. A test can advance time while delaying
-    // timer delivery, independently of the publishing thread. Null: TimeProvider.System.
-    public TimeProvider? PositionWaitTime { get; init; }
+    // timer delivery, independently of the publishing thread.
+    public TimeProvider? PositionWaitTime { get => ClockOf(field); init => field = Named(value); }
 
     // The clock of pending delivery, master sends, durable open, shutdown, the open of a child (its load and catch-up
     // included), forwarding on a child, and its attempts to reach its master with the pauses between them, in an open and
     // after a loss.
-    public TimeProvider? DeliveryTime { get; init; }
+    public TimeProvider? DeliveryTime { get => ClockOf(field); init => field = Named(value); }
 
     // Independent of write and delivery deadlines. Controls idle sends on a
-    // master and the waits of a ready child for bytes. Null uses system time.
-    public TimeProvider? SilenceTime { get; init; }
+    // master and the waits of a ready child for bytes.
+    public TimeProvider? SilenceTime { get => ClockOf(field); init => field = Named(value); }
 
     // The other direction, apart from SilenceTime so that a test can move one and count its timers alone: the signs of
-    // life of a ready child, and the wait of its master for its next byte. Null uses system time.
-    public TimeProvider? ChildSilenceTime { get; init; }
+    // life of a ready child, and the wait of its master for its next byte.
+    public TimeProvider? ChildSilenceTime { get => ClockOf(field); init => field = Named(value); }
 
     // Outside locks, after a socket read on a ready child and before consuming
     // the bytes. A test can delay the receive continuation past the deadline: that time does not count.
@@ -162,8 +174,8 @@ internal sealed class EngineTestInputs
     // bytes. A test can stall a send until the connection resets or its deadline expires.
     public Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? BeforeMasterSend { get; init; }
 
-    // The monotonic clock for collection capacity eligibility. Null: TimeProvider.System.
-    public TimeProvider? MaintenanceTimeProvider { get; init; }
+    // The monotonic clock for collection capacity eligibility.
+    public TimeProvider? MaintenanceTimeProvider { get => ClockOf(field); init => field = Named(value); }
 
     // Invoked outside the state lock after Closed becomes visible and before close notifies the
     // position waiters. Tests can hold the notification to observe operations at that boundary.
@@ -242,8 +254,8 @@ internal sealed class EngineTestInputs
     public Action<ReloadStepEnum>? AtReloadStep { get; init; }
 
     // The clock of the time for which the reads of a child wait while it loads the database again
-    // (LatticeDatabaseOptions.ReloadReadTimeout), so that a test moves it alone. Null uses system time.
-    public TimeProvider? ReloadReadTime { get; init; }
+    // (LatticeDatabaseOptions.ReloadReadTimeout), so that a test moves it alone.
+    public TimeProvider? ReloadReadTime { get => ClockOf(field); init => field = Named(value); }
 
     // For a child, on the thread of the call of a write: invoked when the memory of the child refuses a
     // reservation of the write, before the call is decided again with that refusal
@@ -308,7 +320,18 @@ internal sealed class EngineTestInputs
     public Func<CancellationToken, Task>? BeforeCheckpointRemovals { get; init; }
 
     // The clock of the age that starts a checkpoint, of the pauses of its schedule and after a failed one, and of
-    // the deadline of each of its attempts on the store: a read of the journal, a save, the move of the base. Null
-    // uses system time.
-    public TimeProvider? CheckpointTime { get; init; }
+    // the deadline of each of its attempts on the store: a read of the journal, a save, the move of the base.
+    public TimeProvider? CheckpointTime { get => ClockOf(field); init => field = Named(value); }
+
+    private TimeProvider? ClockOf(TimeProvider? part) => part ?? Time ?? _still;
+
+    private TimeProvider? Named(TimeProvider? part)
+    {
+        if (part is not null)
+        {
+            _still ??= new StillTime();
+        }
+
+        return part;
+    }
 }

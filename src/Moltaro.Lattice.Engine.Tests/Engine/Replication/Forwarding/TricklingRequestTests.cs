@@ -232,7 +232,7 @@ public sealed class TricklingRequestTests
         public async ValueTask DisposeAsync()
         {
             Child?.Dispose();
-            await Master.DisposeAsync();
+            await Master.DisposeAsync().AsTask().WaitAsync(TestWait.Bound);
         }
     }
 }

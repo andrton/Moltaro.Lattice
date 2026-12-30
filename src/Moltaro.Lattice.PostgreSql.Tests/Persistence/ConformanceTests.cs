@@ -77,7 +77,7 @@ public sealed class ConformanceTests(PostgreSqlDatabase database) : IClassFixtur
     [PostgreSqlFact]
     public async Task The_provider_honors_cancellation_while_waiting_for_the_server()
     {
-        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        using var listener = new System.Net.Sockets.TcpListener(LoopbackAddresses.Next(), 0);
         listener.Start();
         using var cancellation = new CancellationTokenSource();
         var address = new Uri($"lattice://{listener.LocalEndpoint}");

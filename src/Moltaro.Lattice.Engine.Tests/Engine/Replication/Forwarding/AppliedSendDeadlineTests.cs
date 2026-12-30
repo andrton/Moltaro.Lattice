@@ -17,7 +17,7 @@ public sealed class AppliedSendDeadlineTests
     public async Task An_idle_child_with_nothing_to_send_stays_connected_beyond_its_SlowPeerTimeout()
     {
         var time = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs { DeliveryTime = time });
         await NothingToSendAsync(master);
         await ReplicationNodes.WaitForAcknowledgementAsync(master, time);
@@ -38,7 +38,7 @@ public sealed class AppliedSendDeadlineTests
         using var withheld = new HeldEngineCallback();
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var holding = false;
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(link.Address), new EngineTestInputs
         {
@@ -88,7 +88,7 @@ public sealed class AppliedSendDeadlineTests
         var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var holding = false;
         var calls = 0;
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
         await using var child = await ReplicationNodes.OpenChildAsync(Options(link.Address), new EngineTestInputs
         {

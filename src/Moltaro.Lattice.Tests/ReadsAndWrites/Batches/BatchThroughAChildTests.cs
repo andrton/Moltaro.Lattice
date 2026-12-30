@@ -62,7 +62,7 @@ public sealed class BatchThroughAChildTests
     [Fact]
     public async Task Batch_through_a_child_inserts_replaces_and_deletes_by_class_and_by_name_on_both_nodes()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Grace" });
         await master.Set<Tag>().InsertAsync(new Tag { Name = "obsolete", Color = "grey" });
@@ -96,7 +96,7 @@ public sealed class BatchThroughAChildTests
     [Fact]
     public async Task Refusals_of_a_batch_through_a_child_carry_the_number_of_the_failing_member_and_write_nothing()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         await master.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada" });
         var written = await master.Set<User>().InsertAsync(new User { Id = 2, Name = "Grace" });
@@ -140,7 +140,7 @@ public sealed class BatchThroughAChildTests
     [Fact]
     public async Task Unique_refusal_of_a_batch_through_a_child_names_the_index_of_the_entity_type_of_the_failing_member()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, TwoUniqueTypes);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), TwoUniqueTypes);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var written = await master.Set("Badge").InsertAsync(Row(master, "Badge", 1, "Code", "gold"));
         await child.WaitForPositionAsync(written.Position);
@@ -167,7 +167,7 @@ public sealed class BatchThroughAChildTests
     [Fact]
     public async Task Refusal_of_a_batch_through_a_child_names_its_failing_member_in_two_phases()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, IndexesOutOfOrder);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), IndexesOutOfOrder);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         await master.Set("Member").InsertAsync(Pair(master, "Member", 1, ("Login", "ada"), ("Mail", "ada@")));
         var written = await master.Set("Badge").InsertAsync(Pair(master, "Badge", 1, ("Code", "gold"), ("Serial", "s1")));
@@ -205,7 +205,7 @@ public sealed class BatchThroughAChildTests
     [Fact]
     public async Task Batch_through_a_child_in_which_no_member_changes_anything_takes_a_position_of_its_own_that_the_child_has_applied()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var written = await master.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada" });
         await child.WaitForPositionAsync(written.Position);

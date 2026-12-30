@@ -74,7 +74,7 @@ public sealed class CompositeWriteTests
     [InlineData(true)]
     public async Task A_batch_detects_aliases_at_addition_and_commits_distinct_addresses_together(bool forwarded)
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, Stock.Schema());
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), Stock.Schema());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var database = forwarded ? child : master;
         var stocks = database.Set<Stock>();

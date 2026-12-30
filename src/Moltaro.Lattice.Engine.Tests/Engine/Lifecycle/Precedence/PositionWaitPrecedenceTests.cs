@@ -85,7 +85,7 @@ public sealed class PositionWaitPrecedenceTests
     {
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { PositionWaitTime = time });
         var unreached = PositionOf(HistoryOf(child.Position), PositionSequence.Of(child.Position) + 1);
         using var cancellation = new CancellationTokenSource();

@@ -29,8 +29,8 @@ public sealed class LockFrameTests
             MasterUri = relay.Address,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             LockAcquisitionTimeout = timeout,
-        }, new EngineTestInputs { OperationTime = new ControlledTime() });
-        await using var owner = await master.Locks.AcquireExclusiveAsync(Team);
+        }, new EngineTestInputs { Time = new StillTime() });
+        await using var owner = await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var before = clock.ArmCount;
         var pending = shared
             ? child.Locks.AcquireSharedAsync(Team).AsTask()

@@ -67,9 +67,9 @@ public sealed class CloseCheckpointTests
         var master = EngineDatabase.Create(Options(provider, bytes: 1), new EngineTestInputs { CheckpointTime = time });
         await master.OpenAsync().AsTask().WaitAsync(Bound);
         var pieces = master.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         await saving.Task.WaitAsync(Bound);
-        await pieces.InsertAsync(PieceSchema.Of(2, 4));
+        await pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(Bound);
 
         var closing = master.CloseAsync();
         Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);

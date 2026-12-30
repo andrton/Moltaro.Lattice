@@ -52,7 +52,7 @@ public sealed class CreateTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
         });
         using var child = LatticeDatabase.Create(new LatticeDatabaseOptions
         {

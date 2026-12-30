@@ -91,7 +91,7 @@ public sealed class BatchSendBoundaryProbes
         string point, string end)
     {
         _point = point;
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var link = HeldChildLink.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
         await using var child = await OpenChildAsync(link.Address, allocator);
@@ -179,7 +179,7 @@ public sealed class BatchSendBoundaryProbes
     public async Task A_builder_disposed_and_used_again_at_a_place_of_its_send_changes_no_byte_of_its_request(string point)
     {
         _point = point;
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var allocator = new CountingNativeAllocator();
         await using var child = await OpenChildAsync(master.ListenUri!, allocator);
         var idle = ExpectAtRest(child, allocator).Charged;

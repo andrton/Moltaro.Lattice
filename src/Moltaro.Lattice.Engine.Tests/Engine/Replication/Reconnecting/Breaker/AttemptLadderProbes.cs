@@ -47,7 +47,7 @@ public sealed class AttemptLadderProbes(ITestOutputHelper output)
         var random = new Random(seed);
         var time = new ControlledTime();
         var again = 0;
-        await using var master = await OpenMasterAsync();
+        await using var master = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await InsertAsync(master, 1);
         await using var link = FailingLink.Start(master.ListenUri!, seed, TimeSpan.FromMilliseconds(30));
         await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(link.Address, Shortest, Longest), new EngineTestInputs { DeliveryTime = time });

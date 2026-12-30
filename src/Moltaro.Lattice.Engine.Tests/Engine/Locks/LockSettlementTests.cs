@@ -105,7 +105,7 @@ public sealed class LockSettlementTests
         await using var master = await OpenAsync(time, value => id = value, storage, timeout: JoinTimeout);
         try
         {
-            var edit = await master.Locks.AcquireExclusiveAsync(Name);
+            var edit = await master.Locks.AcquireExclusiveAsync(Name).AsTask().WaitAsync(Bound);
             var earlier = master.Set("Piece").DeleteAsync(1L).AsTask();
             var first = await storage.NextAsync();
             var pieces = master.Set<PieceSchema.Piece>();
@@ -149,7 +149,7 @@ public sealed class LockSettlementTests
         await using var master = await OpenAsync(time, value => id = value, storage, timeout: JoinTimeout);
         try
         {
-            var edit = await master.Locks.AcquireExclusiveAsync(Name);
+            var edit = await master.Locks.AcquireExclusiveAsync(Name).AsTask().WaitAsync(Bound);
             var original = master.Set("Piece").DeleteAsync(1L).AsTask();
             var first = await storage.NextAsync();
             await EndRepeatAsync(master, time, id, cancel: false);
@@ -173,7 +173,7 @@ public sealed class LockSettlementTests
             Assert.Equal(result.Position, master.Position);
             Assert.False(later.IsCompleted);
             Assert.Null(pieces.Get(2L));
-            Assert.Equal(LatticeOperationStateEnum.Pending, (await master.GetOperationStatusAsync(laterId)).State);
+            Assert.Equal(LatticeOperationStateEnum.Pending, (await master.GetOperationStatusAsync(laterId).AsTask().WaitAsync(Bound)).State);
 
             storage.ReleaseAll();
             await later.WaitAsync(Bound);
@@ -197,7 +197,7 @@ public sealed class LockSettlementTests
         var error = await Assert.ThrowsAsync<LatticeException>(() => repeated.WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, error.Error);
         Assert.Equal(id, error.OperationId);
-        Assert.Equal(LatticeOperationStateEnum.Pending, (await master.GetOperationStatusAsync(id)).State);
+        Assert.Equal(LatticeOperationStateEnum.Pending, (await master.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
     }
 
     [Theory]
@@ -212,7 +212,7 @@ public sealed class LockSettlementTests
         try
         {
             var locks = master.Locks;
-            var edit = await locks.AcquireExclusiveAsync(Name);
+            var edit = await locks.AcquireExclusiveAsync(Name).AsTask().WaitAsync(Bound);
             var lost = edit.LockLostToken;
             var original = master.Set("Piece").DeleteAsync(1L).AsTask();
             var commit = await storage.NextAsync();
@@ -263,7 +263,7 @@ public sealed class LockSettlementTests
         try
         {
             var locks = master.Locks;
-            var edit = await locks.AcquireExclusiveAsync(Name);
+            var edit = await locks.AcquireExclusiveAsync(Name).AsTask().WaitAsync(Bound);
             var lost = edit.LockLostToken;
             var original = master.Set("Piece").DeleteAsync(1L).AsTask();
             await storage.NextAsync();
@@ -320,7 +320,7 @@ public sealed class LockSettlementTests
         await using var master = await OpenAsync(time, value => id = value, storage, timeout: JoinTimeout);
         try
         {
-            var edit = await master.Locks.AcquireExclusiveAsync(Name);
+            var edit = await master.Locks.AcquireExclusiveAsync(Name).AsTask().WaitAsync(Bound);
             var original = master.Set("Piece").DeleteAsync(1L).AsTask();
             var commit = await storage.NextAsync();
             await EndRepeatAsync(master, time, id, cancel: false);
@@ -363,6 +363,6 @@ public sealed class LockSettlementTests
             Assert.Equal(id, error.OperationId);
         }
 
-        Assert.Equal(LatticeOperationStateEnum.Pending, (await master.GetOperationStatusAsync(id)).State);
+        Assert.Equal(LatticeOperationStateEnum.Pending, (await master.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
     }
 }

@@ -25,8 +25,8 @@ public sealed class TwoChildrenLoadingTests
         var delivery = new ControlledTime();
         await using var master = await HeldLoad.OpenMasterAsync(new EngineTestInputs { DeliveryTime = delivery });
         await HeldLoad.InsertAsync(master);
-        await using var first = await HeldLoad.StartAsync(master);
-        await using var second = await HeldLoad.StartAsync(master);
+        await using var first = await HeldLoad.StartAsync(master, new EngineTestInputs { Time = new StillTime() });
+        await using var second = await HeldLoad.StartAsync(master, new EngineTestInputs { Time = new StillTime() });
         var pieces = master.Set<PieceSchema.Piece>();
 
         await pieces.DeleteAsync(HeldLoad.Copied[0]);

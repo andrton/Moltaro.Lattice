@@ -36,6 +36,8 @@ public sealed class UnknownWriteHandoffTests
         var frames = 0;
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs
         {
+            // Apart: the holder is lost by one of the two ways alone, and the request of the next holder is seen by the timer
+            // it arms on the clock of the operations.
             ChildSilenceTime = silence,
             OperationTime = operations,
             DeliveryTime = delivery,
@@ -60,8 +62,8 @@ public sealed class UnknownWriteHandoffTests
             MasterUri = link.Address,
             PeerSilenceTimeout = TimeSpan.FromDays(1),
             OperationSubmitting = submitted => id = submitted,
-        }, new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
-        await using var other = await ReplicationNodes.OpenChildAsync(ChildOptions(master.ListenUri!), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+        }, new EngineTestInputs { Time = new StillTime() });
+        await using var other = await ReplicationNodes.OpenChildAsync(ChildOptions(master.ListenUri!), new EngineTestInputs { Time = new StillTime() });
         try
         {
             await using var held = await old.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);

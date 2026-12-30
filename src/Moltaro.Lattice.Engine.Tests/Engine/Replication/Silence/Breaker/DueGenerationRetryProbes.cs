@@ -218,21 +218,21 @@ public sealed class DueGenerationRetryProbes
                     DatabaseName = TestOptions.DatabaseName,
                     PersistenceProvider = new ControlledProvider(),
                     Schema = PieceSchema.Schema,
-                    ListenUri = MasterAndChild.Loopback,
+                    ListenUri = LoopbackAddresses.NextListenUri(),
                     OpenTimeout = Bound,
                 }
-                : ReplicationNodes.MasterOptions(PieceSchema.Schema, MasterAndChild.Loopback);
+                : ReplicationNodes.MasterOptions(PieceSchema.Schema, LoopbackAddresses.NextListenUri());
             var nodes = new IdleNodes(EngineDatabase.Create(options, new EngineTestInputs
             {
+                // Apart, although they move together: a probe counts the waits of the senders.
                 OperationTime = operation,
                 SilenceTime = sending,
-                DeliveryTime = new ControlledTime(),
                 DisableBackgroundMaintenance = durable,
             }), operation, sending);
             try
             {
                 await ListenFailure.ExplainAsync(nodes.Master.OpenAsync().AsTask().WaitAsync(Bound));
-                nodes.First = await nodes.Master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+                nodes.First = await nodes.Master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
                 for (var index = 0; index < children; index++)
                 {
                     nodes._links.Add(await IdleLink.OpenAsync(nodes.Master, silenceTimeout));
@@ -315,7 +315,7 @@ public sealed class DueGenerationRetryProbes
                 await link.DisposeAsync();
             }
 
-            await Master.DisposeAsync();
+            await Master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 }

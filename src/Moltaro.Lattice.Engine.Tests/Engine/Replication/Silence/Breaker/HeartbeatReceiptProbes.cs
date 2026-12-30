@@ -41,7 +41,7 @@ public sealed class HeartbeatReceiptProbes
     {
         var silence = new ControlledTime();
         var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema),
-            new EngineTestInputs { ChildSilenceTime = silence, DeliveryTime = new ControlledTime() });
+            new EngineTestInputs { ChildSilenceTime = silence });
         try
         {
             using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));
@@ -62,7 +62,7 @@ public sealed class HeartbeatReceiptProbes
         }
         finally
         {
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 
@@ -75,8 +75,6 @@ public sealed class HeartbeatReceiptProbes
         await using var master = await LoadedPeer.OpenMasterAsync(MasterOptions(MarkedRoot.Schema, memoryLimit: 16L * InstanceBudget.Segment), new EngineTestInputs
         {
             ChildSilenceTime = silence,
-            OperationTime = new ControlledTime(),
-            DeliveryTime = new ControlledTime(),
             DisableBackgroundMaintenance = true,
         });
         using var loaded = await LoadedPeer.ConnectAsync(master, await Handshake.RecordSettledAsync(master));

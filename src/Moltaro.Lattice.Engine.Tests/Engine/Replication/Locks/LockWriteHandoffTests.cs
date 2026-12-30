@@ -47,7 +47,7 @@ public sealed class LockWriteHandoffTests
         await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
         await using var owner = await OpenChildAsync(link.Address);
         await using var reader = await OpenChildAsync(master.ListenUri!);
-        var edit = await owner.Locks.AcquireExclusiveAsync(Team);
+        var edit = await owner.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var lost = edit.LockLostToken;
         var before = master.Position;
         try
@@ -63,7 +63,7 @@ public sealed class LockWriteHandoffTests
 
             if (accepted)
             {
-                Assert.Null(await reader.Locks.TryAcquireSharedAsync(Team));
+                Assert.Null(await reader.Locks.TryAcquireSharedAsync(Team).AsTask().WaitAsync(Bound));
                 var reading = reader.Locks.AcquireSharedAsync(Team).AsTask();
                 cutoff.Release();
                 await storage.NextAsync();
@@ -92,7 +92,7 @@ public sealed class LockWriteHandoffTests
         {
             cutoff.Release();
             storage.ReleaseAll();
-            await edit.DisposeAsync();
+            await edit.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 
@@ -103,7 +103,7 @@ public sealed class LockWriteHandoffTests
     {
         var provider = new ControlledProvider();
         await using var nodes = await ForwardingNodes.OpenAsync(store: provider, relay: true);
-        await using var reader = await OpenChildAsync(nodes.Master.ListenUri!);
+        await using var reader = await OpenChildAsync(nodes.Master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         using var held = new HeldEngineCallback();
         if (rollback)
         {
@@ -118,7 +118,7 @@ public sealed class LockWriteHandoffTests
             provider.Committed = held.Hold;
         }
 
-        var edit = await nodes.Child.Locks.AcquireExclusiveAsync(Team);
+        var edit = await nodes.Child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var lost = edit.LockLostToken;
         var before = nodes.Master.Position;
         var write = InsertAsync(nodes.Child, batch: true);
@@ -130,14 +130,14 @@ public sealed class LockWriteHandoffTests
         Assert.True(lost.IsCancellationRequested);
         Assert.Equal(!rollback, provider.Receipts.ContainsKey(nodes.LastOperation));
         Assert.Equal(before, nodes.Master.Position);
-        Assert.Null(await reader.Locks.TryAcquireSharedAsync(Team));
+        Assert.Null(await reader.Locks.TryAcquireSharedAsync(Team).AsTask().WaitAsync(Bound));
         var waiting = await QueueAsync(reader, nodes.Time, shared: true);
         held.Release();
         await using var read = await waiting.WaitAsync(Bound);
         Assert.Equal(rollback ? before.Sequence : before.Sequence + 1, reader.Position.Sequence);
         Assert.Equal(!rollback, reader.Set<PieceSchema.Piece>().Get(1L) is not null);
         Assert.Equal(!rollback, reader.Set<PieceSchema.Piece>().Get(2L) is not null);
-        await edit.DisposeAsync();
+        await edit.DisposeAsync().AsTask().WaitAsync(Bound);
     }
 
     [Theory]
@@ -158,13 +158,13 @@ public sealed class LockWriteHandoffTests
         });
         await using var owner = await OpenChildAsync(relay.Address);
         await using var reader = await OpenChildAsync(master.ListenUri!);
-        var edit = await owner.Locks.AcquireExclusiveAsync(Team);
+        var edit = await owner.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var writing = InsertAsync(owner, batch);
         try
         {
             await held.ReachedAsync(writing);
             Assert.NotNull(master.Set<PieceSchema.Piece>().Get(1L));
-            Assert.Null(await reader.Locks.TryAcquireSharedAsync(Team));
+            Assert.Null(await reader.Locks.TryAcquireSharedAsync(Team).AsTask().WaitAsync(Bound));
             relay.Cut();
         }
         finally
@@ -177,7 +177,7 @@ public sealed class LockWriteHandoffTests
         Assert.Equal(master.Position, reader.Position);
         Assert.NotNull(reader.Set<PieceSchema.Piece>().Get(1L));
         Assert.Equal(batch, reader.Set<PieceSchema.Piece>().Get(2L) is not null);
-        await edit.DisposeAsync();
+        await edit.DisposeAsync().AsTask().WaitAsync(Bound);
     }
 
     [Theory]
@@ -200,10 +200,10 @@ public sealed class LockWriteHandoffTests
             MasterUri = nodes.Master.ListenUri,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             OperationSubmitting = value => id = value,
-        }, new EngineTestInputs { DeliveryTime = new ControlledTime() });
+        }, new EngineTestInputs { Time = new StillTime() });
         using var commit = new HeldEngineCallback();
         provider.Committing = _ => commit.HoldAsync();
-        var edit = await nodes.Child.Locks.AcquireExclusiveAsync(Team);
+        var edit = await nodes.Child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         try
         {
             var original = InsertAsync(origin, batch: false);
@@ -251,7 +251,7 @@ public sealed class LockWriteHandoffTests
         {
             commit.Release();
             storage.ReleaseAll();
-            await edit.DisposeAsync();
+            await edit.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 
@@ -260,8 +260,8 @@ public sealed class LockWriteHandoffTests
     {
         var storage = new HeldPersistence();
         await using var nodes = await ForwardingNodes.OpenAsync(persistence: storage);
-        await using var reader = await OpenChildAsync(nodes.Master.ListenUri!);
-        var edit = await nodes.Child.Locks.AcquireExclusiveAsync(Team);
+        await using var reader = await OpenChildAsync(nodes.Master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
+        var edit = await nodes.Child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var lost = edit.LockLostToken;
         try
         {
@@ -287,7 +287,7 @@ public sealed class LockWriteHandoffTests
 
             storage.ReleaseAll();
             await later.WaitAsync(Bound);
-            await marker.DisposeAsync();
+            await marker.DisposeAsync().AsTask().WaitAsync(Bound);
         }
         finally
         {
@@ -300,12 +300,12 @@ public sealed class LockWriteHandoffTests
         var first = PieceSchema.Of(1, 8);
         if (!batch)
         {
-            return await child.Set<PieceSchema.Piece>().InsertAsync(first);
+            return await child.Set<PieceSchema.Piece>().InsertAsync(first).AsTask().WaitAsync(Bound);
         }
 
         using var changes = child.CreateWriteBatch();
         changes.Insert(first);
         changes.Insert(PieceSchema.Of(2, 8));
-        return await changes.CommitAsync();
+        return await changes.CommitAsync().AsTask().WaitAsync(Bound);
     }
 }

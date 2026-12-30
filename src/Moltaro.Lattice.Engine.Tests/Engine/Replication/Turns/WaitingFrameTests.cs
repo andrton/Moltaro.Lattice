@@ -22,13 +22,13 @@ public sealed class WaitingFrameTests
         var time = new ControlledTime();
         await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { DeliveryTime = time }, OpenTimeout);
         await Pieces.InsertBeyondALinkAsync(master);
-        await using var holder = TurnChild.Start(master);
+        await using var holder = TurnChild.Start(master, new EngineTestInputs { Time = new StillTime() });
         await holder.LoadingAsync();
-        await using var first = TurnChild.Start(master);
+        await using var first = TurnChild.Start(master, new EngineTestInputs { Time = new StillTime() });
         await TurnMaster.WaitingAsync(master, 1);
-        await using var second = TurnChild.Start(master);
+        await using var second = TurnChild.Start(master, new EngineTestInputs { Time = new StillTime() });
         await TurnMaster.WaitingAsync(master, 2);
-        await using var third = TurnChild.Start(master);
+        await using var third = TurnChild.Start(master, new EngineTestInputs { Time = new StillTime() });
         await TurnMaster.WaitingAsync(master, 3);
 
         // No turn frees: nothing is sent, however long they wait short of the OpenTimeout of the master.

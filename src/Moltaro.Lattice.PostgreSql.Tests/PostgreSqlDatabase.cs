@@ -19,7 +19,7 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
     public LatticePostgreSqlProvider Provider(string schemaName) => new(ConnectionString, schemaName);
 
     internal static LatticePostgreSqlProvider At(Uri address) =>
-        new($"Host=127.0.0.1;Port={address.Port};Username=test;Database=test;Timeout=30", "unreachable");
+        new($"Host={address.Host};Port={address.Port};Username=test;Database=test;Timeout=30", "unreachable");
 
     public async ValueTask InitializeAsync()
     {

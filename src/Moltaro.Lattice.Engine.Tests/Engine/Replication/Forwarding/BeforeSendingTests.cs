@@ -13,12 +13,12 @@ public sealed class BeforeSendingTests
     [Fact]
     public async Task Entity_that_is_not_valid_is_refused_on_the_child_before_anything_is_sent()
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
 
         // Name holds a surrogate without its pair.
-        var exception = await Assert.ThrowsAsync<LatticeException>(async () => await child.Set<PieceSchema.Piece>().InsertAsync(new PieceSchema.Piece { Id = 1, Name = "a\uD83Db" }));
+        var exception = await Assert.ThrowsAsync<LatticeException>(async () => await child.Set<PieceSchema.Piece>().InsertAsync(new PieceSchema.Piece { Id = 1, Name = "a\uD83Db" }).AsTask().WaitAsync(TestWait.Bound));
 
         Assert.Equal(LatticeErrorEnum.ValidationFailed, exception.Error);
         ExpectNothingSent(relay);

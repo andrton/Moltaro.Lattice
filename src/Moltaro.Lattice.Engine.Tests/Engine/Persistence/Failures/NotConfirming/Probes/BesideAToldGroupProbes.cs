@@ -24,11 +24,11 @@ public sealed class BesideAToldGroupProbes
         var pieces = master.Set<PieceSchema.Piece>();
         for (var key = 1; key <= 4; key++)
         {
-            await pieces.InsertAsync(PieceSchema.Patterned(key, 1_000));
+            await pieces.InsertAsync(PieceSchema.Patterned(key, 1_000)).AsTask().WaitAsync(Bound);
         }
 
-        await master.CheckpointAsync();
-        await pieces.ReplaceAsync(PieceSchema.Patterned(4, 2_000));
+        await master.CheckpointAsync().WaitAsync(Bound);
+        await pieces.ReplaceAsync(PieceSchema.Patterned(4, 2_000)).AsTask().WaitAsync(Bound);
         _store.LoseStandby(reaches);
         using var batch = master.CreateWriteBatch();
         batch.Replace(PieceSchema.Patterned(1, Large));
@@ -62,15 +62,15 @@ public sealed class BesideAToldGroupProbes
         Assert.Equal(reaches ? 7UL : 6UL, last.Position.Sequence);
         foreach (var node in nodes)
         {
-            await node.WaitForPositionAsync(last.Position, Bound);
+            await node.WaitForPositionAsync(last.Position, Bound).AsTask().WaitAsync(Bound);
             ExpectContent(node, reaches);
         }
 
         Assert.Equal(1, _store.Sends(id));
         Assert.Equal(last.Position.Sequence, (await master.CheckpointAsync().WaitAsync(Bound)).Position);
-        await loading.CloseAsync();
-        await returning.CloseAsync();
-        await master.CloseAsync();
+        await loading.CloseAsync().AsTask().WaitAsync(Bound);
+        await returning.CloseAsync().AsTask().WaitAsync(Bound);
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
         await using var reopened = await _store.OpenAsync();
         ExpectContent(reopened, reaches);
     }

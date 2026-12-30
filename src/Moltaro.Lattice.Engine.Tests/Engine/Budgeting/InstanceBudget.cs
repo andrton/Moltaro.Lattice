@@ -21,7 +21,7 @@ internal static class InstanceBudget
             DatabaseName = TestOptions.DatabaseName,
             Schema = schema ?? PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            ListenUri = listen ? MasterAndChild.Loopback : null,
+            ListenUri = listen ? LoopbackAddresses.NextListenUri() : null,
             MemoryLimit = limit,
         }, new EngineTestInputs
         {
@@ -44,7 +44,7 @@ internal static class InstanceBudget
         }
         catch
         {
-            await node.DisposeAsync();
+            await node.DisposeAsync().AsTask().WaitAsync(Bound);
             throw;
         }
     }

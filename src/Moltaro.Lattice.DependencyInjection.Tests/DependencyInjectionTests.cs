@@ -101,7 +101,7 @@ public sealed class DependencyInjectionTests
     public async Task Master_application_and_child_application_work_in_one_process()
     {
         // The master listens at a port the system chooses; the child is given the address it reports.
-        using var masterApp = TestApp.BuildApp(TestApp.MasterOptions(MasterAndChild.Loopback));
+        using var masterApp = TestApp.BuildApp(TestApp.MasterOptions(LoopbackAddresses.NextListenUri()));
         await masterApp.StartAsync();
         using var childApp = TestApp.BuildApp(TestApp.ChildOptions(masterApp.Services.GetRequiredService<ILatticeDatabase>().ListenUri!));
         await childApp.StartAsync();
@@ -181,8 +181,8 @@ public sealed class DependencyInjectionTests
         // The masters listen at ports the system chooses; the client is given the addresses they report.
         using var masters = BuildApp(services =>
         {
-            services.AddLattice("users", TestApp.MasterOptions(MasterAndChild.Loopback));
-            services.AddLattice("settings", TestApp.MasterOptions(MasterAndChild.Loopback));
+            services.AddLattice("users", TestApp.MasterOptions(LoopbackAddresses.NextListenUri()));
+            services.AddLattice("settings", TestApp.MasterOptions(LoopbackAddresses.NextListenUri()));
         });
         await masters.StartAsync();
         var usersAddress = masters.Services.GetRequiredKeyedService<ILatticeDatabase>("users").ListenUri!;

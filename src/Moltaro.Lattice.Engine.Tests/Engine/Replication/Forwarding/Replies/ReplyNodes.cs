@@ -103,13 +103,14 @@ internal sealed class ReplyNodes : IAsyncDisposable
             // Longer than a test moves the clock while it holds the store.
             PersistenceAttemptTimeout = ReplicationNodes.BeyondTheBound,
             Schema = MarkedRoot.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             SlowPeerTimeout = SlowPeerTimeout,
             OperationRetention = OperationRetention,
             // A limit that a held array can fill (LoadRoom).
             MemoryLimit = 16L * InstanceBudget.Segment,
         }, new EngineTestInputs
         {
+            // Apart: a request runs out of time while the peer that reads no reply does not grow too slow.
             OperationTime = operations,
             DeliveryTime = delivery,
             DisableBackgroundMaintenance = true,
@@ -135,7 +136,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
         catch
         {
             peer?.Dispose();
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(TestWait.Bound);
             throw;
         }
     }
@@ -248,7 +249,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Peer.Dispose();
-        await Master.DisposeAsync();
+        await Master.DisposeAsync().AsTask().WaitAsync(TestWait.Bound);
     }
 
     private static long RetiredRingBytes(HeldMemory held) =>

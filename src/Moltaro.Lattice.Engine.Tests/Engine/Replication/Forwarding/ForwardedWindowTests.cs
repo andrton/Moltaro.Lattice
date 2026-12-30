@@ -80,11 +80,11 @@ public sealed class ForwardedWindowTests
         }
         else
         {
-            Assert.True(await nodes.Master.RetireReceiptsAsync() > 0);
+            Assert.True(await nodes.Master.RetireReceiptsAsync().WaitAsync(Bound) > 0);
             Assert.False(store.Receipts.ContainsKey(id));
         }
 
-        Assert.Equal(LatticeOperationStateEnum.Expired, (await nodes.Master.GetOperationStatusAsync(id)).State);
+        Assert.Equal(LatticeOperationStateEnum.Expired, (await nodes.Master.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
         held.Release();
 
         var failure = await Assert.ThrowsAsync<LatticeException>(() => original.WaitAsync(Bound));

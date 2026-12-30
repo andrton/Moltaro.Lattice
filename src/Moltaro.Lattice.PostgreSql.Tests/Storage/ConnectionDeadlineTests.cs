@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.TestSupport;
 using Moltaro.Lattice.TestSupport.Persistence;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Storage;
@@ -34,12 +35,13 @@ public sealed class ConnectionDeadlineTests
     [PostgreSqlFact]
     public async Task A_late_negotiation_reply_after_cancellation_closes_the_socket_without_sending_store_commands()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
         listener.Start();
+        var address = (IPEndPoint)listener.LocalEndpoint;
         var settings = new NpgsqlConnectionStringBuilder
         {
-            Host = "127.0.0.1",
-            Port = ((IPEndPoint)listener.LocalEndpoint).Port,
+            Host = address.Address.ToString(),
+            Port = address.Port,
             Username = "test",
             SslMode = SslMode.Prefer,
             GssEncryptionMode = GssEncryptionMode.Disable,

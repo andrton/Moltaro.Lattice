@@ -2,7 +2,7 @@
 
 | Lane | Contains | Runs locally | Runs in CI |
 | --- | --- | --- | --- |
-| Default | Contract tests, engine component tests, master and children in one process over loopback TCP, with a port chosen by the system or reserved by the test when the address has to be known before the master opens, allocation tests | `dotnet test` from `src`; no service needed; about seven minutes on the workstation | The required `build`, `windows` and `arm64` jobs; the tests take five to seven minutes in each, most of it the engine tests |
+| Default | Contract tests, engine component tests, master and children in one process over loopback TCP, each listening socket at an address of its own and a port the system chooses, allocation tests | `dotnet test` from `src`; no service needed; about seven minutes on the workstation | The required `build`, `windows` and `arm64` jobs; the tests take five to seven minutes in each, most of it the engine tests |
 | PostgreSQL | `Moltaro.Lattice.PostgreSql.Tests`: shared provider and database scenarios, PostgreSQL layout, process death and catalog restart; since S28 and S29 also Durable commit, the saved base and recovery. The restart test of the Identity stores in `Moltaro.Lattice.AspNet.Identity.Tests` | With `LATTICE_TEST_POSTGRES` set to a connection string whose role may create databases. Every test class creates a database with a unique name and drops it; the Identity restart test creates a PostgreSQL schema with a unique name in the configured database and drops it. A test that restarts the server starts its own `postgres:18` container and needs Docker; without Docker it reports itself skipped with that reason | A job of its own on every pull request; a step starts a `postgres:18` container with `docker run`, sets the variable and runs the PostgreSQL tests, the Identity tests and the samples against it |
 | Cluster | `Moltaro.Lattice.Cluster.Tests` starts `Moltaro.Lattice.TestNode` processes: one master and its children on loopback, with killing and reconnecting | With `LATTICE_TEST_CLUSTER=1` and the PostgreSQL lane enabled, because the master is Durable; three children by default | A job of its own on every pull request with three children; 5 and 10 children in a job started by hand |
 | Ordering stress | Tests of the engine that state an order of stores readers that take no lock depend on, such as `Engine/Batches/Revisions/MemberRevisionUnderReadsTests`: writers and readers at full speed, every value read checked against one some write produced | With `LATTICE_ORDERING_STRESS=1`; about 11 seconds. On x64 it passes whatever the order of stores, since x64 keeps them in order; it can fail only on hardware that orders stores weakly | The `arm64` job sets the variable on every pull request; the rented ARM64 machine runs it as well in a start that changes the order of stores |
@@ -13,6 +13,13 @@
   is not enabled". That is a missing prerequisite, not a hidden failure: CI enables
   PostgreSQL from S27 and the cluster from S35. The coordinator uses the
   same lanes when verifying a sprint locally.
+- **An address of its own.** Every socket of a test that listens takes the next address of
+  127.0.0.0/8 from `LoopbackAddresses` in `Moltaro.Lattice.TestSupport`, unless the address is what the
+  test is about, and whoever dials it uses the whole address. The system soon gives a freed port of
+  127.0.0.1 to another test, and a peer that still dials it reaches a stranger there; nobody else has or
+  had an address of its own. This assumes that every address of 127.0.0.0/8 is local, as on Windows and
+  Linux. macOS has 127.0.0.1 alone, so there the tests that listen need the other addresses added to its
+  loopback interface first.
 - The default lane runs in three jobs: `build` on Linux x64, `windows` on Windows x64 and
   `arm64` on Linux ARM64, a runner of four processors. The third was added on the
   owner's decision of 19 November 2026: reads take no lock and a write is published by

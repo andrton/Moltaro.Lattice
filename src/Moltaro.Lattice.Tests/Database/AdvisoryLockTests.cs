@@ -35,7 +35,7 @@ public sealed class AdvisoryLockTests
     [Fact]
     public async Task Each_reader_must_release_its_own_handle_before_a_writer_can_enter()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var first = await child.Locks.AcquireSharedAsync(Team);
         var second = await child.Locks.TryAcquireSharedAsync(Team);
@@ -206,7 +206,7 @@ public sealed class AdvisoryLockTests
     [Fact]
     public async Task An_immediate_try_on_a_child_waits_for_the_previous_holders_batch_and_indexes()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var writing = await TestData.OpenChildAsync(master.ListenUri!);
         await using var reading = await TestData.OpenChildAsync(master.ListenUri!);
         var users = reading.Set<User>();

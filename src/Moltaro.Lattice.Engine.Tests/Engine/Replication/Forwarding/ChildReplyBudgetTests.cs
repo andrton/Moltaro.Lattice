@@ -26,7 +26,7 @@ public sealed class ChildReplyBudgetTests
     [InlineData(1, "late decision")]
     public async Task A_child_with_a_full_budget_preserves_the_reply_ahead_of_the_transaction_and_Closed(int? acceptedPieces, string end)
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var source = master.Set<PieceSchema.Piece>();
         var initial = await source.InsertAsync(PieceSchema.Of(1, 8));
         var filled = new TaskCompletionSource<IDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -23,7 +23,7 @@ public sealed class ToldContentTests
         await using var master = await _store.OpenAsync(UpdateSchema.Schema, listens: true);
         await using var child = await _store.OpenChildAsync(master);
         var node = throughAChild ? child : master;
-        await master.Set<UpdateItem>().InsertAsync(UpdateSchema.Item("ada"));
+        await master.Set<UpdateItem>().InsertAsync(UpdateSchema.Item("ada")).AsTask().WaitAsync(Bound);
         _store.LoseStandby();
         using var sent = new Request(node, inABatch);
         var id = await _store.TellAsync(master, sent.CommitAsync(default));
@@ -39,7 +39,7 @@ public sealed class ToldContentTests
 
         // The call that was told ended without a result, and gets none later.
         Assert.Throws<InvalidOperationException>(() => sent.Added.Changed);
-        await child.WaitForPositionAsync(result.Position, Bound);
+        await child.WaitForPositionAsync(result.Position, Bound).AsTask().WaitAsync(Bound);
         foreach (var each in new[] { master, child })
         {
             var ada = each.Set<UpdateItem>().Get("ada")!;
@@ -66,7 +66,7 @@ public sealed class ToldContentTests
         _store.ReturnStandby();
         var later = await _store.DriveToResultAsync(master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4)).AsTask());
         Assert.Equal(2UL, later.Position.Sequence);
-        await child.WaitForPositionAsync(later.Position, Bound);
+        await child.WaitForPositionAsync(later.Position, Bound).AsTask().WaitAsync(Bound);
         foreach (var each in new[] { master, child })
         {
             Assert.Equal(PieceSchema.Patterned(1, DataLength).Data, each.Set<PieceSchema.Piece>().Get(1L)?.Data);

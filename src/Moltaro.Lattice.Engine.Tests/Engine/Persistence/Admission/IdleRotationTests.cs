@@ -30,19 +30,18 @@ public sealed class IdleRotationTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OpenTimeout = Bound,
             LeadershipCheckInterval = CheckInterval,
         }, new EngineTestInputs
         {
             OperationTime = operation,
-            LeadershipTime = new ControlledTime(),
             SilenceTime = sending,
             DisableBackgroundMaintenance = true,
         });
         await ListenFailure.ExplainAsync(master.OpenAsync().AsTask().WaitAsync(Bound));
         await DurableMaster.WatchingAsync(operation);
-        var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+        var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -52,7 +51,7 @@ public sealed class IdleRotationTests
             PeerSilenceTimeout = SilenceTimeout,
             SynchronizationTimeout = Bound,
         }, new EngineTestInputs { SilenceTime = receiving });
-        await child.WaitForPositionAsync(first.Position, Bound);
+        await child.WaitForPositionAsync(first.Position, Bound).AsTask().WaitAsync(Bound);
         await AwaitReceiveAsync(receiving);
         await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The connection never went idle.");
 

@@ -120,7 +120,7 @@ public sealed class ForwardedRequestRefusalTests
                     DatabaseName = TestOptions.DatabaseName,
                     Schema = PieceSchema.Schema,
                     PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-                    ListenUri = MasterAndChild.Loopback,
+                    ListenUri = LoopbackAddresses.NextListenUri(),
                     MemoryLimit = Limit,
                 }, new EngineTestInputs
                 {

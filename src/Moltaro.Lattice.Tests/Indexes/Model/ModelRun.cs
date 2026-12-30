@@ -31,7 +31,7 @@ internal static class ModelRun
         var stored = given.Select(entry => entry with { Key = [.. entry.Key.Select(IndexModel.AsRead)] }).ToList();
         var half = given.Count / 2;
 
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, schema);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), schema);
         await InsertAsync(master, table, given.Take(half));
 
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);

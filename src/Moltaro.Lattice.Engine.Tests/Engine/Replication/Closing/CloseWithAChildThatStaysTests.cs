@@ -13,7 +13,7 @@ public sealed class CloseWithAChildThatStaysTests
     private static readonly TimeSpan SlowPeerTimeout = new LatticeDatabaseOptions().SlowPeerTimeout;
 
     // Only the bound ends this connection: the child has confirmed every change and taken every byte, and it goes on giving
-    // signs of life. A tick before the bound the master still reads one.
+    // signs of life, on a clock apart from that of the bound. A tick before the bound the master still reads one.
     [Fact]
     public async Task A_close_ends_a_child_that_owes_nothing_and_never_ends_its_side_at_SlowPeerTimeout_and_not_a_tick_before()
     {

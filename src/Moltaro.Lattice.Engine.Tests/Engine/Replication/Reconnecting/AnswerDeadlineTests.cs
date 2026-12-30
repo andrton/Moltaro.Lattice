@@ -18,7 +18,7 @@ public sealed class AnswerDeadlineTests
     public async Task A_child_that_comes_back_gives_up_a_master_that_never_answers_when_its_OpenTimeout_has_passed_and_tries_again()
     {
         var delivery = new ControlledTime();
-        await using var master = await OpenMasterAsync();
+        await using var master = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await using var link = ReturningLink.Start(master.ListenUri!);
         link.FromChild = (pass, frame) => ValueTask.FromResult(pass.Number == 2 ? null : frame);
         await using var child = await OpenChildAsync(link, delivery);
@@ -36,7 +36,7 @@ public sealed class AnswerDeadlineTests
     {
         var delivery = new ControlledTime();
         var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var master = await OpenMasterAsync();
+        await using var master = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await using var link = ReturningLink.Start(master.ListenUri!);
         link.FromMaster = async (pass, frame) =>
         {
@@ -66,7 +66,7 @@ public sealed class AnswerDeadlineTests
     public async Task A_child_that_closes_while_its_master_owes_it_an_answer_closes_at_once()
     {
         var delivery = new ControlledTime();
-        await using var master = await OpenMasterAsync();
+        await using var master = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime() });
         await using var link = ReturningLink.Start(master.ListenUri!);
         link.FromChild = (pass, frame) => ValueTask.FromResult(pass.Number == 2 ? null : frame);
         await using var child = await OpenChildAsync(link, delivery);

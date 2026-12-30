@@ -41,7 +41,7 @@ public sealed class LockLifetimeTests
             watched.Add(new WeakReference(ownerName));
             watched.Add(new WeakReference(waitingName));
 
-            var owner = await locks.AcquireExclusiveAsync(ownerName, token);
+            var owner = await locks.AcquireExclusiveAsync(ownerName, token).AsTask().WaitAsync(Bound);
             var waiting = locks.TryAcquireSharedAsync(waitingName, interval, token).AsTask();
             Assert.False(waiting.IsCompleted);
             if (expire)

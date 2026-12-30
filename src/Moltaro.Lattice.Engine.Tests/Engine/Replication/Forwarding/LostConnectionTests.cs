@@ -34,7 +34,7 @@ public sealed class LostConnectionTests
         var delivery = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { DeliveryTime = delivery });
         await using var link = HeldChildLink.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(link.Address);
+        await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { Time = new StillTime() });
         await link.HoldOnceAcknowledgedAsync();
 
         var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8, data: 32 * 1024 * 1024)).AsTask();
@@ -123,7 +123,7 @@ public sealed class LostConnectionTests
     public async Task Write_that_has_its_reply_waits_on_when_the_connection_ends_and_ends_in_SynchronizationTimeout_with_its_committed_position()
     {
         var waits = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var dropsTheNextTransaction = false;
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
         {

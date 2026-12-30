@@ -18,10 +18,10 @@ public sealed class HeartbeatHandshakeTests
         var silence = new ControlledTime();
         var childSilence = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema,
-            new EngineTestInputs { SilenceTime = new ControlledTime(), ChildSilenceTime = childSilence });
+            new EngineTestInputs { ChildSilenceTime = childSilence });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address,
-            new EngineTestInputs { SilenceTime = silence, ChildSilenceTime = new ControlledTime() });
+            new EngineTestInputs { SilenceTime = silence });
 
         Assert.Equal(6_666, ReadInterval(relay.FromChild[0]));
         Assert.Equal(10_000, ReadInterval(relay.FromMaster[0]));
@@ -65,7 +65,7 @@ public sealed class HeartbeatHandshakeTests
     [InlineData(TimeSpan.TicksPerDay, 28_800_000)]
     public async Task The_child_requests_one_third_of_its_timeout_in_whole_milliseconds(long ticks, int milliseconds)
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { SilenceTime = new ControlledTime() });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         var timeout = TimeSpan.FromTicks(ticks);
         var options = new LatticeDatabaseOptions
@@ -101,10 +101,10 @@ public sealed class HeartbeatHandshakeTests
     public async Task The_master_requests_one_third_of_its_timeout_in_whole_milliseconds_from_every_child(long ticks, int milliseconds)
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(ChildSilence.MasterOptions(PieceSchema.Schema, TimeSpan.FromTicks(ticks)),
-            new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+            new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(ChildSilence.ChildOptions(relay.Address, TimeSpan.FromSeconds(12)),
-            new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+            new EngineTestInputs { Time = new StillTime() });
 
         Assert.Equal(milliseconds, ReadInterval(relay.FromMaster[0]));
         Assert.Equal(4_000, ReadInterval(relay.FromChild[0]));
@@ -133,9 +133,11 @@ public sealed class HeartbeatHandshakeTests
     [InlineData(28_800_000)]
     public async Task A_child_takes_the_shortest_and_the_longest_interval_a_master_can_ask_for(int interval)
     {
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame => [WithReplyInterval(frame, interval)]);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+
+        // On the time of the machine, whose timers alone refuse an interval too long for them.
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { ChildSilenceTime = TimeProvider.System });
 
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
     }
@@ -183,7 +185,7 @@ public sealed class HeartbeatHandshakeTests
     public async Task A_bad_reply_or_a_premature_heartbeat_fails_the_open(string damage)
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema,
-            new EngineTestInputs { SilenceTime = new ControlledTime() });
+            new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!, frame =>
         {
             if (frame.Kind == FrameKindEnum.HelloReply && damage == "old version")
@@ -208,7 +210,7 @@ public sealed class HeartbeatHandshakeTests
 
             return [frame];
         });
-        await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.BeyondTheBound));
+        await using var child = EngineDatabase.Create(ReplicationNodes.ChildOptions(relay.Address, ReplicationNodes.BeyondTheBound), new EngineTestInputs { Time = new StillTime() });
         var error = await Assert.ThrowsAsync<LatticeException>(() => child.OpenAsync().AsTask().WaitAsync(Bound));
         Assert.Equal(LatticeErrorEnum.Unavailable, error.Error);
         Assert.Equal(LatticeDatabaseStateEnum.Closed, child.State);

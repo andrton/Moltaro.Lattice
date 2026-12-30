@@ -78,7 +78,7 @@ public sealed class OpenEnumTests
     [Fact]
     public async Task Unknown_signed_codes_and_unsigned_flags_keep_their_values_and_numeric_order_on_both_nodes()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, LatticeSchema.Compile(Descriptor(true)));
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), LatticeSchema.Compile(Descriptor(true)));
         var typed = master.Set<Permission>();
         await typed.InsertAsync(new Permission { Id = 1, Stage = (StageEnum)sbyte.MinValue, Mask = (AccessMaskEnum)ulong.MaxValue });
         await typed.InsertAsync(new Permission { Id = 2, Stage = StageEnum.Enabled, Mask = AccessMaskEnum.Both });

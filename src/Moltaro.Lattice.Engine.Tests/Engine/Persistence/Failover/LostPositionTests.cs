@@ -114,14 +114,14 @@ public sealed class LostPositionTests
         var third = await first.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, 8));
 
         var waits = new ControlledTime();
-        await using var master = await OpenMasterAsync(standby, nonce: 6);
-        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
+        await using var master = await OpenMasterAsync(standby, nonce: 6, time: new StillTime());
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8)).AsTask().WaitAsync(Bound);
         await using var child = await OpenChildAsync(master, waits);
 
         await ExpectDeadlineAsync(child, waits, second.Position);
         await ExpectDeadlineAsync(child, waits, third.Position, meanwhile: async () =>
         {
-            var passing = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, 8));
+            var passing = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, 8)).AsTask().WaitAsync(Bound);
             await Eventually.AtAsync(child, passing.Position);
         });
     }
@@ -142,7 +142,7 @@ public sealed class LostPositionTests
         var standby = store.Copy();
         await using var first = await OpenMasterAsync(store, nonce: 5);
         var lost = await first.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
-        await using var master = await OpenMasterAsync(standby, nonce: 6);
+        await using var master = await OpenMasterAsync(standby, nonce: 6, time: new StillTime());
         var waits = new ControlledTime();
         await using var child = await OpenChildAsync(master, waits);
         if (!duringTheWait)
@@ -154,9 +154,9 @@ public sealed class LostPositionTests
 
         async Task PassAndLoseTheMasterAsync()
         {
-            var passing = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8));
+            var passing = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8)).AsTask().WaitAsync(Bound);
             await Eventually.AtAsync(child, passing.Position);
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(Bound);
             await Eventually.HoldsAsync(() => child.GetLocalStatus().Connection == LatticeConnectionStateEnum.Disconnected,
                 "The child did not notice that its master closed.");
         }
@@ -169,7 +169,7 @@ public sealed class LostPositionTests
     {
         var (store, first) = await LedByAsync(LongestLine);
         var waits = new ControlledTime();
-        await using var master = await OpenMasterAsync(store);
+        await using var master = await OpenMasterAsync(store, time: new StillTime());
         await using var child = await OpenChildAsync(master, waits);
 
         Assert.NotNull(master.Set<PieceSchema.Piece>().Get(1L));

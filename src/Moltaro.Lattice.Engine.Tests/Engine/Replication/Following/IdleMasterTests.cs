@@ -24,7 +24,7 @@ public sealed class IdleMasterTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OpenTimeout = OpenTimeout,
         };
         await using var master = (EngineDatabase)LatticeDatabase.Create(masterOptions);

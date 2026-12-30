@@ -75,7 +75,7 @@ public sealed class PublisherScratchTests
         var deadline = TimeSpan.FromSeconds(10);
         var timerArmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
-        await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(BatchSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var childOptions = new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,

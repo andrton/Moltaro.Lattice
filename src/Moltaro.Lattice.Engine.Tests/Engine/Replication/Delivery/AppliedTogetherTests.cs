@@ -85,7 +85,7 @@ public sealed class AppliedTogetherTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = MarkedRoot.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             MemoryLimit = 16L * InstanceBudget.Segment,
         }, new EngineTestInputs { BeforeForwardedPieceReservation = _ => Interlocked.Increment(ref attempts) });
 

@@ -44,8 +44,8 @@ public sealed class ResumeDecisionTests
         await InsertAsync(master, 1);
         await using var shortLink = ReturningLink.Start(master.ListenUri!);
         await using var exactLink = ReturningLink.Start(master.ListenUri!);
-        await using var oneShort = await OpenChildAsync(shortLink);
-        await using var exact = await OpenChildAsync(exactLink);
+        await using var oneShort = await OpenChildAsync(shortLink, ReturningByItself());
+        await using var exact = await OpenChildAsync(exactLink, ReturningByItself());
 
         shortLink.Cut(refusing: true);
         await MasterServesAsync(master, 1);

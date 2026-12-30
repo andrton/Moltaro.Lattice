@@ -63,8 +63,7 @@ internal static class TestData
     public static ValueTask<ILatticeDatabase> OpenMasterAsync(Uri? listenUri = null, LatticeSchema? schema = null) =>
         OpenAsync(LatticeDatabase.Create(MasterOptions(listenUri, schema)));
 
-    // A master at a port the test holds takes the socket of the port as its listener, so that no other
-    // socket can take the port in between (exception X1).
+    // A master at a port the test holds takes the socket of the port as its listener (exception X1).
     public static ValueTask<ILatticeDatabase> OpenMasterAsync(ListeningPort port) =>
         OpenAsync(EngineDatabase.Create(MasterOptions(port.Address, null), new EngineTestInputs { Listener = port.Socket }));
 

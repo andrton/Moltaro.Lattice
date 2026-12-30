@@ -12,7 +12,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 // to a child and its load read only the generation confirmed last (docs/design/operation-retry-protocol.md). So a
 // store away across a due rotation, longer than the child's PeerSilenceTimeout and shorter than
 // PersistenceRecoveryTimeout, or refusing the advance as a full disk does, neither silences nor ends a child's
-// connection. The test owns the clocks of the operations, the leadership and the silence on both sides.
+// connection. The test owns the clocks of the operations, the leadership and the silence on both sides, and
+// moves each alone: the rotation is due and the store away before the silence passes.
 public sealed class StoreOutageTests
 {
     private static readonly TimeSpan SilenceTimeout = TimeSpan.FromMilliseconds(9);
@@ -33,7 +34,7 @@ public sealed class StoreOutageTests
         var sending = new ControlledTime();
         var receiving = new ControlledTime();
         await using var master = await OpenMasterAsync(provider, operation, leadership, sending);
-        var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+        var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
@@ -44,7 +45,7 @@ public sealed class StoreOutageTests
             PeerSilenceTimeout = SilenceTimeout,
             SynchronizationTimeout = Bound,
         }, new EngineTestInputs { SilenceTime = receiving });
-        await child.WaitForPositionAsync(first.Position, Bound);
+        await child.WaitForPositionAsync(first.Position, Bound).AsTask().WaitAsync(Bound);
         await AwaitReceiveAsync(receiving);
         await Eventually.HoldsAsync(() => sending.ArmedTimers == 1, "The connection never went idle.");
 
@@ -54,7 +55,7 @@ public sealed class StoreOutageTests
         var confirmations = provider.Confirmations;
         Fail(provider, away);
         operation.Advance(WriteCoordinator.GenerationDuration);
-        leadership.Advance(CheckInterval);
+        await leadership.AdvanceOnceArmedAsync(CheckInterval, CheckInterval);
         await Eventually.HoldsAsync(() =>
         {
             operation.DeliverDueTimers();
@@ -87,7 +88,7 @@ public sealed class StoreOutageTests
         var inserting = master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4)).AsTask();
         await DurableMaster.DriveAsync(leadership, leadership.ArmCount - 1, inserting, CheckInterval);
         var second = await inserting.WaitAsync(Bound);
-        await child.WaitForPositionAsync(second.Position, Bound);
+        await child.WaitForPositionAsync(second.Position, Bound).AsTask().WaitAsync(Bound);
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
         Assert.Single(relay.FromChild, frame => frame.Kind == FrameKindEnum.Hello);
     }
@@ -101,11 +102,11 @@ public sealed class StoreOutageTests
         var provider = new ControlledProvider();
         var operation = new ControlledTime();
         await using var master = await OpenMasterAsync(provider, operation, new ControlledTime(), new ControlledTime());
-        var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+        var first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         Fail(provider, away);
         operation.Advance(WriteCoordinator.GenerationDuration);
 
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
 
         Assert.Equal(first.Position, child.Position);
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
@@ -120,7 +121,7 @@ public sealed class StoreOutageTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OpenTimeout = Bound,
             PersistenceRecoveryTimeout = TimeSpan.FromMinutes(5),
             LeadershipCheckInterval = CheckInterval,

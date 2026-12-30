@@ -19,7 +19,7 @@ public sealed class BlockedCancellationTests
         var provider = new ControlledProvider();
         var leadership = new ControlledTime();
         await using var master = await OpenAsync(provider, leadership: leadership, interval: Interval);
-        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
 
         // The check of the leadership finds the store silent and recovers: its confirmation ends only by its token.
         var begun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

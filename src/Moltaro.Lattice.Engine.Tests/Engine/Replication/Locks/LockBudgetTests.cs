@@ -22,7 +22,7 @@ public sealed class LockBudgetTests
         var allocator = new CountingNativeAllocator();
         var delivery = new ControlledTime();
         using var held = new HeldEngineCallback();
-        await using var master = await OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var alone = master.Budget.Charged;
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await OpenChildAsync(relay.Address, new EngineTestInputs
@@ -82,7 +82,7 @@ public sealed class LockBudgetTests
             }
             else
             {
-                await (await call).DisposeAsync();
+                await (await call).DisposeAsync().AsTask().WaitAsync(Bound);
             }
         }
 
@@ -108,9 +108,9 @@ public sealed class LockBudgetTests
                 }
             },
         });
-        await using var child = await OpenChildAsync(master.ListenUri!);
+        await using var child = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         await WaitForAcknowledgementAsync(master);
-        await using var owner = await master.Locks.AcquireExclusiveAsync(Team);
+        await using var owner = await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var idle = master.Budget.Charged;
         using var sample = new CancellationTokenSource();
         var waiting = await QueueAsync(child, clock, cancellationToken: sample.Token);
@@ -157,9 +157,9 @@ public sealed class LockBudgetTests
         var storage = new HeldPersistence();
         await using var nodes = await ForwardingNodes.OpenAsync(persistence: storage, admissionTimeout: timeout);
         await WaitForAcknowledgementAsync(nodes.Master);
-        await using (var holder = await OpenChildAsync(nodes.Master.ListenUri!))
+        await using (var holder = await OpenChildAsync(nodes.Master.ListenUri!, new EngineTestInputs { Time = new StillTime() }))
         {
-            await using var owner = await holder.Locks.AcquireExclusiveAsync(Team);
+            await using var owner = await holder.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
             try
             {
                 var original = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask();

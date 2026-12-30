@@ -10,7 +10,7 @@ public sealed class CompositeChildTests
     public async Task Load_forwarding_and_following_preserve_each_key_and_its_indexes(string encoding, string storage)
     {
         var schema = Stock.Schema(encoding, storage);
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, schema);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), schema);
         var stocks = master.Set<Stock>();
         var text = new string('s', 65_503) + "𐐀";
         var other = new string('ſ', 65_503) + "𐐨";
@@ -62,7 +62,7 @@ public sealed class CompositeChildTests
     [InlineData(true)]
     public async Task A_unique_refusal_identifies_only_the_attempted_entity_in_declared_types_and_supplied_spelling(bool forwarded)
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, Stock.Schema());
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), Stock.Schema());
         var stocks = master.Set<Stock>();
         await stocks.InsertAsync(new Stock { Label = "Taken" });
         await stocks.InsertAsync(new Stock { Number = 8, Label = "Free" });

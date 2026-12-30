@@ -28,7 +28,6 @@ public sealed class ChildHeartbeatTests
         await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address, TimeSpan.FromSeconds(ownTimeoutInSeconds)), new EngineTestInputs
         {
             ChildSilenceTime = signs.Time,
-            SilenceTime = new ControlledTime(),
             BeforeChildSendAdmission = signs.Sending,
         });
         await PassAnIntervalAsync(master, silence, signs, relay);
@@ -89,7 +88,7 @@ public sealed class ChildHeartbeatTests
     public async Task A_child_whose_request_takes_longer_than_the_interval_puts_no_heartbeat_between_its_frames()
     {
         var signs = new SignsOfLife();
-        await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+        await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address), new EngineTestInputs
         {
@@ -160,7 +159,7 @@ public sealed class ChildHeartbeatTests
         var silence = new ControlledTime();
         var signs = new SignsOfLife();
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema),
-            new EngineTestInputs { ChildSilenceTime = silence, DeliveryTime = new ControlledTime() });
+            new EngineTestInputs { ChildSilenceTime = silence });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address, memoryLimit: 4L * Segment), new EngineTestInputs
@@ -184,7 +183,7 @@ public sealed class ChildHeartbeatTests
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
         Assert.NotEqual(change.Position, child.Position);
         stopped.Dispose();
-        await child.WaitForPositionAsync(change.Position, Bound);
+        await child.WaitForPositionAsync(change.Position, Bound).AsTask().WaitAsync(Bound);
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
     }
 

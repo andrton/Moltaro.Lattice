@@ -34,7 +34,7 @@ internal sealed class LoadedPeer : IDisposable
     // whose socket the system refuses fails with the state of the system in the message (ListenFailure).
     public static async Task<EngineDatabase> OpenMasterAsync(LatticeDatabaseOptions? options = null, EngineTestInputs? inputs = null)
     {
-        var master = EngineDatabase.Create(options ?? ReplicationNodes.MasterOptions(MarkedRoot.Schema, MasterAndChild.Loopback), inputs ?? new EngineTestInputs());
+        var master = EngineDatabase.Create(options ?? ReplicationNodes.MasterOptions(MarkedRoot.Schema, LoopbackAddresses.NextListenUri()), inputs ?? new EngineTestInputs());
 
         await ReplicationNodes.OpenListeningAsync(master);
         await master.Set("Marked").InsertAsync(MarkedRoot.RecordOf(master.Set("Marked").EntityType, "code"));

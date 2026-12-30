@@ -74,7 +74,7 @@ public sealed class MaintenanceFailureTests
             await using var relay = FrameRelay.Start(master.ListenUri!);
             await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
             await trial.PrepareAsync(master, master);
-            await child.WaitForPositionAsync(master.Position, Bound);
+            await child.WaitForPositionAsync(master.Position, Bound).AsTask().WaitAsync(Bound);
             var published = master.Position;
             var clock = master.Parts!.Clock;
             var pieces = master.Set<PieceSchema.Piece>();
@@ -154,7 +154,7 @@ public sealed class MaintenanceFailureTests
     public async Task A_child_fault_ends_suspended_application_and_distinguishes_confirmed_possible_and_unsent_writes()
     {
         var storage = new HeldPersistence(holding: false);
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Persistence = storage });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime(), Persistence = storage });
         using var trial = new FailedReclamation();
         using var sender = new HeldEngineCallback();
         var time = new ControlledTime();

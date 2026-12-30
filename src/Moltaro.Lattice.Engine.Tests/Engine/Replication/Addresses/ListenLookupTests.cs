@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.ForwardingDeadline;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -92,7 +93,7 @@ public sealed class ListenLookupTests
     public async Task A_master_given_an_address_looks_nothing_up_and_is_open_when_the_call_returns()
     {
         var lookups = 0;
-        await using var master = Create(ReplicationNodes.SeparateLoopback(), new ControlledTime(), new CountingNativeAllocator(), (_, _) =>
+        await using var master = Create(LoopbackAddresses.NextListenUri(), new ControlledTime(), new CountingNativeAllocator(), (_, _) =>
         {
             lookups++;
             return Task.FromResult<IPAddress[]>([IPAddress.Loopback]);

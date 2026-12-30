@@ -22,6 +22,7 @@
     <!-- The entry point and assertions for the shared Durable scenarios. -->
     <ProjectReference Include="..\Moltaro.Lattice.Engine\Moltaro.Lattice.Engine.csproj" />
     <PackageReference Include="xunit.v3.assert" PrivateAssets="all" />
+    <PackageReference Include="xunit.v3.extensibility.core" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <!-- The data the rule of equality without case is read from (Text.CaseRule), Unicode 16.0.0;

@@ -22,7 +22,7 @@ public sealed class DeliveryWriteTests
         // The relay passes one connection, so the child stays away once its master has given it up.
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(relay.Address,
-            new EngineTestInputs { AfterMasterLost = () => lost.TrySetResult() });
+            new EngineTestInputs { Time = new StillTime(), AfterMasterLost = () => lost.TrySetResult() });
         await Acknowledged.FirstAsync(master);
         using var pause = child.SuspendApplying();
         await Eventually.HoldsAsync(() => time.ArmedTimers == 0, "The master still has a pending send.");
@@ -62,19 +62,21 @@ public sealed class DeliveryWriteTests
         await using var master = await DeliveryMaster.OpenAsync(timeout: timeout, inputs: new EngineTestInputs
         {
             DeliveryTime = time,
+
+            // Apart: its reading, under the lock of the writes, is the moment at which the age of the delivery passes.
             PositionWaitTime = waitTime,
             BeforeMasterSend = held.WaitAsync,
         });
 
         // The relay passes one connection, so the child stays away once its master has given it up.
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
         var parts = master.Parts!;
 
         // Applied frames are ordered. Once the seed is acknowledged, no delayed
         // initial Applied can release the next claim in place of publication.
         var seed = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 8)).AsTask().WaitAsync(Bound);
-        await child.WaitForPositionAsync(seed.Position, Bound);
+        await child.WaitForPositionAsync(seed.Position, Bound).AsTask().WaitAsync(Bound);
         await Eventually.HoldsAsync(() =>
         {
             lock (parts.Writes)
@@ -286,7 +288,7 @@ public sealed class DeliveryWriteTests
             {
                 Assert.Equal(large + 3 * DeliveryStreamTests.Small, master.Counters.PendingDeliveryBytes);
                 pause.Dispose();
-                await child.WaitForPositionAsync(master.Position, Bound);
+                await child.WaitForPositionAsync(master.Position, Bound).AsTask().WaitAsync(Bound);
                 Assert.Equal(second.Data, child.Set<PieceSchema.Piece>().Get(2L)?.Data);
                 Assert.NotNull(child.Set<PieceSchema.Piece>().Get(3L));
                 await Eventually.HoldsAsync(() => master.Counters.PendingDeliveryBytes == 0,

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Moltaro.Lattice.TestSupport.Concurrency;
@@ -20,16 +19,13 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private static readonly byte[] _sync = [(byte)'S', 0, 0, 0, 4];
     private const int CommitEndBytes = 128;
 
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly ProxyListener _listener;
     private readonly string _host;
     private readonly int _port;
     private readonly Lock _gate = new();
     private readonly List<Pair> _pairs = [];
     private readonly List<TcpClient> _unanswered = [];
-    private readonly List<Task> _forwarding = [];
     private readonly List<(long At, int Bytes)> _taken = [];
-    private readonly CancellationTokenSource _stopping = new();
-    private readonly Task _accepting;
     private bool _refusing;
     private bool _holdingNext;
     private bool _receiving = true;
@@ -51,15 +47,11 @@ internal sealed class NetworkProxy : IAsyncDisposable
         _port = settings.Port;
         if (buffer is { } size)
         {
-            _listener.Server.ReceiveBufferSize = size;
             settings.SocketSendBufferSize = size;
         }
 
-        _listener.Start();
-        settings.Host = "127.0.0.1";
-        settings.Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        _listener = new ProxyListener(settings, ForwardAsync, buffer);
         ConnectionString = settings.ConnectionString;
-        _accepting = AcceptAsync();
     }
 
     public string ConnectionString { get; }
@@ -268,9 +260,8 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
-    // As Stall, for the connection opened last that the server has answered. A client of another test can reach the
-    // port after it, as a child does that dials the port its master freed; it speaks no PostgreSQL, and the server
-    // ends its connection without an answer.
+    // As Stall, for the connection opened last that the server has answered: a client that speaks no PostgreSQL can
+    // connect after it, and the server ends such a connection without an answer.
     public void StallLast()
     {
         lock (_gate)
@@ -399,29 +390,10 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _stopping.CancelAsync();
-        _listener.Stop();
-        lock (_gate)
-        {
-            foreach (var pair in _pairs)
-            {
-                pair.Client.Dispose();
-                pair.Server.Dispose();
-            }
+        await _listener.DisposeAsync();
 
-            foreach (var client in _unanswered)
-            {
-                client.Dispose();
-            }
-
-            _pairs.Clear();
-            _unanswered.Clear();
-        }
-
-        // None is added once the accepting has ended.
-        await _accepting.WaitAsync(TestWait.Bound);
-        await Task.WhenAll(_forwarding).WaitAsync(TestWait.Bound);
-        _stopping.Dispose();
+        // Every connection has ended with its forwarding; these have none.
+        _unanswered.ForEach(client => client.Dispose());
     }
 
     private static void End(List<Pair> pairs)
@@ -430,26 +402,6 @@ internal sealed class NetworkProxy : IAsyncDisposable
         {
             pair.Client.Dispose();
             pair.Server.Dispose();
-        }
-    }
-
-    private async Task AcceptAsync()
-    {
-        while (!_stopping.IsCancellationRequested)
-        {
-            TcpClient client;
-            try
-            {
-                client = await _listener.AcceptTcpClientAsync(_stopping.Token);
-            }
-            catch (Exception error) when (_stopping.IsCancellationRequested ||
-                error is SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted })
-            {
-                // The proxy ended, or a client left before it was accepted.
-                continue;
-            }
-
-            _forwarding.Add(ForwardAsync(client));
         }
     }
 
@@ -473,7 +425,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
         var server = new TcpClient();
         try
         {
-            await server.ConnectAsync(_host, _port, _stopping.Token);
+            await server.ConnectAsync(_host, _port, _listener.Stopping);
         }
         catch (Exception error) when (error is SocketException or ObjectDisposedException or OperationCanceledException)
         {
@@ -536,7 +488,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
             while (true)
             {
                 var allowed = await AllowanceAsync(pair, buffer.Length);
-                var read = await pair.ClientStream.ReadAsync(buffer.AsMemory(0, allowed), _stopping.Token);
+                var read = await pair.ClientStream.ReadAsync(buffer.AsMemory(0, allowed), _listener.Stopping);
                 if (read == 0)
                 {
                     break;
@@ -562,7 +514,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
                 if (!held)
                 {
-                    await pair.ServerStream.WriteAsync(buffer.AsMemory(0, passing), _stopping.Token);
+                    await pair.ServerStream.WriteAsync(buffer.AsMemory(0, passing), _listener.Stopping);
                     if (passing < read)
                     {
                         HoldRest(pair, buffer.AsSpan(passing, read - passing));
@@ -682,7 +634,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
                 return (int)Math.Min(allowed, most);
             }
 
-            await Task.Delay(1, _stopping.Token);
+            await Task.Delay(1, _listener.Stopping);
         }
     }
 
@@ -693,7 +645,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
         {
             while (true)
             {
-                var read = await pair.ServerStream.ReadAsync(buffer, _stopping.Token);
+                var read = await pair.ServerStream.ReadAsync(buffer, _listener.Stopping);
                 if (read == 0)
                 {
                     break;
@@ -729,7 +681,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
                 if (released is not null)
                 {
-                    await released.WaitAsync(_stopping.Token);
+                    await released.WaitAsync(_listener.Stopping);
                 }
 
                 if (!dropping)
@@ -764,7 +716,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
     {
         try
         {
-            await pair.ClientStream.WriteAsync(answer, _stopping.Token);
+            await pair.ClientStream.WriteAsync(answer, _listener.Stopping);
         }
         catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException)
         {

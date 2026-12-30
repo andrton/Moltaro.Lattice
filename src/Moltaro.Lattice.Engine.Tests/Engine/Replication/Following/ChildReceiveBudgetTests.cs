@@ -66,6 +66,8 @@ public sealed class ChildReceiveBudgetTests
         {
             Allocator = allocator,
             DeliveryTime = delivery,
+
+            // Apart: the wait of a write for its position runs out while the child stays away, in the pause before an attempt.
             PositionWaitTime = waits,
             DisableBackgroundMaintenance = true,
             BeforeChildTransactionFrame = (sequence, received) =>
@@ -242,7 +244,7 @@ public sealed class ChildReceiveBudgetTests
             held!.Dispose();
             var admitted = await first.WaitAsync(Bound);
             var following = await second.WaitAsync(Bound);
-            await child.WaitForPositionAsync(later.Position, Bound);
+            await child.WaitForPositionAsync(later.Position, Bound).AsTask().WaitAsync(Bound);
             Assert.Equal(blocked, PositionSequence.Of(admitted.Position));
             Assert.Equal(blocked + 1, PositionSequence.Of(following.Position));
             Assert.Equal(BinaryLength, local.Get(2L)?.Data?.Length);
@@ -304,7 +306,7 @@ public sealed class ChildReceiveBudgetTests
         receiving = child;
         await child.OpenAsync().AsTask().WaitAsync(Bound);
         var seed = await source.InsertAsync(PieceSchema.Of(2, 8, data: BinaryLength));
-        await child.WaitForPositionAsync(seed.Position, Bound);
+        await child.WaitForPositionAsync(seed.Position, Bound).AsTask().WaitAsync(Bound);
         var pieces = PiecesOf(child);
         Assert.True(pieces.Length >= 3);
         ExpectOwners(ExpectAtRest(child, allocator), "TransferBuffer");
@@ -316,7 +318,7 @@ public sealed class ChildReceiveBudgetTests
             Assert.Equal(pieces, PiecesOf(child));
             ExpectInFlight(child, allocator, UnitEstimate(1));
             held!.Dispose();
-            await child.WaitForPositionAsync(repeat.Position, Bound);
+            await child.WaitForPositionAsync(repeat.Position, Bound).AsTask().WaitAsync(Bound);
             Assert.Equal(BinaryLength, child.Set<PieceSchema.Piece>().Get(3L)?.Data?.Length);
         }
         finally
@@ -399,6 +401,7 @@ public sealed class ChildReceiveBudgetTests
         var allocator = new CountingNativeAllocator();
         await using var control = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs
         {
+            Time = new StillTime(),
             Allocator = allocator,
             DisableBackgroundMaintenance = true,
         });

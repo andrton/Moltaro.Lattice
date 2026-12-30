@@ -25,7 +25,7 @@ internal static class TestDatabases
         });
 
     // A MemoryOnly master that accepts children, with the schema of TestData unless another one is
-    // given, on the loopback interface at a port the system chooses (MasterAndChild.Loopback). Its
+    // given, at a loopback address of its own and a port the system chooses (LoopbackAddresses). Its
     // ListenUri is the address a child is given. A master whose socket the system refuses fails its open
     // with the state of the system in the message (ListenFailure).
     public static async ValueTask<ILatticeDatabase> OpenListeningMasterAsync(LatticeSchema? schema = null)
@@ -35,7 +35,7 @@ internal static class TestDatabases
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema ?? TestData.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
         });
 
         await ListenFailure.ExplainAsync(master.OpenAsync().AsTask());

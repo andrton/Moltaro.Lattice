@@ -14,9 +14,9 @@ public sealed class HeartbeatsBesideWritesProbes(ITestOutputHelper output)
         const int Writers = 4;
         const int Writes = 60;
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema, TimeSpan.FromMilliseconds(3)),
-            new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+            new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address), new EngineTestInputs());
+        await using var child = await ReplicationNodes.OpenChildAsync(ChildOptions(relay.Address), new EngineTestInputs { ChildSilenceTime = TimeProvider.System });
         var before = master.Position.Sequence;
 
         await Task.WhenAll(Enumerable.Range(0, Writers).Select(writer => Task.Run(async () =>
@@ -25,7 +25,7 @@ public sealed class HeartbeatsBesideWritesProbes(ITestOutputHelper output)
             for (var write = 0; write < Writes; write++)
             {
                 var data = random.Next(3) switch { 0 => 8, 1 => random.Next(20_000), _ => random.Next(400_000) };
-                await child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Patterned((writer * 1000) + write, data));
+                await child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Patterned((writer * 1000) + write, data)).AsTask().WaitAsync(Bound);
                 if (random.Next(2) == 0)
                 {
                     await Task.Delay(random.Next(20));

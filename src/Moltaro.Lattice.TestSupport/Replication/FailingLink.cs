@@ -42,9 +42,9 @@ internal sealed class FailingLink : IAsyncDisposable
         _random = new Random(seed);
         _longest = longest;
         _damages = damages;
-        _listener = new TcpListener(IPAddress.Loopback, 0);
+        _listener = new TcpListener(LoopbackAddresses.Next(), 0);
         _listener.Start();
-        Address = new Uri($"lattice://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}");
+        Address = new Uri($"lattice://{_listener.LocalEndpoint}");
         _accepting = AcceptAsync();
     }
 

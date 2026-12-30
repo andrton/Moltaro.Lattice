@@ -129,7 +129,7 @@ public sealed class DurableFailureTests
         var time = new ControlledTime();
         var timeout = TimeSpan.FromSeconds(3);
         await using var master = await OpenAsync(provider, time, attempt: timeout);
-        var result = await master.Set("Piece").DeleteAsync(1L);
+        var result = await master.Set("Piece").DeleteAsync(1L).AsTask().WaitAsync(Bound);
         using var held = new HeldEngineCallback();
         using var caller = new CancellationTokenSource();
         Task? blocker = null;
@@ -172,6 +172,6 @@ public sealed class DurableFailureTests
         }
 
         provider.LookingUp = null;
-        Assert.Equal(result, (await master.GetOperationStatusAsync(result.OperationId)).Result);
+        Assert.Equal(result, (await master.GetOperationStatusAsync(result.OperationId).AsTask().WaitAsync(Bound)).Result);
     }
 }

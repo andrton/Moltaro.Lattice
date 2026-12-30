@@ -28,10 +28,10 @@ internal sealed class SeveredPair : IAsyncDisposable
     {
         var pair = new SeveredPair { MasterTimeout = masterTimeout, ChildTimeout = childTimeout };
         pair._master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema, masterTimeout),
-            new EngineTestInputs { ChildSilenceTime = pair._forChild, SilenceTime = new ControlledTime() });
+            new EngineTestInputs { ChildSilenceTime = pair._forChild });
         pair.Link = SeveredLink.Start(pair._master.ListenUri!);
         pair._child = await ReplicationNodes.OpenChildAsync(ChildOptions(pair.Link.Address, childTimeout),
-            new EngineTestInputs { ChildSilenceTime = new ControlledTime(), SilenceTime = pair._forMaster });
+            new EngineTestInputs { SilenceTime = pair._forMaster });
         pair._held = await pair._child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         await pair.SettleAsync();
         return pair;
@@ -85,9 +85,9 @@ internal sealed class SeveredPair : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _held.DisposeAsync().AsTask().WaitAsync(Bound);
-        await _child.DisposeAsync();
+        await _child.DisposeAsync().AsTask().WaitAsync(Bound);
         await Link.DisposeAsync();
-        await _master.DisposeAsync();
+        await _master.DisposeAsync().AsTask().WaitAsync(Bound);
     }
 
     private async Task StillHeldAsync()

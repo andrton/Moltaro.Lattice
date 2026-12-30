@@ -97,7 +97,7 @@ public sealed class JournalReplayTests
         {
             DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
         }, new EngineTestInputs());
         await reopened.OpenAsync();
         Assert.Equal(provider.Journal.Count, released);
@@ -206,7 +206,7 @@ public sealed class JournalReplayTests
             using var connection = new TcpClient();
             using var deadline = new CancellationTokenSource(TestWait.Bound);
             var refusal = await Assert.ThrowsAsync<SocketException>(() =>
-                connection.ConnectAsync(IPAddress.Loopback, address.Port, deadline.Token).AsTask());
+                connection.ConnectAsync(IPAddress.Parse(address.Host), address.Port, deadline.Token).AsTask());
             Assert.Equal(SocketError.ConnectionRefused, refusal.SocketErrorCode);
         }
     }

@@ -98,7 +98,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
                 PersistenceMode = store is null ? LatticePersistenceModeEnum.MemoryOnly : LatticePersistenceModeEnum.Durable,
                 PersistenceProvider = store,
                 PersistenceAttemptTimeout = store is null ? new LatticeDatabaseOptions().PersistenceAttemptTimeout : TimeSpan.FromHours(1),
-                ListenUri = MasterAndChild.Loopback,
+                ListenUri = LoopbackAddresses.NextListenUri(),
                 MemoryLimit = limit,
                 OperationAdmissionTimeout = admissionTimeout ?? new LatticeDatabaseOptions().OperationAdmissionTimeout,
             }, nodes.Inputs(persistence, delivery, lockReply));
@@ -122,6 +122,9 @@ internal sealed class ForwardingNodes : IAsyncDisposable
             }, new EngineTestInputs
             {
                 DeliveryTime = nodes.ChildTime,
+
+                // The SynchronizationTimeout a test gives passes by itself.
+                PositionWaitTime = TimeProvider.System,
                 DisableBackgroundMaintenance = true,
                 BeforeChildWriteAdmission = (_, _) => Interlocked.Exchange(ref nodes._atChildAdmission, null)?.Invoke(),
             });
@@ -315,7 +318,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     {
         if (Child is not null)
         {
-            await Child.DisposeAsync();
+            await Child.DisposeAsync().AsTask().WaitAsync(Bound);
         }
 
         if (_relay is not null)
@@ -325,7 +328,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
 
         if (Master is not null)
         {
-            await Master.DisposeAsync();
+            await Master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 
@@ -335,8 +338,10 @@ internal sealed class ForwardingNodes : IAsyncDisposable
         DisableBackgroundMaintenance = true,
         OperationTime = Time,
         DeliveryTime = delivery,
-        // Nobody moves it: a request of several frames has as long as the test needs to be whole.
-        ChildSilenceTime = new ControlledTime(),
+
+        // Its heartbeats go out by themselves: a master that waits for memory reads nothing from its child, and learns that
+        // the connection was reset by the next one it sends.
+        SilenceTime = TimeProvider.System,
         Persistence = persistence,
         BeforeChildLoadReservation = bytes =>
         {

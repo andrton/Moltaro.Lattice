@@ -64,7 +64,7 @@ public sealed class BetweenTwoMastersProbes(ITestOutputHelper output)
     {
         for (var master = 0; master < 2; master++)
         {
-            _masters[master] = await ReplicationNodes.OpenMasterAsync(ReplicationNodes.MasterOptions(ReloadSchema.Schema, MasterAndChild.Loopback), new EngineTestInputs());
+            _masters[master] = await ReplicationNodes.OpenMasterAsync(ReplicationNodes.MasterOptions(ReloadSchema.Schema, LoopbackAddresses.NextListenUri()), new EngineTestInputs());
             await ReloadSchema.WriteRoundAsync(_masters[master], 2 + master, SmallData);
         }
 

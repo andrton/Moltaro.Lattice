@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Replication;
@@ -93,10 +94,16 @@ internal sealed class ReloadingNodes : ReturningNodes
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = _setup.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             PendingDeliveryByteLimit = KeptForAChild,
             SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
-        }, new EngineTestInputs { OperationTime = _setup.MasterTime, BeforeMasterSend = (bytes, _) => WriteDuringTheLoadAsync(master, bytes) });
+        }, new EngineTestInputs
+        {
+            // As the child (ReloadSetup.Time), so that each hears the signs of life of the other.
+            Time = TimeProvider.System,
+            OperationTime = _setup.MasterTime,
+            BeforeMasterSend = (bytes, _) => WriteDuringTheLoadAsync(master, bytes),
+        });
         await ReloadSchema.WriteRoundAsync(master, round, _setup.Data);
         return master;
     }
@@ -202,12 +209,30 @@ internal sealed class ReloadingNodes : ReturningNodes
         await ReachedAsync(ReloadMomentEnum.Marked, _entities);
     }
 
-    // The same instance is Ready again, follows its master, and holds what the master holds.
+    // The same instance is Ready again, follows its master, and holds what the master holds at one position of both. A write
+    // that comes to the master meanwhile reaches the child later, so a comparison during which the master moved says nothing
+    // and begins again.
     public async Task ReloadedAsync(int reloads = 1)
     {
         await UntilAsync(() => StepsAt(ReloadStepEnum.Published) >= reloads, () => $"The child has published {StepsAt(ReloadStepEnum.Published)} reloads, not {reloads}: {Describe()}.");
-        await FollowsAsync();
-        Assert.Equal(await ReloadSchema.NotesOfAsync(Master), await ReloadSchema.NotesOfAsync(Child));
+        var waited = Stopwatch.StartNew();
+        while (true)
+        {
+            var position = Master.Position;
+            await FollowsAsync();
+            var ofMaster = await ReloadSchema.NotesOfAsync(Master);
+            var ofChild = await ReloadSchema.NotesOfAsync(Child);
+            var after = Master.Position;
+            if (after == position && ofMaster.SequenceEqual(ofChild))
+            {
+                return;
+            }
+
+            if (after == position || waited.Elapsed > Bound)
+            {
+                Assert.Fail($"The master was at {position} before the notes were read and at {after} after, and holds {string.Join(", ", ofMaster)}, the child {string.Join(", ", ofChild)}: {Describe()}.");
+            }
+        }
     }
 
     // The node holds the notes given, and beside them those written while a load was sent.
@@ -338,6 +363,7 @@ internal sealed class ReloadingNodes : ReturningNodes
 
     private EngineTestInputs ChildInputs(ReloadSetup setup) => new()
     {
+        Time = setup.Time,
         ReloadReadTime = ReadTime,
         PositionWaitTime = PositionTime,
         AtReloadStep = AtStep,
@@ -346,9 +372,6 @@ internal sealed class ReloadingNodes : ReturningNodes
         Allocator = setup.Allocator,
         Arena = setup.Arena,
         RootPageLimit = setup.RootPageLimit,
-        DeliveryTime = setup.Time,
-        OperationTime = setup.Time,
-        SilenceTime = setup.Time,
         BeforeMaintenanceWrites = setup.BeforeMaintenanceWrites,
         BeforeChildWriteAdmission = setup.BeforeWriteAdmission,
     };

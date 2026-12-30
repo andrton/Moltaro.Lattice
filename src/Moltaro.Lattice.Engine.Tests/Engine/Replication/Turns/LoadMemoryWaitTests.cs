@@ -63,12 +63,12 @@ public sealed class LoadMemoryWaitTests
         var time = new ControlledTime();
         var reservations = new ConcurrentQueue<long>();
         await using var master = await OpenAsync(limit: 1, reservations, time);
-        await using var measured = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var measured = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var loadBytes = Assert.Single(reservations);
         var cursors = TurnMaster.Cursors(master);
         using var room = LoadRoom.Leave(master, loadBytes - 1);
 
-        await using var waiting = TurnChild.Start(master);
+        await using var waiting = TurnChild.Start(master, new EngineTestInputs { Time = new StillTime() });
         await Eventually.HoldsAsync(() => reservations.Count == 2 && master.LoadTurns!.Held == 1 && time.HasTimerDueIn(OpenTimeout),
             "The child whose turn came did not try to reserve its load and wait for memory.");
 
@@ -98,7 +98,7 @@ public sealed class LoadMemoryWaitTests
         var time = new ControlledTime();
         var reservations = new ConcurrentQueue<long>();
         await using var master = await OpenAsync(limit: 1, reservations, time);
-        await using var measured = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var measured = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var loadBytes = Assert.Single(reservations);
         var handshake = await Handshake.RecordSettledAsync(master);
         var recorded = reservations.Count;

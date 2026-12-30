@@ -24,9 +24,9 @@ public sealed class RequestsAfterAReturnTests
         await using var master = await OpenMasterAsync(new EngineTestInputs { OperationTime = operations });
         await InsertAsync(master, 1);
         await using var link = ReturningLink.Start(master.ListenUri!);
-        await using var child = await OpenChildAsync(link);
+        await using var child = await OpenChildAsync(link, ReturningByItself());
         var pieces = child.Set<PieceSchema.Piece>();
-        var early = await InsertAsync(child, 2);
+        var early = await InsertAsync(child, 2).WaitAsync(Bound);
 
         link.Cut(refusing: true);
         await MasterServesAsync(master, 0);
@@ -38,14 +38,14 @@ public sealed class RequestsAfterAReturnTests
         link.Refusing = false;
         await ResumedAsync(child, link);
 
-        Assert.True((await InsertAsync(child, 3)).Changed);
-        Assert.True((await pieces.ReplaceAsync(PieceSchema.Of(3, 20))).Changed);
-        Assert.True((await pieces.UpsertAsync(PieceSchema.Of(4, 8))).Changed);
-        Assert.True((await pieces.DeleteAsync(1L)).Changed);
+        Assert.True((await InsertAsync(child, 3).WaitAsync(Bound)).Changed);
+        Assert.True((await pieces.ReplaceAsync(PieceSchema.Of(3, 20)).AsTask().WaitAsync(Bound)).Changed);
+        Assert.True((await pieces.UpsertAsync(PieceSchema.Of(4, 8)).AsTask().WaitAsync(Bound)).Changed);
+        Assert.True((await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound)).Changed);
         var batch = child.CreateWriteBatch();
         batch.Insert(PieceSchema.Of(5, 8));
         batch.Replace(PieceSchema.Of(4, 30));
-        var last = await batch.CommitAsync();
+        var last = await batch.CommitAsync().AsTask().WaitAsync(Bound);
         Assert.Equal(master.Position, last.Position);
         Assert.Equal([2, 3, 4, 5], KeysOf(child));
         Assert.Equal((20, 30), (pieces.Get(3L)!.Name.Length, pieces.Get(4L)!.Name.Length));
@@ -88,7 +88,7 @@ public sealed class RequestsAfterAReturnTests
     {
         using var taking = new HeldEngineCallback();
         var delivery = new ControlledTime();
-        await using var master = await OpenMasterAsync(new EngineTestInputs { ObserveMasterRequestFrame = _ => taking.Hold() });
+        await using var master = await OpenMasterAsync(new EngineTestInputs { Time = new StillTime(), ObserveMasterRequestFrame = _ => taking.Hold() });
         await InsertAsync(master, 1);
         await InsertAsync(master, 2);
         await using var link = ReturningLink.Start(master.ListenUri!);
@@ -122,7 +122,7 @@ public sealed class RequestsAfterAReturnTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = UniqueSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
         }, new EngineTestInputs());
         var accounts = master.Set<UniqueSchema.Account>();
         await accounts.InsertAsync(UniqueSchema.Of(1, "first"));

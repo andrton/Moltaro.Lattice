@@ -27,8 +27,8 @@ internal sealed class ReloadSetup
     // The pages of the table of the entities the child has, each of RootTable.EntriesPerPage slots.
     public int? RootPageLimit { get; init; }
 
-    // The clock of everything the child waits for but a reload and a position: the pauses between two attempts, the answers
-    // and the signs of life of its master.
+    // The clock of the child but for its reads during a reload and its waits for a position. It is the time of the machine: the
+    // child tries again and again by itself, and how often is no matter of these tests.
     public CountedTime Time { get; } = new();
 
     // Null: the child draws its own, as every instance does (EngineTestInputs.IndexSeed).

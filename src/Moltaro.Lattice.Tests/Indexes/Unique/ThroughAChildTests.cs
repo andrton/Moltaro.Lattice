@@ -12,7 +12,7 @@ public sealed class ThroughAChildTests
     [Fact]
     public async Task Write_through_a_child_is_refused_by_the_master_with_the_name_of_the_index_by_name_and_through_a_class()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, UniqueSchemas.Accounts);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), UniqueSchemas.Accounts);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var byName = child.Set("Account");
         var byClass = child.Set<Account>();

@@ -66,8 +66,8 @@ public sealed class DurableDispatchTests
         held.Release();
         await blocker.WaitAsync(Bound);
         Assert.False(provider.Receipts.ContainsKey(id));
-        Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(id)).State);
-        await master.CloseAsync();
+        Assert.Equal(LatticeOperationStateEnum.Unknown, (await master.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
+        await master.CloseAsync().AsTask().WaitAsync(Bound);
 
         time.Advance(TimeSpan.FromSeconds(seconds));
         await using (var next = await OpenAsync(provider, time))
@@ -78,7 +78,7 @@ public sealed class DurableDispatchTests
                 var result = await repeat.WaitAsync(Bound);
                 Assert.Contains(id, provider.Lookups);
                 Assert.Equal(id, result.OperationId);
-                Assert.Equal(result, await next.Set<PieceSchema.Piece>().InsertAsync(piece, id));
+                Assert.Equal(result, await next.Set<PieceSchema.Piece>().InsertAsync(piece, id).AsTask().WaitAsync(Bound));
                 Assert.Single(provider.Journal, entry => entry.OperationId == id);
                 return;
             }

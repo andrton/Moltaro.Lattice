@@ -73,7 +73,7 @@ public sealed class BoundaryValueProbes
             PersistenceProvider = provider,
             Schema = ValuedRoot.Schema,
             OpenTimeout = Bound,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
         }, new EngineTestInputs { DisableBackgroundMaintenance = true });
 
         await ListenFailure.ExplainAsync(master.OpenAsync().AsTask().WaitAsync(Bound));

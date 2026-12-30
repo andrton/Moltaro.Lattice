@@ -86,7 +86,7 @@ public sealed class MemoryWaitProbes
             DisableBackgroundMaintenance = true,
             BeforeChildLoadReservation = reservations.Enqueue,
         }, OpenTimeout, Limit);
-        await using (await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+        await using (await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() }))
         {
         }
 
@@ -151,7 +151,7 @@ public sealed class MemoryWaitProbes
                 Interlocked.Exchange(ref beforeAttempt, null)?.Invoke();
             },
         }, OpenTimeout, Limit);
-        await using (await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+        await using (await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() }))
         {
         }
 
@@ -213,7 +213,7 @@ public sealed class MemoryWaitProbes
             DisableBackgroundMaintenance = true,
             BeforeChildLoadReservation = reservations.Enqueue,
         }, OpenTimeout, Limit);
-        await using (await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+        await using (await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() }))
         {
         }
 
@@ -271,7 +271,7 @@ public sealed class MemoryWaitProbes
                     goOn.Task.Wait(Bound);
                 }
             },
-        }, OpenTimeout, Limit, ReplicationNodes.SeparateLoopback());
+        }, OpenTimeout, Limit);
         var address = master.ListenUri!;
         TurnChild? child = null;
         LoadRoom? room = null;

@@ -54,10 +54,13 @@ public sealed class LocksOverLossesProbes(ITestOutputHelper output)
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = UpdateSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
         };
         await using var master = await ReplicationNodes.OpenMasterAsync(options, !reloads ? new EngineTestInputs() : new EngineTestInputs
         {
+            // The test moves the age of what a child lacks, and nothing else: the requests for the lock give up by themselves,
+            // each after a time of its own.
+            Time = TimeProvider.System,
             DeliveryTime = delivery,
 
             // Each time a child comes back, everything any child lacks is of age, and the master gives up each that lacks a

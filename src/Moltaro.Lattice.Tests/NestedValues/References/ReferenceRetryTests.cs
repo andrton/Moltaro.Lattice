@@ -10,7 +10,7 @@ public sealed class ReferenceRetryTests
     [InlineData(true)]
     public async Task Repeating_a_command_must_preserve_the_integer_types_of_each_supplied_reference(bool forwarded)
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, Parcel.Schema());
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), Parcel.Schema());
         await master.Set<Parcel>().InsertAsync(new Parcel { Id = 1, Required = Narrow });
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var node = forwarded ? child : master;
@@ -40,7 +40,7 @@ public sealed class ReferenceRetryTests
     [InlineData(true)]
     public async Task A_full_save_binds_the_reference_supplied_by_class_or_by_name_before_normalization(bool forwarded)
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, Parcel.Schema());
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), Parcel.Schema());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var parcels = (forwarded ? child : master).Set<Parcel>();
         var records = (forwarded ? master : child).Set("Parcel");
@@ -71,7 +71,7 @@ public sealed class ReferenceRetryTests
     [InlineData(true)]
     public async Task A_batch_binds_reference_widths_at_each_nested_position(bool forwarded)
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, Parcel.Schema());
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), Parcel.Schema());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var node = forwarded ? child : master;
 

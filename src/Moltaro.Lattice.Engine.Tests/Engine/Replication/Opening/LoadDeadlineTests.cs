@@ -175,9 +175,7 @@ public sealed class LoadDeadlineTests
     private static Task<EngineDatabase> OpenMasterAsync(Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? beforeSend = null) =>
         ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
         {
-            SilenceTime = new ControlledTime(),
-            ChildSilenceTime = new ControlledTime(),
-            DeliveryTime = new ControlledTime(),
+            Time = new StillTime(),
             BeforeMasterSend = beforeSend,
         });
 

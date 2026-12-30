@@ -55,7 +55,7 @@ public sealed class LockReleaseRaceTests
         await using var master = await OperationMaster.OpenAsync(time, value => id = value, storage);
         try
         {
-            var owner = await master.Locks.AcquireExclusiveAsync("ledger");
+            var owner = await master.Locks.AcquireExclusiveAsync("ledger").AsTask().WaitAsync(Bound);
             var lost = owner.LockLostToken;
             var pieces = master.Set("Piece");
             var original = pieces.DeleteAsync(1L).AsTask();

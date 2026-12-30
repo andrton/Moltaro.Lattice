@@ -22,7 +22,7 @@ public sealed class WithdrawnRequestTests
         var injected = new InvalidOperationException("The timer could not be created.");
         var time = new ControlledTime();
         var allocator = new CountingNativeAllocator();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var link = HeldChildLink.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs
         {

@@ -1,8 +1,6 @@
 using System.Buffers.Binary;
-using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using Moltaro.Lattice.TestSupport.Concurrency;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
@@ -13,12 +11,9 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
 // error of the proxy that is not the loss of a peer ends the connection it met and fails DisposeAsync.
 internal sealed class SpoilingProxy : IAsyncDisposable
 {
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-    private readonly CancellationTokenSource _stopping = new();
-    private readonly List<Task> _forwarding = [];
+    private readonly ProxyListener _listener;
     private readonly string _host;
     private readonly int _port;
-    private readonly Task _accepting;
     private int _target;
     private volatile string? _spoiled;
 
@@ -27,13 +22,10 @@ internal sealed class SpoilingProxy : IAsyncDisposable
         var settings = new NpgsqlConnectionStringBuilder(connectionString);
         _host = settings.Host!;
         _port = settings.Port;
-        _listener.Start();
-        settings.Host = "127.0.0.1";
-        settings.Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
         settings.SslMode = SslMode.Disable;
         settings.GssEncryptionMode = GssEncryptionMode.Disable;
+        _listener = new ProxyListener(settings, ForwardAsync);
         ConnectionString = settings.ConnectionString;
-        _accepting = AcceptAsync();
     }
 
     public string ConnectionString { get; }
@@ -48,48 +40,19 @@ internal sealed class SpoilingProxy : IAsyncDisposable
         Volatile.Write(ref _target, statement);
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        await _stopping.CancelAsync();
-        _listener.Stop();
-
-        // The token ends every connection too. None is added once the accepting has ended.
-        await _accepting.WaitAsync(TestWait.Bound);
-        await Task.WhenAll(_forwarding).WaitAsync(TestWait.Bound);
-        _stopping.Dispose();
-    }
-
-    private async Task AcceptAsync()
-    {
-        while (!_stopping.IsCancellationRequested)
-        {
-            TcpClient client;
-            try
-            {
-                client = await _listener.AcceptTcpClientAsync(_stopping.Token);
-            }
-            catch (Exception error) when (_stopping.IsCancellationRequested ||
-                error is SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted })
-            {
-                // The proxy ended, or a client left before it was accepted.
-                continue;
-            }
-
-            _forwarding.Add(ForwardAsync(client));
-        }
-    }
+    public ValueTask DisposeAsync() => _listener.DisposeAsync();
 
     private async Task ForwardAsync(TcpClient client)
     {
         var server = new TcpClient();
         try
         {
-            await server.ConnectAsync(_host, _port, _stopping.Token);
+            await server.ConnectAsync(_host, _port, _listener.Stopping);
 
             // Taken once: a TcpClient whose connection has failed gives no stream any more.
             var (fromClient, fromServer) = (client.GetStream(), server.GetStream());
             var toServer = UntilOneLeavesAsync(ToServerAsync(fromClient, fromServer));
-            var toClient = UntilOneLeavesAsync(fromServer.CopyToAsync(fromClient, _stopping.Token));
+            var toClient = UntilOneLeavesAsync(fromServer.CopyToAsync(fromClient, _listener.Stopping));
             await Task.WhenAny(toServer, toClient);
             client.Dispose();
             server.Dispose();
@@ -150,22 +113,22 @@ internal sealed class SpoilingProxy : IAsyncDisposable
                 }
             }
 
-            await server.WriteAsync(message, _stopping.Token);
+            await server.WriteAsync(message, _listener.Stopping);
         }
     }
 
     private async Task PassAsync(NetworkStream client, NetworkStream server, bool typed) =>
-        await server.WriteAsync(await ReadAsync(client, typed), _stopping.Token);
+        await server.WriteAsync(await ReadAsync(client, typed), _listener.Stopping);
 
     // One whole message: its type, unless it is the first, its length, which counts itself, and its body.
     private async Task<byte[]> ReadAsync(NetworkStream client, bool typed)
     {
         var head = new byte[typed ? 5 : 4];
-        await client.ReadExactlyAsync(head, _stopping.Token);
+        await client.ReadExactlyAsync(head, _listener.Stopping);
         var length = BinaryPrimitives.ReadInt32BigEndian(head.AsSpan(head.Length - 4));
         var message = new byte[head.Length - 4 + length];
         head.CopyTo(message, 0);
-        await client.ReadExactlyAsync(message.AsMemory(head.Length), _stopping.Token);
+        await client.ReadExactlyAsync(message.AsMemory(head.Length), _listener.Stopping);
         return message;
     }
 

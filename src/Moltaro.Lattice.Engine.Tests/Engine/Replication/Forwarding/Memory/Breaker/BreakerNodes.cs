@@ -61,16 +61,16 @@ internal sealed class BreakerNodes : IAsyncDisposable
                 DatabaseName = TestOptions.DatabaseName,
                 Schema = schema ?? PieceSchema.Schema,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-                ListenUri = MasterAndChild.Loopback,
+                ListenUri = LoopbackAddresses.NextListenUri(),
                 MemoryLimit = limit,
             }, new EngineTestInputs
             {
                 Allocator = nodes.Allocator,
                 DisableBackgroundMaintenance = true,
                 OperationTime = nodes.Time,
+
+                // Apart: a heartbeat comes due while the time a request may wait stands still.
                 SilenceTime = nodes.Silence,
-                // Nobody moves it: a request of several frames has as long as the test needs to be whole.
-                ChildSilenceTime = new ControlledTime(),
                 BeforeForwardedPieceReservation = nodes.OnPiece,
             });
             await ReplicationNodes.OpenListeningAsync(nodes.Master);
@@ -120,7 +120,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
         }
 
         var stored = await batch.CommitAsync().AsTask().WaitAsync(Bound);
-        await Child.WaitForPositionAsync(stored.Position, Bound);
+        await Child.WaitForPositionAsync(stored.Position, Bound).AsTask().WaitAsync(Bound);
     }
 
     // The master holds no connection: the one of its child has ended.
@@ -153,7 +153,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
     {
         if (Child is not null)
         {
-            await Child.DisposeAsync();
+            await Child.DisposeAsync().AsTask().WaitAsync(Bound);
         }
 
         if (_relay is not null)
@@ -163,7 +163,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
 
         if (Master is not null)
         {
-            await Master.DisposeAsync();
+            await Master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 

@@ -19,7 +19,7 @@ public sealed class LockVisibilityTests
     [InlineData(false, false)]
     public async Task A_grant_at_105_waits_for_the_child_at_104_to_apply_the_write_and_indexes(bool shared, bool batch)
     {
-        await using var master = await OpenMasterAsync(BatchSchema.Schema);
+        await using var master = await OpenMasterAsync(BatchSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var source = master.Set<Item>();
         await InsertBeforeAsync(source);
         for (var index = 7; index < 104; index++)
@@ -28,13 +28,13 @@ public sealed class LockVisibilityTests
         }
 
         Assert.Equal(104UL, master.Position.Sequence);
-        await using var left = await OpenChildAsync(master.ListenUri!);
+        await using var left = await OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var delay = new DelayedTransactions();
         await using var relay = FrameRelay.Start(master.ListenUri!, delay.Pass);
         var time = new ControlledTime();
         await using var right = await OpenChildAsync(relay.Address, new EngineTestInputs { PositionWaitTime = time });
         var items = right.Set<Item>();
-        await using (await left.Locks.AcquireExclusiveAsync(Team))
+        await using (await left.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound))
         {
             if (batch)
             {
@@ -43,7 +43,7 @@ public sealed class LockVisibilityTests
             }
             else
             {
-                await left.Set<Item>().ReplaceAsync(Of(1, "new", 2));
+                await left.Set<Item>().ReplaceAsync(Of(1, "new", 2)).AsTask().WaitAsync(Bound);
             }
         }
 
@@ -57,7 +57,7 @@ public sealed class LockVisibilityTests
         var frame = Assert.Single(relay.ToChild, frame => IsReply(frame, LockReplyKindEnum.Granted));
         Assert.Equal(atGrant, LockCodec.ReadReply(frame.Payload, LeadershipLine.Empty).Position);
         Assert.False(pending.IsCompleted);
-        Assert.Null(await left.Locks.TryAcquireExclusiveAsync(Team));
+        Assert.Null(await left.Locks.TryAcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound));
         Assert.Equal(104UL, right.Position.Sequence);
         Assert.Equal("old", items.Get(1L)!.Tag);
         Assert.Empty(items.Index("ByTag").Find(IndexKey.Equal("new")));
@@ -80,7 +80,7 @@ public sealed class LockVisibilityTests
     [Fact]
     public async Task The_first_owner_returns_with_the_batch_and_its_index_at_105_before_any_later_publication()
     {
-        await using var master = await OpenMasterAsync(BatchSchema.Schema);
+        await using var master = await OpenMasterAsync(BatchSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var source = master.Set<Item>();
         await InsertBeforeAsync(source);
         for (var index = 7; index < 104; index++)
@@ -93,7 +93,7 @@ public sealed class LockVisibilityTests
         var time = new ControlledTime();
         await using var child = await OpenChildAsync(relay.Address, new EngineTestInputs { PositionWaitTime = time });
         var items = child.Set<Item>();
-        await using (await master.Locks.AcquireExclusiveAsync(Team))
+        await using (await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound))
         {
             using var batch = Members(master);
             await batch.CommitAsync();
@@ -130,7 +130,7 @@ public sealed class LockVisibilityTests
     [InlineData("cut")]
     public async Task Losing_a_grant_during_application_never_delivers_an_invisible_owner(string outcome)
     {
-        await using var master = await OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         var delay = new DelayedTransactions();
         await using var relay = FrameRelay.Start(master.ListenUri!, delay.Pass);
         var time = new ControlledTime();

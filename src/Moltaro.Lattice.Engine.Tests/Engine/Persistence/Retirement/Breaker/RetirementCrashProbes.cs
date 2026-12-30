@@ -40,7 +40,7 @@ public sealed class RetirementCrashProbes
                 _ => Task.CompletedTask,
             };
 
-            Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()));
+            Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()).AsTask().WaitAsync(TestWait.Bound));
             await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not stop with its store.");
         }, leadership);
 
@@ -71,7 +71,7 @@ public sealed class RetirementCrashProbes
             state = provider.Head.AdmissionState.ToArray();
             provider.Committing = _ => provider.StateCommits > commits ? throw StoppedAndLost(provider) : Task.CompletedTask;
 
-            Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()));
+            Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()).AsTask().WaitAsync(TestWait.Bound));
             await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not stop with its store.");
         });
 
@@ -117,7 +117,7 @@ public sealed class RetirementCrashProbes
             };
             if (lost)
             {
-                Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()));
+                Assert.NotNull(await Record.ExceptionAsync(() => master.RetireReceiptsAsync()).AsTask().WaitAsync(TestWait.Bound));
                 await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The master did not stop with its store.");
                 Assert.Equal(0, guard.Calls);
                 Assert.All(old, id => Assert.True(provider.Receipts.ContainsKey(id)));
@@ -125,7 +125,7 @@ public sealed class RetirementCrashProbes
             }
             else
             {
-                Assert.Equal(old.Count + 1, await master.RetireReceiptsAsync());
+                Assert.Equal(old.Count + 1, await master.RetireReceiptsAsync().WaitAsync(TestWait.Bound));
                 Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
                 Assert.Equal(0, ReceiptsOf(provider, old[0].Generation));
                 await ExpectExpiredAsync(master, provider, old, 1);
@@ -165,7 +165,7 @@ public sealed class RetirementCrashProbes
                 return Task.CompletedTask;
             };
 
-            await master.RetireReceiptsAsync();
+            await master.RetireReceiptsAsync().WaitAsync(TestWait.Bound);
 
             Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
             Assert.True(guard.Calls >= 2, "The master did not remove again after the reply was lost.");
@@ -193,22 +193,22 @@ public sealed class RetirementCrashProbes
         LatticeWriteResult first;
         await using (var master = await OpenAsync(provider, time, retention: Retention))
         {
-            first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+            first = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(TestWait.Bound);
         }
 
         time.Advance(TimeSpan.FromSeconds(10));
         await using var reopened = await OpenAsync(provider, time, retention: longer);
         var pieces = reopened.Set<PieceSchema.Piece>();
-        var second = await pieces.InsertAsync(PieceSchema.Of(2, 4));
+        var second = await pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(TestWait.Bound);
         time.Advance(TimeSpan.FromMinutes(5));
-        await pieces.InsertAsync(PieceSchema.Of(3, 4));
+        await pieces.InsertAsync(PieceSchema.Of(3, 4)).AsTask().WaitAsync(TestWait.Bound);
 
-        await reopened.RetireReceiptsAsync();
+        await reopened.RetireReceiptsAsync().WaitAsync(TestWait.Bound);
 
         Assert.False(provider.Receipts.ContainsKey(first.OperationId));
         Assert.True(provider.Receipts.ContainsKey(second.OperationId), "The receipt of a write promised ten minutes was removed after five.");
         var journaled = provider.Journal.Count;
-        var repeat = await pieces.InsertAsync(PieceSchema.Of(2, 4), second.OperationId);
+        var repeat = await pieces.InsertAsync(PieceSchema.Of(2, 4), second.OperationId).AsTask().WaitAsync(TestWait.Bound);
         Assert.Equal(second.Position, repeat.Position);
         Assert.Equal(journaled, provider.Journal.Count);
         Assert.Empty(guard.Violations);
@@ -228,13 +228,13 @@ public sealed class RetirementCrashProbes
         var pieces = master.Set<PieceSchema.Piece>();
         for (var write = 0; write < writes; write++)
         {
-            old.Add((await pieces.UpsertAsync(PieceSchema.Of(1, NameOf(write)))).OperationId);
+            old.Add((await pieces.UpsertAsync(PieceSchema.Of(1, NameOf(write))).AsTask().WaitAsync(TestWait.Bound)).OperationId);
         }
 
-        await pieces.DeleteAsync(1L);
+        await pieces.DeleteAsync(1L).AsTask().WaitAsync(TestWait.Bound);
         Assert.All(old, id => Assert.Equal(old[0].Generation, id.Generation));
         time.Advance(Expired);
-        var recent = await pieces.InsertAsync(PieceSchema.Of(2, 4));
+        var recent = await pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(TestWait.Bound);
         Assert.True(recent.OperationId.Generation > old[0].Generation + 1);
 
         await step(master, (old, recent));
@@ -292,12 +292,12 @@ public sealed class RetirementCrashProbes
     {
         var left = ReceiptsOf(provider, old[0].Generation);
 
-        Assert.Equal(left, await master.RetireReceiptsAsync());
+        Assert.Equal(left, await master.RetireReceiptsAsync().WaitAsync(TestWait.Bound));
 
         Assert.Equal(0, ReceiptsOf(provider, old[0].Generation));
         Assert.True(provider.Receipts.ContainsKey(recent.OperationId));
         var journaled = provider.Journal.Count;
-        var repeat = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4), recent.OperationId);
+        var repeat = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(2, 4), recent.OperationId).AsTask().WaitAsync(TestWait.Bound);
         Assert.Equal(recent.Position, repeat.Position);
         Assert.Equal(journaled, provider.Journal.Count);
     }

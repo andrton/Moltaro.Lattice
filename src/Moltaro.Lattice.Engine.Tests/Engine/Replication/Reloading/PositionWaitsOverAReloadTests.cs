@@ -198,12 +198,15 @@ public sealed class PositionWaitsOverAReloadTests
         var steps = new List<ReloadStepEnum>();
         var (store, _) = await FailoverNodes.LedByAsync(1);
         var twinStore = store.Copy();
-        await using var first = await FailoverNodes.OpenMasterAsync(store, Nonce);
-        await using var twin = await FailoverNodes.OpenMasterAsync(twinStore, Nonce);
+        await using var first = await FailoverNodes.OpenMasterAsync(store, Nonce, time: new StillTime());
+        await using var twin = await FailoverNodes.OpenMasterAsync(twinStore, Nonce, time: new StillTime());
         await using var link = ReturningLink.Start(first.ListenUri!);
         await using var child = await OpenChildAsync(link, new EngineTestInputs
         {
             ReloadReadTime = reads,
+
+            // It tries again by itself, on the time of the machine; the time of its reads stands still.
+            DeliveryTime = TimeProvider.System,
             AtReloadStep = step =>
             {
                 lock (steps)
@@ -212,12 +215,12 @@ public sealed class PositionWaitsOverAReloadTests
                 }
             },
         });
-        await InsertAsync(first, 2);
-        await InsertAsync(first, 3);
-        var had = (await InsertAsync(first, 4)).Position;
+        await InsertAsync(first, 2).WaitAsync(Bound);
+        await InsertAsync(first, 3).WaitAsync(Bound);
+        var had = (await InsertAsync(first, 4).WaitAsync(Bound)).Position;
         await Eventually.AtAsync(child, had);
-        await InsertAsync(twin, 5);
-        var behind = (await InsertAsync(twin, 6)).Position;
+        await InsertAsync(twin, 5).WaitAsync(Bound);
+        var behind = (await InsertAsync(twin, 6).WaitAsync(Bound)).Position;
         Assert.Equal(Ahead(behind, 1), had);
 
         link.LeadTo(twin.ListenUri!);
@@ -232,7 +235,7 @@ public sealed class PositionWaitsOverAReloadTests
         ExpectNotPublished();
         ExpectGoingOn(waiting, reading);
 
-        Assert.Equal(had, (await InsertAsync(twin, 7)).Position);
+        Assert.Equal(had, (await InsertAsync(twin, 7).WaitAsync(Bound)).Position);
         await waiting.WaitAsync(Bound);
         var read = await reading.WaitAsync(Bound);
         Assert.Equal([1, 5, 6, 7], read);

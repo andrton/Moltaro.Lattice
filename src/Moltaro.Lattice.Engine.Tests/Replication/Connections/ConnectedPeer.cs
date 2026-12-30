@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage.Budgeting;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
@@ -25,7 +26,7 @@ internal sealed class ConnectedPeer : IDisposable
 
     public static async Task<ConnectedPeer> ConnectAsync()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
         listener.Start(1);
         var peer = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         await peer.ConnectAsync((IPEndPoint)listener.LocalEndpoint).WaitAsync(Bound);

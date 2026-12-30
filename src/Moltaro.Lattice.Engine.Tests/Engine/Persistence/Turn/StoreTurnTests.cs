@@ -36,7 +36,7 @@ public sealed class StoreTurnTests
         await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
             interval: Interval, waitingForTurn: waits.Begin);
         var pieces = master.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
 
         // A due generation sends a write without an ID to the turn before its admission; otherwise the publishing
         // thread waits for the turn with it. The master's own rotation does not run before the write waits: its timer
@@ -79,7 +79,7 @@ public sealed class StoreTurnTests
         await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
             interval: Interval, waitingForTurn: waits.Begin);
         var pieces = master.Set<PieceSchema.Piece>();
-        var original = await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        var original = await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
 
         var release = await HoldTurnAsync(provider, leadership);
         try
@@ -117,7 +117,7 @@ public sealed class StoreTurnTests
         await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
             interval: Interval, waitingForTurn: waits.Begin);
         var pieces = master.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         if (rotationDue)
         {
             time.Advance(2 * WriteCoordinator.GenerationDuration);
@@ -152,7 +152,7 @@ public sealed class StoreTurnTests
         await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: new ControlledTime(),
             recovery: Recovery, interval: TimeSpan.FromDays(1), waitingForTurn: waits.Begin);
         var pieces = master.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
 
         // The store keeps taking the batch, a step at a time, until the generation is due and the write waits for the
         // turn; then for three TurnBounds more. No timer is delivered before the write waits, so that nothing else
@@ -199,7 +199,7 @@ public sealed class StoreTurnTests
         await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
             interval: Interval, waitingForTurn: waits.Begin);
         var pieces = master.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         time.Advance(2 * WriteCoordinator.GenerationDuration);
 
         // A flapping store: the rotation's commit loses the connection, the store comes back for one confirmation, and
@@ -225,8 +225,7 @@ public sealed class StoreTurnTests
         // of arms is taken before every pause that the steps below deliver.
         var arms = leadership.ArmCount;
         var begun = waits.Begun;
-        leadership.Advance(Interval);
-        leadership.DeliverDueTimers();
+        await leadership.AdvanceOnceArmedAsync(Interval, Interval);
         await waits.BegunAsync(begun, "The check of the leadership did not wait for the turn.");
         begun = waits.Begun;
         var write = pieces.InsertAsync(PieceSchema.Of(3, 4)).AsTask();
@@ -259,7 +258,7 @@ public sealed class StoreTurnTests
         var waits = new TurnWaits();
         await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
             interval: Interval, waitingForTurn: waits.Begin);
-        var written = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+        var written = await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
 
         var release = await HoldTurnAsync(provider, leadership);
         try
@@ -291,7 +290,7 @@ public sealed class StoreTurnTests
         await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
             interval: Interval, waitingForTurn: waits.Begin);
         var pieces = master.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
 
         using var held = new HeldEngineCallback();
         provider.Committing = _ => held.HoldAsync();

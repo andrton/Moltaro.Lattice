@@ -46,7 +46,8 @@ internal sealed class BuildingChild : IAsyncDisposable
 
     public SignsOfLife Signs { get; } = new();
 
-    // The clock of everything else the child waits for: the time of the machine.
+    // The clock of the attempts of the child and of what it asks of its master: the time of the machine, so that it comes back
+    // by itself.
     public CountedTime ChildTime { get; } = new();
 
     public EngineDatabase Master { get; private set; } = null!;
@@ -194,7 +195,7 @@ internal sealed class BuildingChild : IAsyncDisposable
         Release();
         if (Child is not null)
         {
-            await Child.DisposeAsync();
+            await Child.DisposeAsync().AsTask().WaitAsync(Bound);
             await Opening.WaitAsync(Bound).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 
@@ -205,7 +206,7 @@ internal sealed class BuildingChild : IAsyncDisposable
 
         if (Master is not null)
         {
-            await Master.DisposeAsync();
+            await Master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
     }
 
@@ -247,7 +248,6 @@ internal sealed class BuildingChild : IAsyncDisposable
         {
             Allocator = _setup.ChildMemory,
             DeliveryTime = ChildTime,
-            SilenceTime = ChildTime,
             ChildSilenceTime = Signs.Time,
             ChildSocketSend = _setup.ChildSend,
             BeforeChildFollowing = _setup.BeforeFollowing,

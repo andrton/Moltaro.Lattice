@@ -24,7 +24,7 @@ public sealed class TimeLeftTests
         var heads = new ConcurrentQueue<long>();
         using var held = new HeldEngineCallback();
         ChildSender? sender = null;
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var child = await ReplicationNodes.OpenChildAsync(Options(master.ListenUri!), new EngineTestInputs
         {
             DisableBackgroundMaintenance = true,

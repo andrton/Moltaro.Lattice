@@ -39,7 +39,7 @@ public sealed class PieceReuseProbes
     [Fact]
     public async Task A_transaction_whose_first_bytes_arrived_with_the_end_of_the_one_before_takes_its_pieces()
     {
-        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
+        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true, delivery: new StillTime());
         await using var link = StoppingLink.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
         var silence = new ControlledTime();
@@ -73,7 +73,7 @@ public sealed class PieceReuseProbes
         var kept = buffer.Pieces.Count;
         link.Release();
         var (_, ofSecond) = await inserting;
-        await child.WaitForPositionAsync(ofSecond.Position, Bound);
+        await child.WaitForPositionAsync(ofSecond.Position, Bound).AsTask().WaitAsync(Bound);
         ExpectSame(ofSecond.Piece, child);
 
         Assert.True(found!.Length > FourPieces,
@@ -92,7 +92,7 @@ public sealed class PieceReuseProbes
     [InlineData(16)]
     public async Task A_pause_inside_a_transaction_of_several_frames_leaves_its_pieces_and_it_arrives_whole(int frames)
     {
-        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
+        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true, delivery: new StillTime());
         await using var link = StoppingLink.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
         var silence = new ControlledTime();
@@ -113,7 +113,7 @@ public sealed class PieceReuseProbes
         });
         var buffer = child.Follower!.Assembler.Large;
         var earlier = await InsertAsync(master, Mebibyte);
-        await child.WaitForPositionAsync(earlier.Position, Bound);
+        await child.WaitForPositionAsync(earlier.Position, Bound).AsTask().WaitAsync(Bound);
         var kept = buffer.Pieces.ToArray();
         Volatile.Write(ref target, master.Position.Sequence + 1);
         link.Arm(master.Position.Sequence + 1, frames, bytes: 0);
@@ -126,7 +126,7 @@ public sealed class PieceReuseProbes
         var pieces = buffer.Pieces.Count;
         link.Release();
         var written = await inserting;
-        await child.WaitForPositionAsync(written.Position, Bound);
+        await child.WaitForPositionAsync(written.Position, Bound).AsTask().WaitAsync(Bound);
 
         Assert.Equal(link.EffectsBeforeStop, length);
         Assert.InRange(pieces, (int)((length + Piece - 1) / Piece), int.MaxValue);
@@ -181,7 +181,7 @@ public sealed class PieceReuseProbes
                 "No byte of the second transaction arrived while the first waited to be applied.");
         }
 
-        await child.WaitForPositionAsync(second.Position, Bound);
+        await child.WaitForPositionAsync(second.Position, Bound).AsTask().WaitAsync(Bound);
         ExpectSame(first.Piece, child);
         ExpectSame(second.Piece, child);
         await ReplicationNodes.WaitForAcknowledgementAsync(master);
@@ -197,7 +197,7 @@ public sealed class PieceReuseProbes
     [Fact]
     public async Task A_connection_cut_inside_the_second_of_two_transactions_arriving_back_to_back_returns_every_piece()
     {
-        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
+        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true, delivery: new StillTime());
         await using var link = StoppingLink.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
         var suspended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -100,7 +100,7 @@ public sealed class HeartbeatSendProbes
         var delivery = new ControlledTime();
         using var stalled = new HeldEngineCallback();
         var ready = false;
-        await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { ChildSilenceTime = new ControlledTime() });
+        await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs { Time = new StillTime() });
         await using var relay = FrameRelay.Start(master.ListenUri!);
         await using var child = await ReplicationNodes.OpenChildAsync(new LatticeDatabaseOptions
         {
@@ -112,6 +112,7 @@ public sealed class HeartbeatSendProbes
             SlowPeerTimeout = SlowPeerTimeout,
         }, new EngineTestInputs
         {
+            // Apart: the time of a send passes while no other sign of life comes due.
             ChildSilenceTime = signs.Time,
             DeliveryTime = delivery,
             BeforeChildSendAdmission = signs.Sending,

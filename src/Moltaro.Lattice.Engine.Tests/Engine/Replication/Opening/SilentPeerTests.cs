@@ -30,7 +30,7 @@ public sealed class SilentPeerTests
             slowPeerTimeout: slowPeerSeconds is { } slowPeer ? TimeSpan.FromSeconds(slowPeer) : null,
             openTimeout: openSeconds is { } open ? TimeSpan.FromSeconds(open) : null);
         using var silent = await waits.ConnectAsync(master);
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
 
         waits.Time.Advance(TimeSpan.FromSeconds(deadlineSeconds) - Tick);
         Assert.Equal(0, waits.Time.DeliverDueTimers());
@@ -40,7 +40,7 @@ public sealed class SilentPeerTests
         Assert.Empty(await waits.EndAsync(silent));
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
 
-        await using var later = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var later = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         Assert.Equal(master.Position, later.Position);
     }
 
@@ -52,7 +52,7 @@ public sealed class SilentPeerTests
         var allocator = new CountingNativeAllocator();
         var waits = new HelloWaits();
         await using var master = await OpenAsync(waits, allocator);
-        await using (var first = await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+        await using (var first = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() }))
         {
             await WriteAndDeleteAsync(first, master);
         }
@@ -65,7 +65,7 @@ public sealed class SilentPeerTests
         try
         {
             await waits.ConnectAsync(master, peers);
-            await using (var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+            await using (var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() }))
             {
                 await WriteAndDeleteAsync(child, master);
 
@@ -81,7 +81,7 @@ public sealed class SilentPeerTests
             }
 
             await ConnectionProbe.NoneAsync(master);
-            await using (var later = await ReplicationNodes.OpenChildAsync(master.ListenUri!))
+            await using (var later = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() }))
             {
                 Assert.Equal(master.Position, later.Position);
             }
@@ -145,7 +145,7 @@ public sealed class SilentPeerTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OpenTimeout = openTimeout ?? ReplicationNodes.BeyondTheBound,
             SlowPeerTimeout = slowPeerTimeout ?? new LatticeDatabaseOptions().SlowPeerTimeout,
         }, new EngineTestInputs

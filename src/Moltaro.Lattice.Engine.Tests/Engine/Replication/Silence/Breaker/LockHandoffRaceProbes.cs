@@ -28,6 +28,7 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
         Action? atDecision = null;
         await using var master = await ReplicationNodes.OpenMasterAsync(MasterOptions(PieceSchema.Schema), new EngineTestInputs
         {
+            // Apart: the silence ends the old holder while the request of the other one for the lock has time left.
             ChildSilenceTime = silence,
             OperationTime = operations,
             BeforeMasterReceiveDecision = _ =>
@@ -158,11 +159,10 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
             PersistenceMode = durable ? LatticePersistenceModeEnum.Durable : LatticePersistenceModeEnum.MemoryOnly,
             PersistenceProvider = durable ? store : null,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             PeerSilenceTimeout = SilenceTimeout,
         }, new EngineTestInputs
         {
-            ChildSilenceTime = new ControlledTime(),
             OperationTime = operations,
             BeforeForwardedRegistration = reset =>
             {
@@ -206,7 +206,7 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
     }
 
     private static Task<EngineDatabase> OpenStandingStillAsync(Uri address, ControlledTime? waits = null) =>
-        ReplicationNodes.OpenChildAsync(ChildOptions(address), new EngineTestInputs { ChildSilenceTime = new ControlledTime(), PositionWaitTime = waits });
+        ReplicationNodes.OpenChildAsync(ChildOptions(address), new EngineTestInputs { Time = new StillTime(), PositionWaitTime = waits });
 
     private static async Task ExpectFinalAsync(EngineDatabase master, EngineDatabase other, ILatticeLockHandle grant, Task write, ControlledTime waits,
         int round, bool batch, bool survived)
@@ -256,13 +256,13 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
     {
         if (!batch)
         {
-            await child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1000L + round, 8));
+            await child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1000L + round, 8)).AsTask().WaitAsync(Bound);
             return;
         }
 
         using var changes = child.CreateWriteBatch();
         changes.Insert(PieceSchema.Patterned(1000L + round, 90_000));
         changes.Insert(PieceSchema.Of(1_000_000L + round, 8));
-        await changes.CommitAsync();
+        await changes.CommitAsync().AsTask().WaitAsync(Bound);
     }
 }

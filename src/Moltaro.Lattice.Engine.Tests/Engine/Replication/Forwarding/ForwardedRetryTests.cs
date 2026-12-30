@@ -38,8 +38,8 @@ public sealed class ForwardedRetryTests
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, FrozenMaster());
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
-        var result = await child.Set("Piece").DeleteAsync(42);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
+        var result = await child.Set("Piece").DeleteAsync(42).AsTask().WaitAsync(Bound);
 
         // Delete, type 1, no revision, supplied Int32 and the Int64 key.
         byte[] body = [3, 1, 0, 0, 0, 0, 6, 42, 0, 0, 0, 0, 0, 0, 0];
@@ -65,7 +65,7 @@ public sealed class ForwardedRetryTests
         var storage = new HeldPersistence();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
         {
-            SilenceTime = new ControlledTime(),
+            Time = new StillTime(),
             Persistence = storage,
         });
         var id = default(LatticeOperationId);
@@ -76,8 +76,8 @@ public sealed class ForwardedRetryTests
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             MasterUri = master.ListenUri,
             OperationSubmitting = operation => id = operation,
-        }, new EngineTestInputs { DeliveryTime = new ControlledTime() });
-        await using var other = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { DeliveryTime = new ControlledTime() });
+        }, new EngineTestInputs { Time = new StillTime() });
+        await using var other = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var first = sending.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(4, 8)).AsTask();
         Task<LatticeWriteResult> duplicate;
         try
@@ -131,7 +131,7 @@ public sealed class ForwardedRetryTests
         Assert.False(reading.IsCompleted);
         Assert.Throws<InvalidOperationException>(() => added.Changed);
         time.Advance(TimeSpan.FromMinutes(16));
-        Assert.Equal(LatticeOperationStateEnum.Expired, (await child.GetOperationStatusAsync(id)).State);
+        Assert.Equal(LatticeOperationStateEnum.Expired, (await child.GetOperationStatusAsync(id).AsTask().WaitAsync(Bound)).State);
         Assert.False(writing.IsCompleted);
         Assert.False(reading.IsCompleted);
         hold.Release();
@@ -253,7 +253,7 @@ public sealed class ForwardedRetryTests
             Assert.Equal(LatticeOperationStateEnum.Unknown, answer.State);
             await child.FollowingTask!.WaitAsync(Bound);
             Assert.Null(answer.Result);
-            Assert.Equal(LatticeOperationStateEnum.Unknown, (await child.GetOperationStatusAsync(result.OperationId)).State);
+            Assert.Equal(LatticeOperationStateEnum.Unknown, (await child.GetOperationStatusAsync(result.OperationId).AsTask().WaitAsync(Bound)).State);
         }
     }
 
@@ -276,10 +276,10 @@ public sealed class ForwardedRetryTests
             body[1 + sizeof(ulong) + sizeof(long)] ^= 1;
             return ForwardPayload.Frames(frame.Kind, frame.CorrelationId, frame.StreamSequence, body);
         });
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
         if (status)
         {
-            Assert.Equal(LatticeOperationStateEnum.Unknown, (await child.GetOperationStatusAsync(original.OperationId)).State);
+            Assert.Equal(LatticeOperationStateEnum.Unknown, (await child.GetOperationStatusAsync(original.OperationId).AsTask().WaitAsync(Bound)).State);
         }
         else
         {
@@ -297,19 +297,19 @@ public sealed class ForwardedRetryTests
         var time = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, FrozenMaster(time));
         await using var relay = FrameRelay.Start(master.ListenUri!);
-        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address);
-        var first = await child.Set("Piece").DeleteAsync(1L);
+        await using var child = await ReplicationNodes.OpenChildAsync(relay.Address, new EngineTestInputs { Time = new StillTime() });
+        var first = await child.Set("Piece").DeleteAsync(1L).AsTask().WaitAsync(Bound);
         time.Advance(TimeSpan.FromMinutes(3));
         var later = await master.Set("Piece").DeleteAsync(2L);
         await Eventually.AtAsync(child, later.Position);
-        var next = await child.Set("Piece").DeleteAsync(3L);
+        var next = await child.Set("Piece").DeleteAsync(3L).AsTask().WaitAsync(Bound);
         Assert.Equal(later.OperationId.Generation, next.OperationId.Generation);
         Assert.True(next.OperationId.Generation > first.OperationId.Generation);
         Assert.Equal(2, relay.FromChild.Count(frame => frame.Kind == FrameKindEnum.WriteRequest));
     }
 
     private static EngineTestInputs FrozenMaster(ControlledTime? time = null) =>
-        new() { SilenceTime = new ControlledTime(), OperationTime = time ?? new ControlledTime() };
+        new() { OperationTime = time ?? new ControlledTime() };
 
     // Expire the original call while a validated reply is still on its way
     // to the decision. Releasing it must not change the observed outcome.

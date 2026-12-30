@@ -18,7 +18,7 @@ public sealed class LateProgressProbes
         var time = new ControlledTime();
         await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: new ControlledTime());
         var pieces = master.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, 4));
+        await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         var late = provider.CommitProgress!;
 
         var held = new SilentCall();
@@ -37,7 +37,7 @@ public sealed class LateProgressProbes
         var provider = new ControlledProvider();
         var time = new ControlledTime();
         await using var master = await OpenAsync(provider, time, ids.Add, attempt: Attempt, leadership: new ControlledTime());
-        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4));
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
         var late = provider.CommitProgress!;
 
         var held = new SilentCall();

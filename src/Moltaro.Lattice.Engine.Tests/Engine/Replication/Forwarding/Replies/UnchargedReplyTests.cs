@@ -60,7 +60,7 @@ public sealed class UnchargedReplyTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             SlowPeerTimeout = ReplyNodes.SlowPeerTimeout,
             // A limit that a held array can fill (LoadRoom).
             MemoryLimit = 16L * InstanceBudget.Segment,
@@ -79,7 +79,7 @@ public sealed class UnchargedReplyTests
         });
         var holders = master.Set("Holder");
         await holders.InsertAsync(new LatticeRecord(holders.EntityType) { ["Id"] = 1L, ["Lines"] = new Dictionary<string, string>() });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { Time = new StillTime() });
         var taken = Volatile.Read(ref accepted);
         using var left = LoadRoom.Leave(master, MemoryBudget.ArrayBytes<UpdateCommand>(Commands));
         Volatile.Write(ref holding, 1);

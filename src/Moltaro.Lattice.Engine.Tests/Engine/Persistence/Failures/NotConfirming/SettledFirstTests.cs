@@ -11,6 +11,9 @@ public sealed class SettledFirstTests
     // Not due before the first window has ended, and due before the second one does.
     private static readonly TimeSpan Interval = 1.5 * StoreWithStandby.Recovery;
 
+    // What the check of the leadership, armed at the open, still has when the first window has ended.
+    private static readonly TimeSpan LeftAfterAWindow = Interval - StoreWithStandby.Recovery;
+
     private static readonly TimeSpan Retention = new LatticeDatabaseOptions().OperationRetention;
 
     private readonly StoreWithStandby _store = new();
@@ -25,7 +28,7 @@ public sealed class SettledFirstTests
     {
         await using var master = await _store.OpenAsync(interval: Interval);
         var pieces = master.Set<PieceSchema.Piece>();
-        var stored = await pieces.InsertAsync(PieceSchema.Of(1, 8));
+        var stored = await pieces.InsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
         _store.LoseStandby();
         var id = await _store.TellAsync(master, pieces.InsertAsync(PieceSchema.Of(refused ? 1 : 2, 4)).AsTask());
         var calls = _store.Provider.Calls.Count;
@@ -34,8 +37,7 @@ public sealed class SettledFirstTests
         var waits = _store.TurnWaits;
         _store.Time.Advance(Retention + (3 * WriteCoordinator.GenerationDuration));
         _store.Time.DeliverDueTimers();
-        _store.Leadership.Advance(Interval - StoreWithStandby.Recovery);
-        _store.Leadership.DeliverDueTimers();
+        await _store.Leadership.AdvanceOnceArmedAsync(LeftAfterAWindow, LeftAfterAWindow);
         var status = master.GetOperationStatusAsync(stored.OperationId).AsTask();
         await Eventually.HoldsAsync(() => _store.TurnWaits >= waits + 4, () => $"Of four, {_store.TurnWaits - waits} wait for the told group.");
         await _store.PassWindowsAsync(master, windows);
@@ -116,8 +118,7 @@ public sealed class SettledFirstTests
         if (!told)
         {
             // Nothing but the check of the leadership goes to the store now.
-            _store.Leadership.Advance(Interval);
-            _store.Leadership.DeliverDueTimers();
+            await _store.Leadership.AdvanceOnceArmedAsync(LeftAfterAWindow, Interval);
         }
 
         await _store.DriveAsync(() => child.Forwarder.Generation > before, "The child was not told of a new generation.");
@@ -201,7 +202,7 @@ public sealed class SettledFirstTests
 
         var again = await _store.DriveToResultAsync(child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 4)).AsTask());
         Assert.NotEqual(id, again.OperationId);
-        await child.WaitForPositionAsync(again.Position, Bound);
+        await child.WaitForPositionAsync(again.Position, Bound).AsTask().WaitAsync(Bound);
         await ExpectAsync(stored + 1, name: 4);
         Assert.Contains("never executed", refused.Message, StringComparison.Ordinal);
         Assert.Contains("again as a new write", refused.Message, StringComparison.Ordinal);
@@ -211,7 +212,7 @@ public sealed class SettledFirstTests
         {
             Assert.Equal(writes, _store.Provider.Journal.Count);
             Expect("master", master, writes, name);
-            await child.WaitForPositionAsync(master.Position, Bound);
+            await child.WaitForPositionAsync(master.Position, Bound).AsTask().WaitAsync(Bound);
             Expect("child", child, writes, name);
         }
 

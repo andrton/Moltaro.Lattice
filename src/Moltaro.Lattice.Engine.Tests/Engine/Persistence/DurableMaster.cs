@@ -31,6 +31,8 @@ internal static class DurableMaster
             OperationTime = time,
             DeliveryTime = time,
             PositionWaitTime = time,
+
+            // Apart: the time of a write passes while no check of the leadership comes due, and the other way round.
             LeadershipTime = leadership,
             WaitingForTurn = waitingForTurn,
             DisableBackgroundMaintenance = true,

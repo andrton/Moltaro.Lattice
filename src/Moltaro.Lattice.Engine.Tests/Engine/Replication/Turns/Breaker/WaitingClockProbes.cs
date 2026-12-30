@@ -76,7 +76,7 @@ public sealed class WaitingClockProbes
     {
         var childTime = new ControlledTime();
         using var replies = new HeldReplies();
-        await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { BeforeMasterSend = replies.WaitAsync });
+        await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs { Time = new StillTime(), BeforeMasterSend = replies.WaitAsync });
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
         var ahead = await HoldTheLineAsync(master, replies, count: 2);
 
@@ -84,7 +84,7 @@ public sealed class WaitingClockProbes
         {
             await using var child = TurnChild.Start(master, new EngineTestInputs { DeliveryTime = childTime }, OpenTimeout);
             await TurnMaster.WaitingAsync(master, 2);
-            await MasterSilence.AwaitReceiveAsync(childTime);
+            await Eventually.HoldsAsync(() => childTime.HasTimerDueIn(OpenTimeout), "The child does not wait for what its master sends first.");
 
             childTime.Advance(OpenTimeout);
             var arms = childTime.ArmCount;
@@ -94,8 +94,7 @@ public sealed class WaitingClockProbes
             childTime.DeliverDueTimers();
             Assert.Equal(LatticeDatabaseStateEnum.Connecting, child.Child.State);
 
-            childTime.Advance(OpenTimeout - Tick);
-            childTime.DeliverDueTimers();
+            await childTime.AdvanceOnceArmedAsync(OpenTimeout, OpenTimeout - Tick);
             Assert.Equal(LatticeDatabaseStateEnum.Connecting, child.Child.State);
 
             childTime.Advance(Tick);

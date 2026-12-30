@@ -17,11 +17,7 @@ public sealed class ReadProgressProbes
     public async Task A_receive_timer_that_wakes_with_less_than_a_millisecond_left_loses_the_master_not_before_the_deadline_and_within_a_millisecond_after(long ticksLeft)
     {
         var time = new ControlledTime();
-        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
-        {
-            SilenceTime = new ControlledTime(),
-            DeliveryTime = new ControlledTime(),
-        });
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
 
         // Behind a link the child stays without its master.
         await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync);
@@ -48,11 +44,7 @@ public sealed class ReadProgressProbes
     public async Task No_timer_of_the_reading_is_left_once_the_master_closes_the_link()
     {
         var time = new ControlledTime();
-        var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs
-        {
-            SilenceTime = new ControlledTime(),
-            DeliveryTime = new ControlledTime(),
-        });
+        var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, new EngineTestInputs { SilenceTime = time });
         await AwaitReceiveAsync(time);
 

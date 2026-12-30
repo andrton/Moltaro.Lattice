@@ -83,7 +83,7 @@ internal sealed class CollectionShrinkPair(
         }
         catch
         {
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(Bound);
             throw;
         }
     }
@@ -122,7 +122,7 @@ internal sealed class CollectionShrinkPair(
 
     public async Task FollowAsync(LatticePosition position)
     {
-        await child.WaitForPositionAsync(position, Bound);
+        await child.WaitForPositionAsync(position, Bound).AsTask().WaitAsync(Bound);
         Assert.Equal(position, master.Position);
         Assert.Equal(position, child.Position);
     }
@@ -197,11 +197,11 @@ internal sealed class CollectionShrinkPair(
     {
         try
         {
-            await child.DisposeAsync();
+            await child.DisposeAsync().AsTask().WaitAsync(Bound);
         }
         finally
         {
-            await master.DisposeAsync();
+            await master.DisposeAsync().AsTask().WaitAsync(Bound);
         }
 
         childAllocator.ExpectEverythingReturned();

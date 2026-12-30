@@ -33,7 +33,7 @@ public sealed class LostTransactionProbes
     public async Task A_transaction_lost_midway_leaves_its_child_at_rest_with_no_piece_and_a_reloaded_child_receives_the_next_whole(
         int mebibytes, bool keptPieces)
     {
-        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true);
+        await using var master = await OpenAsync(64L * Segment, new CountingNativeAllocator(), listen: true, delivery: new StillTime());
         await using var link = StoppingLink.Start(master.ListenUri!);
         var allocator = new CountingNativeAllocator();
         var delivery = new ControlledTime();
@@ -67,7 +67,7 @@ public sealed class LostTransactionProbes
         Assert.Equal(0, Collect(_pieces));
 
         await using var reloaded = await ReplicationNodes.OpenChildAsync(master.ListenUri!,
-            new EngineTestInputs { Allocator = new CountingNativeAllocator(), DisableBackgroundMaintenance = true });
+            new EngineTestInputs { Time = new StillTime(), Allocator = new CountingNativeAllocator(), DisableBackgroundMaintenance = true });
         ExpectSame(lost, reloaded);
         await InsertAsync(master, reloaded, (mebibytes * Mebibyte) + 1);
         Assert.Equal(PiecesOf((mebibytes * Mebibyte) + 1), reloaded.Follower!.Assembler.Large.Pieces.Count);
@@ -87,7 +87,7 @@ public sealed class LostTransactionProbes
     {
         var piece = PieceSchema.Patterned(++_ids, data);
         var written = await master.Set<PieceSchema.Piece>().InsertAsync(piece).AsTask().WaitAsync(Bound);
-        await child.WaitForPositionAsync(written.Position, Bound);
+        await child.WaitForPositionAsync(written.Position, Bound).AsTask().WaitAsync(Bound);
         ExpectSame(piece, child);
     }
 

@@ -9,5 +9,7 @@
       <_Parameter1>typeof(Moltaro.Lattice.TestSupport.Diagnostics.PoolWatch)</_Parameter1>
       <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
     </AssemblyAttribute>
+    <!-- A test that fails says how the clocks it made stood. -->
+    <AssemblyAttribute Include="Moltaro.Lattice.TestSupport.Diagnostics.TestClocksAttribute" />
   </ItemGroup>
 </Project>

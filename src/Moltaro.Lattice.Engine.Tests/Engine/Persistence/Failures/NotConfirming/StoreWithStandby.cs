@@ -131,7 +131,7 @@ internal sealed class StoreWithStandby
             DatabaseName = TestOptions.DatabaseName,
             Schema = schema ?? PieceSchema.Schema,
             PersistenceProvider = Provider,
-            ListenUri = listens ? MasterAndChild.Loopback : null,
+            ListenUri = listens ? LoopbackAddresses.NextListenUri() : null,
             OpenTimeout = Bound,
             OperationSubmitting = _ids.Enqueue,
             OperationAdmissionTimeout = admission ?? new LatticeDatabaseOptions().OperationAdmissionTimeout,
@@ -171,7 +171,7 @@ internal sealed class StoreWithStandby
             SlowPeerTimeout = slowPeer ?? ReplicationNodes.BeyondTheBound,
             SynchronizationTimeout = Bound,
             OperationSubmitting = _ids.Enqueue,
-        }, new EngineTestInputs { DeliveryTime = delivery, OperationTime = operations });
+        }, new EngineTestInputs { Time = new StillTime(), DeliveryTime = delivery, OperationTime = operations });
 
     // Waits until the store answered once more that it does not confirm: the group in question was sent, and what is
     // written from now on waits behind it.

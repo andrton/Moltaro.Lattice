@@ -32,7 +32,7 @@ public sealed class RefusedCheckpointTests
         var pieces = master.Set<PieceSchema.Piece>();
         for (var id = 1; id <= 3; id++)
         {
-            await pieces.InsertAsync(PieceSchema.Of(id, 4));
+            await pieces.InsertAsync(PieceSchema.Of(id, 4)).AsTask().WaitAsync(Bound);
         }
 
         await Eventually.HoldsAsync(() => time.ArmedTimers == 1, "The worker did not wait for the age of the changes.");
@@ -41,7 +41,7 @@ public sealed class RefusedCheckpointTests
         using (LeaveAbout(master, RoomRefusing(refused), out _))
         {
             var held = master.Budget.Charged;
-            var refusal = await Assert.ThrowsAsync<BudgetRefusedException>(() => master.CheckpointAsync());
+            var refusal = await Assert.ThrowsAsync<BudgetRefusedException>(() => master.CheckpointAsync().WaitAsync(Bound));
             Assert.Equal(LatticeLimitEnum.Memory, refusal.Limit);
             Assert.Equal(held, master.Budget.Charged);
         }
@@ -69,17 +69,17 @@ public sealed class RefusedCheckpointTests
             var pieces = master.Set<PieceSchema.Piece>();
             for (var id = 1; id <= 3; id++)
             {
-                await pieces.InsertAsync(PieceSchema.Of(id, 4));
+                await pieces.InsertAsync(PieceSchema.Of(id, 4)).AsTask().WaitAsync(Bound);
             }
 
             using (LeaveAbout(master, RoomRefusing(refused), out _))
             {
-                await Assert.ThrowsAsync<BudgetRefusedException>(() => master.CheckpointAsync());
+                await Assert.ThrowsAsync<BudgetRefusedException>(() => master.CheckpointAsync().WaitAsync(Bound));
             }
 
-            await pieces.DeleteAsync(1L);
-            await pieces.InsertAsync(PieceSchema.Of(4, 5));
-            var saved = await master.CheckpointAsync();
+            await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound);
+            await pieces.InsertAsync(PieceSchema.Of(4, 5)).AsTask().WaitAsync(Bound);
+            var saved = await master.CheckpointAsync().WaitAsync(Bound);
             Assert.Equal(master.Position.Sequence, saved.Position);
             Assert.Equal(saved.Position, provider.Head.BaseSequence);
         }

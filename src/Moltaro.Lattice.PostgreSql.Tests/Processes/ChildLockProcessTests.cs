@@ -16,7 +16,7 @@ public sealed class ChildLockProcessTests
             DatabaseName = TestOptions.DatabaseName,
             Schema = DurableSchema.Compile(),
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
         });
         var address = master.ListenUri!.ToString();
         await using var owner = new Node("lock-owner", store: address);

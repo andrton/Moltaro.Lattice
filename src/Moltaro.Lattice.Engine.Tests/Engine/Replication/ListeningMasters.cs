@@ -26,7 +26,6 @@ internal static class ListeningMasters
     // It is read when the open has failed, and what cannot be read is said in its place: the failure stays the one told.
     public static async Task<string> DescribeAsync(Uri address)
     {
-        // The system can have given the port of a closed one to anybody since.
         if (!Masters.TryGetValue(address, out var known) || !known.TryGetTarget(out var master) || master.State == LatticeDatabaseStateEnum.Closed)
         {
             return $"No master the tests know listens at {address}: a relay stands between the two, the test opened its master in a way of its own, or its master has closed.";
