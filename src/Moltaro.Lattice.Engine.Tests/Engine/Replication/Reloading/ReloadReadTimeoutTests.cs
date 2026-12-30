@@ -381,8 +381,8 @@ public sealed class ReloadReadTimeoutTests
     }
 
     // Begins the reads on the pool and returns once so many of them hold a thread of it. As many as the least number of its
-    // threads (SetMinThreads) begin without a wait for an earlier read to block; one more begins for each that has blocked.
-    // Runs on a thread of the test's own, since the pool may have none left for its looks.
+    // threads (SetMinThreads) begin without a wait for an earlier read to block; one more begins for each that the pool knows
+    // to be blocked, up to its largest number. Runs on a thread of the test's own: the pool may have none left for its looks.
     private static Task<long[]>[] HoldThePool(EntryReads reads, int count, int threads)
     {
         var waiting = Enumerable.Range(0, count).Select(_ => ReadingThread.Run(() => reads.Read("get by class"), TaskCreationOptions.None)).ToArray();
