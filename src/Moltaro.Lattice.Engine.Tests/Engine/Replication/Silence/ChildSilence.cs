@@ -27,7 +27,7 @@ internal static class ChildSilence
         DatabaseName = TestOptions.DatabaseName,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         Schema = schema,
-        ListenUri = MasterAndChild.Loopback,
+        ListenUri = LoopbackAddresses.NextListenUri(),
         MemoryLimit = memoryLimit,
         PeerSilenceTimeout = timeout ?? SilenceTimeout,
     };

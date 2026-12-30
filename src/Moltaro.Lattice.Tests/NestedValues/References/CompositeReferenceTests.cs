@@ -16,7 +16,7 @@ public sealed class CompositeReferenceTests
     [InlineData("Utf16", "Dictionary")]
     public async Task A_reference_remains_a_standalone_key_when_its_target_is_absent_deleted_or_recreated(string encoding, string storage)
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, Parcel.Schema(encoding, storage));
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), Parcel.Schema(encoding, storage));
         var parcels = master.Set<Parcel>();
         var places = master.Set("Place");
         var target = new LatticeRecord(places.EntityType)
@@ -125,7 +125,7 @@ public sealed class CompositeReferenceTests
     [Fact]
     public async Task Collection_comparers_and_commands_use_each_target_field_and_keep_the_original_key_spelling()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, Parcel.Schema());
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), Parcel.Schema());
         var parcels = master.Set<Parcel>();
         var first = Place();
         var alias = Alias();

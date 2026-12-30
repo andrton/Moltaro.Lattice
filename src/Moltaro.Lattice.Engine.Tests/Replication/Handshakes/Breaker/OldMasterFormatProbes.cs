@@ -1,9 +1,9 @@
 using System.Buffers;
-using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Handshakes.Breaker;
 
@@ -16,9 +16,9 @@ public sealed class OldMasterFormatProbes
     [Fact]
     public async Task Child_refuses_a_master_that_replies_with_the_wire_format_9_and_its_open_fails_naming_it()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
         listener.Start();
-        var address = new Uri($"lattice://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}");
+        var address = new Uri($"lattice://{listener.LocalEndpoint}");
         var child = EngineDatabase.Create(ReplicationNodes.ChildOptions(address), new EngineTestInputs());
 
         await using (child)

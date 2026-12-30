@@ -303,7 +303,7 @@ public sealed class WriteBatchTests
     [Fact]
     public async Task Batch_through_a_child_is_on_that_child_when_it_completes()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
 
         var batch = child.CreateWriteBatch();

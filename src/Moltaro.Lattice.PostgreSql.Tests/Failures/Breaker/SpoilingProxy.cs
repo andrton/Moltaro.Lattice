@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
@@ -13,7 +14,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
 // error of the proxy that is not the loss of a peer ends the connection it met and fails DisposeAsync.
 internal sealed class SpoilingProxy : IAsyncDisposable
 {
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly TcpListener _listener = new(LoopbackAddresses.Next(), 0);
     private readonly CancellationTokenSource _stopping = new();
     private readonly List<TcpClient> _clients = [];
     private readonly List<Task> _forwarding = [];
@@ -30,8 +31,9 @@ internal sealed class SpoilingProxy : IAsyncDisposable
         _host = settings.Host!;
         _port = settings.Port;
         _listener.Start();
-        settings.Host = "127.0.0.1";
-        settings.Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        var address = (IPEndPoint)_listener.LocalEndpoint;
+        settings.Host = address.Address.ToString();
+        settings.Port = address.Port;
         settings.SslMode = SslMode.Disable;
         settings.GssEncryptionMode = GssEncryptionMode.Disable;
         ConnectionString = settings.ConnectionString;

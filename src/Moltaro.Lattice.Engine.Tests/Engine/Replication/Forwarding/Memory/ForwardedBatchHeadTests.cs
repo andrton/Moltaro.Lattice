@@ -155,7 +155,7 @@ public sealed class ForwardedBatchHeadTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = MarkedRoot.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             MemoryLimit = limit,
         }, new EngineTestInputs
         {

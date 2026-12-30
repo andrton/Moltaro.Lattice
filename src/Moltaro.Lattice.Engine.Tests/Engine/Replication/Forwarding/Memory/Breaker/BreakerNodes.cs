@@ -61,7 +61,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
                 DatabaseName = TestOptions.DatabaseName,
                 Schema = schema ?? PieceSchema.Schema,
                 PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-                ListenUri = MasterAndChild.Loopback,
+                ListenUri = LoopbackAddresses.NextListenUri(),
                 MemoryLimit = limit,
             }, new EngineTestInputs
             {

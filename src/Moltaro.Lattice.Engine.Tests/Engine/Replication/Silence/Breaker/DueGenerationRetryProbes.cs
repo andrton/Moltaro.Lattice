@@ -218,10 +218,10 @@ public sealed class DueGenerationRetryProbes
                     DatabaseName = TestOptions.DatabaseName,
                     PersistenceProvider = new ControlledProvider(),
                     Schema = PieceSchema.Schema,
-                    ListenUri = MasterAndChild.Loopback,
+                    ListenUri = LoopbackAddresses.NextListenUri(),
                     OpenTimeout = Bound,
                 }
-                : ReplicationNodes.MasterOptions(PieceSchema.Schema, MasterAndChild.Loopback);
+                : ReplicationNodes.MasterOptions(PieceSchema.Schema, LoopbackAddresses.NextListenUri());
             var nodes = new IdleNodes(EngineDatabase.Create(options, new EngineTestInputs
             {
                 OperationTime = operation,

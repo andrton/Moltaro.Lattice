@@ -25,7 +25,7 @@ public sealed class DurableWriteTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OperationSubmitting = id => submittedId = id,
         }, new EngineTestInputs());
         await master.OpenAsync();

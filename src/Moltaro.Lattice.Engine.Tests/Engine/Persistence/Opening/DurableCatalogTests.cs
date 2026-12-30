@@ -22,7 +22,7 @@ public sealed class DurableCatalogTests
         {
             DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = new ControlledProvider { Saved = saved },
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
         }, new EngineTestInputs());
         await master.OpenAsync();
 

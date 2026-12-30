@@ -30,7 +30,7 @@ public sealed class IdleRotationTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OpenTimeout = Bound,
             LeadershipCheckInterval = CheckInterval,
         }, new EngineTestInputs

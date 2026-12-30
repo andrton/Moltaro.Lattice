@@ -156,7 +156,7 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
             PersistenceMode = durable ? LatticePersistenceModeEnum.Durable : LatticePersistenceModeEnum.MemoryOnly,
             PersistenceProvider = durable ? store : null,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             PeerSilenceTimeout = SilenceTimeout,
         }, new EngineTestInputs
         {

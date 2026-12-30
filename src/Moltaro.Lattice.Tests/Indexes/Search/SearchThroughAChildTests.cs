@@ -14,7 +14,7 @@ public sealed class SearchThroughAChildTests
     [Fact]
     public async Task Search_on_a_child_right_after_its_open_finds_what_the_master_finds()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, MemberSchema.Schema);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), MemberSchema.Schema);
         var members = master.Set<Member>();
 
         for (var id = 1L; id <= 500; id++)
@@ -37,7 +37,7 @@ public sealed class SearchThroughAChildTests
     [Fact]
     public async Task Search_on_a_child_finds_what_the_master_finds_after_its_writes_and_an_old_key_nothing()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, MemberSchema.Schema);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), MemberSchema.Schema);
         var members = master.Set<Member>();
         var records = master.Set("Member");
 

@@ -106,7 +106,7 @@ public sealed class HelloDeadlineTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OpenTimeout = ReplicationNodes.BeyondTheBound,
         }, new EngineTestInputs
         {

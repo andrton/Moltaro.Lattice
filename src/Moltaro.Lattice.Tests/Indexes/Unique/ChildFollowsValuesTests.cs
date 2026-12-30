@@ -14,7 +14,7 @@ public sealed class ChildFollowsValuesTests
     [Fact]
     public async Task Child_loads_and_follows_keys_with_a_null_part_held_by_several_roots_and_a_complete_key_that_changes_owner()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, UniqueSchemas.Slots);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), UniqueSchemas.Slots);
         var slots = master.Set("Slot");
 
         for (var id = 1L; id <= 3; id++)
@@ -55,7 +55,7 @@ public sealed class ChildFollowsValuesTests
     [Fact]
     public async Task Child_follows_a_value_kept_in_another_case_given_up_taken_deleted_and_taken_again()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, UniqueSchemas.Profiles);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), UniqueSchemas.Profiles);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var profiles = master.Set("Profile");
         var copies = child.Set("Profile");

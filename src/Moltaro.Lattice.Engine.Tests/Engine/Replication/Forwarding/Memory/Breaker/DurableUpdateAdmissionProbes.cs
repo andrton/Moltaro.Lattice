@@ -35,7 +35,7 @@ public sealed class DurableUpdateAdmissionProbes
             DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             MemoryLimit = ForwardingNodes.Limit,
         }, new EngineTestInputs
         {

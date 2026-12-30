@@ -15,7 +15,7 @@ public sealed class OpeningContextTests
     public async Task A_ready_master_releases_the_value_of_the_opening_request(bool listen, bool suppressFlow)
     {
         using var source = new CancellationTokenSource();
-        await using var master = Master(listen ? MasterAndChild.Loopback : null);
+        await using var master = Master(listen ? LoopbackAddresses.NextListenUri() : null);
 
         var request = await OpenInRequestAsync(master, suppressFlow, null, source.Token);
 
@@ -30,7 +30,7 @@ public sealed class OpeningContextTests
     {
         using var masterSource = new CancellationTokenSource();
         using var childSource = new CancellationTokenSource();
-        await using var master = Master(MasterAndChild.Loopback);
+        await using var master = Master(LoopbackAddresses.NextListenUri());
         var masterRequest = await OpenInRequestAsync(master, suppressFlow, null, masterSource.Token);
         Assert.InRange(master.ListenUri!.Port, 1, 65535);
         await using var child = Child(master.ListenUri);
@@ -78,7 +78,7 @@ public sealed class OpeningContextTests
     public async Task A_master_can_close_immediately_after_listening_and_release_the_opening_request()
     {
         using var source = new CancellationTokenSource();
-        await using var master = Master(MasterAndChild.Loopback);
+        await using var master = Master(LoopbackAddresses.NextListenUri());
         var request = await OpenInRequestAsync(master, false, null, source.Token);
 
         await master.CloseAsync().AsTask().WaitAsync(Bound);
@@ -108,7 +108,7 @@ public sealed class OpeningContextTests
     public async Task A_pre_cancelled_open_returns_its_token_closes_the_master_and_releases_the_request()
     {
         using var source = new CancellationTokenSource();
-        await using var master = Master(MasterAndChild.Loopback);
+        await using var master = Master(LoopbackAddresses.NextListenUri());
         await source.CancelAsync().WaitAsync(Bound);
 
         var request = await OpenInRequestAsync(master, false, async opening =>

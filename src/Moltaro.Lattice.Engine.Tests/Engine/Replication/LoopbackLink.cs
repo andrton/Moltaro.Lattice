@@ -13,8 +13,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 // gives another. Cut ends both connections with a reset, as the network does when the process of a peer
 // is gone. A child that ends its connection in order has closed, and the link ends its side toward the
 // master in order as well; when a side ends otherwise, the link resets the other. The link passes one
-// connection, resets every later one and keeps its port until it ends: a freed port can go to any
-// listener, which a child retrying it would then reach. So a child behind it that loses its master stays
+// connection and resets every later one until it ends, so a child behind it that loses its master stays
 // without it. Every wait is bounded, and DisposeAsync ends everything the link runs. The output of a test
 // says which error of a socket ended a copy, since the nodes report only that a connection was lost.
 internal sealed class LoopbackLink : IAsyncDisposable
@@ -69,7 +68,7 @@ internal sealed class LoopbackLink : IAsyncDisposable
 
         try
         {
-            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener = new TcpListener(LoopbackAddresses.Next(), 0);
 
             // Set on the listening socket, so that the accepted one has it from its first segment.
             _listener.Server.ReceiveBufferSize = ReceiveBuffer;
@@ -80,7 +79,7 @@ internal sealed class LoopbackLink : IAsyncDisposable
             throw new InvalidOperationException($"The link cannot listen on the loopback interface: {exception.Message} {ListenFailure.Describe(exception)}", exception);
         }
 
-        Address = new Uri($"lattice://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}");
+        Address = new Uri($"lattice://{_listener.LocalEndpoint}");
         _run = RunAsync();
     }
 

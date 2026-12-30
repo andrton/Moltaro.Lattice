@@ -43,7 +43,7 @@ internal sealed class IdentityApp : IAsyncDisposable
             PersistenceProvider = provider,
             Schema = schema ?? AppSchema.Compiled,
             ReadMemoryLimit = readMemoryLimit,
-            ListenUri = storesOn == StoresOnEnum.Child ? MasterAndChild.Loopback : null,
+            ListenUri = storesOn == StoresOnEnum.Child ? LoopbackAddresses.NextListenUri() : null,
         });
         await ListenFailure.ExplainAsync(master.OpenAsync().AsTask());
 

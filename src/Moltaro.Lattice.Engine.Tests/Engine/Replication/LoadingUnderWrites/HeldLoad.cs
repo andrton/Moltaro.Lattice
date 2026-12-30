@@ -52,7 +52,7 @@ internal sealed class HeldLoad : IAsyncDisposable
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
         }, inputs ?? new EngineTestInputs());
 

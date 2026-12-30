@@ -27,7 +27,7 @@ public sealed class WritesAtTheCloseOfAMasterTests
     {
         for (var round = 0; round < Rounds; round++)
         {
-            var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+            var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
             await using var child = await TestData.OpenChildAsync(master.ListenUri!);
             var users = child.Users();
             var writes = Enumerable.Range(1, Writes).Select(id => users.InsertAsync(new User { Id = id, Name = $"user {id}" }).AsTask()).ToList();

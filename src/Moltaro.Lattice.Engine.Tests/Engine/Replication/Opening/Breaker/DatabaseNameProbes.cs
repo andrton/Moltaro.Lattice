@@ -18,8 +18,7 @@ public sealed class DatabaseNameProbes
 
     private const int Rounds = 5;
 
-    // The name of the children of a flood, which no master of any test has: a child that dials billing's address after
-    // billing has freed its port is refused by any master another test opens there, as it is by billing.
+    // The name of the children of a flood, which no master of these probes has.
     private const string Strangers = "strangers";
 
     // Many children of another name connect at once, again and again, while the one turn of the master is held: each
@@ -31,9 +30,7 @@ public sealed class DatabaseNameProbes
     [Fact]
     public async Task A_flood_of_children_of_another_name_leaves_nothing_on_a_master_whose_turn_is_held()
     {
-        // Apart from 127.0.0.1 (ReplicationNodes.SeparateLoopback): the last flood dials this address after billing has
-        // freed its port, where no listener of another test or process is.
-        await using var billing = await OpenMasterAsync(DatabaseNames.Other, ReplicationNodes.SeparateLoopback());
+        await using var billing = await OpenMasterAsync(DatabaseNames.Other);
         await Pieces.InsertBeyondALinkAsync(billing);
         var baseline = Held(billing);
         var link = HeldLink.Start(billing.ListenUri!);
@@ -82,7 +79,7 @@ public sealed class DatabaseNameProbes
     [Fact]
     public async Task A_child_of_a_flood_that_reaches_a_master_of_another_test_at_the_freed_port_is_refused()
     {
-        var billing = await OpenMasterAsync(DatabaseNames.Other, ReplicationNodes.SeparateLoopback());
+        var billing = await OpenMasterAsync(DatabaseNames.Other);
         var address = billing.ListenUri!;
         await billing.DisposeAsync();
 
@@ -159,7 +156,7 @@ public sealed class DatabaseNameProbes
         var hello = await ForeignHelloAsync(billing);
         var before = Held(billing);
         using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback, billing.ListenUri!.Port)).WaitAsync(Bound);
+        await socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(billing.ListenUri!.Host), billing.ListenUri.Port)).WaitAsync(Bound);
 
         await socket.SendAsync(hello.Bytes).WaitAsync(Bound);
         socket.Shutdown(SocketShutdown.Send);
@@ -184,8 +181,7 @@ public sealed class DatabaseNameProbes
     [InlineData(false)]
     public async Task A_child_that_reaches_another_master_at_its_address_after_a_retry_is_refused_and_loads_nothing(bool waitedForATurn)
     {
-        var host = ReplicationNodes.SeparateLoopback().Host;
-        var address = new Uri($"lattice://{host}:{FreePort(host)}");
+        var address = FreeAddress();
         EngineDatabase? orders = null;
         HeldLink? link = null;
         EngineDatabase? holder = null;
@@ -289,13 +285,12 @@ public sealed class DatabaseNameProbes
         return (failure.Error, child.State);
     }
 
-    // A port free at the host now, a loopback address apart from 127.0.0.1 (ReplicationNodes.SeparateLoopback), so that a
-    // socket of another test at 127.0.0.1 does not take it between the close of one master and the listen of the next.
-    private static int FreePort(string host)
+    // An address with its port at which nothing listens yet.
+    private static Uri FreeAddress()
     {
-        using var probe = new TcpListener(IPAddress.Parse(host), 0);
+        using var probe = new TcpListener(LoopbackAddresses.Next(), 0);
         probe.Start();
-        return ((IPEndPoint)probe.LocalEndpoint).Port;
+        return new Uri($"lattice://{probe.LocalEndpoint}");
     }
 
     private static async Task<EngineDatabase> OpenMasterAsync(string databaseName, Uri? listenUri = null)
@@ -305,7 +300,7 @@ public sealed class DatabaseNameProbes
             DatabaseName = databaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
-            ListenUri = listenUri ?? MasterAndChild.Loopback,
+            ListenUri = listenUri ?? LoopbackAddresses.NextListenUri(),
             ConcurrentChildLoadLimit = 1,
             OpenTimeout = ReplicationNodes.BeyondTheBound,
             SlowPeerTimeout = ReplicationNodes.BeyondTheBound,

@@ -93,7 +93,7 @@ internal sealed class ReloadingNodes : ReturningNodes
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = _setup.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             PendingDeliveryByteLimit = KeptForAChild,
             SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
         }, new EngineTestInputs { OperationTime = _setup.MasterTime, BeforeMasterSend = (bytes, _) => WriteDuringTheLoadAsync(master, bytes) });

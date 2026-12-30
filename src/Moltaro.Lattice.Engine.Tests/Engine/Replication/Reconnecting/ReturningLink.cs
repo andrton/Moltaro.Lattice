@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 using static Moltaro.Lattice.TestSupport.Replication.ConnectionEnds;
 
@@ -9,7 +10,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 // A loopback link between one child and its master over which the child can come back, where LoopbackLink passes one
 // connection. Each connection it accepts is an attempt of the child. It is reset at once while the link refuses, and
 // otherwise passed to the master the link leads to then (LinkPass), frame by frame, through the functions a test gives.
-// The link keeps its port until it ends, so an attempt reaches the test and no other listener.
+// The link listens until it ends, so the test sees every attempt.
 internal sealed class ReturningLink : IAsyncDisposable
 {
     // Guards the passes, the runs and the master, which the accepting task and the test reach.
@@ -34,10 +35,10 @@ internal sealed class ReturningLink : IAsyncDisposable
     private ReturningLink(Uri masterUri)
     {
         _master = EndPointOf(masterUri);
-        _listener = new TcpListener(IPAddress.Loopback, 0);
+        _listener = new TcpListener(LoopbackAddresses.Next(), 0);
         _listener.Server.ReceiveBufferSize = LoopbackLink.ReceiveBuffer;
         _listener.Start();
-        Address = new Uri($"lattice://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}");
+        Address = new Uri($"lattice://{_listener.LocalEndpoint}");
         _accepting = AcceptAsync();
     }
 

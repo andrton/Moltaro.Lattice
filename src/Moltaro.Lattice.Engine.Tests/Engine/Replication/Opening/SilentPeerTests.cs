@@ -145,7 +145,7 @@ public sealed class SilentPeerTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OpenTimeout = openTimeout ?? ReplicationNodes.BeyondTheBound,
             SlowPeerTimeout = slowPeerTimeout ?? new LatticeDatabaseOptions().SlowPeerTimeout,
         }, new EngineTestInputs

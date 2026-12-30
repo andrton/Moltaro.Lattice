@@ -22,7 +22,7 @@ public sealed class FrozenChildTests
             DatabaseName = TestOptions.DatabaseName,
             Schema = DurableSchema.Compile(),
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             PeerSilenceTimeout = SilenceTimeout,
         });
         await using var frozen = new Node("lock-watcher", store: master.ListenUri!.ToString());

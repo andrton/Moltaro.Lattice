@@ -1,4 +1,3 @@
-using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
@@ -33,9 +32,9 @@ public sealed class FailureCaptureTests
     [Fact]
     public async Task Master_a_test_cannot_open_because_the_system_refused_its_socket_says_what_the_system_had_left()
     {
-        using var other = new TcpListener(IPAddress.Loopback, 0);
+        using var other = new TcpListener(LoopbackAddresses.Next(), 0);
         other.Start();
-        var address = new Uri($"lattice://127.0.0.1:{((IPEndPoint)other.LocalEndpoint).Port}");
+        var address = new Uri($"lattice://{other.LocalEndpoint}");
 
         var exception = await Assert.ThrowsAsync<LatticeException>(() => ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, address));
 
@@ -85,11 +84,10 @@ public sealed class FailureCaptureTests
         ExpectStateOfTheSystem(exception.Message);
     }
 
-    // The master listens at an address of its own, so that no other master of the tests can have come to its port.
     [Fact]
     public async Task Master_that_has_closed_is_not_known_at_its_address_any_more()
     {
-        var master = await ReplicationNodes.OpenMasterAsync(ReplicationNodes.MasterOptions(PieceSchema.Schema, new Uri("lattice://127.0.0.7:0")), new EngineTestInputs());
+        var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         var address = master.ListenUri!;
         await master.DisposeAsync();
 

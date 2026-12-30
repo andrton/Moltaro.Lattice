@@ -134,7 +134,7 @@ public sealed class ChildOpenBudgetTests
             DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             MemoryLimit = 64L * Segment,
             OpenTimeout = openTimeout,
         }, new EngineTestInputs

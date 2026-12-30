@@ -15,7 +15,7 @@ internal static class DeliveryMaster
             Schema = PieceSchema.Schema,
             PersistenceMode = store is null ? LatticePersistenceModeEnum.MemoryOnly : LatticePersistenceModeEnum.Durable,
             PersistenceProvider = store,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             MemoryLimit = memory,
             PendingDeliveryByteLimit = limit,
             SlowPeerTimeout = timeout ?? TimeSpan.FromSeconds(30),

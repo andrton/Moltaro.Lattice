@@ -26,7 +26,7 @@ public sealed class ForwardedHolderBudgetTests
             DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             MemoryLimit = 64L * Segment,
         }, new EngineTestInputs
         {

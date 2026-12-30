@@ -122,7 +122,7 @@ public sealed class RequestsAfterAReturnTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = UniqueSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
         }, new EngineTestInputs());
         var accounts = master.Set<UniqueSchema.Account>();
         await accounts.InsertAsync(UniqueSchema.Of(1, "first"));

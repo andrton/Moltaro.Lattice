@@ -363,7 +363,7 @@ internal sealed class WritesOverLosses(int seed, ILatticePersistenceProvider? st
         PersistenceMode = store is null ? LatticePersistenceModeEnum.MemoryOnly : LatticePersistenceModeEnum.Durable,
         PersistenceProvider = store,
         Schema = UpdateSchema.Schema,
-        ListenUri = MasterAndChild.Loopback,
+        ListenUri = LoopbackAddresses.NextListenUri(),
         PendingDeliveryByteLimit = keptForAChild,
         SlowPeerTimeout = SlowPeerTimeout,
     }));

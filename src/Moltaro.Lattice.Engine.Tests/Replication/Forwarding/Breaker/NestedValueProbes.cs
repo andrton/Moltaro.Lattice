@@ -97,7 +97,7 @@ public sealed class NestedValueProbes
             PersistenceProvider = provider,
             Schema = NestedRoot.Schema,
             OpenTimeout = Bound,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
         }, new EngineTestInputs { DisableBackgroundMaintenance = true });
 
         await ListenFailure.ExplainAsync(master.OpenAsync().AsTask().WaitAsync(Bound));

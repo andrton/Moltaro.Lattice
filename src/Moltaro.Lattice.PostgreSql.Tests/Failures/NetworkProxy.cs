@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
@@ -20,7 +21,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private static readonly byte[] _sync = [(byte)'S', 0, 0, 0, 4];
     private const int CommitEndBytes = 128;
 
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly TcpListener _listener = new(LoopbackAddresses.Next(), 0);
     private readonly string _host;
     private readonly int _port;
     private readonly Lock _gate = new();
@@ -56,8 +57,9 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
 
         _listener.Start();
-        settings.Host = "127.0.0.1";
-        settings.Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        var address = (IPEndPoint)_listener.LocalEndpoint;
+        settings.Host = address.Address.ToString();
+        settings.Port = address.Port;
         ConnectionString = settings.ConnectionString;
         _accepting = AcceptAsync();
     }

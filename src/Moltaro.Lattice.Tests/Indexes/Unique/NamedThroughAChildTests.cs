@@ -10,7 +10,7 @@ public sealed class NamedThroughAChildTests
     [Fact]
     public async Task Refusal_through_a_child_names_the_first_declared_violated_index_whatever_its_identity()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, UniqueSchemas.Profiles);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), UniqueSchemas.Profiles);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var profiles = master.Set("Profile");
         var copies = child.Set("Profile");

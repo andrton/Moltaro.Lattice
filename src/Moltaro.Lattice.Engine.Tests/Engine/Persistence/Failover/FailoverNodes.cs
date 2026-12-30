@@ -25,7 +25,7 @@ internal static class FailoverNodes
             DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = store,
             Schema = schema ?? PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OpenTimeout = Bound,
         }, new EngineTestInputs
         {

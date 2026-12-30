@@ -37,7 +37,7 @@ public sealed class KeysOverReloadsProbes
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             PendingDeliveryByteLimit = 1,
         }, new EngineTestInputs());
         await using var link = ReturningLink.Start(master.ListenUri!);

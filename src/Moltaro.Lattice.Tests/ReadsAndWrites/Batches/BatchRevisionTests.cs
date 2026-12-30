@@ -60,7 +60,7 @@ public sealed class BatchRevisionTests
     [Fact]
     public async Task Revision_of_a_member_on_a_child_is_its_revision_on_the_master_whether_the_child_followed_or_loaded_it()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var following = await TestData.OpenChildAsync(master.ListenUri!);
 
         var batch = master.CreateWriteBatch();

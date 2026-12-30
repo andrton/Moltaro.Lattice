@@ -103,7 +103,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
             // Longer than a test moves the clock while it holds the store.
             PersistenceAttemptTimeout = ReplicationNodes.BeyondTheBound,
             Schema = MarkedRoot.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             SlowPeerTimeout = SlowPeerTimeout,
             OperationRetention = OperationRetention,
             // A limit that a held array can fill (LoadRoom).

@@ -12,7 +12,7 @@ public sealed class MasterAndChildTests
     [Fact]
     public async Task Child_starts_with_everything_the_master_has()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await master.Users().InsertAsync(new User { Id = 1, Name = "Ada" });
         await master.Users().InsertAsync(new User { Id = 2, Name = "Grace" });
 
@@ -56,7 +56,7 @@ public sealed class MasterAndChildTests
     [Fact]
     public async Task The_same_code_works_with_a_master_and_with_a_child()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
 
         // The code below receives a database and does not know its role.
@@ -89,7 +89,7 @@ public sealed class MasterAndChildTests
     [Fact]
     public async Task Write_through_a_child_is_executed_by_the_master()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var childUsers = child.Users();
 
@@ -108,7 +108,7 @@ public sealed class MasterAndChildTests
     [Fact]
     public async Task Write_of_an_entity_of_32_MiB_through_a_child_succeeds_and_is_read_back_on_that_child()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
 
         // The write returns once this child has applied it. How long that takes for 32 MiB on a busy
         // machine is not what the test states, so the child waits for it a minute, not the default.
@@ -155,7 +155,7 @@ public sealed class MasterAndChildTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             // Hold the forwarded body with the first native grant, but not a third grant.
             MemoryLimit = 11L * Mebibyte,
         });
@@ -196,7 +196,7 @@ public sealed class MasterAndChildTests
     [Fact]
     public async Task Write_through_a_child_whose_token_is_cancelled_before_it_is_sent_is_withdrawn()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync();
@@ -214,7 +214,7 @@ public sealed class MasterAndChildTests
     [Fact]
     public async Task Write_through_a_child_after_its_close_is_ObjectDisposedException()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         var child = await TestData.OpenChildAsync(master.ListenUri!);
         var users = child.Users();
 
@@ -227,7 +227,7 @@ public sealed class MasterAndChildTests
     [Fact]
     public async Task Revision_read_from_a_child_is_valid_on_the_master()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await master.Users().InsertAsync(new User { Id = 1, Name = "Ada" });
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
 
@@ -243,7 +243,7 @@ public sealed class MasterAndChildTests
     [Fact]
     public async Task Child_keeps_serving_reads_after_the_master_closes()
     {
-        var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await master.Users().InsertAsync(new User { Id = 1, Name = "Ada" });
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var childUsers = child.Users();
@@ -290,7 +290,7 @@ public sealed class MasterAndChildTests
     [Fact]
     public async Task Only_one_master_listens_at_an_address()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
 
         var exception = await Assert.ThrowsAsync<LatticeException>(
             async () => await TestData.OpenMasterAsync(master.ListenUri!));

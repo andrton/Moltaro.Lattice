@@ -36,7 +36,7 @@ public sealed class FailedLoadsProbes(ITestOutputHelper output)
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = ReloadSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             PendingDeliveryByteLimit = 1,
             SlowPeerTimeout = TimeSpan.FromSeconds(1),
         }, new EngineTestInputs { IndexSeed = IndexSeeds.Fixed });

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.TestSupport.Replication;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 
@@ -15,7 +16,7 @@ internal sealed class DescriptorNumbers(params long[] numbers)
 
     private volatile bool _previousWasClosed;
 
-    public IPAddress[] Addresses { get; } = [SeparateAddress(), SeparateAddress()];
+    public IPAddress[] Addresses { get; } = [LoopbackAddresses.Next(), LoopbackAddresses.Next()];
 
     // How many sockets the master has accepted at the first address.
     public int Accepted => Volatile.Read(ref _accepted);
@@ -49,6 +50,4 @@ internal sealed class DescriptorNumbers(params long[] numbers)
         Eventually.HoldsAsync(() => Accepted >= count, () => $"The master accepted {Accepted} sockets, where the test waits for {count}.");
 
     private static Uri At(IPAddress address, EngineDatabase master) => new UriBuilder("lattice", address.ToString(), master.ListenUri!.Port).Uri;
-
-    private static IPAddress SeparateAddress() => IPAddress.Parse(ReplicationNodes.SeparateLoopback().Host);
 }

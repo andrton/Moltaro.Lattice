@@ -28,7 +28,7 @@ public sealed class ActiveCapturesTests
             DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             MemoryLimit = 8L * InstanceBudget.Segment,
             OpenTimeout = openTimeout,
         }, new EngineTestInputs

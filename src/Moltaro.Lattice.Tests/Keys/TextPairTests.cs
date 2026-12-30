@@ -23,7 +23,7 @@ public sealed class TextPairTests
               ]
             }
             """);
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, schema);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), schema);
         var pairs = master.Set("Pair");
         const string left = "480ab88b-f1ec-467f-81f9-4bab0b061e7b";
         const string right = "c132fc1a-c01a-4597-94a4-e97851ef9e50";

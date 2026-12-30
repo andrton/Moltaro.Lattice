@@ -37,7 +37,7 @@ public sealed class ConsistencyTests
     [Fact]
     public async Task Write_through_a_child_is_on_that_child_when_it_completes()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var childUsers = child.Set<User>();
 
@@ -54,7 +54,7 @@ public sealed class ConsistencyTests
     [Fact]
     public async Task Write_through_a_child_does_not_wait_for_another_child()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var writing = await TestData.OpenChildAsync(master.ListenUri!);
         await using var lagging = await TestData.OpenChildAsync(master.ListenUri!);
 
@@ -73,7 +73,7 @@ public sealed class ConsistencyTests
     [Fact]
     public async Task Write_through_a_child_cancelled_after_its_master_executed_it_returns_its_real_outcome()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         using var cancellation = new CancellationTokenSource();
         Task<LatticeWriteResult> writing;
@@ -95,7 +95,7 @@ public sealed class ConsistencyTests
     [Fact]
     public async Task Timeout_after_the_master_committed_does_not_undo_the_write()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await OpenChildAsync(master.ListenUri!, TimeSpan.FromMilliseconds(100));
         LatticeException exception;
 
@@ -124,7 +124,7 @@ public sealed class ConsistencyTests
     [Fact]
     public async Task Child_that_has_the_position_serves_a_wait_for_it_after_its_master_is_gone()
     {
-        var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var written = await master.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada" });
         await child.WaitForPositionAsync(written.Position);
@@ -140,7 +140,7 @@ public sealed class ConsistencyTests
     [Fact]
     public async Task Position_can_be_carried_to_another_process_as_text()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var written = await master.Set<User>().InsertAsync(new User { Id = 1, Name = "Ada" });
 

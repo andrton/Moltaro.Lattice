@@ -228,7 +228,7 @@ public sealed class UniqueIndexTests
     [Fact]
     public async Task Write_through_a_child_is_held_to_the_same_rule()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, Schema);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), Schema);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         await master.Set<Account>().InsertAsync(Ada());
 

@@ -98,7 +98,7 @@ internal sealed class ForwardingNodes : IAsyncDisposable
                 PersistenceMode = store is null ? LatticePersistenceModeEnum.MemoryOnly : LatticePersistenceModeEnum.Durable,
                 PersistenceProvider = store,
                 PersistenceAttemptTimeout = store is null ? new LatticeDatabaseOptions().PersistenceAttemptTimeout : TimeSpan.FromHours(1),
-                ListenUri = MasterAndChild.Loopback,
+                ListenUri = LoopbackAddresses.NextListenUri(),
                 MemoryLimit = limit,
                 OperationAdmissionTimeout = admissionTimeout ?? new LatticeDatabaseOptions().OperationAdmissionTimeout,
             }, nodes.Inputs(persistence, delivery, lockReply));

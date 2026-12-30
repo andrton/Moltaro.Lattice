@@ -48,7 +48,7 @@ public sealed class ClosedDuringReloadsProbes(ITestOutputHelper output)
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = ReloadSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             PendingDeliveryByteLimit = KeptForAChild,
             SlowPeerTimeout = stops ? ShortTimeout : new LatticeDatabaseOptions().SlowPeerTimeout,
         }, new EngineTestInputs());

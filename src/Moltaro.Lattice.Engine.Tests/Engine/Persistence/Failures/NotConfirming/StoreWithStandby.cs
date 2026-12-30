@@ -131,7 +131,7 @@ internal sealed class StoreWithStandby
             DatabaseName = TestOptions.DatabaseName,
             Schema = schema ?? PieceSchema.Schema,
             PersistenceProvider = Provider,
-            ListenUri = listens ? MasterAndChild.Loopback : null,
+            ListenUri = listens ? LoopbackAddresses.NextListenUri() : null,
             OpenTimeout = Bound,
             OperationSubmitting = _ids.Enqueue,
             OperationAdmissionTimeout = admission ?? new LatticeDatabaseOptions().OperationAdmissionTimeout,

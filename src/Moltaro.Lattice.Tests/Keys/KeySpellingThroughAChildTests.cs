@@ -15,7 +15,7 @@ public sealed class KeySpellingThroughAChildTests
     public async Task Replace_and_upsert_through_a_child_under_another_spelling_store_the_key_as_the_same_write_on_the_master_does()
     {
         var schema = StringKeySchema.Of(LatticeStringEncodingEnum.Utf8, LatticeStringComparisonEnum.OrdinalIgnoreCase);
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback, schema);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri(), schema);
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var onTheMaster = master.Set<Note>();
         var throughTheChild = child.Set<Note>();

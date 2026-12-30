@@ -228,7 +228,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
             DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceProvider = _store.Provider,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OpenTimeout = Bound,
             SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
             OperationSubmitting = Submitting,

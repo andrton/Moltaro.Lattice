@@ -197,7 +197,7 @@ public sealed class IndexTests
     [Fact]
     public async Task Waiting_for_a_position_once_makes_the_following_reads_current()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
 
         Task waiting;
@@ -222,7 +222,7 @@ public sealed class IndexTests
     [Fact]
     public async Task Waiting_for_a_position_once_makes_the_following_index_searches_current()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         var childByEmail = child.Set<User>().Index("ByEmail");
 
@@ -246,7 +246,7 @@ public sealed class IndexTests
     [Fact]
     public async Task Waiting_for_a_position_ends_by_timeout_or_cancellation_and_rejects_another_history()
     {
-        await using var master = await TestData.OpenMasterAsync(MasterAndChild.Loopback);
+        await using var master = await TestData.OpenMasterAsync(LoopbackAddresses.NextListenUri());
         await using var child = await TestData.OpenChildAsync(master.ListenUri!);
         await using var other = await TestData.OpenMasterAsync();
 

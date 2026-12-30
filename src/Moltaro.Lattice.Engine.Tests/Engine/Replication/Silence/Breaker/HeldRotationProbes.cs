@@ -21,7 +21,7 @@ public sealed class HeldRotationProbes
             DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OpenTimeout = Bound,
             PersistenceRecoveryTimeout = TimeSpan.FromMinutes(5),
         }, new EngineTestInputs { OperationTime = operation, DisableBackgroundMaintenance = true });

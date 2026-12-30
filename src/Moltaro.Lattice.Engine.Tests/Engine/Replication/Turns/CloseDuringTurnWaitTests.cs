@@ -38,7 +38,7 @@ public sealed class CloseDuringTurnWaitTests
                     throw new RetirementInvariantException();
                 }
             },
-        }, memoryLimit: 8L * InstanceBudget.Segment, listenUri: ReplicationNodes.SeparateLoopback());
+        }, memoryLimit: 8L * InstanceBudget.Segment);
         var address = master.ListenUri!;
         var pieces = master.Set<PieceSchema.Piece>();
         await Pieces.InsertBeyondALinkAsync(master);

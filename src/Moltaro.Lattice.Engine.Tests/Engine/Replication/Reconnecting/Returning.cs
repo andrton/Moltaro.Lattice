@@ -49,7 +49,7 @@ internal static class Returning
         DatabaseName = difference == "name" ? "another" : TestOptions.DatabaseName,
         PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
         Schema = difference == "schema" ? otherSchema : PieceSchema.Schema,
-        ListenUri = MasterAndChild.Loopback,
+        ListenUri = LoopbackAddresses.NextListenUri(),
     }, new EngineTestInputs());
 
     public static Task<LatticeWriteResult> InsertAsync(EngineDatabase node, long key, CancellationToken token = default) =>

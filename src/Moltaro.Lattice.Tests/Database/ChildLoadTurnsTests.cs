@@ -15,7 +15,7 @@ public sealed class ChildLoadTurnsTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             ConcurrentChildLoadLimit = 1,
         });
         var users = master.Users();

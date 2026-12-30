@@ -27,7 +27,7 @@ public sealed class AnnouncedLengthTests
     [Fact]
     public async Task Request_announced_above_the_memory_limit_of_the_master_is_refused_at_its_first_frame_and_the_next_request_is_executed()
     {
-        var options = ReplicationNodes.MasterOptions(MarkedRoot.Schema, MasterAndChild.Loopback);
+        var options = ReplicationNodes.MasterOptions(MarkedRoot.Schema, LoopbackAddresses.NextListenUri());
         await using var master = await LoadedPeer.OpenMasterAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -80,7 +80,7 @@ public sealed class AnnouncedLengthTests
     {
         const long Announced = 1024 * Mebibyte;
         var delivery = new ControlledTime();
-        var options = ReplicationNodes.MasterOptions(MarkedRoot.Schema, MasterAndChild.Loopback);
+        var options = ReplicationNodes.MasterOptions(MarkedRoot.Schema, LoopbackAddresses.NextListenUri());
         await using var master = await LoadedPeer.OpenMasterAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,

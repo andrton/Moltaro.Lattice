@@ -73,7 +73,7 @@ public sealed class OperationIdentityTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OperationSubmitting = forwarded ? _ => throw new InvalidOperationException("The child already captured the ID.") : Save,
         });
         await using var child = await TestDatabases.OpenAsync(new LatticeDatabaseOptions
@@ -123,7 +123,7 @@ public sealed class OperationIdentityTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = TestData.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OperationSubmitting = forwarded ? null : Fail,
         });
         await using var child = await TestDatabases.OpenAsync(new LatticeDatabaseOptions

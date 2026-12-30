@@ -6,8 +6,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 
 // Opens the masters and children of the tests of replication, through LatticeDatabase.Create or, with
 // test inputs, through EngineDatabase.Create (exception X3, docs/work/exceptions.md); after the open a
-// test uses the public interfaces. A master is MemoryOnly and accepts children on the loopback
-// interface, at a port the system chooses (MasterAndChild.Loopback) unless the test gives the address;
+// test uses the public interfaces. A master is MemoryOnly and accepts children at a
+// loopback address of its own, at a port the system chooses (LoopbackAddresses), unless the test gives the address;
 // a child is given the address its master reports in its ListenUri. Either takes the inputs a test gives (EngineTestInputs),
 // such as an allocator that counts the native memory or the seed of the hashes; inputs left empty are
 // what an instance made without them uses. A master or a child whose socket the system refuses fails its
@@ -26,19 +26,11 @@ internal static class ReplicationNodes
     // second apart when the suite ran beside three other builds and suites.
     public static readonly TimeSpan ShortOpenTimeout = TimeSpan.FromSeconds(5);
 
-    // A loopback address apart from 127.0.0.1, at a port the system chooses, for a test that listens again at
-    // the port its master freed: a socket at another address, such as a master of another process at
-    // 127.0.0.1, does not stand in the way of that listen, and 24 random bits keep two tests apart. It assumes
-    // that every address of 127.0.0.0/8 is local, as on Windows and Linux, the hosts of CI and of the ARM64
-    // runs; macOS configures only 127.0.0.1 by default.
-    public static Uri SeparateLoopback() =>
-        new($"lattice://127.{Random.Shared.Next(1, 255)}.{Random.Shared.Next(256)}.{Random.Shared.Next(1, 255)}:0");
-
     public static Task<EngineDatabase> OpenMasterAsync(LatticeSchema schema) =>
-        OpenMasterAsync(schema, MasterAndChild.Loopback, new EngineTestInputs());
+        OpenMasterAsync(schema, LoopbackAddresses.NextListenUri(), new EngineTestInputs());
 
     public static Task<EngineDatabase> OpenMasterAsync(LatticeSchema schema, EngineTestInputs inputs) =>
-        OpenMasterAsync(schema, MasterAndChild.Loopback, inputs);
+        OpenMasterAsync(schema, LoopbackAddresses.NextListenUri(), inputs);
 
     public static Task<EngineDatabase> OpenMasterAsync(LatticeSchema schema, Uri listenUri) =>
         OpenMasterAsync(schema, listenUri, new EngineTestInputs());
@@ -71,7 +63,7 @@ internal static class ReplicationNodes
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             SlowPeerTimeout = BeyondTheBound,
         };
         var master = (EngineDatabase)LatticeDatabase.Create(options);

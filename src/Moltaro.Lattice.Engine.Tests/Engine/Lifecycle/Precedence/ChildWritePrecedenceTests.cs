@@ -78,8 +78,8 @@ public sealed class ChildWritePrecedenceTests
     [Fact]
     public async Task A_write_on_a_child_without_a_master_and_without_memory_for_it_reports_Unavailable()
     {
-        // The relay keeps the address of the child: the port of a closed master can go to any listener, and an attempt
-        // that connects to it holds the buffers of a connection while the test measures.
+        // The relay resets each attempt of the child to come back, so that none holds the buffers of a connection while the
+        // test measures.
         var delivery = new ControlledTime();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await using var link = FrameRelay.Start(master.ListenUri!);
@@ -132,7 +132,7 @@ public sealed class ChildWritePrecedenceTests
             DatabaseName = TestOptions.DatabaseName,
             Schema = PieceSchema.Schema,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             MemoryLimit = SmallMemoryLimit,
         }, new EngineTestInputs
         {

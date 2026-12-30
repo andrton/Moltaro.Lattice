@@ -27,7 +27,7 @@ public sealed class LocalStatusTests
     [Fact]
     public async Task The_master_distinguishes_unavailable_measurements_from_zero_and_each_observation_stands_alone()
     {
-        await using var master = EngineDatabase.Create(ReplicationNodes.MasterOptions(PieceSchema.Schema, MasterAndChild.Loopback),
+        await using var master = EngineDatabase.Create(ReplicationNodes.MasterOptions(PieceSchema.Schema, LoopbackAddresses.NextListenUri()),
             new EngineTestInputs { DisableBackgroundMaintenance = true });
         Inactive(master, LatticeRoleEnum.Master, LatticeDatabaseStateEnum.Created);
         await master.OpenAsync().AsTask().WaitAsync(Bound);
@@ -62,7 +62,7 @@ public sealed class LocalStatusTests
     public async Task The_master_can_be_inspected_during_open_before_it_becomes_ready()
     {
         using var beforeReady = new HeldEngineCallback();
-        await using var master = EngineDatabase.Create(ReplicationNodes.MasterOptions(PieceSchema.Schema, MasterAndChild.Loopback),
+        await using var master = EngineDatabase.Create(ReplicationNodes.MasterOptions(PieceSchema.Schema, LoopbackAddresses.NextListenUri()),
             new EngineTestInputs { BeforeMasterReady = beforeReady.Hold });
         var opening = OwnThread.Run(() => master.OpenAsync().AsTask());
         using (beforeReady)

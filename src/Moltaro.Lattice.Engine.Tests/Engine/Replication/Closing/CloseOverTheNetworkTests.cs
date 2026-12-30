@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Closing;
@@ -17,7 +16,7 @@ public sealed class CloseOverTheNetworkTests
     public async Task New_master_opens_on_the_same_port_right_after_the_close_of_the_first_has_completed()
     {
         var allocator = new CountingNativeAllocator();
-        var first = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, LoopbackAddresses.NextListenUri(), new EngineTestInputs { Allocator = allocator });
+        var first = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Allocator = allocator });
         var address = first.ListenUri!;
         await Pieces.InsertAsync(first, 1, 2, dataBytes: 16);
         await using var childOfTheFirst = await ReplicationNodes.OpenChildAsync(address);
@@ -37,7 +36,7 @@ public sealed class CloseOverTheNetworkTests
     [Fact]
     public async Task Close_and_dispose_of_a_master_called_together_both_complete_only_once_its_port_is_free()
     {
-        var first = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, LoopbackAddresses.NextListenUri());
+        var first = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         var address = first.ListenUri!;
         await using var child = await ReplicationNodes.OpenChildAsync(address);
 

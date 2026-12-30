@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Storage;
-using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Closing;
@@ -18,7 +17,7 @@ public sealed class CloseWithAStreamInFlightTests
     public async Task Close_of_a_master_whose_stream_to_its_child_is_held_in_the_middle_of_a_transaction_completes_and_returns_its_native_memory()
     {
         var allocator = new CountingNativeAllocator();
-        var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, LoopbackAddresses.NextListenUri(), new EngineTestInputs { Allocator = allocator });
+        var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Allocator = allocator });
         var address = master.ListenUri!;
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
         await using var link = HeldLink.Start(address);

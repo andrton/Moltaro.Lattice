@@ -54,7 +54,7 @@ public sealed class LocksOverLossesProbes(ITestOutputHelper output)
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = UpdateSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
         };
         await using var master = await ReplicationNodes.OpenMasterAsync(options, !reloads ? new EngineTestInputs() : new EngineTestInputs
         {

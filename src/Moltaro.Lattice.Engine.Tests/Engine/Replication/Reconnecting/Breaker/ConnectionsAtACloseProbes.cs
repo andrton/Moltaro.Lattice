@@ -49,7 +49,7 @@ public sealed class ConnectionsAtACloseProbes(ITestOutputHelper output)
                 },
             });
             await Returning.InsertAsync(master, 1);
-            var address = new IPEndPoint(IPAddress.Loopback, master.ListenUri!.Port);
+            var address = new IPEndPoint(IPAddress.Parse(master.ListenUri!.Host), master.ListenUri.Port);
             var peers = Enumerable.Range(0, 8).Select(_ =>
             {
                 var spin = random.Next(200_000);

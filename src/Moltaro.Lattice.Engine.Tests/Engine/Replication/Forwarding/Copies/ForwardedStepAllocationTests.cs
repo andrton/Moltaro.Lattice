@@ -19,6 +19,7 @@ using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Budgeting;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Copies;
@@ -127,7 +128,7 @@ public sealed class ForwardedStepAllocationTests
         var (changes, _, _, clock) = DetachedReceiver.Create(arena, schema, type, new Lock(), () => Assert.Fail("No publication fault was expected."));
         var lifecycle = ReadyLifecycle.Of(this);
         var budget = new MemoryBudget();
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
         listener.Start(1);
         using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         await socket.ConnectAsync((IPEndPoint)listener.LocalEndpoint).WaitAsync(Bound);

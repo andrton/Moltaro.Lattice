@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Child;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
@@ -20,9 +21,9 @@ public sealed class ReplyResetTests
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema);
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
-        using var front = new TcpListener(IPAddress.Loopback, 0);
+        using var front = new TcpListener(LoopbackAddresses.Next(), 0);
         front.Start();
-        var address = new Uri($"lattice://127.0.0.1:{((IPEndPoint)front.LocalEndpoint).Port}");
+        var address = new Uri($"lattice://{front.LocalEndpoint}");
         await using var child = LatticeDatabase.Create(ReplicationNodes.ChildOptions(address, ReplicationNodes.BeyondTheBound));
         var opening = child.OpenAsync().AsTask();
 

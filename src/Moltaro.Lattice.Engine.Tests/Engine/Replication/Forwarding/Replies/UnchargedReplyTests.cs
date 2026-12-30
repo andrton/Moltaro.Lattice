@@ -60,7 +60,7 @@ public sealed class UnchargedReplyTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             SlowPeerTimeout = ReplyNodes.SlowPeerTimeout,
             // A limit that a held array can fill (LoadRoom).
             MemoryLimit = 16L * InstanceBudget.Segment,

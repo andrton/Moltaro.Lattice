@@ -1,5 +1,6 @@
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Lanes;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 using static Moltaro.Lattice.PostgreSql.Tests.Failures.FailureMaster;
 
@@ -75,7 +76,7 @@ public sealed class FailbackProbes(PostgreSqlDatabase database) : IClassFixture<
             DatabaseName = options.DatabaseName,
             PersistenceProvider = options.PersistenceProvider,
             Schema = options.Schema,
-            ListenUri = new Uri("lattice://127.0.0.1:0"),
+            ListenUri = LoopbackAddresses.NextListenUri(),
         });
         await using var child = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {

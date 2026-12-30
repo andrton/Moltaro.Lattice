@@ -295,7 +295,7 @@ public sealed class DatabaseNameTests
             DatabaseName = databaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = PieceSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             ConcurrentChildLoadLimit = 1,
             OpenTimeout = ReplicationNodes.BeyondTheBound,
             SlowPeerTimeout = ReplicationNodes.BeyondTheBound,

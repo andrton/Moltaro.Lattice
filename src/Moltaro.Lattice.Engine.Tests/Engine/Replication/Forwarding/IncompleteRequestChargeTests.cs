@@ -36,7 +36,7 @@ public sealed class IncompleteRequestChargeTests
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = MarkedRoot.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             SlowPeerTimeout = SlowPeerTimeout,
         }, new EngineTestInputs
         {

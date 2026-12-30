@@ -1,26 +1,28 @@
 using System.Net;
 using System.Net.Sockets;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication;
 
-// A child that connects to a link again must not reach another listener that took a freed port: the link
-// keeps its port after its one connection has ended, and resets every later attempt.
+// A link passes one connection of its child and lets it reach nobody afterwards: it keeps its port until it ends, and
+// resets every later attempt.
 public sealed class LoopbackLinkTests
 {
     [Fact]
     public async Task A_link_keeps_its_port_after_its_connection_ended_and_resets_every_later_attempt()
     {
-        var master = new TcpListener(IPAddress.Loopback, 0);
+        var master = new TcpListener(LoopbackAddresses.Next(), 0);
         master.Start();
         try
         {
             await using var link = new LoopbackLink(AddressOf(master), LoopbackLink.CopyAsync);
+            var address = IPAddress.Parse(link.Address.Host);
             var port = link.Address.Port;
 
             using (var first = Connect())
             {
-                await first.ConnectAsync(IPAddress.Loopback, port).WaitAsync(Bound);
+                await first.ConnectAsync(address, port).WaitAsync(Bound);
                 using var passed = await master.AcceptSocketAsync().WaitAsync(Bound);
             }
 
@@ -28,14 +30,14 @@ public sealed class LoopbackLinkTests
             using var later = Connect();
             var reset = await Record.ExceptionAsync(async () =>
             {
-                await later.ConnectAsync(IPAddress.Loopback, port).WaitAsync(Bound);
+                await later.ConnectAsync(address, port).WaitAsync(Bound);
                 await later.ReceiveAsync(new byte[1], SocketFlags.None).WaitAsync(Bound);
             });
             Assert.Equal(SocketError.ConnectionReset, Assert.IsType<SocketException>(reset).SocketErrorCode);
 
             var taking = Record.Exception(() =>
             {
-                var other = new TcpListener(IPAddress.Loopback, port);
+                var other = new TcpListener(address, port);
                 other.Start();
                 other.Stop();
             });
@@ -53,7 +55,7 @@ public sealed class LoopbackLinkTests
     [InlineData(false)]
     public async Task A_link_the_system_refuses_the_buffers_of_a_copy_fails_with_that_error(bool toMaster)
     {
-        var master = new TcpListener(IPAddress.Loopback, 0);
+        var master = new TcpListener(LoopbackAddresses.Next(), 0);
         master.Start();
         var accepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
@@ -62,7 +64,7 @@ public sealed class LoopbackLinkTests
                 ? new LoopbackLink(AddressOf(master), LoopbackLink.CopyAsync, Refused)
                 : new LoopbackLink(AddressOf(master), Refused);
             using var child = Connect();
-            await child.ConnectAsync(IPAddress.Loopback, link.Address.Port).WaitAsync(Bound);
+            await child.ConnectAsync(IPAddress.Parse(link.Address.Host), link.Address.Port).WaitAsync(Bound);
             using var passed = await master.AcceptSocketAsync().WaitAsync(Bound);
             accepted.SetResult();
 
@@ -88,7 +90,7 @@ public sealed class LoopbackLinkTests
         }
     }
 
-    private static Uri AddressOf(TcpListener master) => new($"lattice://127.0.0.1:{((IPEndPoint)master.LocalEndpoint).Port}");
+    private static Uri AddressOf(TcpListener master) => new($"lattice://{master.LocalEndpoint}");
 
     private static Socket Connect() => new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
 }

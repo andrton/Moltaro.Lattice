@@ -63,7 +63,7 @@ public sealed class HeldInventoryTests
             DatabaseName = TestOptions.DatabaseName,
             Schema = IndexSchema.Utf8,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             MemoryLimit = Limit,
         }), held.Headroom);
         Assert.True(held.GrantedSegments > 0);

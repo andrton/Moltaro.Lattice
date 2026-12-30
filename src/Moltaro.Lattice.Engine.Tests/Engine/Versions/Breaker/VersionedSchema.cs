@@ -46,7 +46,7 @@ internal static class VersionedSchema
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OperationSubmitting = capture,
         }, new EngineTestInputs { Persistence = storage });
 
@@ -62,7 +62,7 @@ internal static class VersionedSchema
             DatabaseName = TestOptions.DatabaseName,
             PersistenceProvider = provider,
             Schema = Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             OperationSubmitting = capture,
             OpenTimeout = TestWait.Bound,
         }, new EngineTestInputs { DisableBackgroundMaintenance = true });

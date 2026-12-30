@@ -16,7 +16,7 @@ internal sealed class OutgrownNodes : ReturningNodes
             DatabaseName = TestOptions.DatabaseName,
             PersistenceMode = LatticePersistenceModeEnum.MemoryOnly,
             Schema = ReloadSchema.Schema,
-            ListenUri = MasterAndChild.Loopback,
+            ListenUri = LoopbackAddresses.NextListenUri(),
             PendingDeliveryByteLimit = 64 * 1024,
             SlowPeerTimeout = ReplicationNodes.BeyondTheBound,
             PeerSilenceTimeout = TimeSpan.FromSeconds(3),
