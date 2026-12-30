@@ -19,6 +19,11 @@
   still dials it reaches a stranger there; nobody else has or had an address of its own. This assumes that
   every address of 127.0.0.0/8 is local, as on Windows and Linux. macOS has 127.0.0.1 alone, so
   there the tests that listen need the other addresses added to its loopback interface first.
+- **A reading at rest.** A test of the engine that reads what a node holds waits for `Settled.WaitAsync(master,
+  children)` after the last write: a child still tells its master what it applied, and both release a request after its
+  reply. A count of retired memory drains and reads in one call, `Drained` or `DrainedCounters`: the background
+  maintenance retires memory at any time, on the time of the machine whatever clock the test names. A test that counts
+  exactly what a held read keeps retired opens without the maintenance.
 - The default lane runs in three jobs: `build` on Linux x64, `windows` on Windows x64 and
   `arm64` on Linux ARM64, a runner of four processors. The third was added on the
   owner's decision of 19 November 2026: reads take no lock and a write is published by
