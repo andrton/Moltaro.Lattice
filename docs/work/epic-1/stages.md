@@ -207,9 +207,9 @@ The owner approved the [S27 contract](sprints/s27.md#public-contract-for-review)
 [S28](sprints/s28.md#one-restart-scenario) verified restart with a full
 journal. Keep serial preparation and prioritize startup, reads and
 delivery to children in [S29](sprints/s29.md). S33 and S34 cover bounded
-delivery and reconnect. S25Q then adds both query features before final
-verification. Keep the two historical performance losses documented
-without opening a separate investigation.
+delivery and reconnect. S25Q then adds both query features, and S34C the
+conditions of a batch, before final verification. Keep the two historical
+performance losses documented without opening a separate investigation.
 
 - Before a measured change, pin the parent, candidate and second parent build,
   workload, order, warm-up, sample duration and decision rule. Rotate on ARM64.
@@ -240,6 +240,7 @@ without opening a separate investigation.
 - [S34 · Reconnect, reload and a restarted master](sprints/s34.md)
 - [S34T · One clock, an address of its own and a settled state for every test](sprints/s34t.md)
 - [S25Q · Several values and several indexes in one search](sprints/s25q.md)
+- [S34C · A write batch checks an entity it does not change](sprints/s34c.md)
 - [S35 · Cluster verification](sprints/s35.md)
 - [S36 · Restore and a new history](sprints/s36.md)
 
