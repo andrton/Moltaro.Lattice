@@ -35,10 +35,18 @@ internal sealed class AbsenceRun : IAsyncDisposable
     private readonly int _seed;
     private readonly TimeSpan _attempt;
     private readonly TimeSpan _generationStep;
-    private volatile bool _flickers;
+
+    // Held over a look at whether the standby flickers and the change of the store that follows from it, and over each
+    // choice of the driver: a call of the master must not lose the standby once more after it was returned for good, nor
+    // return it once it is away. Taken before _chaos; nothing is awaited under it.
+    private readonly Lock _changing = new();
+
+    // Under _changing: whether the standby flickers, and how often it was asked for meanwhile.
+    private bool _flickers;
+    private int _asked;
+
     private volatile bool _silent;
     private volatile bool _away;
-    private int _asked;
     private int _counts;
     private int _steps;
     private int _nextChange;
@@ -61,9 +69,12 @@ internal sealed class AbsenceRun : IAsyncDisposable
         // While the standby flickers, every third question is confirmed and the next call finds the standby gone again.
         _store.Provider.Confirming = token =>
         {
-            if (_flickers && Interlocked.Increment(ref _asked) % 3 == 0)
+            lock (_changing)
             {
-                _store.ReturnStandby();
+                if (_flickers && ++_asked % 3 == 0)
+                {
+                    _store.ReturnStandby();
+                }
             }
 
             return confirming(token);
@@ -313,9 +324,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
             case < 90:
                 length = 1 + Next(Silence);
                 _silent = true;
-                _flickers = false;
-                _away = true;
-                _store.BecomeUnreachable();
+                Vanish();
                 break;
 
             default:
@@ -335,26 +344,45 @@ internal sealed class AbsenceRun : IAsyncDisposable
 
     private void Confirm()
     {
-        _flickers = false;
-        _away = false;
-        _store.ReturnStandby();
+        lock (_changing)
+        {
+            _flickers = false;
+            _away = false;
+            _store.ReturnStandby();
+        }
     }
 
     private void Lose(bool flickers)
     {
-        _store.LoseStandby(reaches: Next(2) == 0);
-        _away = true;
-        _flickers = flickers;
+        lock (_changing)
+        {
+            _store.LoseStandby(reaches: Next(2) == 0);
+            _away = true;
+            _flickers = flickers;
+        }
+    }
+
+    private void Vanish()
+    {
+        lock (_changing)
+        {
+            _flickers = false;
+            _away = true;
+            _store.BecomeUnreachable();
+        }
     }
 
     private void Flicker(bool disconnects)
     {
-        if (_flickers)
+        lock (_changing)
         {
-            _store.LoseStandby(reaches: Next(2) == 0);
-            if (disconnects)
+            if (_flickers)
             {
-                _store.Disconnect();
+                _store.LoseStandby(reaches: Next(2) == 0);
+                if (disconnects)
+                {
+                    _store.Disconnect();
+                }
             }
         }
     }
