@@ -4,7 +4,7 @@ namespace Moltaro.Lattice.Tests.Indexes.Search;
 
 // The ways to write a call of Find all compile and mean what they look like, through a class and by name (ILatticeIndex).
 // Options written as new() or as a bare null are the options and not a condition. That a call compiles is half of what
-// is stated here. No condition can be made yet, so a null stands for one, and the refusal names what was taken for what.
+// is stated here. A null stands for a condition, and the refusal names what was taken for what.
 public sealed class FindCallFormsTests
 {
     private static readonly IndexKey Key = IndexKey.Equal(36);
