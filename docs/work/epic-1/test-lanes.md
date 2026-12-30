@@ -73,17 +73,19 @@
     against about 14,000 ports under the heaviest load). It did not appear again in the soak.
     The cause of this error was shown on 30 December 2026, and it is no shortage. Windows
     gives out the ports it chooses, for a bind to port 0 and for a connect without a port,
-    by one counter, from 49152 to 65534. When the counter comes to 65534 while any socket of
-    any process has that port, that one call fails with this error (10055,
-    `NoBufferSpaceAvailable`), and the next one gets 49152. Windows 11 and Windows Server 2025
-    do so, Windows Server 2022 does not. The failure of 19 November fits it and was not itself
-    examined again. A master at port 0, a child that connects, the provider and the tests now
-    ask once more, at once (`RefusedPortTests`); a second refusal fails as before. The
-    helpers through which tests open a listening master report, when a socket error ends the
-    open, the state of the system: the socket error, the commit charge and its limit, the
-    available memory, the handles and threads of the process, and the listeners and
-    connections of the machine (`ListenFailure` and `SystemState` in
-    `Moltaro.Lattice.TestSupport`).
+    by one counter, from 49152 to 65534. When the counter comes to 65534 while a bound socket
+    of any process has that port, that one call fails with this error (10055,
+    `NoBufferSpaceAvailable`), and the next one gets 49152; an accepted connection whose
+    listener is gone does not cause it. Windows 11 and Windows Server 2025 do so, Windows
+    Server 2022 does not. The failure of 19 November fits it and was not itself examined
+    again. A master at port 0, a child that connects, the provider and the tests now ask
+    once more, at once (`RefusedPortTests`); a second refusal fails as before. The provider
+    does not when a host name has several addresses and the last one fails with another
+    error: Npgsql reports only that one. The helpers through which tests open a listening
+    master report, when a socket error ends the open, the state of the system: the socket
+    error, the commit charge and its limit, the available memory, the handles and threads of
+    the process, and the listeners and connections of the machine (`ListenFailure` and
+    `SystemState` in `Moltaro.Lattice.TestSupport`).
   - *A forwarded write the child did not apply in ten seconds.* `CancellationTests.Write_the_sender_has_not_taken_is_withdrawn_by_its_cancellation_and_never_executed`
     failed once in five repeats in Release on 19 November 2026, on the engine of `main`
     (the test and the engine unchanged by the change above), while another agent was
