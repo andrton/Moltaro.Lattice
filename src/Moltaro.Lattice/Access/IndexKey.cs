@@ -197,8 +197,13 @@ public readonly struct IndexKey
     /// which is no key.
     /// </exception>
     /// <exception cref="NotSupportedException">Not implemented yet.</exception>
-    public IndexKey ThenIn<T>(ReadOnlySpan<T> values) =>
+    public IndexKey ThenIn<T>(ReadOnlySpan<T> values)
+    {
+        ThrowIfDefault();
+        ThrowIfRanged();
+
         throw new NotSupportedException(SetNotImplemented);
+    }
 
     /// <summary>
     /// Narrows the key to the entities whose next index field, the one after the fields that already
@@ -214,8 +219,13 @@ public readonly struct IndexKey
     /// The key already has a range, or it is the default of <see cref="IndexKey"/>, which is no key.
     /// </exception>
     /// <exception cref="NotSupportedException">Not implemented yet.</exception>
-    public IndexKey ThenEqual<T>(T value) =>
+    public IndexKey ThenEqual<T>(T value)
+    {
+        ThrowIfDefault();
+        ThrowIfRanged();
+
         throw new NotSupportedException("Adding a value to an index key is not implemented yet.");
+    }
 
     /// <summary>
     /// Narrows the key to a range of values of the next index field: the one after the
@@ -233,20 +243,14 @@ public readonly struct IndexKey
     /// <exception cref="ArgumentException">Both ends are <see langword="null"/>.</exception>
     public IndexKey Range(IndexBound? from, IndexBound? to)
     {
-        if (!_made)
-        {
-            throw new InvalidOperationException("The key is the default of IndexKey, which is no key: make one with IndexKey.All or IndexKey.Equal.");
-        }
+        ThrowIfDefault();
 
         if (from is null && to is null)
         {
             throw new ArgumentException("A range needs at least one end.");
         }
 
-        if (From is not null || To is not null)
-        {
-            throw new InvalidOperationException("The key already has a range.");
-        }
+        ThrowIfRanged();
 
         return new IndexKey(_count, _value1, _value2, _value3, _value4, from, to);
     }
@@ -260,4 +264,21 @@ public readonly struct IndexKey
         3 when _count > 3 => _value4,
         _ => throw new ArgumentOutOfRangeException(nameof(part), part, $"The key has {_count} values."),
     };
+
+    private void ThrowIfDefault()
+    {
+        if (!_made)
+        {
+            throw new InvalidOperationException("The key is the default of IndexKey, which is no key: make one with IndexKey.All or IndexKey.Equal.");
+        }
+    }
+
+    // A range ends a key: nothing can follow it.
+    private void ThrowIfRanged()
+    {
+        if (From is not null || To is not null)
+        {
+            throw new InvalidOperationException("The key already has a range.");
+        }
+    }
 }
