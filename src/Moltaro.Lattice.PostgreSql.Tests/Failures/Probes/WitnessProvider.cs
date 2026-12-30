@@ -171,11 +171,24 @@ internal sealed class WitnessProvider(
 
             if (afterwards is not null)
             {
-                await afterwards(failure);
+                await LookAsync(name, () => afterwards(failure));
             }
 
             _running.TryRemove(call, out _);
             call.Ended.SetResult();
+        }
+    }
+
+    // A look that fails is a violation of its own: the engine gets what the store said of the call.
+    private async Task LookAsync(string name, Func<Task> look)
+    {
+        try
+        {
+            await look();
+        }
+        catch (Exception error)
+        {
+            Violations.Enqueue($"The look into the store for the {name} failed: {error}");
         }
     }
 
@@ -241,7 +254,8 @@ internal sealed class WitnessProvider(
         private async ValueTask ChangeBaseAsync(string name, Action? reportProgress, CancellationToken token,
             Func<Action, CancellationToken, ValueTask> change, IEnumerable<(string, string)> changes)
         {
-            var before = await provider.ReadBaseAsync();
+            Dictionary<string, string>? before = null;
+            await provider.LookAsync(name, async () => before = await provider.ReadBaseAsync());
             await provider.WatchAsync(name, reportProgress, token, async (report, attempt) =>
             {
                 await change(report, attempt);
@@ -258,6 +272,11 @@ internal sealed class WitnessProvider(
                 if (!SaysNothingChanged(failure))
                 {
                     provider._open.UnionWith(changes);
+                    return;
+                }
+
+                if (before is null)
+                {
                     return;
                 }
 
