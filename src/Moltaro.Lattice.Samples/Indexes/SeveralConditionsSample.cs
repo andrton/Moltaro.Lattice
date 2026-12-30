@@ -3,12 +3,9 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Samples.Indexes;
 
-// Filtering by several conditions at once. A person who looks for orders ticks a region and a few statuses, and
-// wants the latest orders first, a page at a time. The database checks every condition before it copies an order.
-//   Order.ByStatus                  (Status)
-//   Order.ByRegionAndCreated        (Region, Created)
-//   Order.ByRegionStatusAndCreated  (Region, Status, Created)
-//   User.ByLogin                    (Login)    unique
+// Filtering by several conditions in the database: it copies only the orders that match them all, so the application
+// neither receives nor filters the rest. The steps: orders with any of a few statuses; region, statuses and day in one
+// index over the three; one user by login; and a page of a region's latest orders, with the statuses as a condition.
 internal static class SeveralConditionsSample
 {
     private const string SchemaJson = """
@@ -63,8 +60,8 @@ internal static class SeveralConditionsSample
         Console.WriteLine();
     }
 
-    // The orders with any of the statuses ticked. They come in the order of the index, whatever the order of the
-    // values, and a list with nothing ticked finds nothing.
+    // The orders with any of the statuses ticked, in the order of the index, whatever the order of the values. With
+    // nothing ticked the set is empty and finds nothing; if that means "any status", leave the condition out.
     private static void FindByStatuses(ILatticeDatabase database)
     {
         var byStatus = database.Set("Order").Index("ByStatus");
@@ -73,21 +70,23 @@ internal static class SeveralConditionsSample
         Console.WriteLine($"New or paid: {Describe(byStatus.Find(IndexKey.In(ticked)))}");
     }
 
-    // On an index over several fields one field may have a set of values, and the fields after it go on: a value of
-    // their own, or a range.
+    // One index over several fields can answer all the conditions at once: one field may have a set of values, and a
+    // value or a range can follow it. The orders come in the order of the index: all new ones before all paid ones,
+    // and by date only within one status. For the latest first across statuses, see ShowPage.
     private static void FindInOneIndex(ILatticeDatabase database)
     {
-        var index = database.Set("Order").Index("ByRegionStatusAndCreated");
+        var byRegionStatusAndCreated = database.Set("Order").Index("ByRegionStatusAndCreated");
         var openInEurope = IndexKey.Equal("EU").ThenIn(["new", "paid"]);
         var onOneDay = openInEurope.ThenEqual(new DateOnly(2026, 3, 2));
         var sinceThatDay = openInEurope.Range(IndexBound.Inclusive(new DateOnly(2026, 3, 2)), null);
 
-        Console.WriteLine($"EU, new or paid, of 2 March: {Describe(index.Find(onOneDay))}");
-        Console.WriteLine($"EU, new or paid, since 2 March: {Describe(index.Find(sinceThatDay))}");
+        Console.WriteLine($"EU, new or paid, of 2 March: {Describe(byRegionStatusAndCreated.Find(onOneDay))}");
+        Console.WriteLine($"EU, new or paid, since 2 March: {Describe(byRegionStatusAndCreated.Find(sinceThatDay))}");
     }
 
-    // A unique index gives a login to one user, so the user is read by it as by a primary key: an owned copy, or a
-    // look at one field in place, without a copy.
+    // A unique index gives a login to one user, so the user is read by it as by a primary key: Get returns an owned
+    // copy, and TryView looks at a field in place, without a copy. Both find the user also while a batch moves the
+    // login to another one, when Find may not. Find is for everything that can match several entities.
     private static void ReadUserByLogin(ILatticeDatabase database)
     {
         var byLogin = database.Set("User").Index("ByLogin");
@@ -103,17 +102,19 @@ internal static class SeveralConditionsSample
         Console.WriteLine($"Login nobody: {(byLogin.Get(IndexKey.Equal("nobody")) is null ? "absent" : "found")}");
     }
 
-    // A page over two indexes: Find is called on the index whose order the page needs, and the statuses are a
-    // condition of another index. Limit counts only the orders that match both.
+    // The latest orders of a region that are new or paid. ByRegionAndCreated has the orders of a region by date, so
+    // Find is called on it, and the statuses are a condition of ByStatus; ByRegionStatusAndCreated would give the
+    // orders status by status. The search looks at the orders of the region one after another and copies only those
+    // that match, and Limit counts only those.
     private static void ShowPage(ILatticeDatabase database)
     {
         var orders = database.Set("Order");
-        var open = orders.Index("ByStatus").Condition(IndexKey.In(["new", "paid"]));
+        var newOrPaid = orders.Index("ByStatus").Condition(IndexKey.In(["new", "paid"]));
 
         var page = orders.Index("ByRegionAndCreated").Find(
             IndexKey.Equal("EU"),
             new LatticeFindOptions { Reverse = true, Limit = 2 },
-            open);
+            newOrPaid);
 
         Console.WriteLine($"EU, new or paid, the latest two: {Describe(page.Items)}; more follow: {page.HasMore}");
     }

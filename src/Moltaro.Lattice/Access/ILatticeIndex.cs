@@ -1,12 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Access;
 
 /// <summary>
 /// One secondary index of an entity type, selected by its name in the schema: finds
-/// entities by the values of the indexed fields, alone or together with conditions on other
-/// indexes, and reads one entity by the full key of a unique index. Obtained from
+/// entities by the values of the indexed fields, alone or together with further conditions on
+/// indexes, and reads the one entity that has a value in a unique index. Obtained from
 /// <see cref="ILatticeSet{TEntity}.Index"/> or <see cref="ILatticeSet.Index"/>; the same
 /// interface serves entity classes and records.
 /// </summary>
@@ -27,9 +28,12 @@ namespace Moltaro.Lattice.Access;
 /// by the full key of a unique index, with no part null, returns at most one entity, also
 /// when writes move the value while it runs. A search by leading parts or by a range that runs
 /// while a batch exchanges values of a unique index may return two entities with one value, one
-/// as it was before the batch and one as after. While a batch moves a value of a unique index from
-/// one entity to another, a search may find neither of them. <see cref="Get"/>, <c>TryGet</c> and
-/// <c>TryView</c> find an entity that owns the value.
+/// as it was before the batch and one as after.
+/// </para>
+/// <para>
+/// To read the one entity that has a value in a unique index, use <see cref="Get"/>, <c>TryGet</c> or
+/// <c>TryView</c>: they find it also while a batch moves the value to another entity, when a search may
+/// not, see <see cref="Find(IndexKey)"/>. Use <c>Find</c> for everything that can match several entities.
 /// </para>
 /// <para>
 /// The order is the order of the index: by its first field, then by its second, and so on,
@@ -41,7 +45,8 @@ namespace Moltaro.Lattice.Access;
 /// Every search and every read answers from what this node has, and at once, except while a child
 /// loads the database again (below). <see cref="Find(IndexKey)"/> produces the matches as they are
 /// enumerated; <see cref="Find(IndexKey, LatticeFindOptions)"/> returns them together, in either
-/// direction and with paging. Each has a form that takes conditions on other indexes. To search on any node what an earlier write left, wait for its position once with
+/// direction and with paging. Each has a form that takes further conditions. To search on any node
+/// what an earlier write left, wait for its position once with
 /// <see cref="ILatticeDatabase.WaitForPositionAsync"/>.
 /// </para>
 /// <para>
@@ -59,7 +64,8 @@ public interface ILatticeIndex<TEntity>
     LatticeIndex Definition { get; }
 
     /// <summary>
-    /// Makes a condition of this index, for a search through another index of the entity type:
+    /// Makes a condition of this index, such as "the status is new or paid", for a search through any
+    /// index of the entity type, this one included:
     /// <see cref="Find(IndexKey, ReadOnlySpan{LatticeIndexCondition{TEntity}})"/>. Nothing is searched here.
     /// </summary>
     /// <param name="key">What an entity has to match: any key that <c>Find</c> takes.</param>
@@ -83,8 +89,8 @@ public interface ILatticeIndex<TEntity>
     /// </para>
     /// <para>
     /// While a batch moves a value of a unique index from one entity to another, the search may find
-    /// neither the old owner nor the new one. Read the owner of a full key with <see cref="Get"/>,
-    /// which finds one of them.
+    /// neither the old owner nor the new one. To read the one entity that has the value, use
+    /// <see cref="Get"/>, which finds one of them.
     /// </para>
     /// </remarks>
     /// <param name="key">What to look for.</param>
@@ -114,9 +120,8 @@ public interface ILatticeIndex<TEntity>
     /// for.
     /// </summary>
     /// <remarks>
-    /// The search is not a snapshot, as <see cref="Find(IndexKey)"/> says. While a batch moves a value
-    /// of a unique index from one entity to another, it may find neither of them; <see cref="Get"/>
-    /// finds one of them.
+    /// The search is not a snapshot, and <see cref="Get"/> is the way to read the one entity that has a
+    /// value in a unique index, as <see cref="Find(IndexKey)"/> says.
     /// </remarks>
     /// <param name="key">What to look for.</param>
     /// <param name="options">Direction and paging of the search.</param>
@@ -144,8 +149,9 @@ public interface ILatticeIndex<TEntity>
     /// <para>
     /// The search looks at every match of its own key and copies only what matches everything. So
     /// call it on the index with the fewest matches, or on the one whose order is needed. An index
-    /// declared only to be a condition makes no search faster. When two large conditions have few
-    /// entities in common, a composite index over both fields is the answer.
+    /// added only to be used as a condition does not reduce the number of entities the search looks
+    /// at. When the key and a condition each match many entities but few match both, declare one index
+    /// over the fields of both.
     /// </para>
     /// <para>
     /// Every entity returned matches the key and every condition in the state it is returned in, and
@@ -154,8 +160,9 @@ public interface ILatticeIndex<TEntity>
     /// search. An entity that a write moves from one value of a set to another meanwhile may be missed.
     /// </para>
     /// <para>
-    /// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/> counts the values of every set beside what a
-    /// search without conditions counts. A match of the key that a condition rejects costs no memory.
+    /// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/> applies as to a search without conditions. The
+    /// values of the sets in the conditions count as those in the key do. A match of the
+    /// key that a condition rejects takes no memory.
     /// </para>
     /// </remarks>
     /// <param name="key">What to look for in this index.</param>
@@ -171,6 +178,8 @@ public interface ILatticeIndex<TEntity>
     /// <exception cref="LatticeException">As for <see cref="Find(IndexKey)"/>.</exception>
     /// <exception cref="ObjectDisposedException">As for <see cref="Find(IndexKey)"/>.</exception>
     /// <exception cref="NotSupportedException">Not implemented yet.</exception>
+    // So that new() { Limit = 1 } or a bare null after the key means the options and not a condition.
+    [OverloadResolutionPriority(-1)]
     IEnumerable<TEntity> Find(IndexKey key, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions);
 
     /// <summary>
@@ -178,10 +187,17 @@ public interface ILatticeIndex<TEntity>
     /// options say: in the order of this index or its reverse, all of them or a part.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// <see cref="LatticeFindOptions.Offset"/>, <see cref="LatticeFindOptions.Limit"/> and
     /// <see cref="LatticeFindResult{TEntity}.HasMore"/> count only the entities that match everything.
-    /// What the search costs and what it promises is said at
+    /// With a Limit the search stops when the page is full and it knows whether another match follows.
+    /// When the conditions reject most matches of the key, it may look at many entities to fill a small
+    /// page.
+    /// </para>
+    /// <para>
+    /// What else the search costs and what it promises is said at
     /// <see cref="Find(IndexKey, ReadOnlySpan{LatticeIndexCondition{TEntity}})"/>.
+    /// </para>
     /// </remarks>
     /// <param name="key">What to look for in this index.</param>
     /// <param name="options">Direction and paging of the search.</param>
@@ -202,17 +218,19 @@ public interface ILatticeIndex<TEntity>
     LatticeFindResult<TEntity> Find(IndexKey key, LatticeFindOptions options, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions);
 
     /// <summary>
-    /// Reads the entity that owns the full key of this unique index from what this node has now, as a
-    /// set reads an entity by its primary key.
+    /// Reads the one entity that has these values in the fields of this unique index from what this
+    /// node has now, as a set reads an entity by its primary key.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The key gives a value to every field of the index, none of them <see langword="null"/>, so at most
-    /// one entity matches. No read limit applies.
+    /// The key gives a value to every field of the index. A <see langword="null"/> is refused, because a
+    /// unique index lets any number of entities have no value; use <c>Find</c> for those. Neither
+    /// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/> nor
+    /// <see cref="LatticeDatabaseOptions.ReadTimeLimit"/> applies.
     /// </para>
     /// <para>
-    /// "Absent" means that at some moment during the call no entity had the value. A value that has an
-    /// owner before and after a batch is found while the batch moves it from one entity to another.
+    /// When nothing is found, there was a moment during the call at which no entity had the value. So a
+    /// value that one entity has before a batch and another after it is found while the batch runs.
     /// </para>
     /// </remarks>
     /// <param name="key">A value for every field of the index.</param>
@@ -233,8 +251,8 @@ public interface ILatticeIndex<TEntity>
     TEntity? Get(IndexKey key);
 
     /// <summary>
-    /// Reads the entity that owns the full key of this unique index from what this node has now, as
-    /// <see cref="Get"/> does.
+    /// Reads the one entity that has these values in the fields of this unique index from what this
+    /// node has now, as <see cref="Get"/> does.
     /// </summary>
     /// <param name="key">A value for every field of the index.</param>
     /// <param name="entity">An owned copy of the entity, when found.</param>
@@ -252,8 +270,8 @@ public interface ILatticeIndex<TEntity>
     bool TryGet(IndexKey key, [MaybeNullWhen(false)] out TEntity entity);
 
     /// <summary>
-    /// Reads the entity that owns the full key of this unique index, together with its revision, from
-    /// what this node has now, as <see cref="Get"/> does.
+    /// Reads the one entity that has these values in the fields of this unique index, together with its
+    /// revision, from what this node has now, as <see cref="Get"/> does.
     /// </summary>
     /// <remarks>
     /// The revision is what a partial update takes as its expected revision. On an entity type with a
@@ -276,8 +294,8 @@ public interface ILatticeIndex<TEntity>
     bool TryGet(IndexKey key, [MaybeNullWhen(false)] out TEntity entity, out LatticeRevision revision);
 
     /// <summary>
-    /// Runs a short synchronous viewer in place over one state of the entity that owns the full key of
-    /// this unique index, when there is one.
+    /// Runs a short synchronous viewer in place over one state of the one entity that has these values in
+    /// the fields of this unique index, when there is one.
     /// </summary>
     /// <remarks>
     /// The entity is found as <see cref="Get"/> finds it. The viewer follows the rules of
@@ -303,8 +321,8 @@ public interface ILatticeIndex<TEntity>
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct;
 
     /// <summary>
-    /// Runs a short synchronous viewer with caller-supplied state in place over the entity that owns the
-    /// full key of this unique index. The rules of <see cref="TryView{TView, TResult}"/> apply.
+    /// Runs a short synchronous viewer with caller-supplied state in place over the one entity that has
+    /// these values in the fields of this unique index. The rules of <see cref="TryView{TView, TResult}"/> apply.
     /// </summary>
     /// <typeparam name="TView">The generated view of the entity class, or <see cref="LatticeRecordView"/> by name.</typeparam>
     /// <typeparam name="TState">The type of state supplied to the viewer.</typeparam>

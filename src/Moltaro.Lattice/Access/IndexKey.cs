@@ -3,8 +3,9 @@ using Moltaro.Lattice.Access.Values;
 namespace Moltaro.Lattice.Access;
 
 /// <summary>
-/// Values to match on the leading index fields, of which one may have a set of values, and an
-/// optional range on the next field.
+/// What to look for in an index: a value for each of its first fields, in their order, and
+/// optionally a range on the field after them. One of the fields may be given several values, any
+/// of which matches.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,16 +23,22 @@ namespace Moltaro.Lattice.Access;
 /// </list>
 /// <para>
 /// <c>Equal</c> gives values to up to four leading fields, and <see cref="ThenEqual{T}"/> to one field
-/// more at each call, so a key can be as wide as its index. One field of a key, any of them, may
-/// have a set of values, made by <see cref="In{T}"/> or <see cref="ThenIn{T}"/>; values of further fields
-/// or a range can follow it. A range ends a key.
+/// more at each call, so a key can be as wide as its index. One field of a key, whichever you
+/// choose, may have a set of values, made by <see cref="In{T}"/> or <see cref="ThenIn{T}"/>; values of
+/// further fields or a range can follow it. For a set on a second field, give a condition to a
+/// <c>Find</c> of <see cref="ILatticeIndex{TEntity}"/>. Nothing can follow a range.
 /// </para>
 /// <para>
 /// A set finds what a search for each of its values would find together, each entity once, in the
 /// order of the index or its reverse, never in the order the values were given in. Values that the
 /// comparison of the field holds equal are one: <c>1</c> and <c>1L</c>, "Paid" and "PAID" in a field
-/// compared without case, <c>1.0m</c> and <c>1.00m</c>, the two zeros, every NaN. An empty set finds
-/// nothing and is no error. The number of values has no limit.
+/// compared without case, <c>1.0m</c> and <c>1.00m</c>, the two zeros, every NaN. The number of
+/// values has no limit; a search counts them against
+/// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/>.
+/// </para>
+/// <para>
+/// An empty set finds nothing and is no error; in a condition it makes the whole search find nothing.
+/// If nothing chosen means "any" in the application, leave the set or the condition out.
 /// </para>
 /// <para>
 /// A composite Reference is one field. Supply its complete <see cref="PrimaryKey"/>.
@@ -64,9 +71,8 @@ namespace Moltaro.Lattice.Access;
 /// Making a key of up to four values allocates nothing for scalar field types, their nullable
 /// forms or strings. Past the fourth value <see cref="ThenEqual{T}"/> may allocate one small array a
 /// call. A set takes one copy of its values. For each new non-null composite reference, a value of
-/// a set included, the key may box the immutable
-/// <see cref="PrimaryKey"/> once, at most one object and 144 managed bytes. Its parts
-/// are never boxed separately. A typed null, a value already boxed and a bound passed
+/// a set included, the key may box the immutable <see cref="PrimaryKey"/> once, at most one object
+/// and 144 managed bytes. Its parts are never boxed separately. A typed null, a value already boxed and a bound passed
 /// to <see cref="Range"/> need no new box. Values of other types are held as objects
 /// and refused when the key is used.
 /// </para>
@@ -79,8 +85,8 @@ namespace Moltaro.Lattice.Access;
 /// of <see cref="IndexKey"/>, which none of them makes, is no key, and is an error wherever it is
 /// used, as the default of <see cref="IndexBound"/> is: given to a member of
 /// <see cref="ILatticeIndex{TEntity}"/>, it is an <see cref="ArgumentException"/>; a value, a set
-/// or a range added to it is an <see cref="InvalidOperationException"/>. <see cref="All"/> is the key of every entry of an
-/// index, and is not the default. What every struct inherits from <see cref="object"/>,
+/// or a range added to it is an <see cref="InvalidOperationException"/>. <see cref="All"/> is the key
+/// of every entry of an index, and is not the default. What every struct inherits from <see cref="object"/>,
 /// <c>Equals</c>, <c>GetHashCode</c> and <c>ToString</c>, does not read the key and refuses
 /// nothing.
 /// </para>
@@ -269,7 +275,7 @@ public readonly struct IndexKey
     {
         if (!_made)
         {
-            throw new InvalidOperationException("The key is the default of IndexKey, which is no key: make one with IndexKey.All or IndexKey.Equal.");
+            throw new InvalidOperationException("The key is the default of IndexKey, which is no key: make one with IndexKey.All, IndexKey.Equal or IndexKey.In.");
         }
     }
 
