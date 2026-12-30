@@ -17,22 +17,20 @@ internal static class TestApplication
     // and Debug).
     private static readonly TimeSpan AloneTimeout = TimeSpan.FromMinutes(2);
 
-    private const string PoolVariable = "LATTICE_TEST_POOL_ADDS_FOR_WAITS_ALONE";
+    private const string PoolVariable = "LATTICE_TEST_POOL_MAKES_UP_FOR";
 
-    // The environment of a process whose thread pool goes beyond its least number of threads only to make up for those that
-    // wait for a task. It otherwise also adds one or two a second when its work stands still, for whatever reason. The runtime
-    // takes these settings from its configuration alone and reads them when the pool starts, so the process hands them on
-    // before anything else runs.
-    public static IReadOnlyDictionary<string, string> PoolThatAddsForWaitsAlone { get; } =
-        new Dictionary<string, string> { [PoolVariable] = "1" };
+    // The environment of a process whose thread pool makes up at once for so many threads that wait for a task, where it
+    // otherwise adds a few a second. The runtime takes this setting from its configuration alone and reads it at the first
+    // such wait, so the process hands it on before anything else runs.
+    public static IReadOnlyDictionary<string, string> PoolThatMakesUpFor(int threads) =>
+        new Dictionary<string, string> { [PoolVariable] = threads.ToString(CultureInfo.InvariantCulture) };
 
     [ModuleInitializer]
     internal static void TakeOverThePoolSetting()
     {
-        if (Environment.GetEnvironmentVariable(PoolVariable) is not null)
+        if (Environment.GetEnvironmentVariable(PoolVariable) is { } threads)
         {
-            AppContext.SetSwitch("System.Threading.ThreadPool.DisableStarvationDetection", true);
-            AppContext.SetSwitch("System.Threading.ThreadPool.HillClimbing.Disable", true);
+            AppContext.SetData("System.Threading.ThreadPool.Blocking.ThreadsToAddWithoutDelay_ProcCountFactor", threads);
 
             // Otherwise the pool adds none at once while other programs hold most of the memory of the computer.
             AppContext.SetSwitch("System.Threading.ThreadPool.Blocking.IgnoreMemoryUsage", true);
