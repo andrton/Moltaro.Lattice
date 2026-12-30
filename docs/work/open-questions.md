@@ -156,15 +156,6 @@ in the meantime.
 | **Planned** | Beside each count, an order-independent digest of the root IDs of that entity type, adjusted by every insert and delete as the count is, saved with the base at its position and adjusted by the replayed journal; recovery compares it after the replay. Cost: one hash and one addition per insert and delete on the publishing thread, one digest per entity type in the stored base, and at recovery one hash per loaded root and per replayed effect. A fuzzy base is read while writes go on, so the digest, like the count, has to be the one of the saved position, not one computed from the rows read. |
 | **Decides** | Placed in [S36](epic-1/sprints/s36.md) by the planner on 21 December 2026, after [the review of that day](epic-1/decisions.md#the-review-of-21-december-2026): a restore validates a store, and the digest is part of that validation. |
 
-### Q95. A connection in its handshake breaks a reading at rest
-
-| | |
-| --- | --- |
-| **Found** | 20 December 2026, by an implementer of [S33FL](epic-1/sprints/s33fl.md). |
-| **Question** | Once in about 10,000 runs under load, `TextMetadataMigrationTests` found 400 B held on the master beyond its charge at rest. A raw connection that sends nothing to a test's master gives exactly that: the two buffers of a handshake, which are held and, by design, not charged. The test's own child does not open such a connection there, so the likely source is a foreign peer reaching a reused port. Should a reading at rest exclude connections in their handshake, or should tests listen where no foreign peer can reach them? |
-| **Until answered** | Nothing changes. One such source is known and gone since S33FL: a flood in `DatabaseNameProbes` dialed ports at 127.0.0.1 that its master had freed, and reached another test's proxy. If it appears in a loaded round of the final head of S33FL or in CI, it stops that merge. |
-| **Decides** | Placed in [S34T](epic-1/sprints/s34t.md) by the planner on 21 December 2026: every test listens on an address of its own, where no foreign peer reaches it. |
-
 ### Q96. A child's status request waits for a write
 
 | | |
