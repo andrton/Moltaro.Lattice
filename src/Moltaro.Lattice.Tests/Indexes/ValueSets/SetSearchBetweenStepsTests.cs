@@ -3,7 +3,7 @@ using Moltaro.Lattice.TestSupport.ApplicationCode;
 
 namespace Moltaro.Lattice.Tests.Indexes.ValueSets;
 
-// What may happen between two steps of a lazy search by a set of values: an entity whose object could not be built, and
+// What may happen between two steps of a search by a set of values: an entity whose object could not be built, and
 // writes that move an entity from one value to another. The search remembers across its values what it returned and
 // where it stands (docs/design/ordered-index.md, "A set of values").
 public sealed class SetSearchBetweenStepsTests
@@ -98,5 +98,35 @@ public sealed class SetSearchBetweenStepsTests
         }
 
         Assert.Equal([(2L, 1, "c", null), (4L, 3, "a", "changed"), (8L, 4, "b", null), (5L, 4, "d", null)], rest);
+    }
+
+    // The last entity of the page moves the first one to the last value of the set, where the look for more meets it.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Page_has_more_only_when_an_entity_that_is_not_on_it_follows(bool reverse, bool follows)
+    {
+        string[] texts = reverse ? ["c", "b", "a"] : ["a", "b", "c"];
+        await using var database = await TestDatabases.OpenMasterAsync(HookedSchema);
+        var hooked = database.Set<HookedEntity>();
+        await hooked.InsertAsync(new HookedEntity { Id = 1, Text = texts[0] });
+        await hooked.InsertAsync(new HookedEntity { Id = 2, Text = texts[1] });
+
+        if (follows)
+        {
+            await hooked.InsertAsync(new HookedEntity { Id = 3, Text = texts[2] });
+        }
+
+        // A hook runs once, so the first entity arms that of the second.
+        HookedEntity.ArmSetText(() => HookedEntity.ArmSetText(() =>
+            OwnThread.Wait(hooked.ReplaceAsync(new HookedEntity { Id = 1, Text = texts[2] }))));
+
+        var page = hooked.Index("ByText").Find(IndexKey.In(["b", "c", "a"]), new LatticeFindOptions { Reverse = reverse, Limit = 2 });
+
+        Assert.Equal([(1L, texts[0]), (2L, texts[1])], page.Items.Select(entity => (entity.Id, entity.Text)));
+        Assert.Equal(texts[2], hooked.Get(1L)!.Text);
+        Assert.Equal(follows, page.HasMore);
     }
 }
