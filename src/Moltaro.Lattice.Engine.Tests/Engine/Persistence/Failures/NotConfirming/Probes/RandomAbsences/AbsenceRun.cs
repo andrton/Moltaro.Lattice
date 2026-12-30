@@ -419,6 +419,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
                     if (other.Kind != RandomWriteKindEnum.Increment && random.Next(3) == 0)
                     {
                         await RepeatAsync(node, other, random);
+                        Read(node, other);
                     }
 
                     break;
@@ -648,9 +649,13 @@ internal sealed class AbsenceRun : IAsyncDisposable
 
             var changes = byKey.GetValueOrDefault(key, []);
             var oldest = told is { } position ? LastBefore(changes, position) : 0;
+            if (changes.Any(change => change.Count == count && change.Sequence >= oldest))
+            {
+                continue;
+            }
+
             var held = string.Join(", ", changes.Select(change => $"{change.Count?.ToString() ?? "none"} at {change.Sequence}"));
-            Assert.True(changes.Any(change => change.Count == count && change.Sequence >= oldest),
-                $"Piece {key} had the count {count?.ToString() ?? "none"} on {node}, which owed {(told is null ? "no position" : $"position {told}")} before the read. The store has: {held}. The write read: {write}. {Describe()}");
+            Assert.Fail($"Piece {key} had the count {count?.ToString() ?? "none"} on {node}, which owed {(told is null ? "no position" : $"position {told}")} before the read. The store has: {held}. The write read: {write}. {Describe()}");
         }
     }
 
