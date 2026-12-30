@@ -109,8 +109,8 @@ public sealed class HeadroomTests
 
     private static async Task ExpectMasterCoveredAsync(LatticeSchema schema, bool listen)
     {
-        // The address belongs to the test, not to the instance: one for all opens, made and first used outside every window. The
-        // pool of the runtime keeps about 1,000 bytes for a thread that writes its first one.
+        // The address belongs to the test, not to the instance: one for all opens, which no child dials, made and first used outside
+        // every window. ArrayPool keeps about 1,000 bytes for each thread that writes its first address.
         var address = listen ? LoopbackAddresses.NextListenUri() : null;
         await (await OpenAsync(Limit, new CountingNativeAllocator(), schema: schema, listenUri: address)).DisposeAsync();
         var besides = new List<long>();
