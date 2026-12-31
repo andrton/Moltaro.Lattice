@@ -4,10 +4,10 @@ using Moltaro.Lattice.Engine.Entities;
 
 namespace Moltaro.Lattice.Engine.Sets;
 
-// The entities a lazy search by a key with a set of values or with conditions finds (SearchByKeys), one object that is the
-// enumerable and its first enumerator, as IndexMatches is for any other. Every further GetEnumerator is a search of its own,
-// with its own keys and conditions, which begins in the load the database serves then. At its end, on Dispose and at a
-// refusal a search lets go of them and of what it remembers.
+// The entities a lazy search by several values or with conditions finds (SearchByKeys), one object that is the enumerable
+// and its first enumerator, as IndexMatches is for any other. Every further GetEnumerator is a search of its own, with its
+// own keys and conditions, which begins in the load the database serves then. At its end, on Dispose and at a refusal a
+// search lets go of them and of what it remembers.
 internal sealed class MatchesByKeys<TCopy, TResult> : IEnumerable<TResult>, IEnumerator<TResult>
     where TCopy : struct, IRootCopy<TResult>
     where TResult : class
@@ -38,15 +38,16 @@ internal sealed class MatchesByKeys<TCopy, TResult> : IEnumerable<TResult>, IEnu
 
     private int _state;
 
-    // ArgumentException for a key the index cannot serve and for a condition that is null or not of this entity type.
-    public MatchesByKeys(SetOperations operations, int place, in IndexKey key, LatticeIndexCondition<TResult>[]? conditions, TCopy prototype)
+    // The first search is given, made of the key and the conditions and not begun.
+    public MatchesByKeys(SetOperations operations, int place, in IndexKey key, LatticeIndexCondition<TResult>[]? conditions, TCopy prototype,
+        in SearchByKeys search)
     {
         _operations = operations;
         _place = place;
         _key = key;
         _conditions = conditions;
         _prototype = prototype;
-        _search = operations.PrepareSearch<TResult>(place, key, conditions);
+        _search = search;
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md).
@@ -59,7 +60,7 @@ internal sealed class MatchesByKeys<TCopy, TResult> : IEnumerable<TResult>, IEnu
     public IEnumerator<TResult> GetEnumerator()
     {
         var isFirst = Interlocked.CompareExchange(ref _state, Enumerating, Made) == Made;
-        var matches = isFirst ? this : new MatchesByKeys<TCopy, TResult>(_operations, _place, _key, _conditions, _prototype) { _state = Enumerating };
+        var matches = isFirst ? this : Another();
 
         matches._search.Start();
 
@@ -92,5 +93,12 @@ internal sealed class MatchesByKeys<TCopy, TResult> : IEnumerable<TResult>, IEnu
         _state = Ended;
         _current = null;
         _search.LetGo();
+    }
+
+    private MatchesByKeys<TCopy, TResult> Another()
+    {
+        var search = _operations.PrepareSearch<TResult>(_place, _operations.BindKeys(_place, _key), _conditions);
+
+        return new MatchesByKeys<TCopy, TResult>(_operations, _place, _key, _conditions, _prototype, search) { _state = Enumerating };
     }
 }

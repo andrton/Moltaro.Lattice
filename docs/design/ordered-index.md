@@ -969,7 +969,7 @@ protection.
    key it remembers. The set, the detached entry and its staging sit in one object
    (`WalkProgress`), made at the first step that returns an entity without seeing the end of
    the search, or that passes over a match by Offset; a search that finds one entity or none
-   and passes over no match never makes it. A search by a set of values or with conditions makes
+   and passes over no match never makes it. A search by several values or with conditions makes
    it at its first key ("A set of values" and "Conditions on several indexes", below). A lazy search by a full key of an integer or a
    Guid key makes it one step later: its first step keeps only the primary key of the entity
    it returns (`FirstKey`), taken from the root it copied in that step, and the next step
@@ -1084,6 +1084,12 @@ the set (`Engine/Sets/SearchByKeys.cs`). It is not one walk from the first value
 last, which would look at every entry between two of them. A search by any other key pays
 one test for it, whether its key has a set.
 
+A set in which one value is left, however often it was given, is no set: when the key is bound, in
+`Find` and in a condition alike, it gets that value in the place of the set
+(`Engine/Indexes/IndexKeys.cs`). So the search takes the steps of the search by that value and
+counts the same against `ReadMemoryLimit`. To make and bind the set costs 0.2 to 0.3 µs and 144
+bytes more. What follows is about two or more different values, or none.
+
 1. **Its values.** `Find` binds the values to the field, sorts them and keeps one of those that
    are equal, all before the first step (`Engine/Indexes/ValueOrder.cs`). The order is that
    of the entries ("Entries and their order"), never that of the stored bytes, which differs
@@ -1142,8 +1148,9 @@ checks more before it copies an entity. No other index is descended, and no entr
    the step comes to it.
 5. **Memory.** The values of the set of a condition are bound and sorted once, when the condition is
    made, and its searches share them. Each search still counts them against `ReadMemoryLimit` as
-   those of its own key, 32 bytes each and 24 for the array, for as long as it holds them. It
-   remembers from its first step on, also when its key has no set.
+   those of its own key, 32 bytes each and 24 for the array, for as long as it holds them. A
+   condition of one value counts nothing. The search remembers from its first step on, also when its
+   key has no set.
 6. **A child that loads again.** A condition knows the place of its index in the entity type and
    nothing of its data. A search takes its own index and those of its conditions together, from the
    table of the load it begins in, so they are never of two loads. A condition belongs to the entity

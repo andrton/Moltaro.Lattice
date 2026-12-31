@@ -83,15 +83,42 @@ public sealed class SetMemoryTests
         Assert.Null(await PageAsync(seven - 1, byNumber => byNumber.Find(Key, new LatticeFindOptions { Reverse = reverse, Offset = 1, Limit = 7 })));
     }
 
-    // A search that stands at entries counts them too, which a set changes by its values alone.
+    // A search that stands at entries counts them too.
     [Fact]
-    public async Task Set_of_one_value_before_a_range_needs_its_value_and_its_array_more_than_the_value_itself()
+    public async Task Set_of_one_value_before_a_range_needs_what_the_value_itself_needs()
     {
         var range = (IndexBound.Inclusive("a"), IndexBound.Inclusive("c"));
         var byValue = await SmallestLimitAsync(IndexKey.Equal("m").Range(range.Item1, range.Item2));
         var bySet = await SmallestLimitAsync(IndexKey.In(["m"]).Range(range.Item1, range.Item2));
 
-        Assert.Equal(byValue + 24 + 32, bySet);
+        Assert.Equal(byValue, bySet);
+    }
+
+    // In every form of Find and in a condition, which makes a search remember from its first step on: the six fives.
+    [Fact]
+    public async Task Set_of_equal_values_needs_what_the_value_itself_needs()
+    {
+        const long page = AnswerMemoryTests.KeysBytes + (8 * 8) + (6 * (long)IndexSchema.CountedFixedSize);
+        var value = IndexKey.Equal(5L);
+
+        foreach (var key in new[] { value, IndexKey.In<long>([5, 5, 5]) })
+        {
+            Assert.Equal(6, await PageAsync(page, byNumber => byNumber.Find(key, new LatticeFindOptions())));
+            Assert.Null(await PageAsync(page - 1, byNumber => byNumber.Find(key, new LatticeFindOptions())));
+
+            foreach (var other in new[] { value, IndexKey.In<long>([5, 5]) })
+            {
+                Assert.Equal(6, await LazyAsync(Twelve, AnswerMemoryTests.KeysBytes, refused: false, byNumber => byNumber.Find(key, byNumber.Condition(other))));
+                Assert.Equal(0, await LazyAsync(Twelve, AnswerMemoryTests.KeysBytes - 1, refused: true, byNumber => byNumber.Find(key, byNumber.Condition(other))));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Set_without_a_value_needs_no_memory()
+    {
+        Assert.Equal(0, await LazyAsync(Twelve, 1, refused: false, byNumber => byNumber.Find(IndexKey.In<long>([]))));
+        Assert.Equal(0, await LazyAsync(Twelve, 1, refused: false, byNumber => byNumber.Find(IndexKey.Equal(5L), byNumber.Condition(IndexKey.In<long>([])))));
     }
 
     // The entities a lazy search returned, by the set or as given, and that it was refused then for good, or ended.
