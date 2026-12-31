@@ -171,6 +171,7 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
                 return;
             }
 
+            _progress.HasStalled = true;
             givenUp = EndWait();
         }
 

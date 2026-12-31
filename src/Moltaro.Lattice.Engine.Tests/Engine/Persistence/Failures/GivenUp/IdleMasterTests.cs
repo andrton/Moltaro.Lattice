@@ -46,6 +46,52 @@ public sealed class IdleMasterTests
         stalled.ExpectOneCallAtATime();
     }
 
+    // The lookup of a repeat or of a status falls silent just before the check is due, and its window goes with it. The check
+    // that waited behind it begins its own at once and not an attempt later: the store was silent all that time.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task A_lookup_that_ends_just_before_the_check_of_an_idle_master_does_not_put_off_its_end_and_a_store_back_by_then_keeps_it(
+        bool ofARepeat, bool back)
+    {
+        await using var stalled = await OpenAsync(checks: true);
+        await stalled.ResultAsync(stalled.Insert(1));
+        var lookup = stalled.HoldNextLookup("the lookup", ignoresToken: false);
+        stalled.SilenceStore();
+        stalled.Move(Interval - Tick);
+        Task asking = ofARepeat
+            ? stalled.Pieces.InsertAsync(PieceSchema.Of(1, 4), stalled.Ids[0]).AsTask()
+            : stalled.Master.GetOperationStatusAsync(stalled.Ids[0]).AsTask();
+        await lookup.BegunAsync();
+        stalled.Move(Tick);
+
+        stalled.Move(Attempt - Tick);
+        await Eventually.EndsAsync(asking);
+        await stalled.AskedAsync(0, "once the lookup had ended");
+        await stalled.WindowBeginsAsync();
+        stalled.Move(Attempt);
+        if (back)
+        {
+            await stalled.PausesAsync();
+            stalled.ReturnStore();
+            stalled.Move(Recovery - Attempt - Tick);
+            await stalled.WaitsAsync();
+            stalled.Move(Tick);
+            await stalled.GoesOnAsync(2, position: 2);
+        }
+        else
+        {
+            await stalled.MoveInsideWindowAsync(Recovery - Attempt - Tick);
+            stalled.Move(Tick);
+            await stalled.FaultsAsync("40 seconds after it last had its store");
+            stalled.ExpectOneCallAtATime();
+        }
+
+        await stalled.ReturnedAsync();
+    }
+
     // What the check costs a write: the turn is held for the question and for nothing longer.
     [Fact]
     public async Task A_check_of_the_leadership_that_never_returns_is_given_up_and_the_write_that_waited_behind_it_commits()

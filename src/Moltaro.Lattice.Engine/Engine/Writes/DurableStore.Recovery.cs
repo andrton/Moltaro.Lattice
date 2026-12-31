@@ -61,7 +61,9 @@ internal sealed partial class DurableStore
         }
         catch (LatticeException answer) when (answer.Error == LatticeErrorEnum.IndeterminateOutcome)
         {
+            // The store was reached.
             _unconfirmed = answer;
+            _turn.Progress.HasStalled = false;
             throw;
         }
     }
@@ -108,6 +110,12 @@ internal sealed partial class DurableStore
             }
 
             using var recovery = new StoreRecovery(recoveryWait, leadershipTime);
+            if (_turn.Progress.HasStalled)
+            {
+                // The time of a lookup passed before this question, and the window that began then went with the lookup.
+                recovery.Begin();
+            }
+
             await RecoverAsync(recovery, uncertain: false, isCheck: true).ConfigureAwait(false);
         }
         finally
