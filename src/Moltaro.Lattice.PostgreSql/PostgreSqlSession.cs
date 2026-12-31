@@ -96,6 +96,7 @@ internal sealed partial class PostgreSqlSession(
         {
             if (await taken.RolledBackAsync(batch, failure, cancellationToken).ConfigureAwait(false) is not { } error)
             {
+                GiveBack(taken, cancellationToken);
                 throw StoreConnection.Unconfirmed(failure);
             }
 
@@ -438,7 +439,11 @@ internal sealed partial class PostgreSqlSession(
         catch (Exception error)
         {
             // Also one that got the lock and was given up meanwhile. Its process is noted, so that the next question can end it.
-            fresh.LetGo();
+            lock (_gate)
+            {
+                LetGo(fresh);
+            }
+
             if (error is LatticeException)
             {
                 throw;
@@ -510,12 +515,12 @@ internal sealed partial class PostgreSqlSession(
         acquire.Parameters.AddWithValue(schema);
         lock (_gate)
         {
+            token.ThrowIfCancellationRequested();
             _processes.Add(fresh.Process);
         }
 
         if (await fresh.ReadScalarAsync(acquire, token).ConfigureAwait(false) is true)
         {
-            token.ThrowIfCancellationRequested();
             return true;
         }
 
@@ -590,18 +595,22 @@ internal sealed partial class PostgreSqlSession(
 
     public async ValueTask CloseAsync(CancellationToken cancellationToken)
     {
-        // None when a call that was given up still has it, for which the close does not wait.
+        // None when a call let it go, and none while a commit that was given up still has it, for which the close does not wait.
         StoreConnection? leading;
+        Task ending;
         lock (_gate)
         {
             leading = _connection;
             _connection = null;
+            ending = leading is null ? _ending : Task.CompletedTask;
         }
 
         try
         {
-            // On a normal close confirm release before a replacement can try to open.
+            // On a normal close confirm release before a replacement can try to open. The connection of a question that the
+            // close cut holds the store until the driver has ended it.
             cancellationToken.ThrowIfCancellationRequested();
+            await ending.WaitAsync(cancellationToken).ConfigureAwait(false);
             if (leading is { IsOpen: true })
             {
                 await leading.UnlockAsync(cancellationToken).ConfigureAwait(false);

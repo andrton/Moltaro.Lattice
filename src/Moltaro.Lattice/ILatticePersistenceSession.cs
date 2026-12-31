@@ -393,14 +393,16 @@ public interface ILatticePersistenceSession
     ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Releases leadership and every resource of the session before completing, except what a call
+    /// Releases leadership and every resource of the session before completing, except what a commit
     /// given up still uses. On cancellation, even at entry, discard the leadership connection
     /// immediately. Never return a live leadership connection to a pool.
     /// </summary>
     /// <remarks>
     /// Report a failed or cancelled release only once everything of the session is let go except what
-    /// a call given up still uses: the engine does not call the session again. Do not wait for such a
-    /// call: let go of what it uses when it ends.
+    /// a commit given up still uses: the engine does not call the session again. Do not wait for such a
+    /// commit: let go of what it uses when it ends. Any other call has returned at its token and let
+    /// its connection go behind it. Wait for the end of that connection, no longer than the token of the
+    /// close allows, so that the store is free for the next open.
     /// </remarks>
     /// <exception cref="OperationCanceledException">Graceful release was cancelled.</exception>
     /// <exception cref="LatticeException">

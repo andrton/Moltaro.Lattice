@@ -25,6 +25,10 @@ internal sealed partial class PostgreSqlSession
     // Set by the first commit, with which the engine ends its open; read by a read of the journal (ReadJournalAsync).
     private volatile bool _committedOnce;
 
+    // Completes once every connection that a call of this session let go, since the session last took its store, has ended: until
+    // then the server may hold the lock of the store for one of them. For the close.
+    private Task _ending = Task.CompletedTask;
+
     // The connection for a call that begins, null when the session has lost it. A call that begins after it was given up finds
     // its token fired and leaves the session as it is.
     private StoreConnection? Take(CancellationToken token)
@@ -36,7 +40,7 @@ internal sealed partial class PostgreSqlSession
             _connection = null;
             if (taken is { IsOpen: false })
             {
-                taken.LetGo();
+                LetGo(taken);
                 return null;
             }
 
@@ -55,9 +59,16 @@ internal sealed partial class PostgreSqlSession
             }
             else
             {
-                taken.LetGo();
+                LetGo(taken);
             }
         }
+    }
+
+    // Under _gate: the connection ends behind its call, once the driver is done with it.
+    private void LetGo(StoreConnection gone)
+    {
+        var end = gone.DisposeAsync().AsTask();
+        _ending = _ending.IsCompleted ? end : Task.WhenAll(_ending, end);
     }
 
     // The last step before a commit is sent, which notes it: from here on the store may hold it, whatever its call says.
@@ -117,6 +128,7 @@ internal sealed partial class PostgreSqlSession
             Confirmed(held.Counters);
             _processes.Clear();
             _processes.Add(fresh.Process);
+            _ending = Task.CompletedTask;
             _connection = fresh;
             return true;
         }
