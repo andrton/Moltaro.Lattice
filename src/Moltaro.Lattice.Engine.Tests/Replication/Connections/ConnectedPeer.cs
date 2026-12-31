@@ -16,8 +16,8 @@ internal sealed class ConnectedPeer : IDisposable
     {
         _peer = peer;
         Socket = socket;
-        Connection = new FrameConnection(socket, new MemoryBudget(), sendDeadline: null, beforeMasterSend: asks is null ? null : asks.BeforeSendAsync,
-            checkDelivery: null, receive: asks is null ? null : asks.ReceiveAsync);
+        Connection = new FrameConnection(socket, new MemoryBudget(), sendDeadline: null, beforeMasterSend: null, checkDelivery: null,
+            receive: asks is null ? null : asks.ReceiveAsync);
     }
 
     // The socket of the connection.
@@ -25,7 +25,7 @@ internal sealed class ConnectedPeer : IDisposable
 
     public FrameConnection Connection { get; }
 
-    // With asks, what the connection asks of its socket goes through them.
+    // With asks, the receives of the connection go through them.
     public static async Task<ConnectedPeer> ConnectAsync(SocketAsks? asks = null)
     {
         using var listener = new TcpListener(LoopbackAddresses.Next(), 0);

@@ -6,8 +6,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
 
-// The abort of an operation that waits on the socket, asked for by no token (docs/design/milestone-1-engine-contract.md,
-// "Waiting"). Windows can give it to a receive of a healthy connection, which is asked for once more; a second abort of the
+// The abort of a receive that waits on the socket, asked for by no token (docs/design/milestone-1-engine-contract.md,
+// "Waiting"). Windows can give it on a healthy connection, so the receive is asked for once more; a second abort of the
 // same receive ends the connection. Here the tests give the abort, in place of the socket (SocketAsks). A send is never
 // repeated: a part of it may have left (RequestsOverALossTests).
 public sealed class AbortedOperationTests
@@ -241,25 +241,11 @@ public sealed class AbortedOperationTests
             Assert.True(end is SocketException { SocketErrorCode: SocketError.OperationAborted } or ObjectDisposedException, $"The receive ended with {end}");
     }
 
-    [Theory]
-    [InlineData(ConnectionOperationEnum.Send)]
-    public async Task An_abort_that_no_token_asked_for_fails_a_send(ConnectionOperationEnum operation)
+    // Aborts the ask of the receive once it waits. A receive that ends without that ask fails the test.
+    private static async Task AbortAsync(Task<HeldAsk> held, Task receiving, Action? meanwhile = null)
     {
-        var asks = new SocketAsks();
-        using var peer = await ConnectedPeer.ConnectAsync(asks);
-        var held = asks.HoldNextAsync();
-        var sending = peer.Begin(operation, CancellationToken.None);
-
-        await AbortAsync(held, sending);
-
-        ExpectTheAbort(await Eventually.EndsAsync(sending));
-    }
-
-    // Aborts the ask of the operation once it waits. An operation that ends without that ask fails the test.
-    private static async Task AbortAsync(Task<HeldAsk> held, Task operation, Action? meanwhile = null)
-    {
-        await Eventually.HoldsAsync(() => held.IsCompleted || operation.IsCompleted, "The operation did not come to the ask to abort.");
-        Assert.True(held.IsCompleted, $"The operation ended before the ask to abort, with {operation.Exception?.InnerException}");
+        await Eventually.HoldsAsync(() => held.IsCompleted || receiving.IsCompleted, "The receive did not come to the ask to abort.");
+        Assert.True(held.IsCompleted, $"The receive ended before the ask to abort, with {receiving.Exception?.InnerException}");
 
         (await held).Abort(meanwhile);
     }

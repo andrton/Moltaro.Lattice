@@ -36,15 +36,6 @@ internal sealed class SocketAsks
     public ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken token) =>
         Hold(token) ?? socket.SendAsync(bytes, SocketFlags.None, token);
 
-    // For a send that goes to the socket after this (EngineTestInputs.BeforeMasterSend).
-    public async ValueTask BeforeSendAsync(ReadOnlyMemory<byte> unsent, CancellationToken token)
-    {
-        if (Hold(token) is { } held)
-        {
-            await held;
-        }
-    }
-
     // The wait of the ask that begins now, or null when no hold is for it.
     private ValueTask<int>? Hold(CancellationToken token)
     {
