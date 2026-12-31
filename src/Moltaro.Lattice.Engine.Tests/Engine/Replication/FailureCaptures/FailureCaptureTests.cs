@@ -14,7 +14,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.FailureCaptures;
 // - A master whose socket the system refuses (ListenFailure), with an address in use: the error of the
 //   socket.
 // - A child whose master does not answer it (ListenFailure): what the master has of it, or that no master the
-//   tests know listens at the address.
+//   tests know listens at the address; and, when its connect was refused, the error of the socket as well.
 // - A write through a child that the child did not apply within its SynchronizationTimeout
 //   (ApplicationWait), with the application of the child suspended: the committed position, and the
 //   position the child has applied.
@@ -79,6 +79,23 @@ public sealed class FailureCaptureTests
             () => ReplicationNodes.OpenChildAsync(ReplicationNodes.ChildOptions(port.Address, ShortBound), new EngineTestInputs()));
 
         Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
+        Assert.Contains($" No master the tests know listens at {port.Address}: ", exception.Message, StringComparison.Ordinal);
+        ExpectStateOfTheSystem(exception.Message);
+    }
+
+    [Fact]
+    public async Task Child_a_test_cannot_open_because_its_connect_was_refused_says_the_error_of_the_socket_and_what_is_known_of_its_master()
+    {
+        using var port = new ClosedPort();
+        var time = new ControlledTime();
+        var options = ReplicationNodes.ChildOptions(port.Address, ReplicationNodes.ShortOpenTimeout);
+        var opening = ReplicationNodes.OpenChildAsync(options, new EngineTestInputs { DeliveryTime = time });
+
+        await time.AdvanceOnceArmedAsync(options.ShortestReconnectPause, ReplicationNodes.ShortOpenTimeout);
+        var exception = await Assert.ThrowsAsync<LatticeException>(() => opening);
+
+        Assert.Equal(LatticeErrorEnum.Unavailable, exception.Error);
+        Assert.Matches(@" The socket error is ConnectionRefused \(native \d+\)\. ", exception.Message);
         Assert.Contains($" No master the tests know listens at {port.Address}: ", exception.Message, StringComparison.Ordinal);
         ExpectStateOfTheSystem(exception.Message);
     }

@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.TestSupport.Replication;
 // The 65,023 addresses of one 127.n.0.0/16 for one process, claimed by listening at its first address, at a port every
 // process of the tests knows, for as long as the process runs: the system lets one socket listen there, so two processes
 // that run at a time never share a block. The block of a process that has ended can be claimed again: what dialed its
-// addresses ended with it.
+// addresses ended with it, and only the system still remembers those connections for a while (EndingListener).
 internal sealed class LoopbackBlock : IDisposable
 {
     // Below the ranges from which Linux and Windows give a port to whoever asks for any.

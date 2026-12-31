@@ -141,7 +141,8 @@ time; that case was already on `main` and goes to S34 with
 **Open questions.** [Q95 to Q98](../../open-questions.md):
 - a connection in its handshake at a reading at rest;
 - a status request that waits for a write;
-- two failures of `BatchMemberChargeTests` that were not reproduced;
+- two failures of `BatchMemberChargeTests` that were not reproduced, explained since as a fault of the
+  test ([Q97](../../open-questions-answered.md));
 - a close that waits for a checkpoint's attempt.
 
 `TextMetadataMigrationTests` failed its check of no allocation only in a harness that ran it

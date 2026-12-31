@@ -50,6 +50,15 @@ jobs:
           global-json-file: src/global.json
       - run: dotnet build --configuration Release
       - run: dotnet test --configuration Release --no-build
+      # In the suite the tests that force a refused port skip when others ask for ports meanwhile. Here nothing runs
+      # beside them, and a skip is a failure, as is a run that finds no test: docs/work/epic-1/test-lanes.md.
+      - name: Force the refusals at the end of the ports
+        shell: bash
+        env:
+          LATTICE_PORTS_ALONE: "1"
+        run: |
+          dotnet test --project Moltaro.Lattice.Engine.Tests --configuration Release --no-build --output Detailed --fail-skips on --filter-class Moltaro.Lattice.Engine.Tests.Engine.Replication.Addresses.RefusedPortTests
+          dotnet test --project Moltaro.Lattice.PostgreSql.Tests --configuration Release --no-build --output Detailed --fail-skips on --filter-class Moltaro.Lattice.PostgreSql.Tests.Storage.RefusedPortTests
 
   postgresql:
     runs-on: ubuntu-latest
