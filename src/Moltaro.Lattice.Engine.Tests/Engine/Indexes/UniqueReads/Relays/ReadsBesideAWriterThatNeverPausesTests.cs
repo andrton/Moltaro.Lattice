@@ -26,11 +26,11 @@ public sealed class ReadsBesideAWriterThatNeverPausesTests(ITestOutputHelper out
         Assert.True(mostOffers <= OffersOfALook, $"A read looked again: it offered the switch {mostOffers} times.");
     }
 
-    // The writes that make a read look again, one after another. How many looks one takes is told and not asserted: there is
-    // no fixed number. The run is over only when every read has ended.
+    // These writes make a read look again. How many looks it takes is told in the output and not asserted: there is no fixed
+    // number.
     [Theory]
     [MemberData(nameof(Reads))]
-    public async Task Read_ends_beside_writes_into_the_first_of_its_two_leaves(string node, int length)
+    public async Task Read_beside_writes_into_the_first_of_its_two_leaves_says_that_nobody_has_the_value(string node, int length)
     {
         var mostOffers = await MeasureAsync(node, length, RelayMoveEnum.ShiftNeighbour);
 

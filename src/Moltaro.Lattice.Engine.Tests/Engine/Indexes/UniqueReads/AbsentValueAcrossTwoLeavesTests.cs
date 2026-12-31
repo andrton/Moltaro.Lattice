@@ -4,7 +4,7 @@ using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.NumberedNod
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads;
 
 // A value nobody has that equals a separator, a copy of the entry its deleted owner had. A walk for it reads the leaf before
-// the separator and then the leaf after it, and only a write into the first of them makes the read look again
+// the separator and then the leaf after it, and only a write that replaces the first of them makes the read look again
 // (docs/design/ordered-index.md, "The read by the full key of a unique index").
 public sealed class AbsentValueAcrossTwoLeavesTests
 {
