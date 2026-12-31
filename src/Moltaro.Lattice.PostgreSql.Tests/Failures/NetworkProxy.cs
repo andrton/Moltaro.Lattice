@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Moltaro.Lattice.TestSupport.Concurrency;
@@ -402,7 +403,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
         foreach (var pair in pairs)
         {
             pair.Client.Dispose();
-            pair.Server.Dispose();
+            pair.ServerStream.Dispose();
         }
     }
 
@@ -423,16 +424,15 @@ internal sealed class NetworkProxy : IAsyncDisposable
             }
         }
 
-        var server = new TcpClient();
+        NetworkStream server;
         try
         {
-            await SystemPort.AskAsync(() => server.ConnectAsync(_host, _port, _listener.Stopping).AsTask());
+            server = new NetworkStream(await SystemPort.ConnectAsync(new DnsEndPoint(_host, _port), token: _listener.Stopping), ownsSocket: true);
         }
         catch (Exception error) when (error is SocketException or ObjectDisposedException or OperationCanceledException)
         {
             // The server is not there, or the proxy ended.
             client.Dispose();
-            server.Dispose();
             return;
         }
 
@@ -725,19 +725,18 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
-    private sealed class Pair(TcpClient client, TcpClient server)
+    private sealed class Pair(TcpClient client, NetworkStream server)
     {
         public TcpClient Client { get; } = client;
-        public TcpClient Server { get; } = server;
 
         // Taken once: TcpClient gives no stream any more once a write to a side that has left failed, and what that side
         // had sent before still passes on, with its end.
         public NetworkStream ClientStream { get; } = client.GetStream();
-        public NetworkStream ServerStream { get; } = server.GetStream();
+        public NetworkStream ServerStream { get; } = server;
 
         // Taken once as well: a TcpClient that was disposed gives null in place of its socket.
         public Socket ClientSocket { get; } = client.Client;
-        public Socket ServerSocket { get; } = server.Client;
+        public Socket ServerSocket { get; } = server.Socket;
 
         public MemoryStream Pending { get; } = new();
         public bool Held { get; set; }

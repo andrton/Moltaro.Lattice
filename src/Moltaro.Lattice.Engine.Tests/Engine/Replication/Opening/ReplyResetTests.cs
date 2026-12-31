@@ -43,8 +43,7 @@ public sealed class ReplyResetTests
 
         // The next connection passes both ways.
         using var next = await front.AcceptSocketAsync().WaitAsync(Bound);
-        using var toMaster = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await SystemPort.AskAsync(() => toMaster.ConnectAsync(new IPEndPoint(IPAddress.Parse(master.ListenUri!.Host), master.ListenUri.Port))).WaitAsync(Bound);
+        using var toMaster = await SystemPort.ConnectAsync(new IPEndPoint(IPAddress.Parse(master.ListenUri!.Host), master.ListenUri.Port)).WaitAsync(Bound);
         using var ending = new CancellationTokenSource();
         var copies = Task.WhenAll(LoopbackLink.CopyAsync(next, toMaster, ending.Token), LoopbackLink.CopyAsync(toMaster, next, ending.Token));
 

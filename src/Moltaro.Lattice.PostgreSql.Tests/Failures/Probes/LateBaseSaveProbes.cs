@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Net;
 using System.Net.Sockets;
 using Moltaro.Lattice.Engine;
 using Moltaro.Lattice.TestSupport.Concurrency;
@@ -123,8 +124,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
 
         var proxied = new NpgsqlConnectionStringBuilder(proxy.ConnectionString);
         var connections = proxy.Connections;
-        using var stranger = new TcpClient();
-        await SystemPort.AskAsync(() => stranger.ConnectAsync(proxied.Host!, proxied.Port, token).AsTask());
+        using var stranger = await SystemPort.ConnectAsync(new DnsEndPoint(proxied.Host!, proxied.Port), token: token);
         await Eventually.HoldsAsync(() => proxy.Connections > connections, "The stranger did not reach the proxy.");
 
         proxy.StallLast();
@@ -133,7 +133,7 @@ public sealed class LateBaseSaveProbes(PostgreSqlDatabase database) : IClassFixt
         await Eventually.HoldsAsync(() => late.IsCompleted || proxy.HeldBytes > 0, "The checkpoint neither ended nor sent a request the proxy held.");
 
         // The magic that begins every frame of the replication transport, as the Hello of a child.
-        await stranger.GetStream().WriteAsync("LATT"u8.ToArray(), token);
+        await stranger.SendAsync("LATT"u8.ToArray(), token);
         await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The proxy held no request of the save.");
         await attempt.CancelAsync();
         await Assert.ThrowsAnyAsync<Exception>(() => late);

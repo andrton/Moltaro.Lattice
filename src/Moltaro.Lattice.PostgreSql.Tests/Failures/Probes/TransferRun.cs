@@ -467,7 +467,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
     private void AdministerLeader(string call, string which)
     {
         using var connection = new NpgsqlConnection(direct);
-        SystemPort.Ask(connection.Open);
+        SystemPort.AskAsync(() => connection.OpenAsync()).GetAwaiter().GetResult();
         using var command = new NpgsqlCommand(
             $"SELECT {call} FROM pg_stat_activity WHERE application_name = '{_store}' AND datname = current_database() {which}", connection);
         command.ExecuteNonQuery();

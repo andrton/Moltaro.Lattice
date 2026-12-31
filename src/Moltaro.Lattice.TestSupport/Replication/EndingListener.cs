@@ -16,6 +16,8 @@ internal sealed class EndingListener : IAsyncDisposable
 
     private int _port;
 
+    private volatile bool _remembering;
+
     public EndingListener(IPAddress address)
     {
         _listener = new TcpListener(address, 0);
@@ -29,6 +31,25 @@ internal sealed class EndingListener : IAsyncDisposable
     // The port of the last connection, given once: 0 when none came since. Who has seen the end of its connection finds it.
     public int TakePort() => Interlocked.Exchange(ref _port, 0);
 
+    // Connects from the port and ends that connection in order, before this side does: the system remembers the two addresses
+    // for up to two minutes then. SocketException when another socket has the port. Called while nobody else connects.
+    public async Task RememberAsync(int port)
+    {
+        using var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        client.Bind(new IPEndPoint(IPAddress.Loopback, port));
+        _remembering = true;
+        try
+        {
+            await client.ConnectAsync(EndPoint).WaitAsync(Bound);
+            client.Shutdown(SocketShutdown.Send);
+            await client.ReceiveAsync(new byte[1], SocketFlags.None).WaitAsync(Bound);
+        }
+        finally
+        {
+            _remembering = false;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _closing.CancelAsync();
@@ -41,18 +62,24 @@ internal sealed class EndingListener : IAsyncDisposable
     {
         while (true)
         {
-            Socket connection;
             try
             {
-                connection = await _listener.AcceptSocketAsync(_closing.Token);
+                using var connection = await _listener.AcceptSocketAsync(_closing.Token);
+                if (_remembering)
+                {
+                    // Completes with the end of the client.
+                    await connection.ReceiveAsync(new byte[1], SocketFlags.None, _closing.Token);
+                    continue;
+                }
+
+                Volatile.Write(ref _port, ((IPEndPoint)connection.RemoteEndPoint!).Port);
+                ConnectionEnds.Reset(connection);
             }
-            catch (OperationCanceledException)
+            catch (Exception) when (_closing.IsCancellationRequested)
             {
+                // On Windows a cancellation that meets the begin of an operation of a socket ends it as aborted, not as cancelled.
                 return;
             }
-
-            Volatile.Write(ref _port, ((IPEndPoint)connection.RemoteEndPoint!).Port);
-            ConnectionEnds.Reset(connection);
         }
     }
 }
