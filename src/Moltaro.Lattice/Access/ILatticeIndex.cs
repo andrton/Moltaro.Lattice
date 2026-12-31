@@ -247,7 +247,6 @@ public interface ILatticeIndex<TEntity>
     /// while a child loads the database again, and the load took longer than
     /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
     /// </exception>
-    /// <exception cref="NotSupportedException">Not implemented yet.</exception>
     TEntity? Get(IndexKey key);
 
     /// <summary>
@@ -266,7 +265,6 @@ public interface ILatticeIndex<TEntity>
     /// while a child loads the database again, and the load took longer than
     /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
     /// </exception>
-    /// <exception cref="NotSupportedException">Not implemented yet.</exception>
     bool TryGet(IndexKey key, [MaybeNullWhen(false)] out TEntity entity);
 
     /// <summary>
@@ -290,7 +288,6 @@ public interface ILatticeIndex<TEntity>
     /// while a child loads the database again, and the load took longer than
     /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
     /// </exception>
-    /// <exception cref="NotSupportedException">Not implemented yet.</exception>
     bool TryGet(IndexKey key, [MaybeNullWhen(false)] out TEntity entity, out LatticeRevision revision);
 
     /// <summary>
@@ -316,7 +313,6 @@ public interface ILatticeIndex<TEntity>
     /// As for <see cref="Get"/>, and <see cref="LatticeErrorEnum.BindingFailed"/> if a field of a generated
     /// view disagrees with the schema. The viewer is skipped.
     /// </exception>
-    /// <exception cref="NotSupportedException">Not implemented yet.</exception>
     bool TryView<TView, TResult>(IndexKey key, LatticeViewFunc<TView, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct;
 
@@ -341,7 +337,6 @@ public interface ILatticeIndex<TEntity>
     /// As for <see cref="Get"/>, and <see cref="LatticeErrorEnum.BindingFailed"/> if a field of a generated
     /// view disagrees with the schema. The viewer is skipped.
     /// </exception>
-    /// <exception cref="NotSupportedException">Not implemented yet.</exception>
     bool TryView<TView, TState, TResult>(IndexKey key, TState state, LatticeViewFunc<TView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct;
 }

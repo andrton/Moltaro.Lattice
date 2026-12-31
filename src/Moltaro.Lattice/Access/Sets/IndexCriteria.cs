@@ -5,8 +5,9 @@ namespace Moltaro.Lattice.Access.Sets;
 
 // An index key checked against the index it is used with: a value or a set of values for each of its leading fields, and an
 // optional range on the field after them, the part at the place Count of the key. The key returned has every value bound to
-// its field (IndexValue.Bind), at no allocation and no box; only a set and the values past the fourth come in new arrays,
-// which belong to the search the key is prepared for. A refusal is an ArgumentException for the parameter "key".
+// its field (IndexValue.Bind), at no allocation and no box; only a set, and the values a key keeps in an array when one of
+// them is converted or the key has a set, come in new arrays, which belong to the search the key is prepared for. A refusal
+// is an ArgumentException for the parameter "key".
 internal static class IndexCriteria
 {
     // Checks that the index can serve the key and brings its values to the field types.
@@ -105,18 +106,35 @@ internal static class IndexCriteria
         return value.Several is { } set ? BindSet(index, part, set) : BindOne(index, part, value);
     }
 
-    // The fourth value of a key of more, and those after it, bound to their fields.
+    // The fourth value of a key of more, and those after it, bound to their fields. A key keeps its own array when none of
+    // them changes, so that a read by it allocates nothing; nobody writes the array of a key without a set
+    // (IndexKey.WithValueAt).
     private static IndexValue FourthAndFurther(LatticeIndex index, in IndexKey key)
     {
         const int first = IndexKey.MostWithoutArray - 1;
-        var bound = new IndexValue[key.Count - first];
+        var bound = key.HasSet ? new IndexValue[key.Count - first] : null;
 
-        for (var place = 0; place < bound.Length; place++)
+        for (var place = first; place < key.Count; place++)
         {
-            bound[place] = Equal(index, key, first + place);
+            var value = Equal(index, key, place);
+
+            if (bound is null && value.Type != key.ValueAt(place).Type)
+            {
+                bound = new IndexValue[key.Count - first];
+
+                for (var before = first; before < place; before++)
+                {
+                    bound[before - first] = key.ValueAt(before);
+                }
+            }
+
+            if (bound is not null)
+            {
+                bound[place - first] = value;
+            }
         }
 
-        return IndexValue.OfSeveral(bound);
+        return bound is null ? key.FourthOrFurther : IndexValue.OfSeveral(bound);
     }
 
     private static IndexValue BindSet(LatticeIndex index, LatticeIndexPart part, IndexValue[] set)

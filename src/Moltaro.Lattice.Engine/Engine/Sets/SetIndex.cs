@@ -140,18 +140,18 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
     public bool TryGet(IndexKey key, [MaybeNullWhen(false)] out TEntity entity, out LatticeRevision revision)
     {
-        _ = IndexCriteria.PrepareUnique(Definition, key);
+        entity = _operations.TryReadOwner<TCopy, TEntity>(_place, IndexCriteria.PrepareUnique(Definition, key), _prototype, out revision);
 
-        throw UniqueReadNotImplemented();
+        return entity is not null;
     }
 
     public bool TryView<TView, TResult>(IndexKey key, LatticeViewFunc<TView, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
     {
         ArgumentNullException.ThrowIfNull(viewer);
-        _ = IndexCriteria.PrepareUnique(Definition, key);
+        var bound = IndexCriteria.PrepareUnique(Definition, key);
 
-        throw UniqueReadNotImplemented();
+        return _operations.TryViewOwner(_place, bound, (_operations.BindView<TView, TEntity>(), viewer), ViewerCall<TEntity>.Run<TView, TResult>, out result);
     }
 
     public bool TryView<TView, TState, TResult>(IndexKey key, TState state, LatticeViewFunc<TView, TState, TResult> viewer,
@@ -159,9 +159,9 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
     {
         ArgumentNullException.ThrowIfNull(viewer);
-        _ = IndexCriteria.PrepareUnique(Definition, key);
+        var bound = IndexCriteria.PrepareUnique(Definition, key);
 
-        throw UniqueReadNotImplemented();
+        return _operations.TryViewOwner(_place, bound, (_operations.BindView<TView, TEntity>(), state, viewer), ViewerCall<TEntity>.RunWithState<TView, TState, TResult>, out result);
     }
 
     // The two forms of Find for a key with a set of values. Not inlined: the frame of an ordinary search would hold the
@@ -220,7 +220,4 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
     private static NotSupportedException ConditionsNotImplemented() =>
         new("A search over several indexes is not implemented yet.");
-
-    private static NotSupportedException UniqueReadNotImplemented() =>
-        new("A read by the full key of a unique index is not implemented yet.");
 }

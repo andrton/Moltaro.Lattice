@@ -403,12 +403,15 @@ internal sealed partial class EngineDatabase
         }
     }
 
-    // For the tests of the engine (exception X3, docs/work/exceptions.md): the next read by key that
+    // For the tests of the engine (exception X3, docs/work/exceptions.md): the next read by primary key that
     // finds its root in the index, or the next root a step of a search through a secondary index takes,
     // runs the action, once, on its own thread and inside the protection of reads, after it has found the
     // root and before it reads it, with the handle of the root entry it found. A read that found no root
-    // offers it with a default handle before it decides: a view after its lookup missed, and a round
-    // of an enumeration whose walk reached the end of its table without an entity.
+    // offers it with a default handle before it decides: a view after its lookup missed, a round
+    // of an enumeration whose walk reached the end of its table without an entity, and a look of a read by the
+    // full key of a unique index that met neither an owner of the value nor a root of a later write. Each look of
+    // such a read offers it at every root it takes, as a step of a search does, and with a default handle where it
+    // goes from one leaf to the next.
     // A step that makes room outside the protection takes the same root again in its next round.
     // A test waits inside the
     // action, with a bounded wait, to keep that read inside the protection while the test writes, drains,
