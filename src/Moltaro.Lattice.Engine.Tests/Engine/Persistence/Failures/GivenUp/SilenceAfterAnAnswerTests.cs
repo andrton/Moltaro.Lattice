@@ -124,6 +124,86 @@ public sealed class SilenceAfterAnAnswerTests
         await stalled.FaultsAsync("40 seconds after the last word of its store");
     }
 
+    // While its standby is away the store answers a question at once and then keeps the commit that belongs to it. So the master
+    // hears that the store does not confirm only when the attempt ends, one attempt after the store last said anything.
+    [Fact]
+    public async Task An_idle_master_whose_store_fell_silent_while_it_waited_for_its_standby_is_Faulted_45_seconds_after_it()
+    {
+        await using var stalled = await OpenAsync(checks: true);
+        Assert.Equal(TimeSpan.FromSeconds(45), Attempt + Interval + Attempt + Recovery);
+        stalled.SilenceStore();
+        var question = stalled.HoldNextQuestion();
+        stalled.Move(Interval);
+        await question.BegunAsync();
+        stalled.Move(Attempt);
+        Doubt(question);
+        await stalled.WaitsAsync();
+
+        stalled.Move(Interval - Tick);
+        Assert.Equal(0, stalled.Asked);
+        stalled.Move(Tick);
+        await stalled.AskedAsync(0, "at its next check");
+        stalled.Move(Attempt);
+        await LastsAsync(stalled, Recovery);
+        await stalled.FaultsAsync("45 seconds after its store last said anything");
+    }
+
+    // The last answer comes a moment before the end of a window, and the silence begins inside the next one. That window has no
+    // answer, and it ends the master before the silence would.
+    [Fact]
+    public async Task A_master_whose_store_answered_last_just_before_the_end_of_a_window_is_Faulted_at_the_end_of_the_next_one()
+    {
+        await using var stalled = await OpenAsync();
+        var write = await FallSilentAfterOneAnswerAsync(stalled);
+        var question = stalled.HoldNextQuestion();
+        stalled.Move(Recovery - FirstSilentAttempt - Tick);
+        await question.BegunAsync();
+        Doubt(question);
+        await stalled.PausesAsync();
+        Assert.False(write.IsCompleted);
+        stalled.Move(Tick);
+        await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[1]);
+
+        await stalled.PausesAsync();
+        var asked = stalled.Asked;
+        stalled.Move(Step);
+        await stalled.AskedAsync(asked, "after its pause");
+        stalled.Move(Attempt);
+        await stalled.MoveInsideWindowAsync(Recovery - FirstSilentAttempt - Step);
+        stalled.Move(Step - Tick);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, stalled.Master.State);
+        stalled.Move(Tick);
+        await stalled.FaultsAsync("at the end of the window without an answer");
+        stalled.ExpectOneCallAtATime();
+    }
+
+    // The end of the silence fires the token of the question, and the engine waits one more attempt for a provider that does not
+    // return then. Without that the master would end at once.
+    [Fact]
+    public async Task A_silence_that_ends_during_a_question_whose_provider_ignores_its_token_ends_the_master_one_attempt_later()
+    {
+        await using var stalled = await OpenAsync();
+        var write = await FallSilentAfterOneAnswerAsync(stalled);
+        await stalled.MoveInsideWindowAsync(Recovery - FirstSilentAttempt - Tick);
+        stalled.Move(Tick);
+        await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[1]);
+
+        await stalled.PausesAsync();
+        var question = stalled.HoldNextQuestion();
+        stalled.Move(FirstSilentAttempt - Tick);
+        var token = await question.BegunAsync();
+        Assert.False(token.IsCancellationRequested);
+        stalled.Move(Tick);
+        await Eventually.HoldsAsync(() => token.IsCancellationRequested, "The end of the silence did not end the attempt of the question.");
+
+        stalled.Move(Attempt - Tick);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, stalled.Master.State);
+        stalled.Move(Tick);
+        await stalled.FaultsAsync("one attempt after the end of the silence");
+        await stalled.ReturnedAsync(but: 2);
+        stalled.ExpectOneCallAtATime();
+    }
+
     // Each answer comes a moment before the silence would end the master, behind the end of one window and inside the next.
     [Fact]
     public async Task A_store_that_answers_once_just_before_each_recovery_wait_of_silence_has_passed_keeps_its_master_Ready()
@@ -255,6 +335,26 @@ public sealed class SilenceAfterAnAnswerTests
         await stalled.FaultsAsync("35 seconds after the last progress");
         await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[1]);
         stalled.ExpectOneCallAtATime();
+    }
+
+    // The commit of a write was given up, and with that its window began. The store answered the first question that it does not
+    // confirm, and the attempt of the second one has just ended without a word: the silence begins.
+    private static async Task<Task<LatticeWriteResult>> FallSilentAfterOneAnswerAsync(StalledMaster stalled)
+    {
+        await stalled.ResultAsync(stalled.Insert(1));
+        var commit = stalled.HoldNextCommit(arrived: false);
+        var write = stalled.Insert(2);
+        await commit.BegunAsync();
+        stalled.SilenceStore();
+        var answered = stalled.AnswerNextQuestion(leads: false);
+        stalled.Move(Attempt);
+        await answered.WaitAsync(Bound);
+        await stalled.PausesAsync();
+        stalled.Move(Step);
+        await stalled.AskedAsync(0, "after its pause");
+        stalled.Move(Attempt);
+        await stalled.PausesAsync();
+        return write;
     }
 
     // The attempt of a lookup has just ended before the lookup had a thread, and the commit of the write that waited behind it

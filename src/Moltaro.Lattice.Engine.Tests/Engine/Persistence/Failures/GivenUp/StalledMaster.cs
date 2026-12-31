@@ -201,6 +201,9 @@ internal sealed class StalledMaster : IAsyncDisposable
         }
     }
 
+    // The store says now that it does not confirm, also to a question whose attempt has ended.
+    public static void Doubt(StuckCall question) => question.Fail(Failed(answers: true));
+
     // From now on a question of the master, whether it still leads, fails at once. An answer says that the store is there
     // and does not confirm, as while its standby is away.
     public void TakeStoreAway(bool answers = false) => Provider.Confirming = _ =>
