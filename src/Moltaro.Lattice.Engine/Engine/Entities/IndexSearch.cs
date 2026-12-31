@@ -107,7 +107,7 @@ internal struct IndexSearch
         }
     }
 
-    // For a search by a set of values (Sets.SearchByValues), which is a search for each of them: stands at the start of
+    // For a search by several keys (Sets.SearchByKeys), which is a search for each of them: stands at the start of
     // the next key. What counts for all of them stays: the limits, the Offset left and the keys returned.
     public void StartOver(SecondaryIndex index, in IndexKey key)
     {

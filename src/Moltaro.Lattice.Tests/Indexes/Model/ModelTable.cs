@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Indexes;
+
 namespace Moltaro.Lattice.Tests.Indexes.Model;
 
 // How the entities of one entity type of a model test are written and read, and how a search of its index

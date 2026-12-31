@@ -100,6 +100,9 @@ public sealed class SearchAfterARecoveryTests
             held.Where(row => row is { A: 2, C: 1, E: null or 2 or 3 }));
         Expect(node, IndexKey.In<int?>([3, null, 2]).ThenEqual("a").ThenEqual<long?>(null).ThenEqual("b").ThenEqual<int?>(null).ThenEqual<string?>(null),
             held.Where(row => row is { A: null or 2 or 3, C: null, E: null, F: null }));
+        Expect(node, IndexKey.In<int?>([3, null, 0, 2]), held.Where(row => row.A is null or 2 or 3 && row.C is 1 or 2),
+            ("ByFour", IndexKey.In<int?>([3, null, 2]).ThenEqual("a").Range(IndexBound.Inclusive(1L), null)), ("ByFive", IndexKey.All));
+        Expect(node, IndexKey.All, held.Where(row => row is { A: 2, C: 1 }), ("ByFive", IndexKey.Equal<int?, string?, long?>(2, "a", 1)));
 
         foreach (var row in held.Where(row => row.C == 2))
         {
@@ -108,16 +111,18 @@ public sealed class SearchAfterARecoveryTests
     }
 
     // In the order of BySix and in its reverse, a null after every value.
-    private static void Expect(ILatticeDatabase node, IndexKey key, IEnumerable<Wide> matches)
+    private static void Expect(ILatticeDatabase node, IndexKey key, IEnumerable<Wide> matches, params (string Index, IndexKey Key)[] others)
     {
         string[] expected =
         [
             .. matches.OrderBy(row => row.A ?? int.MaxValue).ThenBy(row => row.C ?? long.MaxValue).ThenBy(row => row.E ?? int.MaxValue).ThenBy(row => row.F ?? "z", StringComparer.Ordinal).Select(Show),
         ];
 
+        LatticeIndexCondition<Wide>[] conditions = [.. others.Select(other => node.Set<Wide>().Index(other.Index).Condition(other.Key))];
+
         Assert.NotEmpty(expected);
-        Assert.Equal(expected, node.Set<Wide>().Index("BySix").Find(key).Select(Show));
-        Assert.Equal(expected.Reverse(), node.Set<Wide>().Index("BySix").Find(key, new LatticeFindOptions { Reverse = true }).Items.Select(Show));
+        Assert.Equal(expected, node.Set<Wide>().Index("BySix").Find(key, conditions).Select(Show));
+        Assert.Equal(expected.Reverse(), node.Set<Wide>().Index("BySix").Find(key, new LatticeFindOptions { Reverse = true }, conditions).Items.Select(Show));
     }
 
     private static string Show(Wide row) => $"{row.Id}: {string.Join(", ", row.Values().Select(value => value ?? "null"))}";

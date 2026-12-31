@@ -5,7 +5,7 @@ namespace Moltaro.Lattice.Tests.Indexes.SeveralIndexes;
 // orders of ShopSchema.
 public sealed class SeveralIndexesTests
 {
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Search_over_two_and_three_indexes_finds_what_matches_every_condition_in_the_order_of_the_called_index(bool reverse)
@@ -27,7 +27,7 @@ public sealed class SeveralIndexesTests
         }
     }
 
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Offset_Limit_and_HasMore_count_only_what_matches_everything(bool reverse)
@@ -46,7 +46,7 @@ public sealed class SeveralIndexesTests
         }
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Kept_condition_serves_several_searches_and_sees_the_writes_between_them()
     {
         await using var database = await ShopSchema.OpenAsync();
@@ -65,7 +65,7 @@ public sealed class SeveralIndexesTests
             orders.Index("ByTotal").Find(IndexKey.All.Range(null, IndexBound.Exclusive(30m)), sent).Select(order => order.Id));
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Condition_of_another_entity_type_or_of_another_database_is_ArgumentException()
     {
         await using var database = await ShopSchema.OpenAsync();
@@ -83,7 +83,7 @@ public sealed class SeveralIndexesTests
         ArgumentRefusal.Expect(() => byClass.Find(key, new LatticeFindOptions(), ofOtherByClass), "a condition of another database through the class");
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Child_at_the_position_of_the_last_write_finds_what_matches_every_condition()
     {
         await using var master = await TestDatabases.OpenListeningMasterAsync(ShopSchema.Schema);

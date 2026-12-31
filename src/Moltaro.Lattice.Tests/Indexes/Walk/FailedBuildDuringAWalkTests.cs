@@ -5,9 +5,9 @@ namespace Moltaro.Lattice.Tests.Indexes.Walk;
 // A walk whose entity the code of the application fails to build, a set accessor that throws, leaves the
 // walk where it stood before that entity: the step that built it throws, and the next step returns it and
 // the walk goes on, so it returns every entity of its search once, as an enumeration does
-// (ApplicationCodeDuringReadsTests). By a full key, whose walk stands at an identity in the run of the key,
-// and by a range, which stands after the entry of the entity it returned last. HookedEntity runs the code
-// of the test when its Text is set; the index ByText is over Text.
+// (ApplicationCodeDuringReadsTests), also when it has a condition. By a full key, whose walk stands at an
+// identity in the run of the key, and by a range, which stands after the entry of the entity it returned
+// last. HookedEntity runs the code of the test when its Text is set; the index ByText is over Text.
 public sealed class FailedBuildDuringAWalkTests
 {
     private const int Rows = 5;
@@ -29,9 +29,11 @@ public sealed class FailedBuildDuringAWalkTests
         """);
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Walk_whose_entity_fails_to_build_returns_it_at_its_next_step_and_every_entity_once(bool fullKey)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task Walk_whose_entity_fails_to_build_returns_it_at_its_next_step_and_every_entity_once(bool fullKey, bool withCondition)
     {
         await using var database = await TestDatabases.OpenAsync(new LatticeDatabaseOptions
         {
@@ -48,7 +50,9 @@ public sealed class FailedBuildDuringAWalkTests
         }
 
         var key = fullKey ? IndexKey.Equal("t") : IndexKey.All.Range(IndexBound.Inclusive("a"), IndexBound.Inclusive("e"));
-        using var walk = hooked.Index("ByText").Find(key).GetEnumerator();
+        var byText = hooked.Index("ByText");
+        var matches = withCondition ? byText.Find(key, byText.Condition(IndexKey.All.Range(null, IndexBound.Inclusive("t")))) : byText.Find(key);
+        using var walk = matches.GetEnumerator();
         var built = 0;
 
         void FailAtTheEntity()

@@ -123,6 +123,56 @@ Console.WriteLine($"{page.Items.Count} settings, more follow: {page.HasMore}");
 
 See the [index sample](../../src/Moltaro.Lattice.Samples/Indexes/IndexSample.cs).
 
+### One entity by a unique value
+
+Someone signs in, and all you have is the login. If the accounts have an index `ByLogin` that is
+declared [unique](schema.md#unique-indexes), a login belongs to one account at most, so read that
+account as you would by its primary key:
+
+```csharp
+var byLogin = database.Set("Account").Index("ByLogin");
+var account = byLogin.Get(IndexKey.Equal("ada"));
+
+if (account is null)
+{
+    Console.WriteLine("Nobody has this login.");
+}
+```
+
+- Null means that no account on this node had the login at some moment during the call. On a
+  child, a new account may not have arrived yet:
+  [wait for its write](#reading-your-own-writes) first.
+- While a batch moves the login to another account, you get the old owner or the new one, never
+  null.
+- The call throws `ArgumentException` when more than one entity could match: the index is not
+  unique, or the key leaves out a field or has a null, several values or a range. Check what a
+  user typed for null before you make the key.
+- Text is compared as its field declares. To find `ada` when someone types `Ada`, declare the login
+  with `OrdinalIgnoreCase` ([schema](schema.md#the-descriptor)).
+- `TryGet` also returns the entity's revision.
+
+`TryView` [reads the account in place](#reading-in-place). Name the type of the view in the callback:
+`LatticeRecordView` by name, the generated view with a class.
+
+```csharp
+if (byLogin.TryView(IndexKey.Equal("ada"), static (LatticeRecordView view) => view["Id"].Get<long>(), out var id))
+{
+    Console.WriteLine(id);
+}
+```
+
+Take `Find` when several entities can match:
+
+- the index is not unique, for example one on a mail address that several people may share;
+- you know only the first fields of the index, for example the tenant without the login;
+- you look for the entities that have no value.
+
+Do not read one login with `Find`. If a batch moves the login to another account meanwhile, the
+search can miss both: `Single` then throws, and `SingleOrDefault` returns null although somebody has
+the login.
+
+See the [unique index sample](../../src/Moltaro.Lattice.Samples/Indexes/UniqueIndexSample.cs).
+
 ### Any of several values
 
 A user ticks two statuses in a filter and expects the orders that have either. With an index
@@ -142,6 +192,9 @@ foreach (var order in byStatus.Find(IndexKey.In(ticked)))
   give does not matter, nor does giving one twice.
 - With nothing ticked, the set is empty and finds nothing. If that should mean "any status",
   search without it: `ticked.Length == 0 ? IndexKey.All : IndexKey.In(ticked)`.
+- A set saves calls, and with more than a few values memory, but not time: what it gives you is one
+  order and one page over all the values. For a single value write `IndexKey.Equal`, since a set of
+  one costs clearly more.
 
 On an index over several fields, one field can have a set, and a value or a range can follow
 it. With an index on (Region, Status, Created), this key finds the new and the paid orders of
@@ -151,6 +204,48 @@ one region since 2 March. They come status by status, and by date only within on
 var openInEurope = IndexKey.Equal("EU").ThenIn(["new", "paid"]);
 var sinceThatDay = openInEurope.Range(IndexBound.Inclusive(new DateOnly(2026, 3, 2)), null);
 ```
+
+### Several conditions at once
+
+A page shows the latest orders of one region, and the user ticks the statuses to see. One index,
+`ByRegionAndCreated`, has the orders of a region by date. Another, `ByStatus`, has them by status.
+Call `Find` on the index whose order you need, and make the other filter a condition:
+
+```csharp
+var orders = database.Set("Order");
+var newOrPaid = orders.Index("ByStatus").Condition(IndexKey.In(["new", "paid"]));
+
+var latest = orders.Index("ByRegionAndCreated").Find(
+    IndexKey.Equal("EU"),
+    new LatticeFindOptions { Reverse = true, Limit = 20 },
+    newOrPaid);
+```
+
+You get only orders that match everything, in the order of the index you called `Find` on, here the
+latest first across both statuses. `Offset`, `Limit` and `HasMore` count only those orders.
+
+**Which index to search.** The search looks at the orders of the region one after another, until the
+page is full, and copies only those with the right status. Then it looks for one more match, to
+answer `HasMore`: on the last page it looks at every order that is left. So its time depends on how
+many matches the key of `Find` has:
+
+- Call `Find` on the index with the fewest matches, or on the one whose order you need.
+- Do not add an index only to use it as a condition. It makes no search faster.
+- If a region has very many orders and only a few of them are new or paid, the search has to look at
+  many to fill a page. Declare one index over both fields instead, as in the
+  [example above](#any-of-several-values).
+
+**Conditions.**
+
+- A condition takes any key `Find` takes. Give as many conditions as you need, several on one index
+  too.
+- You can keep a condition and use it for many searches. It belongs to the entity type and the
+  database whose index made it: a search of another type or database refuses it with
+  `ArgumentException`.
+- Like any search, this one is not a snapshot. Every order you get matched everything in the state
+  you got it in. An order that is changed while the search runs may be missing.
+
+See the [sample of several conditions](../../src/Moltaro.Lattice.Samples/Indexes/SeveralConditionsSample.cs).
 
 ## Reading your own writes
 
@@ -170,9 +265,9 @@ await child.WaitForPositionAsync(written.Position);
 User? read = child.Set<User>().Get(ada.Id);
 ```
 
-- No read takes a position. Once the wait has succeeded, the reads that follow on that node,
-  `Get`, `TryGet`, `TryView`, `Enumerate` and an index's `Find`, see that position or a
-  later one.
+- No read takes a position. Once the wait has succeeded, the reads that follow on that node see
+  that position or a later one: `Get`, `TryGet`, `TryView` and `Enumerate` of a set, and `Get`,
+  `TryGet`, `TryView` and `Find` of an index.
 - The wait fails with `SynchronizationTimeout` rather than let you read older data as
   current. It is bounded by the timeout you pass, otherwise by the database's
   `SynchronizationTimeout`, 10 seconds by default. Do not read anyway: answer with an error

@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Indexes;
+
 namespace Moltaro.Lattice.Tests.Indexes.Model;
 
 // The searches a model test makes over what it stored, in both directions, for an index of any number of

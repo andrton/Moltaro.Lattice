@@ -51,14 +51,14 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
     public LatticeIndexCondition<TEntity> Condition(IndexKey key)
     {
-        _ = IndexCriteria.Prepare(Definition, key);
+        var keys = IndexKeys.Of(_operations.Table.Indexes[_place].Layout, key);
 
-        throw ConditionsNotImplemented();
+        return new LatticeIndexCondition<TEntity>(_operations, _place, keys.Key, keys.Count);
     }
 
     public IEnumerable<TEntity> Find(IndexKey key) =>
         key.HasSet
-            ? FindByValues(key)
+            ? FindByKeys(key, conditions: null)
             : new IndexMatches<TCopy, TEntity>(_operations, _place, IndexCriteria.Prepare(Definition, key), _prototype);
 
     // The entities of the key the options ask for, a step of the search at a time, each built outside the
@@ -69,7 +69,7 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
         if (key.HasSet)
         {
-            return FindByValues(key, options);
+            return FindByKeys(key, options, conditions: null);
         }
 
         var bound = IndexCriteria.Prepare(Definition, key);
@@ -105,18 +105,8 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
         return new LatticeFindResult<TEntity>(items, hasMore);
     }
 
-    public IEnumerable<TEntity> Find(IndexKey key, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
-    {
-        if (conditions.IsEmpty)
-        {
-            return Find(key);
-        }
-
-        _ = IndexCriteria.Prepare(Definition, key);
-        ThrowIfAnyIsNull(conditions);
-
-        throw ConditionsNotImplemented();
-    }
+    public IEnumerable<TEntity> Find(IndexKey key, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions) =>
+        conditions.IsEmpty ? Find(key) : FindByKeys(key, conditions.ToArray());
 
     public LatticeFindResult<TEntity> Find(IndexKey key, LatticeFindOptions options, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
     {
@@ -126,10 +116,8 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
         }
 
         ArgumentNullException.ThrowIfNull(options);
-        _ = IndexCriteria.Prepare(Definition, key);
-        ThrowIfAnyIsNull(conditions);
 
-        throw ConditionsNotImplemented();
+        return FindByKeys(key, options, conditions.ToArray());
     }
 
     public TEntity? Get(IndexKey key) =>
@@ -140,18 +128,18 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
     public bool TryGet(IndexKey key, [MaybeNullWhen(false)] out TEntity entity, out LatticeRevision revision)
     {
-        _ = IndexCriteria.PrepareUnique(Definition, key);
+        entity = _operations.TryReadOwner<TCopy, TEntity>(_place, IndexCriteria.PrepareUnique(Definition, key), _prototype, out revision);
 
-        throw UniqueReadNotImplemented();
+        return entity is not null;
     }
 
     public bool TryView<TView, TResult>(IndexKey key, LatticeViewFunc<TView, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
     {
         ArgumentNullException.ThrowIfNull(viewer);
-        _ = IndexCriteria.PrepareUnique(Definition, key);
+        var bound = IndexCriteria.PrepareUnique(Definition, key);
 
-        throw UniqueReadNotImplemented();
+        return _operations.TryViewOwner(_place, bound, (_operations.BindView<TView, TEntity>(), viewer), ViewerCall<TEntity>.Run<TView, TResult>, out result);
     }
 
     public bool TryView<TView, TState, TResult>(IndexKey key, TState state, LatticeViewFunc<TView, TState, TResult> viewer,
@@ -159,21 +147,21 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
     {
         ArgumentNullException.ThrowIfNull(viewer);
-        _ = IndexCriteria.PrepareUnique(Definition, key);
+        var bound = IndexCriteria.PrepareUnique(Definition, key);
 
-        throw UniqueReadNotImplemented();
+        return _operations.TryViewOwner(_place, bound, (_operations.BindView<TView, TEntity>(), state, viewer), ViewerCall<TEntity>.RunWithState<TView, TState, TResult>, out result);
     }
 
-    // The two forms of Find for a key with a set of values. Not inlined: the frame of an ordinary search would hold the
-    // state of this one, and every search would zero it (JIT listing of Find: 560 bytes in place of 232).
+    // The two forms of Find for a key with a set of values or with conditions. Not inlined: the frame of an ordinary search
+    // would hold the state of this one, and every search would zero it (JIT listing of Find: 560 bytes in place of 232).
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private MatchesByValues<TCopy, TEntity> FindByValues(in IndexKey key) =>
-        new(_operations, _place, key, _prototype);
+    private MatchesByKeys<TCopy, TEntity> FindByKeys(in IndexKey key, LatticeIndexCondition<TEntity>[]? conditions) =>
+        new(_operations, _place, key, conditions, _prototype);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private LatticeFindResult<TEntity> FindByValues(in IndexKey key, LatticeFindOptions options)
+    private LatticeFindResult<TEntity> FindByKeys(in IndexKey key, LatticeFindOptions options, LatticeIndexCondition<TEntity>[]? conditions)
     {
-        var search = new SearchByValues(_operations, _place, key);
+        var search = _operations.PrepareSearch<TEntity>(_place, key, conditions);
         var items = new List<TEntity>();
         var hasMore = false;
 
@@ -206,21 +194,4 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
         return new LatticeFindResult<TEntity>(items, hasMore);
     }
-
-    private static void ThrowIfAnyIsNull(ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
-    {
-        foreach (var condition in conditions)
-        {
-            if (condition is null)
-            {
-                throw new ArgumentException("A condition of a search is null; make one with Condition of an index.", nameof(conditions));
-            }
-        }
-    }
-
-    private static NotSupportedException ConditionsNotImplemented() =>
-        new("A search over several indexes is not implemented yet.");
-
-    private static NotSupportedException UniqueReadNotImplemented() =>
-        new("A read by the full key of a unique index is not implemented yet.");
 }

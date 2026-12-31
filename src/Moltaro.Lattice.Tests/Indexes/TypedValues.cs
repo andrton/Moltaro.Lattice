@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Indexes;
+
 namespace Moltaro.Lattice.Tests.Indexes;
 
 // A key or a bound of a value that a test holds as an object, made with the value given as its own .NET
@@ -28,6 +30,8 @@ internal static class TypedValues
         DateTime given => IndexKey.Equal(given),
         _ => throw new ArgumentOutOfRangeException(nameof(value), value, "No key is made here for a value of this type."),
     };
+
+    public static IndexBound Bound(this RangeEnd end) => Bound(end.Value, end.Inclusive);
 
     public static IndexBound Bound(object value, bool inclusive) => value switch
     {

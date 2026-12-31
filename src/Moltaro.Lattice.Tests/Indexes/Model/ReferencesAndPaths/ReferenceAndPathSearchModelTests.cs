@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Indexes;
+
 namespace Moltaro.Lattice.Tests.Indexes.Model.ReferencesAndPaths;
 
 // A search of an index of a Reference part or a path into an owned value, on a master and a child alike,

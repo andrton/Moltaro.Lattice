@@ -73,7 +73,10 @@ does not take part, because a unique index does not compare missing values. `ByN
 not unique by default; an application that sets `RequireUniqueEmail` declares it unique, and its
 refusal becomes `DuplicateEmail`.
 
-**Every lookup is a key or a named index.** Nothing is found by enumerating. Only `Users` and
+**Every lookup is a key or a named index.** Nothing is found by enumerating. A user or a role is
+read by its name with `Get` on the unique index of the names, so a name that one batch moves to
+another user is found throughout. An address is searched with `Find`, since several users can have
+it. Only `Users` and
 `Roles`, the `IQueryable` lists, read everything, each time they are enumerated.
 
 ## The kept changes
@@ -263,7 +266,8 @@ A figure of this manifest is compared only with figures of the same manifest.
 | `GetRolesAsync`, of a user read before | 8.48 µs | 10.40 µs | 24.84 µs | 1,507 |
 
 Each over 1,000,000 calls after 100,000 of warm-up; the bytes over 100,000 more calls on the calling
-thread.
+thread. `FindByNameAsync` was a search by `Find` then; it is a read by `Get` now, which makes no
+object for a search and has not been measured here.
 
 - **A filter over `Users`**, `Users.Where(user => user.Email == email).ToList()`, which matches one user
   and reads all of them: 504 to 538 ms over 15 calls, a median of 513 ms, and 108,416,174 managed bytes

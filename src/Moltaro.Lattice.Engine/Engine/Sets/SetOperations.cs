@@ -33,9 +33,6 @@ internal sealed class SetOperations : IUpdateExecutor
 
     private readonly Forwarder? _forwarder;
 
-    // The read settings shared by the enumerations and searches of this entity type.
-    private readonly ReadSettings _reads;
-
     private readonly ReloadWaits _reloads;
 
     private EntityTable _table;
@@ -50,7 +47,7 @@ internal sealed class SetOperations : IUpdateExecutor
         _table = table;
         _writes = writes;
         _forwarder = forwarder;
-        _reads = reads;
+        Reads = reads;
         _reloads = reloads;
         _checksCollections = table.Layout.Structure.HoldsCollections;
     }
@@ -97,10 +94,23 @@ internal sealed class SetOperations : IUpdateExecutor
             : Read<EntityKey, TCopy, TResult>(table, KeyArgument.Of(table, key), copy, out revision);
     }
 
+    // The same by the full key of the unique index at the place among the declared ones, bound to its fields
+    // (Access.Sets.IndexCriteria.PrepareUnique).
+    [SkipLocalsInit]
+    public TResult? TryReadOwner<TCopy, TResult>(int place, in IndexKey key, TCopy copy, out LatticeRevision revision)
+        where TCopy : struct, IRootCopy<TResult>
+        where TResult : class
+    {
+        var table = Table;
+        Span<byte> scratch = stackalloc byte[SearchKey.ScratchBytes];
+
+        return Read<UniqueKey, TCopy, TResult>(table, new UniqueKey(place, new SearchKey(table.Indexes[place].Layout, key, default, scratch)), copy, out revision);
+    }
+
     // Copy inside protection and build outside it only when the entity exists.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private TResult? Read<TLookup, TCopy, TResult>(EntityTable table, in TLookup key, TCopy copy, out LatticeRevision revision)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
@@ -126,7 +136,7 @@ internal sealed class SetOperations : IUpdateExecutor
     // of the instance. Kept out of the read, of which it takes no part in ordinary use.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private TResult? ReadNextLoad<TLookup, TCopy, TResult>(in TLookup key, TCopy copy, out LatticeRevision revision)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
@@ -149,10 +159,16 @@ internal sealed class SetOperations : IUpdateExecutor
         }
     }
 
+    // The view by name takes its fields by their names as it reads them and has none to bind.
     public LatticeField[] BindView<TView, TEntity>()
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
         where TEntity : class
     {
+        if (typeof(TView) == typeof(LatticeRecordView))
+        {
+            return [];
+        }
+
         var table = Table;
 
         return ViewBinding<TView, TEntity>.For(table.EntityType, table, static table => table.CheckViewAvailability());
@@ -174,9 +190,20 @@ internal sealed class SetOperations : IUpdateExecutor
             : View(table, KeyArgument.Of(table, key), prepare(this, input), viewer, out result);
     }
 
+    // The same by the full key of a unique index, as TryReadOwner takes it.
+    [SkipLocalsInit]
+    public bool TryViewOwner<TState, TResult>(int place, in IndexKey key, TState state, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer,
+        [MaybeNullWhen(false)] out TResult result)
+    {
+        var table = Table;
+        Span<byte> scratch = stackalloc byte[SearchKey.ScratchBytes];
+
+        return View(table, new UniqueKey(place, new SearchKey(table.Indexes[place].Layout, key, default, scratch)), state, viewer, out result);
+    }
+
     private bool View<TLookup, TState, TResult>(EntityTable table, in TLookup key, TState state,
         LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
     {
         var outcome = table.TryView(key, state, viewer, out result!);
 
@@ -187,7 +214,7 @@ internal sealed class SetOperations : IUpdateExecutor
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool ViewNextLoad<TLookup, TState, TResult>(in TLookup key, TState state,
         LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
     {
         while (true)
         {
@@ -209,7 +236,7 @@ internal sealed class SetOperations : IUpdateExecutor
         new Enumeration<TCopy, TResult>(this, prototype);
 
     // A new enumeration pass with the database's read limits.
-    public EntityPass StartPass() => TableForManySteps().StartPass(_reads);
+    public EntityPass StartPass() => TableForManySteps().StartPass(Reads);
 
     // A forward search for a lazy Find through the index at the place among the declared ones, with the database's read
     // limits. The search keeps the index it is given here: it ends with the load of that index.
@@ -217,7 +244,7 @@ internal sealed class SetOperations : IUpdateExecutor
     {
         index = TableForManySteps().Indexes[place];
 
-        return new IndexSearch(_reads, index, key);
+        return new IndexSearch(Reads, index, key);
     }
 
     // The same for Find with options, in the chosen direction, skipping Offset matches.
@@ -225,12 +252,25 @@ internal sealed class SetOperations : IUpdateExecutor
     {
         index = TableForManySteps().Indexes[place];
 
-        return new IndexSearch(_reads, index, key, reverse, offset);
+        return new IndexSearch(Reads, index, key, reverse, offset);
     }
 
+    // A search through the index at the place by a key with a set or with conditions, not begun. ArgumentException for a key
+    // the index cannot serve, then for a condition that is null or not of this entity type.
+    public SearchByKeys PrepareSearch<TEntity>(int place, in IndexKey key, ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
+        where TEntity : class
+    {
+        var keys = IndexKeys.Of(Table.Indexes[place].Layout, key);
+
+        return new SearchByKeys(this, place, keys, SearchCondition.Of(this, conditions));
+    }
+
+    // The read limits of the database, for the enumerations and searches of this entity type.
+    public ReadSettings Reads { get; }
+
     // For a read of many steps, which belongs to one load from its beginning: the table served now, after a wait for it
-    // while the child loads again.
-    private EntityTable TableForManySteps()
+    // while the child loads again. Taken once for a read, with every index the read uses.
+    public EntityTable TableForManySteps()
     {
         _reloads.Wait();
 
@@ -297,6 +337,10 @@ internal sealed class SetOperations : IUpdateExecutor
     // (Entities.EntityTable.SearchHasMore).
     public bool HasMore(ref IndexSearch search, SecondaryIndex index, in IndexKey key, CancellationToken cancellationToken) =>
         Table.SearchHasMore(index, key, ref search, cancellationToken);
+
+    // The same for a search with conditions.
+    public bool HasMore(ref IndexSearch search, SecondaryIndex index, in IndexKey key, SearchCondition[] conditions, CancellationToken cancellationToken) =>
+        Table.SearchHasMore(index, key, ref search, conditions, cancellationToken);
 
     // The capacity to which Find with options grows its full list, as List<T> grows it, to 4 and then by doubling. The
     // search grows the list, so that the growth counts against the memory limit before it is made (Hold;

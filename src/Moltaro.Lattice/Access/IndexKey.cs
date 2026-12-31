@@ -141,6 +141,9 @@ public readonly struct IndexKey
     // Whether the value of one field is a set of values, any of which matches (IndexValue.Several).
     internal bool HasSet => _hasSet;
 
+    // The fourth value; in a key of more, the array of the fourth and all after it.
+    internal IndexValue FourthOrFurther => _value4;
+
     // The place of the set, in a key that has one.
     internal int SetPlace
     {
@@ -320,6 +323,13 @@ public readonly struct IndexKey
             From,
             To);
     }
+
+    // The key with an array of its own when WithValueAt writes one, for a search by the key of a condition, which other
+    // searches use at the same time.
+    internal IndexKey WithOwnArray() =>
+        _hasSet && _count > MostWithoutArray
+            ? new IndexKey(_count, _value1, _value2, _value3, IndexValue.OfSeveral([.. _value4.Several!]), From, To, _hasSet)
+            : this;
 
     // The key with the value of one field more.
     private IndexKey Then(in IndexValue value, bool hasSet)

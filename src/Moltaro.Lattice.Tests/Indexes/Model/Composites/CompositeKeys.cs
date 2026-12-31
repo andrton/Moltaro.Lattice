@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Indexes;
+
 namespace Moltaro.Lattice.Tests.Indexes.Model.Composites;
 
 // The composite keys of the model tests, of parts of mixed widths (CompositeSchema):

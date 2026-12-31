@@ -16,6 +16,8 @@ both text comparisons, both encodings, and Plain and Dictionary text storage are
 Both sets search declared secondary indexes on a master or child. `IndexKey.Equal`
 matches up to four leading fields and `ThenEqual` each field after them, one field can have
 a set of values (`In`, `ThenIn`), and a range can follow on the next field (S25Q, part 2).
+`Get`, `TryGet` and `TryView` of a unique index read the one entity that has a value, as by
+its primary key, also while a batch moves the value (S25Q, part 3).
 Searches support both directions and pages with Offset and Limit (S15, part 1).
 A write batch can span entity types (S17). Partial updates assign fields and edit
 Lists, Maps and Sets, alone or in a batch (S20). A write through a child succeeds
@@ -215,12 +217,6 @@ carries in `LatticeOperationId.Generation`.
 to cooperating callers on the master and its children. A child waits for the
 grant position locally. Ownership ends with the original connection.
 Ordinary reads and writes do not consult the lock table.
-
-**In the contract, not implemented.** Of the new searches of [S25Q](sprints/s25q.md#the-contract),
-those on `ILatticeIndex`: conditions on several indexes, and the reads by the full key of a unique
-index. Each member checks its arguments and then throws `NotSupportedException`. The tests that
-need the engine are skipped with one shared reason, and the sample stops at its first read by a
-unique index.
 
 **Planned work**
 

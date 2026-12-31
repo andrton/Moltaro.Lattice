@@ -13,17 +13,24 @@ internal sealed class EntryReads
     private const string ByName = " by name";
 
     // One step of the engine each.
-    private static readonly string[] Single = ["get", "get with its revision", "view", "view with a state"];
+    private static readonly string[] Single =
+    [
+        "get", "get with its revision", "view", "view with a state",
+        "get by a unique key", "get by a unique key with its revision", "view by a unique key", "view by a unique key with a state",
+    ];
 
     private const string BySet = "find by a set of values";
 
     private const string PagedBySet = "find with options by a set of values";
 
+    // Added to one of the two: conditions of two indexes, made when this object was, that every entry matches in every round.
+    private const string WithConditions = " and conditions";
+
     // One step for each entry. A set holds the login of every entry, so each step is that of another value.
-    private static readonly string[] Lazy = ["enumerate", "find by a unique index", "find by an ordered index", "find by a range", "find by a whole index", BySet];
+    private static readonly string[] Lazy = ["enumerate", "find by a unique index", "find by an ordered index", "find by a range", "find by a whole index", BySet, BySet + WithConditions];
 
     // Several steps within one call.
-    private static readonly string[] Paged = ["find with options", PagedBySet];
+    private static readonly string[] Paged = ["find with options", PagedBySet, PagedBySet + WithConditions];
 
     private readonly ILatticeSet<Entry> _entries;
 
@@ -37,6 +44,10 @@ internal sealed class EntryReads
 
     private readonly ILatticeIndex<LatticeRecord> _recordsByArea;
 
+    private readonly LatticeIndexCondition<Entry>[] _conditions;
+
+    private readonly LatticeIndexCondition<LatticeRecord>[] _recordConditions;
+
     public EntryReads(EngineDatabase node)
     {
         _entries = node.Set<Entry>();
@@ -45,6 +56,8 @@ internal sealed class EntryReads
         _byArea = _entries.Index("ByArea");
         _recordsByLogin = _records.Index("ByLogin");
         _recordsByArea = _records.Index("ByArea");
+        _conditions = [_byArea.Condition(AnyRound), _byLogin.Condition(EveryLogin)];
+        _recordConditions = [_recordsByArea.Condition(AnyRound), _recordsByLogin.Condition(EveryLogin)];
     }
 
     public static IEnumerable<string> SingleKinds => Both(Single);
@@ -134,6 +147,8 @@ internal sealed class EntryReads
         "find by a whole index" + ByName => _recordsByArea.Find(IndexKey.All).GetEnumerator(),
         BySet + ByClass => _byLogin.Find(EveryLogin).GetEnumerator(),
         BySet + ByName => _recordsByLogin.Find(EveryLogin).GetEnumerator(),
+        BySet + WithConditions + ByClass => _byLogin.Find(EveryLogin, _conditions).GetEnumerator(),
+        BySet + WithConditions + ByName => _recordsByLogin.Find(EveryLogin, _recordConditions).GetEnumerator(),
         _ => throw NoSuch(kind),
     };
 
@@ -173,6 +188,8 @@ internal sealed class EntryReads
         Assert.True(failure.Error == LatticeErrorEnum.Unavailable, $"The read '{kind}' ended with {failure.Error}: {failure.Message}");
     }
 
+    private static IndexKey FirstLogin => IndexKey.Equal(LoginOf(1));
+
     private static IndexKey AnyRound => IndexKey.Equal(Area).Range(IndexBound.Inclusive(0L), null);
 
     private static IndexKey EveryLogin => IndexKey.In<string>([.. Enumerable.Range(1, Entries).Select(id => LoginOf(id))]);
@@ -203,6 +220,28 @@ internal sealed class EntryReads
             case "view with a state" + ByName:
                 Assert.True(_records.TryView(1L, 1L, static (view, one) => ViewedRound(view) * one, out var withStateByName), "The entry was not found.");
                 return withStateByName;
+            case "get by a unique key" + ByClass:
+                return RoundOf(Found(_byLogin.Get(FirstLogin)));
+            case "get by a unique key" + ByName:
+                return RoundOf(Found(_recordsByLogin.Get(FirstLogin)));
+            case "get by a unique key with its revision" + ByClass:
+                Assert.True(_byLogin.TryGet(FirstLogin, out var owner, out _), "The entry was not found.");
+                return RoundOf(owner);
+            case "get by a unique key with its revision" + ByName:
+                Assert.True(_recordsByLogin.TryGet(FirstLogin, out var ownerByName, out _), "The entry was not found.");
+                return RoundOf(ownerByName);
+            case "view by a unique key" + ByClass:
+                Assert.True(_byLogin.TryView(FirstLogin, static (EntryView view) => ViewedRound(view), out var viewedOwner), "The entry was not found.");
+                return viewedOwner;
+            case "view by a unique key" + ByName:
+                Assert.True(_recordsByLogin.TryView(FirstLogin, static (LatticeRecordView view) => ViewedRound(view), out var viewedOwnerByName), "The entry was not found.");
+                return viewedOwnerByName;
+            case "view by a unique key with a state" + ByClass:
+                Assert.True(_byLogin.TryView(FirstLogin, 1L, static (EntryView view, long one) => ViewedRound(view) * one, out var ownerWithState), "The entry was not found.");
+                return ownerWithState;
+            case "view by a unique key with a state" + ByName:
+                Assert.True(_recordsByLogin.TryView(FirstLogin, 1L, static (LatticeRecordView view, long one) => ViewedRound(view) * one, out var ownerWithStateByName), "The entry was not found.");
+                return ownerWithStateByName;
             default:
                 throw NoSuch(kind);
         }
@@ -214,16 +253,19 @@ internal sealed class EntryReads
         var options = new LatticeFindOptions { Reverse = true, Limit = Entries };
         var returned = new HashSet<long>();
         var bySet = IsBySet(kind);
+        var hasConditions = kind.StartsWith(PagedBySet + WithConditions, StringComparison.Ordinal);
         var key = bySet ? EveryLogin : IndexKey.Equal(Area);
 
         if (kind.EndsWith(ByClass, StringComparison.Ordinal))
         {
-            var found = (bySet ? _byLogin : _byArea).Find(key, options);
+            var index = bySet ? _byLogin : _byArea;
+            var found = hasConditions ? index.Find(key, options, _conditions) : index.Find(key, options);
             Assert.False(found.HasMore);
             return [.. found.Items.Select(entry => RoundOnce(kind, returned, entry))];
         }
 
-        var records = (bySet ? _recordsByLogin : _recordsByArea).Find(key, options);
+        var ofRecords = bySet ? _recordsByLogin : _recordsByArea;
+        var records = hasConditions ? ofRecords.Find(key, options, _recordConditions) : ofRecords.Find(key, options);
         Assert.False(records.HasMore);
         return [.. records.Items.Select(record => RoundOnce(kind, returned, record))];
     }

@@ -46,6 +46,10 @@ internal readonly ref struct IndexNode
 
     public bool IsLeaf => Level == 0;
 
+    // Whether both are one node: the same block, which is given to no other node while a read that reached it is inside.
+    public bool IsSameAs(in IndexNode other) =>
+        Unsafe.AreSame(ref MemoryMarshal.GetReference(_payload), ref MemoryMarshal.GetReference(other._payload));
+
     // The record of a leaf, which only the publishing thread reads (NodeHeader.LastInsert,
     // NodeHeader.RunLength): 1 plus the place of the entry its last insert placed, 0 for none, and the
     // consecutive inserts each placed right after the one before. 0 for an inner node.
