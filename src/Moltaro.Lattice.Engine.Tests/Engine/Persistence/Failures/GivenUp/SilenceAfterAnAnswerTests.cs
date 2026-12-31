@@ -120,7 +120,7 @@ public sealed class SilenceAfterAnAnswerTests
         stalled.Move(Tick);
         await stalled.AskedAsync(0, "at its next check");
         stalled.Move(Attempt);
-        await LastsARecoveryWaitAsync(stalled);
+        await LastsAsync(stalled, Recovery);
         await stalled.FaultsAsync("40 seconds after the last word of its store");
     }
 
@@ -193,7 +193,7 @@ public sealed class SilenceAfterAnAnswerTests
         Assert.Equal(LatticeDatabaseStateEnum.Ready, stalled.Master.State);
         Assert.Equal(1, stalled.Asked);
         stalled.Move(Tick);
-        await LastsARecoveryWaitAsync(stalled);
+        await LastsAsync(stalled, Recovery);
         await stalled.FaultsAsync("an attempt and a recovery wait after its check");
     }
 
@@ -212,39 +212,54 @@ public sealed class SilenceAfterAnAnswerTests
         await FailureAsync(write, LatticeErrorEnum.Unavailable, stalled.Ids[1]);
         await stalled.AskedAsync(0, "for the check behind the write");
         stalled.Move(Attempt);
-        await LastsARecoveryWaitAsync(stalled);
+        await LastsAsync(stalled, Recovery);
         await stalled.FaultsAsync("an attempt and a recovery wait after the rejection");
     }
 
-    // As above, for a commit that reports progress and is given up. What it reported may only be in a buffer: it prolongs the
-    // attempt of the commit and says nothing of the store.
+    // A lookup without an answer, and behind it a commit that makes progress for longer than a recovery wait and then loses its
+    // connection. The progress ended the silence of the lookup, so the store is asked again, and it is there.
     [Fact]
-    public async Task A_report_of_progress_is_no_word_of_the_store()
+    public async Task A_master_whose_commit_made_progress_for_long_and_then_lost_its_connection_asks_its_store_again_and_goes_on()
     {
         await using var stalled = await OpenAsync();
         await stalled.ResultAsync(stalled.Insert(1));
+        var (commit, write) = await SendBehindASilentLookupAsync(stalled);
+        MakeProgressBeyondARecoveryWait(stalled);
+        var confirmations = stalled.Provider.Confirmations;
+
+        stalled.ReturnStore();
+        commit.Fail(new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The connection ended during the commit."));
+        Assert.Equal(2UL, (await stalled.ResultAsync(write)).Position.Sequence);
+        Assert.Equal(confirmations + 1, stalled.Provider.Confirmations);
+        await stalled.GoesOnAsync(3, position: 3);
+    }
+
+    // As above, and the store falls silent during the commit: the silence begins with the end of the attempt of the commit.
+    [Fact]
+    public async Task A_master_whose_store_falls_silent_during_a_commit_that_made_progress_is_Faulted_35_seconds_after_the_last_progress()
+    {
+        await using var stalled = await OpenAsync();
+        Assert.Equal(TimeSpan.FromSeconds(35), Attempt + Recovery);
+        await stalled.ResultAsync(stalled.Insert(1));
         var (_, write) = await SendBehindASilentLookupAsync(stalled);
+        MakeProgressBeyondARecoveryWait(stalled);
 
-        stalled.Move(Attempt - Step);
-        stalled.Provider.CommitProgress!();
-
-        // The timer of the attempt falls due and arms itself for what the report has left it.
+        // The timer of the attempt falls due and arms itself for what the last report has left it.
         stalled.Move(Step);
         stalled.Move(Attempt - Step - Tick);
         Assert.Equal(0, stalled.Asked);
         stalled.Move(Tick);
         await stalled.AskedAsync(0, "once the commit was given up");
         stalled.Move(Attempt);
-        await stalled.MoveInsideWindowAsync(Recovery - (3 * Attempt) + Step - Tick);
-        Assert.False(write.IsCompleted);
-        stalled.Move(Tick);
-        await stalled.FaultsAsync("one recovery wait after the lookup without an answer");
+        await LastsAsync(stalled, Recovery - Attempt);
+        await stalled.FaultsAsync("35 seconds after the last progress");
         await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[1]);
+        stalled.ExpectOneCallAtATime();
     }
 
     // The attempt of a lookup has just ended, and the commit of the write that waited behind it is out. Every question of the
     // master is silent.
-    private static async Task<(StuckCall Commit, Task Write)> SendBehindASilentLookupAsync(StalledMaster stalled)
+    private static async Task<(StuckCall Commit, Task<LatticeWriteResult> Write)> SendBehindASilentLookupAsync(StalledMaster stalled)
     {
         var lookup = stalled.HoldNextLookup("the lookup of the status", ignoresToken: false);
         stalled.SilenceStore();
@@ -259,11 +274,21 @@ public sealed class SilenceAfterAnAnswerTests
         return (commit, write);
     }
 
-    // The attempt of a question has just ended, and the silence begins with it. The last question but one ends an attempt before
-    // the end, and only a master that is still there pauses after it: one that had ended by then would not.
-    private static async Task LastsARecoveryWaitAsync(StalledMaster stalled)
+    // The commit is out. The store takes more of it a step before each attempt would end, the last time beyond a recovery wait.
+    private static void MakeProgressBeyondARecoveryWait(StalledMaster stalled)
     {
-        await stalled.MoveInsideWindowAsync(Recovery - Attempt - Step);
+        for (var passed = TimeSpan.Zero; passed <= Recovery; passed += Attempt - Step)
+        {
+            stalled.Move(Attempt - Step);
+            stalled.Provider.CommitProgress!();
+        }
+    }
+
+    // The attempt of a question has just ended, and the time given is left of the silence. The attempt of the last question but
+    // one ends a step before the end, and only a master that is still there pauses after it: one that had ended would not.
+    private static async Task LastsAsync(StalledMaster stalled, TimeSpan left)
+    {
+        await stalled.MoveInsideWindowAsync(left - Attempt - Step);
         stalled.Move(Attempt);
         await stalled.MoveInsideWindowAsync(Step - Tick);
         stalled.Move(Tick);
