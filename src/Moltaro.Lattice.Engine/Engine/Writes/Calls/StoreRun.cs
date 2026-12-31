@@ -11,20 +11,21 @@ internal sealed class StoreRun : IThreadPoolWorkItem
     private readonly Lock _gate = new();
 
     // Let go once the run begins: a provider can hold a thread, and this object with it, long after the master has closed.
-    private Func<StoreRun, Task>? _run;
+    private Func<StoreRun, Task>? _body;
 
     // Under _gate: a part of the run goes on, and the call that waits for its end.
     private bool _goesOn;
     private IThreadPoolWorkItem? _call;
 
-    private StoreRun(Func<StoreRun, Task> run) => _run = run;
+    private StoreRun(Func<StoreRun, Task> body) => _body = body;
 
     // Runs it on a thread of the pool, without the ambient values of the caller.
-    public static void Begin(Func<StoreRun, Task> run) => ThreadPool.UnsafeQueueUserWorkItem(new StoreRun(run), preferLocal: true);
+    public static void Begin(Func<StoreRun, Task> body) => ThreadPool.UnsafeQueueUserWorkItem(new StoreRun(body), preferLocal: true);
 
     void IThreadPoolWorkItem.Execute() => GoOn(BeginRun);
 
-    // Lets the run go on, on this thread and until it waits, and then makes the call it has started.
+    // Lets the run go on, on this thread and until it waits, and then makes the call it has started. No part throws: what
+    // fails in the run fails its task.
     public void GoOn(Action part)
     {
         lock (_gate)
@@ -32,21 +33,16 @@ internal sealed class StoreRun : IThreadPoolWorkItem
             _goesOn = true;
         }
 
-        try
-        {
-            Run(part);
-        }
-        finally
-        {
-            IThreadPoolWorkItem? call;
-            lock (_gate)
-            {
-                _goesOn = false;
-                (call, _call) = (_call, null);
-            }
+        InvokeInOwnFrame(part);
 
-            call?.Execute();
+        IThreadPoolWorkItem? call;
+        lock (_gate)
+        {
+            _goesOn = false;
+            (call, _call) = (_call, null);
         }
+
+        call?.Execute();
     }
 
     // The part that goes on makes the call at its end, whichever thread the run has come to since. So the run may not block its
@@ -66,15 +62,15 @@ internal sealed class StoreRun : IThreadPoolWorkItem
         ThreadPool.UnsafeQueueUserWorkItem(call, preferLocal: false);
     }
 
-    // Never inlined. The optimizer would make one method of GoOn and the start of the run, whose state reaches the whole
-    // database, and that state would stay on the stack below the call for as long as the provider blocks the thread.
+    // Never inlined: as a part of GoOn, the start of the run would leave its state, which reaches the whole database, on the
+    // stack below the call for as long as a provider blocks the thread.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Run(Action part) => part();
+    private static void InvokeInOwnFrame(Action part) => part();
 
     private void BeginRun()
     {
-        var run = _run!;
-        _run = null;
-        _ = run(this);
+        var body = _body!;
+        _body = null;
+        _ = body(this);
     }
 }
