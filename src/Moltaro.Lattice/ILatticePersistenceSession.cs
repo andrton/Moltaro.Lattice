@@ -12,11 +12,21 @@ namespace Moltaro.Lattice;
 /// base (<see cref="SaveBaseAsync"/> and <see cref="MoveBaseAsync"/>) and reads the journal
 /// for it (<see cref="ReadJournalAsync"/>), one of these calls at a time, while another call
 /// may be in progress. It supplies IDs from this store's history.
-/// Compare IDs exactly. Borrow inputs only until the call completes.
+/// Compare IDs exactly. Borrow the inputs of a call only until its task ends.
 /// The engine alone interprets admission state, outcomes, effects and saved roots. Each
 /// commit checks the session's leadership number under a shared lock held through commit,
 /// and so does every transaction that saves or moves the base.
 /// Access database control, generation state and receipts in that order.
+/// </para>
+/// <para>
+/// The engine waits for one of these calls at a time, and it can give one up. Once the token of a
+/// commit, a lookup, a removal of receipts or a confirmation of the leadership has fired, it may
+/// stop waiting and make its next call beside that one, or close the session. A call given up uses
+/// no connection but its own, which goes with the call. It changes nothing of the session, and its
+/// result counts for nothing, a success as little as a failure. What it was given stays as it is
+/// until its task ends, also past the close. Of these calls only a commit may outlast its token,
+/// because what it was given can still be on its way to the store. The others return as soon as
+/// their token fires, and let their connection go behind them.
 /// </para>
 /// <para>
 /// A session goes on only on a store that holds everything it saw confirmed: every commit,
@@ -99,6 +109,13 @@ public interface ILatticePersistenceSession
     /// Either everything commits or nothing does. Send the transaction with its commit in
     /// one round trip, so that a check that fails rolls the whole group back. Never replace
     /// an existing receipt: an operation that already has one fails the group.
+    /// <para>
+    /// Note the commit as one in doubt before it is sent, and take the note back once the store
+    /// has rejected it. The engine may give the commit up and call
+    /// <see cref="ConfirmLeadershipAsync"/> while it is still out: without the note a commit that
+    /// arrived would look like a store that is not the session's any more. One that returns after
+    /// it was given up does not change what the session saw confirmed.
+    /// </para>
     /// </remarks>
     /// <param name="expectedSequence">Last committed sequence before this group.</param>
     /// <param name="lastRootId">Last allocated root ID after this group. Unchanged without a success.</param>
@@ -328,6 +345,11 @@ public interface ILatticePersistenceSession
     /// nothing. Only one answer needs no such commit: that another master opened the store after
     /// this session, or in its place.
     /// </para>
+    /// <para>
+    /// A confirmation given up can still be given the leadership over its new connection. That connection
+    /// never becomes the one of the session: let it go at once. If the store takes it for connected all the
+    /// same, the next call may end it there, as any earlier connection of this session.
+    /// </para>
     /// </remarks>
     /// <param name="cancellationToken">Bounds this attempt.</param>
     /// <returns>
@@ -357,7 +379,8 @@ public interface ILatticePersistenceSession
     /// </summary>
     /// <remarks>
     /// Report a failed or cancelled release only once everything of the session is let go: the
-    /// engine does not call the session again.
+    /// engine does not call the session again. Do not wait for a call the engine has given up: let go
+    /// of what that call uses when it ends.
     /// </remarks>
     /// <exception cref="OperationCanceledException">Graceful release was cancelled.</exception>
     /// <exception cref="LatticeException">
