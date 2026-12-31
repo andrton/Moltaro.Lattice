@@ -29,11 +29,14 @@ public sealed class LoanReleaseTests
     }
 
     // The call holds what it was lent and nothing else of the database, which may be large and whose master may be opened again.
-    [Fact]
-    public async Task A_closed_master_is_let_go_while_its_commit_is_still_out()
+    // Neither does the thread that it blocks.
+    [Theory]
+    [InlineData(BlockedThreadEnum.None)]
+    [InlineData(BlockedThreadEnum.Caller)]
+    public async Task A_closed_master_is_let_go_while_its_commit_is_still_out(BlockedThreadEnum blocks)
     {
         await using var stalled = await OpenAsync();
-        var call = stalled.HoldNextCommit(arrived: false);
+        var call = stalled.HoldNextCommit(arrived: false, blocks);
         var write = stalled.Insert(1, data: 256 * 1024);
         await call.BegunAsync();
         var held = PartsOf(stalled.Master);

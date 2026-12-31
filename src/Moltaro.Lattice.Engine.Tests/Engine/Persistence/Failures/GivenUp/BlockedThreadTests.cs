@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Writes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp.StalledMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -80,5 +81,138 @@ public sealed class BlockedThreadTests
         commit.Return();
         await stalled.ReturnedAsync();
         await stalled.GoesOnAsync(4, position: 4);
+    }
+
+    // The commit starts on the thread on which its run began, or on which the provider ended the commit before it. Nothing of
+    // the master is left on that thread.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_commit_that_blocks_the_thread_it_starts_on_holds_up_neither_the_write_behind_it_nor_the_close(bool followsAnother)
+    {
+        await using var stalled = await OpenAsync();
+        var before = stalled.HoldNextCommit(arrived: true);
+        var first = stalled.Insert(1);
+        await before.BegunAsync();
+        if (!followsAnother)
+        {
+            before.Return();
+            await stalled.WaitsAsync();
+        }
+
+        var commit = stalled.HoldNextCommit(arrived: false, BlockedThreadEnum.Caller);
+        var write = stalled.Insert(2, data: Data);
+        if (followsAnother)
+        {
+            await Eventually.HoldsAsync(() => stalled.Master.Counters.QueuedWrites == 2, "The write did not come behind the commit.");
+        }
+
+        var ending = OwnThread.Run(before.Return);
+        await commit.BlockedAsync();
+        var loan = new CommitLoan(stalled.Provider);
+        var behind = stalled.Insert(3);
+        Assert.Equal(1UL, (await stalled.ResultAsync(first)).Position.Sequence);
+
+        var passing = OwnThread.Run(() => stalled.Move(Attempt));
+        Assert.Equal(2UL, (await stalled.ResultAsync(write)).Position.Sequence);
+        Assert.Equal(3UL, (await stalled.ResultAsync(behind)).Position.Sequence);
+        Assert.Null(await Eventually.EndsAsync(passing));
+        Assert.Equal(1, stalled.Provider.CallsOut);
+        await stalled.CloseAsync();
+        loan.ExpectIntact("before the blocked thread was back");
+
+        commit.Return();
+        Assert.Null(await Eventually.EndsAsync(ending));
+        await stalled.ReturnedAsync();
+    }
+
+    // A call of the application returns to it, before its first wait too, also where it goes to the store for itself: for a
+    // status, and for the rotation of the generation that a write finds due.
+    [Theory]
+    [InlineData(StoreCallKindEnum.Commit)]
+    [InlineData(StoreCallKindEnum.RepeatLookup)]
+    [InlineData(StoreCallKindEnum.StatusLookup)]
+    [InlineData(StoreCallKindEnum.Rotation)]
+    public async Task A_provider_that_blocks_its_caller_holds_up_no_thread_of_the_application(StoreCallKindEnum kind)
+    {
+        await using var stalled = await OpenAsync();
+        await stalled.Insert(1).WaitAsync(Bound);
+        await stalled.WaitsAsync();
+        var call = stalled.Stuck(kind.ToString(), blocks: BlockedThreadEnum.Caller);
+        (stalled.Provider.Committing, stalled.Provider.LookingUp) = (HoldAsync, HoldAsync);
+        if (kind == StoreCallKindEnum.Rotation)
+        {
+            // The rotation of the master itself waits for its timer, which is not delivered.
+            stalled.Clock.Advance(WriteCoordinator.GenerationDuration);
+        }
+
+        Task asked = Task.CompletedTask;
+        var returned = OwnThread.Run(() =>
+        {
+            asked = Ask();
+        });
+        await call.BlockedAsync();
+        Assert.Null(await Eventually.EndsAsync(returned));
+        Assert.False(asked.IsCompleted, "The call of the application did not go to the store.");
+
+        call.Return();
+        Assert.Null(await Eventually.EndsAsync(asked));
+        await stalled.ReturnedAsync();
+        await stalled.GoesOnAsync(3, position: kind is StoreCallKindEnum.Commit or StoreCallKindEnum.Rotation ? 3UL : 2UL);
+
+        Task HoldAsync(CancellationToken cancellationToken)
+        {
+            (stalled.Provider.Committing, stalled.Provider.LookingUp) = (null, null);
+            return call.HoldAsync(cancellationToken);
+        }
+
+        Task Ask() => kind switch
+        {
+            StoreCallKindEnum.RepeatLookup => stalled.Pieces.InsertAsync(PieceSchema.Of(1, 4), stalled.Ids[0]).AsTask(),
+            StoreCallKindEnum.StatusLookup => stalled.Master.GetOperationStatusAsync(stalled.Ids[0]).AsTask(),
+            _ => stalled.Insert(2),
+        };
+    }
+
+    // Each hand-over to another thread would cost every commit (Writes.Calls.StoreRun). The call that the test ends may end
+    // before its caller waits for it, and then its run goes on on the pool: so not every commit has to begin where the one
+    // before it ended.
+    [Fact]
+    public async Task While_the_store_answers_a_commit_starts_on_the_thread_that_asks_for_it_where_the_commit_before_it_ended()
+    {
+        const int Commits = 20;
+        var (ended, asked, made, wentOn) = (0, 0, 0, 0);
+        await using var stalled = await OpenAsync(beforeStoreCall: () => made = Environment.CurrentManagedThreadId);
+        var commit = HoldNext();
+        var write = stalled.Insert(1);
+        for (var id = 2; id <= Commits; id++)
+        {
+            await commit.BegunAsync();
+            Assert.Equal(asked, made);
+            wentOn += asked == ended ? 1 : 0;
+
+            var before = (Commit: commit, Write: write);
+            commit = HoldNext();
+            write = stalled.Insert(id);
+            await OwnThread.Run(() =>
+            {
+                ended = Environment.CurrentManagedThreadId;
+                before.Commit.Return();
+            }).WaitAsync(Bound);
+            await stalled.ResultAsync(before.Write);
+        }
+
+        await commit.BegunAsync();
+        Assert.Equal(asked, made);
+        Assert.True(wentOn > 0, "No commit began on the thread on which the one before it ended.");
+        commit.Return();
+        Assert.Equal((ulong)Commits, (await stalled.ResultAsync(write)).Position.Sequence);
+
+        // The first thing that a call does on the thread that asks for it is to arm its attempt.
+        StuckCall HoldNext()
+        {
+            stalled.Clock.OnNextTimer(() => asked = Environment.CurrentManagedThreadId);
+            return stalled.HoldNextCommit(arrived: true);
+        }
     }
 }
