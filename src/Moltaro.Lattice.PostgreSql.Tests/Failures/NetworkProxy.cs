@@ -40,6 +40,9 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private long _actionAt;
     private Action? _action;
 
+    // The connection that brought the server to the byte of the action, which runs it; null before.
+    private Pair? _atAction;
+
     // The buffer, in bytes, bounds what the system takes from a client ahead of the proxy: about twice as much on each side.
     // Without one the system decides, and can take several megabytes.
     public NetworkProxy(string connectionString, int? buffer = null)
@@ -146,14 +149,16 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
-    // Runs the action once, when the server has been given that many bytes of what the clients send from now on and
-    // before it is given more; null disarms it. The action runs outside the gate, on the thread that forwards.
+    // Runs the action once, when the server has been given that many bytes of what the clients send from now on; null disarms
+    // it. The connection that reaches the byte gives nothing more before, and the others pass on from then on. The action
+    // runs outside the gate, on the thread that forwards.
     public void AtByte(long bytes, Action? action)
     {
         lock (_gate)
         {
             _actionAt = _forwarded + bytes;
             _action = action;
+            _atAction = null;
         }
     }
 
@@ -502,6 +507,11 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     pair.Taken += read;
                     _forwarded += read;
                     _taken.Add((Stopwatch.GetTimestamp(), read));
+                    if (_action is not null && _forwarded >= _actionAt)
+                    {
+                        _atAction ??= pair;
+                    }
+
                     held = pair.Held;
                     if (held)
                     {
@@ -522,7 +532,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     }
                 }
 
-                RunDueAction();
+                RunDueAction(pair);
             }
         }
         catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
@@ -585,12 +595,12 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
-    private void RunDueAction()
+    private void RunDueAction(Pair pair)
     {
         Action due;
         lock (_gate)
         {
-            if (_action is null || _forwarded < _actionAt)
+            if (_action is null || _atAction != pair)
             {
                 return;
             }
@@ -624,7 +634,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     : _bytesPerSecond is { } rate
                         ? (long)(rate * Stopwatch.GetElapsedTime(pair.Since).TotalSeconds) - pair.Taken
                         : most;
-                if (_action is not null)
+                if (_action is not null && _atAction is null)
                 {
                     allowed = Math.Min(allowed, _actionAt - _forwarded);
                 }
