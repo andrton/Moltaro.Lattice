@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.Tests.Indexes.UniqueReads;
 // (ILatticeIndex.Get). Accounts of UniqueSchemas: ByLogin covers one field, ByTenantAndEmail two.
 public sealed class ReadByUniqueKeyTests
 {
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Every_read_finds_the_owner_of_a_value_as_the_reads_by_primary_key_do()
     {
         await using var database = await OpenAsync();
@@ -17,7 +17,7 @@ public sealed class ReadByUniqueKeyTests
         ExpectOwner(database, "ByTenantAndEmail", IndexKey.Equal("globex", "ada@acme"), 3);
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Every_read_of_a_value_that_no_entity_has_says_absent_and_runs_no_viewer()
     {
         await using var database = await OpenAsync();
@@ -29,7 +29,7 @@ public sealed class ReadByUniqueKeyTests
         ExpectAbsent(database, "ByTenantAndEmail", IndexKey.Equal("globex", "ada@acme"));
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Value_that_two_entities_exchange_in_one_batch_is_found_under_its_new_owner_after_it()
     {
         await using var database = await OpenAsync();
@@ -46,7 +46,7 @@ public sealed class ReadByUniqueKeyTests
         ExpectOwner(database, "ByLogin", IndexKey.Equal("grace"), 1);
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Value_moved_by_a_delete_and_an_insert_in_one_batch_is_found_under_its_new_owner_after_it()
     {
         await using var database = await OpenAsync();
@@ -60,7 +60,7 @@ public sealed class ReadByUniqueKeyTests
         ExpectOwner(database, "ByTenantAndEmail", IndexKey.Equal("acme", "ada@acme"), 9);
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Child_at_the_position_of_the_last_write_finds_the_owner()
     {
         await using var master = await TestDatabases.OpenListeningMasterAsync(UniqueSchemas.Accounts);
