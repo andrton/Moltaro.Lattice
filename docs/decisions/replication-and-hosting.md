@@ -1543,8 +1543,9 @@ and its starting interval are in the
 **Amended on 31 December 2026: how long a replaced master can answer.** A master that cannot reach its store
 does not know whether another one has taken it, and it goes on answering reads, so its answers can be old. With the
 default times it is Faulted and answers nothing any more at most 35 seconds after the last word of its store or the last
-progress of a write, or 37 when that word was that the store does not confirm; a master that nobody writes to is after
-40. That holds whatever the driver does with the call that hangs. A master that stopped reading at the first silence
+progress of a write, or 36 when that word was that the store does not confirm; a master that nobody writes to is after
+40. If the store fell silent while it waited for a synchronous standby, each is five seconds more, 41 and 45. That holds
+whatever the driver does with the call that hangs. A master that stopped reading at the first silence
 would fail every read at each short pause of the store instead. One case has no such bound: the old primary of a
 PostgreSQL failover that waits for a synchronous standby goes on answering its master and confirms nothing. That master
 commits nothing either, and stays Ready with `StoreNotConfirming` until somebody closes it or that server falls silent

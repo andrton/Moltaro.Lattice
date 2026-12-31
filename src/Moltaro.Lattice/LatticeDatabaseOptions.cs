@@ -273,8 +273,9 @@ public sealed class LatticeDatabaseOptions
     /// the store answers and does not confirm, the master asks it again at each interval. A
     /// master that another master replaced becomes <see cref="LatticeDatabaseStateEnum.Faulted"/>
     /// and stops answering, even while nobody writes to it: at the next check if it reaches the store,
-    /// and by default within 40 seconds of the last answer of the store if it does not. No master
-    /// ever commits a write after another master took its store, whatever this interval.
+    /// and by default within 40 seconds of the last answer of the store if it does not, or 45 if the
+    /// store was waiting for a synchronous standby then. No master ever commits a write after another
+    /// master took its store, whatever this interval.
     /// </para>
     /// <para>
     /// Lower it to notice sooner, at the cost of one small query to the store per interval.

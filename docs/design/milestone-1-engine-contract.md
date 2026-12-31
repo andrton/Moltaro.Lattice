@@ -2644,7 +2644,8 @@ write.
 - One deadline, `PersistenceRecoveryTimeout` from the end of the first attempt that failed, whether
   its call has returned or not, bounds the recovery: each confirmation of the leadership, the lookup
   of the receipt, and the start of a send. A group sent again before it passes goes on past it while it makes
-  progress, as a first send does; when that send fails too, nothing more is sent. When the
+  progress, as a first send does; when that send fails too, nothing more is sent
+  ([Q110](../work/open-questions.md#q110-does-a-master-go-on-when-a-group-sent-again-loses-its-connection-after-the-recovery)). When the
   deadline passes, or another master has taken the store, the writes of a group that may
   have committed end with `IndeterminateOutcome`, every other waiting write with
   `Unavailable`, and the master becomes Faulted, unless the store answered before the deadline and
@@ -2658,9 +2659,10 @@ write.
   next. Once it has lasted `PersistenceRecoveryTimeout` the master becomes Faulted, and who still waits is told
   as at the deadline. A word of the store is the answer to a call under the turn that is still waited for: a
   success, a definite rejection, or the answer to a confirmation of the leadership that the store does not
-  confirm. A report of progress before the end of its attempt ends the silence as a word does: otherwise a large
-  commit behind a lookup without an answer, which goes on for longer than this time and then loses its
-  connection, would end the master without one more question. A time in which nothing was asked does not count:
+  confirm. A report of progress before the end of its attempt ends the silence as a word does. Otherwise a lookup
+  that got no thread within its attempt, and so was never made, could end the master: a large commit behind it
+  goes out over the same connection, goes on for longer than this time and then loses that connection, and the
+  store would not be asked once more. A time in which nothing was asked does not count:
   the silence ends when the turn falls free, and the next call, the check of the leadership at the latest, has a
   whole attempt and the whole time after it.
 - The attempt of a call to the store ends once `PersistenceAttemptTimeout` passes without progress,
@@ -3011,15 +3013,20 @@ so that a test can move one and leave the other.
 | The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt that failed, whether its call has returned or not | after each window in which the store answered and did not confirm, for a group whose callers were told |
 | The silence of the store | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt without a word of the store | after each word of the store and each progress of a send, and when the turn falls free |
 | The return of a call whose attempt has ended | none for a send, which is given up at once; for any other `PersistenceAttemptTimeout` once more, which our provider does not need; operation clock | at the end of the attempt | never |
-| All of these for a store that is silent, up to `Faulted` | `PersistenceAttemptTimeout` and `PersistenceRecoveryTimeout`, 35 s by default, and up to 2 s more after an answer that the store does not confirm. For a master that nobody writes to, one `LeadershipCheckInterval` more than the 35 s, 40 s in all. One `PersistenceAttemptTimeout` more with a provider that does not return at its token | with the last word of the store or the last progress of a write | never |
+| All of these for a store that is silent, up to `Faulted` | `PersistenceAttemptTimeout` and `PersistenceRecoveryTimeout`, 35 s by default, and up to 1 s more after an answer that the store does not confirm. For a master that nobody writes to, one `LeadershipCheckInterval` more than the 35 s, 40 s in all. One `PersistenceAttemptTimeout` more, 41 s and 45 s, when that answer came only because its attempt ended, as while a synchronous standby is away. One `PersistenceAttemptTimeout` more with a provider that does not return at its token | with the last word of the store or the last progress of a write | never |
 | The loan of a commit that was given up | none of the engine; until the provider returns | at the end of the attempt | never |
 
 - The recovery and a call bound each other: the end of the recovery also ends the attempt of a confirmation,
   a lookup or a removal in progress. It does not end a send, which has only the bound of its attempt.
 - The end of the silence also ends a confirmation in progress. Any other call then has the bound of its attempt.
-- The 2 s are two pauses of at most 1 s each. The store answers that it does not confirm, and the recovery
-  ends in the pause before the next question. A group whose callers were told then begins its next recovery with
-  a pause, and only the attempt after it ends without a word: 1 + 1 + 5 + 30 s.
+- The 1 s is the longest pause before a question. The store answers that it does not confirm, and only the
+  attempt after the pause ends without a word: 1 + 5 + 30 s. After an answer in the last seconds of a recovery it
+  is less, because the next recovery then has no answer and its end makes the master Faulted.
+- While a synchronous standby is away PostgreSQL answers a question at once and holds back the commit that
+  belongs to it. If it falls silent then, the provider says that the store does not confirm only at the end of
+  that attempt, 5 s after PostgreSQL last said anything. So a master with a group whose callers were told is
+  Faulted after up to 5 + 1 + 5 + 30 s, and one that nobody writes to after up to 5 + 5 + 5 + 30 s. This cannot
+  add up: the next question needs a new connection that PostgreSQL has really answered.
 - So a group that is no larger than one statement holds the turn at most for a first send, a
   recovery and a last send begun just before the recovery ended, whatever the driver does.
   A larger one may take longer while the store keeps taking it, and a write behind it waits

@@ -231,7 +231,7 @@ have committed report `IndeterminateOutcome`, the others `Unavailable`, and the
 master faults. If the store answered in that time and does not confirm, as while a
 synchronous standby is away, the writes end in the same way and the master stays
 Ready: it serves reads, reports `StoreNotConfirming` and goes on by itself once the
-store confirms. It faults only when the store then gives no answer for that long. Once the
+store confirms. It faults when the store then gives no answer for that long. Once the
 store confirms, the master first settles the writes that may have committed: one that is in the
 store is published, one that is not is dropped, and none is sent again. New writes
 meanwhile wait up to `PersistenceRecoveryTimeout` and then report `Unavailable`. The
