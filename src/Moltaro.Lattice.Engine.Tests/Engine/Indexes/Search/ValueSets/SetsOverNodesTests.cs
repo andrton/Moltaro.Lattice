@@ -147,6 +147,7 @@ public sealed class SetsOverNodesTests
         var places = nodes.Child.Set("Place");
         var someAddresses = places.Index("ByAddress").Condition(IndexKey.In([AddressOf(3), "none", AddressOf(1), AddressOf(4)]));
         var made = places.Index("ByNumber").Find(IndexKey.All.Range(IndexBound.Exclusive(6L), null), someAddresses);
+        var madeAndNotEnumerated = places.Index("ByNumber").Find(IndexKey.All.Range(IndexBound.Exclusive(6L), null), someAddresses);
         using var begun = made.GetEnumerator();
         using var beforeItsFirstStep = made.GetEnumerator();
 
@@ -162,6 +163,7 @@ public sealed class SetsOverNodesTests
             Assert.Equal(LatticeErrorEnum.Unavailable, Assert.Throws<LatticeException>(() => steps.MoveNext()).Error);
         }
 
+        Assert.Equal([3L, 1L], madeAndNotEnumerated.Select(place => place["Id"]));
         Assert.Equal([3L, 1L], made.Select(place => place["Id"]));
         Assert.Equal([1L, 3L, 4L], places.Index("ByNumber").Find(IndexKey.All, new LatticeFindOptions { Reverse = true }, someAddresses).Items.Select(place => place["Id"]));
 
