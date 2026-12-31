@@ -18,6 +18,19 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Left by S25Q, 31 December 2026
+
+- **B28, open, for the architect's review at the end of stage 7.** One separator rule for every split between two keys,
+  [Q82](open-questions.md#q82-one-separator-rule-for-every-split-between-two-keys). [S25Q](epic-1/sprints/s25q.md#record) was to measure it and
+  did not. It would take a branch out of `OrderedTree` and the second descent of the 1.6 % of searches that land at the end of a leaf.
+  To decide: whether that is worth the change. If it is, it becomes a refactoring sprint, with the measurement Q82 asks for. The layout is
+  only in memory, so no stored database depends on when it is done.
+
+  Whoever touches this walk also measures three searches again, which came out slower in S25Q without a cause found: on three
+  fixed fields the first value and a range on the second (0.988 and 0.991 of the rate before), on five fixed fields four values and a
+  range of one value on the fifth (0.961 and 0.973), each with 1 thread in `index-search-parts`, and a page of 100 at Offset 10,000
+  over distinct Int64 keys in `index-search` (0.994).
+
 ## Found in S34T, 30 December 2026
 
 For the architect's review, from the reviews of [S34T](epic-1/sprints/s34t.md). Paths are in `src/Moltaro.Lattice.Engine.Tests`.
