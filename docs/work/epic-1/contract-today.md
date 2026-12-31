@@ -17,7 +17,8 @@ Both sets search declared secondary indexes on a master or child. `IndexKey.Equa
 matches up to four leading fields and `ThenEqual` each field after them, one field can have
 a set of values (`In`, `ThenIn`), and a range can follow on the next field (S25Q, part 2).
 `Get`, `TryGet` and `TryView` of a unique index read the one entity that has a value, as by
-its primary key, also while a batch moves the value (S25Q, part 3).
+its primary key, also while a batch moves the value (S25Q, part 3). A search can take
+conditions on other indexes of its entity type and copies only what meets them all (S25Q, part 4).
 Searches support both directions and pages with Offset and Limit (S15, part 1).
 A write batch can span entity types (S17). Partial updates assign fields and edit
 Lists, Maps and Sets, alone or in a batch (S20). A write through a child succeeds

@@ -1,6 +1,6 @@
 # Epic 1: Core
 
-**State of `main` · 29 December 2026.** Done through [S34D](sprints/s34d.md#record): a durable
+**State of `main` · 31 December 2026.** Done through [S25Q](sprints/s25q.md#record): a durable
 master in PostgreSQL that starts fast from a saved base and recovers under failure
 ([S29](sprints/s29.md#record)), bounded delivery to children ([S33](sprints/s33.md#record)),
 advisory locks ([S34A](sprints/s34a.md#record)), the refactoring after them, and the fixes of the review of
@@ -28,11 +28,12 @@ connects again by itself and goes on while its master holds what it lacks
 in place, while its reads wait ([S34, part 4B](sprints/s34.md#part-4b--a-child-reloads-in-place)), a load that may take
 as long as it needs while the application writes ([S34, part 4C](sprints/s34.md#part-4c--a-load-may-take-as-long-as-it-needs)), and a
 write that is reported as successful only once the synchronous standby has it, where PostgreSQL requires one, with a
-master that stays Ready while that standby is away ([S34D](sprints/s34d.md#record)).
+master that stays Ready while that standby is away ([S34D](sprints/s34d.md#record)), and searches by a set of values and by
+conditions on several indexes, with reads by the full key of a unique index ([S25Q](sprints/s25q.md#record)).
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. Next, in the order the owner approved
 after [the review of 21 December 2026](decisions.md#the-review-of-21-december-2026):
-[S25Q](sprints/s25q.md), then [S34E](sprints/s34e.md), a fault found on 31 December 2026, then [S34C](sprints/s34c.md),
+[S34E](sprints/s34e.md), a fault found on 31 December 2026, then [S34C](sprints/s34c.md),
 which the owner added on 30 December 2026.
 
 ## Goal
@@ -271,7 +272,7 @@ Why this order:
 | [S34](sprints/s34.md) | Reconnect, reload and a restarted master; a master notices a silent child | Full | Done on 29 December 2026. [Record](sprints/s34.md#record). The owner answered its questions and approved its Acceptance on 21 December 2026 |
 | [S34D](sprints/s34d.md) | A successful write is on the synchronous standby | Full, critical | Done on 29 December 2026. [Record](sprints/s34d.md#record) |
 | [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Done on 30 December 2026. [Record](sprints/s34t.md#record) |
-| [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | In progress since 30 December 2026: the contract is approved |
+| [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Done on 31 December 2026. [Record](sprints/s25q.md#record) |
 | [S34E](sprints/s34e.md) | A call to the store that does not return ([Q108](../open-questions.md)) | Full, critical | Not started |
 | [S34C](sprints/s34c.md) | A write batch checks an entity it does not change ([Q103](../open-questions-answered.md)) | Full, critical | Not started. Its contract goes to the owner after its study |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
