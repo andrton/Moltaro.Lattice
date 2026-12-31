@@ -2,7 +2,7 @@ using System.Diagnostics.Tracing;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
 
-// Ends the first receive or the first send of a socket by its token just as it begins, on Windows. For that operation .NET
+// Ends the first receive, the first send or the connect of a socket by its token just as it begins, on Windows. For it .NET
 // makes its event arguments after it has looked at the token, and says so in its diagnostic events on the thread that
 // begins it: there the source given is cancelled. The operation is then posted and cancelled at once, and this holds the
 // thread for a moment, so that the end comes in before .NET has set the operation up.
