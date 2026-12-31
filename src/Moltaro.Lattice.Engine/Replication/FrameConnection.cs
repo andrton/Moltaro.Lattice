@@ -64,12 +64,6 @@ internal sealed class FrameConnection : IDisposable
 
     private ulong _expected = 1;
 
-    // Where the stream stood when a receive was last aborted and asked for once more (IsFirstAbort).
-    private (ulong Expected, int Unread)? _abortedAt;
-
-    // Set before this side closes the socket, which aborts the receive that waits on it.
-    private volatile bool _closes;
-
     // A connection of a child: takes the socket, which is connected, and its full buffers at once.
     // BudgetRefusedException when the budget cannot hold them.
     public FrameConnection(Socket socket, MemoryBudget budget)
@@ -173,9 +167,11 @@ internal sealed class FrameConnection : IDisposable
 
     // Completes when the peer sends a byte or ends the connection, and takes nothing it sent. A receive of no bytes
     // is only a hint: on Linux it also completes with nothing to read, so the wait goes on until the socket can be
-    // read, which a byte, the end or a reset makes it. The token ends the wait.
+    // read, which a byte, the end or a reset makes it. The token ends the wait. One abort is passed over (ReceiveAsync).
     public async Task WaitForPeerAsync(CancellationToken cancellationToken)
     {
+        var aborted = false;
+
         do
         {
             try
@@ -183,9 +179,9 @@ internal sealed class FrameConnection : IDisposable
                 await SocketAbort.AsCancellation(_socket.ReceiveAsync(Memory<byte>.Empty, SocketFlags.None, cancellationToken), cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (SocketException failure) when (IsFirstAbort(failure))
+            catch (SocketException failure) when (failure.SocketErrorCode == SocketError.OperationAborted && !aborted)
             {
-                _abortedAt = Place;
+                aborted = true;
             }
         }
         while (!_socket.Poll(0, SelectMode.SelectRead));
@@ -194,8 +190,11 @@ internal sealed class FrameConnection : IDisposable
     // While the reading pauses with the frame it took last not used yet: receives what the peer sends into the
     // room after the unread bytes, which stay where they are, as the next ReceiveAsync would. True once the peer
     // has ended the connection, false once the room is full; the token ends the wait, and a reset passes through.
+    // One abort without a byte after it is passed over (ReceiveAsync).
     public async Task<bool> ReceiveAheadAsync(CancellationToken cancellationToken)
     {
+        var aborted = false;
+
         while (_end < _received.Length)
         {
             int read;
@@ -205,9 +204,9 @@ internal sealed class FrameConnection : IDisposable
                 read = await SocketAbort.AsCancellation(_socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, cancellationToken), cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (SocketException failure) when (IsFirstAbort(failure))
+            catch (SocketException failure) when (failure.SocketErrorCode == SocketError.OperationAborted && !aborted)
             {
-                _abortedAt = Place;
+                aborted = true;
 
                 continue;
             }
@@ -218,6 +217,7 @@ internal sealed class FrameConnection : IDisposable
             }
 
             _end += read;
+            aborted = false;
         }
 
         return false;
@@ -329,6 +329,10 @@ internal sealed class FrameConnection : IDisposable
             return frame;
         }
 
+        // Whether this receive was aborted, and asked for once more, since the last byte. Windows can abort one of a healthy
+        // connection although no token asked for it (docs/design/milestone-1-engine-contract.md, "Waiting").
+        var aborted = false;
+
         try
         {
             while (true)
@@ -356,10 +360,10 @@ internal sealed class FrameConnection : IDisposable
 
                     throw new TimeoutException("The peer did not send within the timeout.");
                 }
-                catch (SocketException failure) when (IsFirstAbort(failure))
+                catch (SocketException failure) when (failure.SocketErrorCode == SocketError.OperationAborted && !aborted)
                 {
-                    // The reading still waits, so its time goes on (ReadProgress.Wait).
-                    _abortedAt = Place;
+                    // A token cancelled by now ends the second ask at once. The reading still waits, so its time goes on.
+                    aborted = true;
 
                     continue;
                 }
@@ -375,6 +379,7 @@ internal sealed class FrameConnection : IDisposable
                 }
 
                 _end += read;
+                aborted = false;
 
                 if (TryTake(out frame))
                 {
@@ -420,8 +425,6 @@ internal sealed class FrameConnection : IDisposable
     // port is free as soon as they are gone. Bytes not sent yet are dropped.
     public void Reset()
     {
-        _closes = true;
-
         try
         {
             _socket.LingerState = new LingerOption(true, 0);
@@ -454,8 +457,6 @@ internal sealed class FrameConnection : IDisposable
     // shut down the other one while bytes of the peer lie unread resets the connection, and the peer never reads the end.
     public void Dispose()
     {
-        _closes = true;
-
         try
         {
             _socket.Shutdown(SocketShutdown.Send);
@@ -498,15 +499,6 @@ internal sealed class FrameConnection : IDisposable
             held.Add(new HeldArray(nameof(FrameConnection), typeof(byte), outgoing.Capacity));
         }
     }
-
-    // Where the stream stands: it moves with every byte received and every frame taken.
-    private (ulong Expected, int Unread) Place => (_expected, _end - _start);
-
-    // Whether to ask once more for a receive that failed: on Windows one of a healthy connection can be aborted although no
-    // token asked for it (docs/design/milestone-1-engine-contract.md, "Waiting"). A second abort in a row, at the same place of
-    // the stream, is a failure, and so is the one with which the close of this side ends the receive.
-    private bool IsFirstAbort(SocketException failure) =>
-        failure.SocketErrorCode == SocketError.OperationAborted && !_closes && _abortedAt != Place;
 
     // Takes the next whole frame from the received bytes, when they hold one.
     private bool TryTake(out ReceivedFrame frame)

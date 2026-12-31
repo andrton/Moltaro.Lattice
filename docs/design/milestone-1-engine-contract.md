@@ -1864,8 +1864,8 @@ no token asked for. A receive that ends by such an abort is asked for once more,
 with its token and within what is left of its time: on Windows the receive after
 a cancelled one can be aborted although nobody asked for it, on a connection
 that is healthy. As far as the source of .NET shows, that abort comes from below
-it; who errs is not proven. A second abort in a row, with no byte received and
-no frame taken between the two, ends the connection.
+it; who errs is not proven. A second abort of the same receive, with no byte
+received between the two, ends the connection.
 
 The sender handles
 forwarded writes and acknowledgments. Ending either loop interrupts
