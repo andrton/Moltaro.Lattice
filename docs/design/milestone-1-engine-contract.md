@@ -1861,11 +1861,12 @@ outcome.
 
 A reset is a failure and ends the connection, and so is an abort of a send that
 no token asked for. A receive that ends by such an abort is asked for once more,
-with its token and within what is left of its time: on Windows the receive after
-a cancelled one can be aborted although nobody asked for it, on a connection
-that is healthy. As far as the source of .NET shows, that abort comes from below
-it; who errs is not proven. A second abort of the same receive, with no byte
-received between the two, ends the connection.
+with its token and within what is left of its time: on Windows a receive can be
+aborted although nobody asked for it, on a connection that is healthy. It is seen
+where the token of the receive before it was cancelled when that one had just
+completed. As far as the source of .NET shows, the abort comes from below it; who
+errs is not proven. A second abort of the same receive, with no byte received
+between the two, ends the connection.
 
 The sender handles
 forwarded writes and acknowledgments. Ending either loop interrupts
