@@ -7,6 +7,12 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
 // can ask Windows for it.
 internal static class SystemAbort
 {
+    // Why a test of such an abort skips elsewhere.
+    public const string OnlyWindows = "Only Windows ends an operation of a socket by an abort.";
+
+    // Aborts what waits on the socket, once something does.
+    public static Task OnceAsync(Socket socket) => Eventually.HoldsAsync(() => Of(socket), "Nothing waited on the socket.");
+
     // False when nothing waited on the socket, or it is closed.
     public static bool Of(Socket socket)
     {

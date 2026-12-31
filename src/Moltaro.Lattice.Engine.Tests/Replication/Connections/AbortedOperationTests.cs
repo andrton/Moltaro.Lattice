@@ -11,8 +11,6 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
 // same receive ends the connection. A send is never repeated: a part of it may have left.
 public sealed class AbortedOperationTests
 {
-    private const string OnlyWindows = "Only Windows ends an operation of a socket by an abort.";
-
     // The bytes of a frame without a payload.
     private const int FrameSize = WireFrame.HeaderSize + Protocol.CheckSize;
 
@@ -28,7 +26,7 @@ public sealed class AbortedOperationTests
     [InlineData(ConnectionOperationEnum.ReceiveWithReading)]
     public async Task A_receive_that_is_aborted_goes_on_and_every_frame_after_it_arrives_once_and_in_order(ConnectionOperationEnum operation)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
         var frames = FramesBeyondTheRoom(peer);
@@ -47,7 +45,7 @@ public sealed class AbortedOperationTests
     [InlineData(ConnectionOperationEnum.ReceiveWithReading)]
     public async Task A_byte_between_two_aborts_lets_a_receive_go_on(ConnectionOperationEnum operation)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
         var frames = FramesBeyondTheRoom(peer);
@@ -66,7 +64,7 @@ public sealed class AbortedOperationTests
     [Fact]
     public async Task Each_of_the_receives_of_a_connection_may_be_aborted_once()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
 
@@ -89,7 +87,7 @@ public sealed class AbortedOperationTests
     [InlineData(ConnectionOperationEnum.ReceiveWithReading)]
     public async Task A_receive_after_one_that_was_aborted_and_then_cancelled_may_be_aborted_once_too(ConnectionOperationEnum operation)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
         using var stop = new CancellationTokenSource();
@@ -117,7 +115,7 @@ public sealed class AbortedOperationTests
     [InlineData(ConnectionOperationEnum.ReceiveWithReading)]
     public async Task Aborts_in_a_row_without_a_byte_between_them_end_a_receive_with_the_abort(ConnectionOperationEnum operation)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
         var receiving = peer.Begin(operation, CancellationToken.None);
@@ -132,7 +130,7 @@ public sealed class AbortedOperationTests
     [Fact]
     public async Task A_receive_is_asked_for_once_more_and_not_twice()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
         var asked = 0;
@@ -152,7 +150,7 @@ public sealed class AbortedOperationTests
     [InlineData(ConnectionOperationEnum.ReceiveWithReading)]
     public async Task A_receive_whose_token_ends_it_right_after_an_abort_is_cancelled(ConnectionOperationEnum operation)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
         using var stop = new CancellationTokenSource();
@@ -168,7 +166,7 @@ public sealed class AbortedOperationTests
     [Fact]
     public async Task A_receive_whose_time_is_up_right_after_an_abort_says_that_the_peer_was_silent()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
         var time = new ControlledTime();
@@ -197,7 +195,7 @@ public sealed class AbortedOperationTests
     [InlineData(true)]
     public async Task The_time_of_a_silent_peer_does_not_start_again_with_the_second_ask(bool wholeMessage)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
         var time = new ControlledTime();
@@ -246,7 +244,7 @@ public sealed class AbortedOperationTests
     [InlineData(ConnectionOperationEnum.SendPart)]
     public async Task An_abort_that_no_token_asked_for_fails_a_send(ConnectionOperationEnum operation)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
         var sending = peer.Begin(operation, CancellationToken.None);

@@ -3,6 +3,7 @@ using System.Reflection;
 using Moltaro.Lattice.Engine.Children;
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Engine.Tests.Replication.Connections;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -115,7 +116,7 @@ public sealed class CopyBufferWaitProbes
                 "The newer load did not come to its wait for the memory of its load.");
 
             var runningReady = running.ReleaseAsync();
-            await Eventually.HoldsAsync(() => MemoryLine(master) == 2 && LeaderRuns(master),
+            await Eventually.HoldsAsync(() => MemoryLine(master) == 2 && RunningLeader(master) is not null,
                 "The running load did not go ahead of the newer load in the line of memory.");
 
             master.Budget.Release(filler);
@@ -302,6 +303,77 @@ public sealed class CopyBufferWaitProbes
         }
     }
 
+    // From its Hello to LoadEnd a child sends nothing, so no byte comes between the two aborts. Each wait watches the child by a
+    // receive of its own, and each of these may be aborted once (docs/design/milestone-1-engine-contract.md, "Waiting").
+    [Fact]
+    public async Task A_load_that_is_aborted_once_in_each_of_two_waits_for_memory_goes_on()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
+
+        var aborted = 0;
+        using var aborts = new AtTheAbort(() => Interlocked.Increment(ref aborted));
+        var reservations = new ConcurrentQueue<long>();
+        await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs
+        {
+            DisableBackgroundMaintenance = true,
+            BeforeChildLoadReservation = reservations.Enqueue,
+
+            // The loop that accepts a connection begins it right after this.
+            DescriptorNumber = accepted =>
+            {
+                aborts.Follow();
+
+                return accepted.Handle;
+            },
+        }, memoryLimit: Limit);
+        await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
+        await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, name: 8, data: 256 * 1024));
+        var loadBytes = await MeasureLoadAsync(master, reservations);
+        var held = PieceBytes;
+        Assert.True(master.Budget.TryReserveWithinLimit(held), "No room for the piece released later.");
+        LoadRoom? room = LoadRoom.Leave(master, loadBytes);
+
+        try
+        {
+            await using var child = TurnChild.Start(master);
+            await Eventually.HoldsAsync(() => reservations.Count == 2 && Free(master) == 0 && RunningLeader(master) is not null,
+                "The load did not come to its first wait for a piece.");
+            var first = RunningLeader(master);
+            var connection = Assert.Single(ConnectionProbe.Connections(master));
+            await AbortAsync();
+
+            master.Budget.Release(held);
+            held = 0;
+            await Eventually.HoldsAsync(() => !IsKept() || (RunningLeader(master) is { } second && second != first),
+                "The load did not come to its second wait for a piece.");
+            Assert.True(IsKept(), "The abort in the first wait ended the connection.");
+            await AbortAsync();
+
+            room.Dispose();
+            room = null;
+            var ready = child.ReleaseAsync();
+            await Eventually.HoldsAsync(() => ready.IsCompleted || !IsKept(), "The load did not end.");
+            Assert.True(IsKept(), "The abort in the second wait ended the connection.");
+            await ready;
+            Pieces.ExpectSameAt(master, child.Child);
+
+            bool IsKept() => ConnectionProbe.Connections(master).Contains(connection);
+
+            // Memory that comes before the receive has thrown would end it as cancelled.
+            async Task AbortAsync()
+            {
+                var before = Volatile.Read(ref aborted);
+                await SystemAbort.OnceAsync(ConnectionProbe.SocketOf(ConnectionProbe.Frames(connection)));
+                await Eventually.HoldsAsync(() => Volatile.Read(ref aborted) > before, "The receive did not end with the abort.");
+            }
+        }
+        finally
+        {
+            master.Budget.Release(held);
+            room?.Dispose();
+        }
+    }
+
     // While the load waits for a piece of the copy of a large root, that root is replaced by a small one. The
     // load copies the root again once memory is released and the child holds what the master holds, each
     // piece one whole written state.
@@ -377,14 +449,14 @@ public sealed class CopyBufferWaitProbes
         }
     }
 
-    // Whether the head of the line of memory is a running load that waits for a piece.
-    private static bool LeaderRuns(EngineDatabase master)
+    // The place at the head of the line of memory when a running load waits there for a piece, one of its own for each wait.
+    private static LinkedListNode<LoadTurn>? RunningLeader(EngineDatabase master)
     {
         var turns = master.LoadTurns!;
 
         lock (turns.Gate)
         {
-            return Line(turns).First?.Value.Running == true;
+            return Line(turns).First is { Value.Running: true } leader ? leader : null;
         }
     }
 

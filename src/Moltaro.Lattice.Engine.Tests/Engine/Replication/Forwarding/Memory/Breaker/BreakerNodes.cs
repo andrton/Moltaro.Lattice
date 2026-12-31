@@ -50,8 +50,9 @@ internal sealed class BreakerNodes : IAsyncDisposable
     // Runs on the thread of each attempt of a piece, after it is counted and before the budget is asked.
     public Action<int, long>? BeforePiece { get; set; }
 
+    // onTheReaders runs on the flow that receives at each end of the link, before it receives.
     public static async Task<BreakerNodes> OpenAsync(LatticeSchema? schema = null, long limit = ForwardingNodes.Limit, long? childLimit = null,
-        Func<Socket, ReadOnlyMemory<byte>, CancellationToken, ValueTask<int>>? send = null, bool relay = false)
+        Func<Socket, ReadOnlyMemory<byte>, CancellationToken, ValueTask<int>>? send = null, bool relay = false, Action? onTheReaders = null)
     {
         var nodes = new BreakerNodes();
         try
@@ -72,6 +73,14 @@ internal sealed class BreakerNodes : IAsyncDisposable
                 // Apart: a heartbeat comes due while the time a request may wait stands still.
                 SilenceTime = nodes.Silence,
                 BeforeForwardedPieceReservation = nodes.OnPiece,
+
+                // The loop that accepts a connection begins it right after this.
+                DescriptorNumber = accepted =>
+                {
+                    onTheReaders?.Invoke();
+
+                    return accepted.Handle;
+                },
             });
             await ReplicationNodes.OpenListeningAsync(nodes.Master);
             nodes._relay = relay ? FrameRelay.Start(nodes.Master.ListenUri!) : null;
@@ -91,6 +100,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
                 DeliveryTime = nodes.ChildTime,
                 DisableBackgroundMaintenance = true,
                 ChildSocketSend = send,
+                BeforeChildSocketRead = onTheReaders,
                 BeforeChildWriteAdmission = (sender, _) =>
                 {
                     nodes.Sender = sender;
