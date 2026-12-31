@@ -12,11 +12,12 @@ internal sealed class ConnectedPeer : IDisposable
 {
     private readonly Socket _peer;
 
-    private ConnectedPeer(Socket peer, Socket socket)
+    private ConnectedPeer(Socket peer, Socket socket, SocketAsks? asks)
     {
         _peer = peer;
         Socket = socket;
-        Connection = new FrameConnection(socket, new MemoryBudget(), sendDeadline: null, beforeMasterSend: null, checkDelivery: null);
+        Connection = new FrameConnection(socket, new MemoryBudget(), sendDeadline: null, beforeMasterSend: null, checkDelivery: null,
+            receive: asks is null ? null : asks.ReceiveAsync);
     }
 
     // The socket of the connection.
@@ -24,14 +25,15 @@ internal sealed class ConnectedPeer : IDisposable
 
     public FrameConnection Connection { get; }
 
-    public static async Task<ConnectedPeer> ConnectAsync()
+    // With asks, the receives of the connection go through them.
+    public static async Task<ConnectedPeer> ConnectAsync(SocketAsks? asks = null)
     {
         using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
         SystemPort.Ask(() => listener.Start(1));
         var peer = await SystemPort.ConnectAsync(listener.LocalEndpoint).WaitAsync(Bound);
         peer.NoDelay = true;
 
-        return new ConnectedPeer(peer, await listener.AcceptSocketAsync().WaitAsync(Bound));
+        return new ConnectedPeer(peer, await listener.AcceptSocketAsync().WaitAsync(Bound), asks);
     }
 
     public async Task SendAsync(ReadOnlyMemory<byte> bytes)
@@ -40,6 +42,27 @@ internal sealed class ConnectedPeer : IDisposable
         {
             bytes = bytes[await _peer.SendAsync(bytes, SocketFlags.None).AsTask().WaitAsync(Bound)..];
         }
+    }
+
+    // Begins the operation of the connection. A send waits: the peer reads nothing, and the system holds more for it than it
+    // takes.
+    public Task Begin(ConnectionOperationEnum operation, CancellationToken token)
+    {
+        if (operation is ConnectionOperationEnum.Send or ConnectionOperationEnum.SendPart)
+        {
+            FillTheWay();
+            Connection.Add(FrameKindEnum.Heartbeat, 0, []);
+        }
+
+        return operation switch
+        {
+            ConnectionOperationEnum.ReceiveAhead => Connection.ReceiveAheadAsync(token),
+            ConnectionOperationEnum.WaitForPeer => Connection.WaitForPeerAsync(token),
+            ConnectionOperationEnum.Receive => Connection.ReceiveAsync(reading: null, token).AsTask(),
+            ConnectionOperationEnum.ReceiveWithReading => ReceiveWithReadingAsync(token),
+            ConnectionOperationEnum.Send => Connection.SendAsync(token).AsTask(),
+            _ => Connection.SendPartAsync(Connection.TakeOutgoing(), send: null, token).AsTask(),
+        };
     }
 
     // How many bytes the peer receives, 0 at the end of the connection; SocketException for a reset.
@@ -66,5 +89,28 @@ internal sealed class ConnectedPeer : IDisposable
     {
         Connection.Dispose();
         _peer.Dispose();
+    }
+
+    private async Task ReceiveWithReadingAsync(CancellationToken token)
+    {
+        await using var reading = new ReadProgress(new StillTime(), TimeSpan.FromSeconds(30), token);
+        await Connection.ReceiveAsync(reading, token);
+    }
+
+    // Windows takes a send whole while it holds less than its send buffer: a part far larger than the buffers of both sides
+    // leaves no room behind it.
+    private void FillTheWay()
+    {
+        var part = new byte[1024 * 1024];
+        Socket.Blocking = false;
+
+        SocketError error;
+        do
+        {
+            Socket.Send(part, 0, part.Length, SocketFlags.None, out error);
+        }
+        while (error == SocketError.Success);
+
+        Socket.Blocking = true;
     }
 }

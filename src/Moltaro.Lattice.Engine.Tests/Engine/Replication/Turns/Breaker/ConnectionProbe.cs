@@ -146,6 +146,12 @@ internal static class ConnectionProbe
     public static FrameConnection Frames(ChildConnection connection) =>
         (FrameConnection)typeof(ChildConnection).GetField("_connection", Private)!.GetValue(connection)!;
 
+    // Whether the connection has taken the first frame of a request, also when that waits for memory (RequestReceiver._lastId).
+    // To be read on the flow of the connection that receives.
+    public static bool HasTakenARequest(ChildConnection connection) =>
+        typeof(ChildConnection).GetField("_requests", Private)!.GetValue(connection) is RequestReceiver requests
+        && (ulong)typeof(RequestReceiver).GetField("_lastId", Private)!.GetValue(requests)! != 0;
+
     public static ChildConnection[] Connections(EngineDatabase master)
     {
         var listener = typeof(EngineDatabase).GetField("_listener", Private)!.GetValue(master);

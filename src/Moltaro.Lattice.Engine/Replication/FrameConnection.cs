@@ -33,6 +33,9 @@ internal sealed class FrameConnection : IDisposable
 
     private readonly Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? _beforeMasterSend;
 
+    // For the tests of the engine: a receive in place of that of the socket (EngineTestInputs.SocketReceive).
+    private readonly Func<Socket, Memory<byte>, CancellationToken, ValueTask<int>>? _receive;
+
     // For a master: the pause of its reading from the child, which counts how long its sends wait for it.
     private readonly ReadingPause? _pause;
 
@@ -66,8 +69,8 @@ internal sealed class FrameConnection : IDisposable
 
     // A connection of a child: takes the socket, which is connected, and its full buffers at once.
     // BudgetRefusedException when the budget cannot hold them.
-    public FrameConnection(Socket socket, MemoryBudget budget)
-        : this(socket, budget, sendDeadline: null, beforeMasterSend: null, checkDelivery: null)
+    public FrameConnection(Socket socket, MemoryBudget budget, Func<Socket, Memory<byte>, CancellationToken, ValueTask<int>>? receive = null)
+        : this(socket, budget, sendDeadline: null, beforeMasterSend: null, checkDelivery: null, receive: receive)
     {
         budget.Reserve(FullBufferBytes);
 
@@ -88,12 +91,13 @@ internal sealed class FrameConnection : IDisposable
     // that holds back a small segment.
     public FrameConnection(Socket socket, MemoryBudget budget, PeerDeadline? sendDeadline,
         Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? beforeMasterSend, Action? checkDelivery,
-        ReadingPause? pause = null)
+        ReadingPause? pause = null, Func<Socket, Memory<byte>, CancellationToken, ValueTask<int>>? receive = null)
     {
         _sendDeadline = sendDeadline;
         _beforeMasterSend = beforeMasterSend;
         _checkDelivery = checkDelivery;
         _pause = pause;
+        _receive = receive;
         _socket = socket;
         _socket.NoDelay = true;
         _budget = budget;
@@ -167,12 +171,21 @@ internal sealed class FrameConnection : IDisposable
 
     // Completes when the peer sends a byte or ends the connection, and takes nothing it sent. A receive of no bytes
     // is only a hint: on Linux it also completes with nothing to read, so the wait goes on until the socket can be
-    // read, which a byte, the end or a reset makes it. The token ends the wait.
+    // read, which a byte, the end or a reset makes it. The token ends the wait. One abort is passed over (ReceiveAsync).
     public async Task WaitForPeerAsync(CancellationToken cancellationToken)
     {
+        var aborted = false;
+
         do
         {
-            await _socket.ReceiveAsync(Memory<byte>.Empty, SocketFlags.None, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await ReceivePartAsync(Memory<byte>.Empty, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SocketException failure) when (failure.SocketErrorCode == SocketError.OperationAborted && !aborted)
+            {
+                aborted = true;
+            }
         }
         while (!_socket.Poll(0, SelectMode.SelectRead));
     }
@@ -180,17 +193,33 @@ internal sealed class FrameConnection : IDisposable
     // While the reading pauses with the frame it took last not used yet: receives what the peer sends into the
     // room after the unread bytes, which stay where they are, as the next ReceiveAsync would. True once the peer
     // has ended the connection, false once the room is full; the token ends the wait, and a reset passes through.
+    // One abort without a byte after it is passed over (ReceiveAsync).
     public async Task<bool> ReceiveAheadAsync(CancellationToken cancellationToken)
     {
+        var aborted = false;
+
         while (_end < _received.Length)
         {
-            var read = await _socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, cancellationToken).ConfigureAwait(false);
+            int read;
+
+            try
+            {
+                read = await ReceivePartAsync(_received.AsMemory(_end), cancellationToken).ConfigureAwait(false);
+            }
+            catch (SocketException failure) when (failure.SocketErrorCode == SocketError.OperationAborted && !aborted)
+            {
+                aborted = true;
+
+                continue;
+            }
+
             if (read == 0)
             {
                 return true;
             }
 
             _end += read;
+            aborted = false;
         }
 
         return false;
@@ -234,7 +263,9 @@ internal sealed class FrameConnection : IDisposable
 
     public ValueTask<int> SendPartAsync(ReadOnlyMemory<byte> bytes,
         Func<Socket, ReadOnlyMemory<byte>, CancellationToken, ValueTask<int>>? send, CancellationToken cancellationToken) =>
-        send is null ? _socket.SendAsync(bytes, SocketFlags.None, cancellationToken) : send(_socket, bytes, cancellationToken);
+        send is null
+            ? SocketAbort.AsCancellation(_socket.SendAsync(bytes, SocketFlags.None, cancellationToken), cancellationToken)
+            : send(_socket, bytes, cancellationToken);
 
     // Sends every frame added since the last send. A failure of the socket passes through as the
     // socket reports it; the token ends the wait with OperationCanceledException.
@@ -256,7 +287,7 @@ internal sealed class FrameConnection : IDisposable
 
             _checkDelivery?.Invoke();
             _sendDeadline?.Admit();
-            var sending = _socket.SendAsync(unsent, SocketFlags.None, cancellationToken);
+            var sending = SocketAbort.AsCancellation(_socket.SendAsync(unsent, SocketFlags.None, cancellationToken), cancellationToken);
 
             // A send the socket does not take at once waits for the peer. One that fails ends the connection and its pause.
             var waits = !sending.IsCompleted;
@@ -300,6 +331,10 @@ internal sealed class FrameConnection : IDisposable
             return frame;
         }
 
+        // Whether this receive was aborted, and asked for once more, since the last byte. Windows can abort one of a healthy
+        // connection although no token asked for it (docs/design/milestone-1-engine-contract.md, "Waiting").
+        var aborted = false;
+
         try
         {
             while (true)
@@ -316,7 +351,7 @@ internal sealed class FrameConnection : IDisposable
 
                 try
                 {
-                    read = await _socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, token).ConfigureAwait(false);
+                    read = await ReceivePartAsync(_received.AsMemory(_end), token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (reading is not null && !cancellationToken.IsCancellationRequested)
                 {
@@ -326,6 +361,13 @@ internal sealed class FrameConnection : IDisposable
                     }
 
                     throw new TimeoutException("The peer did not send within the timeout.");
+                }
+                catch (SocketException failure) when (failure.SocketErrorCode == SocketError.OperationAborted && !aborted)
+                {
+                    // A token cancelled by now ends the second ask at once. The reading still waits, so its time goes on.
+                    aborted = true;
+
+                    continue;
                 }
 
                 if (read == 0)
@@ -339,6 +381,7 @@ internal sealed class FrameConnection : IDisposable
                 }
 
                 _end += read;
+                aborted = false;
 
                 if (TryTake(out frame))
                 {
@@ -351,6 +394,12 @@ internal sealed class FrameConnection : IDisposable
             reading?.Stop();
         }
     }
+
+    // One receive of the socket. Not asynchronous itself, so that a receive that waits costs no state machine more.
+    private ValueTask<int> ReceivePartAsync(Memory<byte> room, CancellationToken cancellationToken) =>
+        SocketAbort.AsCancellation(
+            _receive is null ? _socket.ReceiveAsync(room, SocketFlags.None, cancellationToken) : _receive(_socket, room, cancellationToken),
+            cancellationToken);
 
     // After a receive that was cancelled: whether the end of the peer's stream has arrived. What stands before it is
     // dropped. A peer that has ended sends nothing more, so its end stands right behind the bytes that are here now.

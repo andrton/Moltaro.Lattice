@@ -1851,6 +1851,27 @@ deadline and does not poll the receive clock. Call completion and
 cancellation of I/O run outside the lock. The first loss reason survives
 teardown. Local fault and close keep their lifecycle precedence.
 
+.NET reports a cancellation that meets the begin of a socket operation as an
+abort by the system, on Windows above all. Both nodes count it as a
+cancellation (Replication.SocketAbort), for every receive and send of a
+connection and for the connect of a child: an open does not name the end of
+its own time as the failure of an attempt. A send that its token ended may
+still have left whole, so a write whose last frame it carried has an unknown
+outcome.
+
+A reset is a failure and ends the connection, and so is an abort of a send that
+no token asked for. A receive that ends by such an abort is asked for once more,
+with its token and within what is left of its time: on Windows a receive can be
+aborted although nobody asked for it, on a connection that is healthy. It is seen
+where the token of the receive before it was cancelled when that one had just
+completed. As far as the source of .NET shows, the abort comes from below it; who
+errs is not proven. A second abort of the same receive, with no byte received
+between the two, ends the connection. That holds as well while a child waits for
+its turn or for memory, however long it waits: the child sends nothing then, and
+the master watches it by one receive for the whole of such a wait
+(ChildConnection.WatchAsync). The abort nobody asked for was seen only on the
+receive right after one whose token was cancelled, so at most once in a wait.
+
 The sender handles
 forwarded writes and acknowledgments. Ending either loop interrupts
 the other, including waits for permission to apply or for capacity.
