@@ -20,25 +20,23 @@ internal static class ListenFailure
         }
         catch (LatticeException exception) when (exception.InnerException is SocketException refused)
         {
-            throw Refused(exception, refused);
+            throw new LatticeException(exception.Error, $"{exception.Message} {Describe(refused)}", exception);
         }
     }
 
-    // Awaits the open of a child. A refused socket is told as ExplainAsync tells it. An open that ends with Unavailable, or
-    // with the bound of the test, goes on with what the caller can say of the master and the state of the system.
+    // Awaits the open of a child. One that ends with Unavailable, or with the bound of the test, goes on with what the caller
+    // can say of the master and the state of the system, and before them with the error of the socket, if one ended it.
     public static async Task ExplainChildAsync(Task open, Func<Task<string>>? master = null)
     {
         try
         {
             await open;
         }
-        catch (LatticeException exception) when (exception.InnerException is SocketException refused)
-        {
-            throw Refused(exception, refused);
-        }
         catch (LatticeException exception) when (exception.Error == LatticeErrorEnum.Unavailable)
         {
-            throw new LatticeException(exception.Error, $"{exception.Message} {await DescribeAsync(master)}", exception);
+            var socket = exception.InnerException is SocketException refused ? $"{ErrorOf(refused)} " : "";
+
+            throw new LatticeException(exception.Error, $"{exception.Message} {socket}{await DescribeAsync(master)}", exception);
         }
         catch (TimeoutException exception)
         {
@@ -48,10 +46,9 @@ internal static class ListenFailure
 
     // The error the system reported for the socket, and what the system had left.
     public static string Describe(SocketException refused) =>
-        $"The socket error is {refused.SocketErrorCode} (native {refused.NativeErrorCode}). {SystemState.Describe()}";
+        $"{ErrorOf(refused)} {SystemState.Describe()}";
 
-    private static LatticeException Refused(LatticeException exception, SocketException refused) =>
-        new(exception.Error, $"{exception.Message} {Describe(refused)}", exception);
+    private static string ErrorOf(SocketException refused) => $"The socket error is {refused.SocketErrorCode} (native {refused.NativeErrorCode}).";
 
     private static async Task<string> DescribeAsync(Func<Task<string>>? master) =>
         master is null ? SystemState.Describe() : $"{await master()} {SystemState.Describe()}";

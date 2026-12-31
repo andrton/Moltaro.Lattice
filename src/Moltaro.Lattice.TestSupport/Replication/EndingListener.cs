@@ -32,7 +32,8 @@ internal sealed class EndingListener : IAsyncDisposable
     public int TakePort() => Interlocked.Exchange(ref _port, 0);
 
     // Connects from the port and ends that connection in order, before this side does: the system remembers the two addresses
-    // for up to two minutes then. SocketException when another socket has the port. Called while nobody else connects.
+    // for up to two minutes then, and refuses the connect while it does. SocketException when another socket has the port.
+    // Called while nobody else connects.
     public async Task RememberAsync(int port)
     {
         using var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -43,6 +44,11 @@ internal sealed class EndingListener : IAsyncDisposable
             await client.ConnectAsync(EndPoint).WaitAsync(Bound);
             client.Shutdown(SocketShutdown.Send);
             await client.ReceiveAsync(new byte[1], SocketFlags.None).WaitAsync(Bound);
+        }
+        catch (SocketException refusal) when (refusal.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            // Remembered already, from the call before or from a process before this one: that had the same addresses
+            // (LoopbackBlock), and after the end of its ports the system gives listeners the same ports again.
         }
         finally
         {

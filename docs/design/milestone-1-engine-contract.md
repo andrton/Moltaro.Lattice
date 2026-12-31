@@ -1868,7 +1868,10 @@ time again. The clock is that of delivery.
 
 - **At an open** the attempts follow one another until OpenTimeout has passed. A master that
   cannot be reached is tried again after a pause; an answer decides the open, a refusal fails
-  it at once.
+  it at once. The `Unavailable` of an open that got no connection to its master, or none that
+  lasted until an answer, has the last failure of an attempt as its inner exception and names it
+  in its text, also after a `Waiting`. If no attempt had failed when the time ran out, the text
+  says so.
 - **A child that has been Ready** makes one attempt at a time and never gives up. An attempt
   that gets no valid answer changes nothing. One that gets the first frame of a load
   [replaces the database](#loading-again).

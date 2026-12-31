@@ -156,16 +156,6 @@ in the meantime.
 | **Until answered** | Nothing changes. A status request still has its own deadline and fails at it. |
 | **Decides** | The planner, with [S34](epic-1/sprints/s34.md), which owns reconnect and the status of an operation after a loss. |
 
-### Q97. Two failures of `BatchMemberChargeTests` that were not reproduced
-
-| | |
-| --- | --- |
-| **Found** | 20 December 2026, in a load on the workstation during [S33FL](epic-1/sprints/s33fl.md). |
-| **Question** | Twice, `BatchMemberChargeTests` ended `Unavailable` after 30.1 s. The 30 s is a silence or slow-peer timeout. The heartbeat cause of failure 3 does not explain it. It did not fail in 372 runs on the workstation afterwards, nor in the 32 loaded engine suites on the ARM64 machine. That load also exhausted the workstation's ephemeral ports, which could explain it. What was its cause? |
-| **Measured** | On 30 December 2026 the class ran again at `f8a0ba50`, the commit of that sprint, on Windows while the ports were led to their end again and again ([test lanes](epic-1/test-lanes.md)). It failed in 92 of 1,516 runs. Three of these took 31 to 32 s: the connect of the test's link was refused with 10055, and the child then waited out its `OpenTimeout` of 30 s. The time fits, the message does not. The link has reported its own failure since `b9a9074e`, so the text would not have been `Unavailable`. |
-| **Until answered** | Nothing changes. A failure of it in CI or on the ARM64 machine stops the merge until its cause is found. |
-| **Decides** | The coordinator of the sprint in which it fails again. |
-
 ### Q98. A close waits for a checkpoint's attempt to reach its deadline
 
 | | |
