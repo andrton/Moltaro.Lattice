@@ -858,13 +858,18 @@ of the protection.
 **It ends.** A take waits until the position has reached the stamp it returns, so the next
 look begins at a P no stamp seen is above. After that only another publication that moves the
 same value asks for a further look. In one leaf writes of other values never do, so a value
-nobody has costs one descent under any load. A walk that reads two leaves without meeting an
-owner looks again after any publication whose position falls between its two descents, which
-follow one another at once.
+nobody has costs one descent under any load.
+
+A look that reads two leaves and meets no owner is made again after any publication of the
+database, one of another entity type too, whose position falls between the read of P and the
+last check of it. So under a writer that never pauses the number of such looks has no fixed
+bound. Each is two descents long, some microseconds at most, and the first that no position
+falls into ends the read. None of this holds in one leaf.
 
 A child and a recovery publish by the same methods in the same order, so the rule is the same
-on every node. `OwnerThatMovesDuringAReadTests` puts a batch at each of these places. `Find`
-promises less: it is no snapshot, and may miss an entity whose value moves while it runs.
+on every node. `OwnerThatMovesDuringAReadTests` puts a batch at each of these places, and
+`AbsentValueAcrossTwoLeavesTests` counts the looks for a value nobody has. `Find` promises
+less: it is no snapshot, and may miss an entity whose value moves while it runs.
 
 The key is written into its scratch once, before the protection, for all looks and for the
 next load of a child. It allocates nothing, with one exception: a key of more than four

@@ -971,11 +971,9 @@ internal sealed class EntityTable
         return true;
     }
 
-    // For a read by the full key of a unique index, inside the protection: the root of the entity that has the value, and its
-    // state, taken as one; false when at some moment of the read no entity had the value. An entry of the value is a hint,
-    // and its entity may have lost the value to one whose entry this look did not meet. Why a look that finds no owner can
-    // then be sure of it, or has to be made again: docs/design/ordered-index.md, "The read by the full key of a unique
-    // index".
+    // For a read by the full key of a unique index, inside the protection: the root of the entity that has the value, with its
+    // state; false when at some moment of the read no entity had the value. When a look has to be made again:
+    // docs/design/ordered-index.md, "The read by the full key of a unique index".
     private bool TryTakeOwner(in UniqueKey lookup, out ArenaAddress root, out RevisionParts state)
     {
         var index = _indexes[lookup.Place];
@@ -983,6 +981,7 @@ internal sealed class EntityTable
 
         while (true)
         {
+            // Read before the descent: a publication between the two would otherwise go unseen.
             var position = _clock.Sequence;
             var walk = new OwnerWalk(index, key);
             var changedSince = false;
