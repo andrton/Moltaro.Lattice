@@ -13,6 +13,7 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
 {
     private const int Small = 1024;
     private const int Large = 8 * 1024 * 1024;
+    private const string WriteBegins = "the write of the row: begins";
 
     private static readonly LatticeDatabaseOptions Defaults = new();
     private static readonly int Runs = LongRun.Number("LATTICE_SILENT_RUNS", 0);
@@ -178,6 +179,8 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
         }
     }
 
+    // The write begins at any moment of the first seconds of silence. The tries to connect follow its rhythm, and with a write at
+    // the cut each run would meet the same moments of the path again.
     private Task ComesBackAsync(string name, bool tls, TimeSpan back) =>
         RepeatAsync(name, tls, Away, async (path, master, run) =>
         {
@@ -200,6 +203,8 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
 
             async Task WriteAsync()
             {
+                await UntilAnyMomentAsync(run);
+                path.Note(WriteBegins);
                 await PutAsync(master, run, Small);
                 path.Note("the write of the row: settled");
             }
@@ -279,7 +284,9 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
         var silences = path.SilencesSince(begin);
         var isHeld = told is null && master.State == LatticeDatabaseStateEnum.Ready;
         var (verdict, counts, fails) = Judge(path, silences, away, back, await watching, isHeld);
-        Tell($"{name}, run {run}: {verdict}. {end}. Silent: {string.Join(", ", silences.Select(Describe))}");
+        var write = path.NotedSince(begin, WriteBegins) is { } at && silences is [var first, ..]
+            ? $" The write began {(at - first.Cut.Returned).TotalSeconds:F1} s after the cut." : "";
+        Tell($"{name}, run {run}: {verdict}. {end}.{write} Silent: {string.Join(", ", silences.Select(Describe))}");
         if (verdict != "held")
         {
             foreach (var line in path.HistorySince(begin))
@@ -405,8 +412,9 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
         return path.Now;
     }
 
-    // An absence begins at any moment between two checks of the leadership.
-    private static Task UntilAnyMomentAsync(int run) => Task.Delay(new Random(run).NextDouble() * Defaults.LeadershipCheckInterval);
+    // As long as from one check of the leadership to some moment before the next, the same for each run of a number. Steps of the
+    // golden ratio spread a few runs evenly; the first random numbers of seeds that follow each other lie close together.
+    private static Task UntilAnyMomentAsync(int run) => Task.Delay(run * 0.618034 % 1 * Defaults.LeadershipCheckInterval);
 
     private static void Tell(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
 

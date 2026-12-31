@@ -114,6 +114,15 @@ internal sealed class SilentPath : IAsyncDisposable
         }
     }
 
+    // When it was noted first since the moment, null when it was not.
+    public TimeSpan? NotedSince(TimeSpan begin, string what)
+    {
+        lock (_gate)
+        {
+            return _notes.Where(note => note.At >= begin && note.What == what).Min(note => (TimeSpan?)note.At);
+        }
+    }
+
     // The last answer the master got before the moment, and the first question after it, which had none until then.
     public (TimeSpan Answer, TimeSpan Question) LastHeard(TimeSpan before)
     {
