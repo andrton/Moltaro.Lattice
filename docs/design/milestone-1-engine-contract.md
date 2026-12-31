@@ -1866,7 +1866,11 @@ aborted although nobody asked for it, on a connection that is healthy. It is see
 where the token of the receive before it was cancelled when that one had just
 completed. As far as the source of .NET shows, the abort comes from below it; who
 errs is not proven. A second abort of the same receive, with no byte received
-between the two, ends the connection.
+between the two, ends the connection. That holds as well while a child waits for
+its turn or for memory, however long it waits: the child sends nothing then, and
+the master watches it by one receive for the whole of such a wait
+(ChildConnection.WatchAsync). The abort nobody asked for was seen only on the
+receive right after one whose token was cancelled, so at most once in a wait.
 
 The sender handles
 forwarded writes and acknowledgments. Ending either loop interrupts
