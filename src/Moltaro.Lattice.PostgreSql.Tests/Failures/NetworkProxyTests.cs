@@ -41,6 +41,11 @@ public sealed class NetworkProxyTests
         await using var proxy = Before(server);
         await using var connection = await ConnectAsync(proxy, server);
 
+        // Only a byte that has passed shows that the proxy has its connection to the server: a reset before that fails the
+        // connect of the proxy, and then no connection reaches the byte of the action.
+        await connection.Client.WriteAsync(new byte[1], Token);
+        await connection.Server.ReadExactlyAsync(new byte[1], Token).AsTask().WaitAsync(TestWait.Bound, Token);
+
         // With a reset, so that the next write to it fails: the socket, since its stream would end it in order first.
         connection.Server.Socket.LingerState = new LingerOption(true, 0);
         connection.Server.Socket.Dispose();
