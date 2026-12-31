@@ -4,6 +4,16 @@ The entries of the [open questions](open-questions.md) that have been answered, 
 unchanged on 18 December 2026. Each says who answered it and where its rule now lives. How an
 entry is written and answered is in [how the register is used](open-questions.md#how-it-is-used).
 
+### Q97. Two failures of `BatchMemberChargeTests` that were not reproduced
+
+| | |
+| --- | --- |
+| **Found** | 20 December 2026, in a load on the workstation during [S33FL](epic-1/sprints/s33fl.md). |
+| **Question** | Twice, `BatchMemberChargeTests` ended `Unavailable` after 30.1 s. The 30 s is a silence or slow-peer timeout. The heartbeat cause of failure 3 does not explain it. It did not fail in 372 runs on the workstation afterwards, nor in the 32 loaded engine suites on the ARM64 machine. That load also exhausted the workstation's ephemeral ports, which could explain it. What was its cause? |
+| **Until answered** | Nothing changes. A failure of it in CI or on the ARM64 machine stops the merge until its cause is found. |
+| **Decides** | The coordinator of the sprint in which it fails again. |
+| **Answered** | By the planner on 31 December 2026, from the output of that day, which had been kept: a fault of the test, not of the engine. Ruled out are the used-up ports and a stranger that reaches a link of the test before its child: the test that failed has no link, and its child had opened. Both failures are `A_forwarded_batch_refused_at_its_first_frame_keeps_its_members_charged_until_its_send_ends_and_returns_to_rest`, at `913a826f`. The commit of its child ended `Unavailable` where `WriteRejected` was expected. The test holds the thread that sends for the child, to see what a request still being sent is charged. At that commit the child took writes just before the task that follows its master began, and that task started the sender on its own thread before it read anything. A commit queued before the task began was sent at once, so the test held the only thread that would have read the refusal, and after 30 s the write ended at its `SlowPeerTimeout`. Forced on Windows Server 2025, Windows 11 and Linux, with the commit queued before that task: at `913a826f` it ended `Unavailable` after 30 s in 9 of 9 runs, and without the hold of the test it was refused at once with `WriteRejected`; at `67cf786e` it was refused at once in 9 of 9, with the hold too. The kept output does not show that the task began late on that day; this is concluded from the same assertion, error and time. Mended by `2f674abc` ([S34](epic-1/sprints/s34.md), part 4C): after a load the sender starts while the child catches up, before the child takes a write, and it sends none before the child has begun to follow, so holding it no longer holds the reading. |
+
 ### Q103. Should a write batch check an entity it does not change?
 
 | | |

@@ -16,7 +16,7 @@ public sealed class RefusedPortTests
     [Fact]
     public async Task A_master_at_port_0_listens_also_when_the_system_refuses_a_port_once()
     {
-        using var end = EndOfPorts.Hold();
+        using var end = await EndOfPorts.HoldAsync();
         var address = LoopbackAddresses.Next();
         var listenUri = new Uri($"lattice://{address}:0");
 
@@ -36,7 +36,7 @@ public sealed class RefusedPortTests
     [InlineData(false, true)]
     public async Task A_child_reaches_its_master_in_one_attempt_also_when_the_system_refuses_a_port_once(bool byName, bool remembered)
     {
-        using var end = EndOfPorts.Hold();
+        using var end = await EndOfPorts.HoldAsync();
         var address = byName ? (await Dns.GetHostAddressesAsync("localhost"))[0] : LoopbackAddresses.Next();
         await using var listener = new EndingListener(address);
         var masterUri = new Uri($"lattice://{(byName ? "localhost" : address)}:{listener.EndPoint.Port}");
@@ -50,7 +50,7 @@ public sealed class RefusedPortTests
     [Fact]
     public async Task A_test_reaches_its_listener_in_one_attempt_also_when_the_system_remembers_a_connection_from_the_port_it_gives()
     {
-        using var end = EndOfPorts.Hold();
+        using var end = await EndOfPorts.HoldAsync();
         await using var listener = new EndingListener(LoopbackAddresses.Next());
 
         await end.PassAsync(listener, () => Assert.ThrowsAnyAsync<Exception>(async () =>

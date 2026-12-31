@@ -3,6 +3,7 @@ using Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Replication;
+using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.Breaker;
 
@@ -15,8 +16,20 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
 {
     private const int Bytes = 4 * Transfer.LargeGroupBytes;
 
+    // The connect timeout of the master whose close is cut.
+    private const int ConnectSeconds = 3;
+
     // The recovery wait of a master whose store does not come back.
     private static readonly TimeSpan Away = TimeSpan.FromSeconds(10);
+
+    // The release of a store at the close; an open of a new one has as long.
+    private static readonly TimeSpan Release = new LatticeDatabaseOptions().OpenTimeout;
+
+    // The longest close of a master whose store is cut (docs/design/milestone-1-engine-contract.md, "How the bounds of one
+    // durable write combine"): an attempt of the save and the release of the store, each with twice the connect timeout for
+    // the end of its call. 10 s more for what the save sends before the cut.
+    private static readonly TimeSpan EndOfClose = Blobs.DefaultAttempt + Release + (4 * TimeSpan.FromSeconds(ConnectSeconds)) +
+        TimeSpan.FromSeconds(10);
 
     public static TheoryData<string, int, int> Cuts => new()
     {
@@ -76,8 +89,12 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
     {
         const string Store = "cut_base";
         await using var proxy = new NetworkProxy(database.ConnectionString);
-        var master = await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, Store));
+        var connection = new NpgsqlConnectionStringBuilder(proxy.ConnectionString) { Timeout = ConnectSeconds }.ConnectionString;
+        var calls = new WatchedProvider(new LatticePostgreSqlProvider(connection, Store), Transfer.LargeGroupBytes);
+        var master = await LatticeDatabase.OpenAsync(Options(calls, open: Release));
         await WriteAsync(master, 1);
+        var written = calls.Calls;
+        var before = proxy.Forwarded;
         var cut = false;
         proxy.AtByte(Bytes / 2, () =>
         {
@@ -86,12 +103,27 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
         });
 
         // The close may report that it could not release the store, which it no longer reaches.
-        var ended = await Record.ExceptionAsync(() => master.CloseAsync().AsTask().WaitAsync(TestWait.Bound));
-        Assert.False(ended is TimeoutException, "The close did not end.");
+        var ended = await Record.ExceptionAsync(() => master.CloseAsync().AsTask().WaitAsync(EndOfClose));
+        Assert.False(ended is TimeoutException, $"The close did not end within {EndOfClose}. {StepOfClose(calls, written)} The connection was " +
+            $"{(Volatile.Read(ref cut) ? "cut" : "not cut")}; the proxy took {proxy.Forwarded - before} bytes and has {proxy.Connections} connections.");
         Assert.True(Volatile.Read(ref cut), $"The close ended before the cut, with {ended?.ToString() ?? "success"}.");
 
         Assert.Equal(0, await CountAsync($"{Store}.base"));
         await ExpectStoredAsync(Store, 1);
+    }
+
+    // The only large call of the close is its save of the base.
+    private static string StepOfClose(WatchedProvider calls, int before)
+    {
+        if (calls.Calls == before)
+        {
+            return "It has not begun its save of the base.";
+        }
+
+        var save = calls.Last!;
+        return save.Ended.IsCompleted
+            ? $"Its save of the base has ended, with {save.Failure?.Message ?? "success"}, and what follows it has not."
+            : $"Its save of the base has not returned, after {save.Reports} reports of progress.";
     }
 
     private async Task ExpectStoredAsync(string store, int parts)
@@ -135,10 +167,13 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
 
     // A store that comes back has the bound of the tests for it: a slow path takes long to answer again, and to end the
     // connection that was cut, which holds the store until then. An open reads the whole write back over the same path.
-    private static LatticeDatabaseOptions Options(string connectionString, string store, TimeSpan? recovery = null) => new()
+    private static LatticeDatabaseOptions Options(string connectionString, string store, TimeSpan? recovery = null) =>
+        Options(new LatticePostgreSqlProvider(connectionString, store), recovery);
+
+    private static LatticeDatabaseOptions Options(ILatticePersistenceProvider provider, TimeSpan? recovery = null, TimeSpan? open = null) => new()
     {
         DatabaseName = TestOptions.DatabaseName,
-        PersistenceProvider = new LatticePostgreSqlProvider(connectionString, store),
+        PersistenceProvider = provider,
         Schema = LatticeSchema.Compile("""
             {
               "SchemaVersion": 1,
@@ -152,7 +187,7 @@ public sealed class DroppedTransferProbes(PostgreSqlDatabase database) : IClassF
             }
             """),
         PersistenceRecoveryTimeout = recovery ?? TestWait.Bound,
-        OpenTimeout = Transfer.Bound,
+        OpenTimeout = open ?? Transfer.Bound,
         LeadershipCheckInterval = TimeSpan.FromDays(1),
         CheckpointAge = TimeSpan.FromDays(1),
     };

@@ -282,9 +282,9 @@ internal sealed partial class PostgreSqlSession(
     // aborts the transaction when a statement changed another number of rows.
     private static NpgsqlBatchCommand Checked(string table, int expected, string change) => new($"""
         WITH changed AS ({change} RETURNING 1)
-        SELECT CASE count(*) WHEN {expected} THEN 0
-            ELSE ('{table} changed ' || count(*) || ' rows instead of {expected}')::integer END
-        FROM changed
+        SELECT 0 FROM changed
+        HAVING CASE count(*) WHEN {expected} THEN false
+            ELSE ('{table} changed ' || count(*) || ' rows instead of {expected}')::integer = 0 END
         """);
 
     // Sends a group, reporting its progress when it is large (SendAsync); target is what the control row holds once it
