@@ -96,16 +96,16 @@ public sealed class LateRejectionTests
     [Fact]
     public async Task A_rejection_counts_although_the_group_was_to_be_sent_again_when_that_commit_was_never_made()
     {
-        using var held = new HeldEngineCallback();
-        Action? next = null;
-        await using var stalled = await OpenAsync(beforeStoreCall: () => Interlocked.Exchange(ref next, null)?.Invoke());
+        await using var stalled = await OpenAsync();
         var commit = stalled.HoldNextCommit(arrived: false);
         var lookup = stalled.HoldNextLookup("the lookup that settles the group");
         var write = stalled.Insert(1);
         await stalled.GiveUpAsync(commit);
         await lookup.BegunAsync();
-        Volatile.Write(ref next, held.Hold);
-        lookup.Return();
+        var held = stalled.HoldNextCallBeforeItBegins();
+
+        // On a thread of its own, as a provider returns: the master may go on there, and then it is held there.
+        var returning = OwnThread.Run(lookup.Return);
         await held.ReachedAsync(write);
 
         var question = stalled.HoldNextQuestion();
@@ -120,6 +120,7 @@ public sealed class LateRejectionTests
 
         held.Release();
         await Eventually.HoldsAsync(() => held.HasContinued, "The second send did not have its thread.");
+        Assert.Null(await Eventually.EndsAsync(returning));
         await ExpectRefusedOnceAsync(stalled);
     }
 
