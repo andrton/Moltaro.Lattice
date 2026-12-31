@@ -3,7 +3,7 @@ using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Npgsql;
 
-namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
+namespace Moltaro.Lattice.PostgreSql.Tests.Failures.DriverOrder;
 
 // The connection of a large change ends while the change is still being sent and its first statements have been answered
 // (docs/design/milestone-1-engine-contract.md, "How a failure of the store ends"): the call ends all the same.

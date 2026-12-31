@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
-namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
+namespace Moltaro.Lattice.PostgreSql.Tests.Failures.DriverOrder;
 
 // Holds the two threads of a batch of Npgsql in the order in which 10.0.3 waits for itself over a row: the row is read after the
 // thread that sends has marked their connection broken, and before that thread asks whether it is. Npgsql logs at both places:
