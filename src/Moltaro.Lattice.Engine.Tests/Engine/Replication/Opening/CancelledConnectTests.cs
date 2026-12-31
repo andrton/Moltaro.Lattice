@@ -17,8 +17,6 @@ public sealed class CancelledConnectTests
 
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(30);
 
-    private static readonly TimeSpan Pause = new LatticeDatabaseOptions().ShortestReconnectPause;
-
     private static readonly HelloBody Hello =
         HelloCheck.Of(Guid.Empty, 0, default, LatticeRoleEnum.Child, 1_000, TestOptions.DatabaseName, LeadershipLine.Empty);
 
@@ -67,15 +65,24 @@ public sealed class CancelledConnectTests
         using var begins = new CancellationTokenSource();
         var time = new ControlledTime();
         await using var passes = begins.Token.Register(() => Pass(time, OpenTimeout));
-        var opening = ConnectorTo(port.Address, time).OpenAsync(Hello, CancellationToken.None);
-        await Eventually.HoldsAsync(() => time.HasTimerDueIn(Pause), "The first attempt was not refused.");
+        var connector = ConnectorTo(port.Address, time);
+        var pauses = connector.Pauses();
+        var opening = connector.OpenAsync(Hello, CancellationToken.None);
 
-        // The pause ends, and with it the next connect begins.
-        var end = await EndOfAsync(begins, () =>
+        // The end of a pause begins the next connect, on the thread that moves the clock. An open that did not await its
+        // pause yet goes on by a thread of the pool instead, and its next pause is taken.
+        while (!begins.IsCancellationRequested)
         {
-            Pass(time, Pause);
-            return opening;
-        });
+            var pause = pauses.Next();
+            await Eventually.HoldsAsync(() => time.HasTimerDueIn(pause), "The attempt before the pause was not refused.");
+            await OwnThread.Run(() =>
+            {
+                using var begin = new CancelledBegin(begins);
+                Pass(time, pause);
+            });
+        }
+
+        var end = await Eventually.EndsAsync(opening);
 
         var failure = Assert.IsType<LatticeException>(end);
         Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
