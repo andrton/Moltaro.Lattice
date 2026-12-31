@@ -33,6 +33,9 @@ internal sealed class FrameConnection : IDisposable
 
     private readonly Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? _beforeMasterSend;
 
+    // For the tests of the engine: a receive in place of that of the socket (EngineTestInputs.SocketReceive).
+    private readonly Func<Socket, Memory<byte>, CancellationToken, ValueTask<int>>? _receive;
+
     // For a master: the pause of its reading from the child, which counts how long its sends wait for it.
     private readonly ReadingPause? _pause;
 
@@ -66,8 +69,8 @@ internal sealed class FrameConnection : IDisposable
 
     // A connection of a child: takes the socket, which is connected, and its full buffers at once.
     // BudgetRefusedException when the budget cannot hold them.
-    public FrameConnection(Socket socket, MemoryBudget budget)
-        : this(socket, budget, sendDeadline: null, beforeMasterSend: null, checkDelivery: null)
+    public FrameConnection(Socket socket, MemoryBudget budget, Func<Socket, Memory<byte>, CancellationToken, ValueTask<int>>? receive = null)
+        : this(socket, budget, sendDeadline: null, beforeMasterSend: null, checkDelivery: null, receive: receive)
     {
         budget.Reserve(FullBufferBytes);
 
@@ -88,12 +91,13 @@ internal sealed class FrameConnection : IDisposable
     // that holds back a small segment.
     public FrameConnection(Socket socket, MemoryBudget budget, PeerDeadline? sendDeadline,
         Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>? beforeMasterSend, Action? checkDelivery,
-        ReadingPause? pause = null)
+        ReadingPause? pause = null, Func<Socket, Memory<byte>, CancellationToken, ValueTask<int>>? receive = null)
     {
         _sendDeadline = sendDeadline;
         _beforeMasterSend = beforeMasterSend;
         _checkDelivery = checkDelivery;
         _pause = pause;
+        _receive = receive;
         _socket = socket;
         _socket.NoDelay = true;
         _budget = budget;
@@ -176,8 +180,7 @@ internal sealed class FrameConnection : IDisposable
         {
             try
             {
-                await SocketAbort.AsCancellation(_socket.ReceiveAsync(Memory<byte>.Empty, SocketFlags.None, cancellationToken), cancellationToken)
-                    .ConfigureAwait(false);
+                await ReceivePartAsync(Memory<byte>.Empty, cancellationToken).ConfigureAwait(false);
             }
             catch (SocketException failure) when (failure.SocketErrorCode == SocketError.OperationAborted && !aborted)
             {
@@ -201,8 +204,7 @@ internal sealed class FrameConnection : IDisposable
 
             try
             {
-                read = await SocketAbort.AsCancellation(_socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, cancellationToken), cancellationToken)
-                    .ConfigureAwait(false);
+                read = await ReceivePartAsync(_received.AsMemory(_end), cancellationToken).ConfigureAwait(false);
             }
             catch (SocketException failure) when (failure.SocketErrorCode == SocketError.OperationAborted && !aborted)
             {
@@ -349,7 +351,7 @@ internal sealed class FrameConnection : IDisposable
 
                 try
                 {
-                    read = await SocketAbort.AsCancellation(_socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, token), token).ConfigureAwait(false);
+                    read = await ReceivePartAsync(_received.AsMemory(_end), token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (reading is not null && !cancellationToken.IsCancellationRequested)
                 {
@@ -392,6 +394,12 @@ internal sealed class FrameConnection : IDisposable
             reading?.Stop();
         }
     }
+
+    // One receive of the socket. Not asynchronous itself, so that a receive that waits costs no state machine more.
+    private ValueTask<int> ReceivePartAsync(Memory<byte> room, CancellationToken cancellationToken) =>
+        SocketAbort.AsCancellation(
+            _receive is null ? _socket.ReceiveAsync(room, SocketFlags.None, cancellationToken) : _receive(_socket, room, cancellationToken),
+            cancellationToken);
 
     // After a receive that was cancelled: whether the end of the peer's stream has arrived. What stands before it is
     // dropped. A peer that has ended sends nothing more, so its end stands right behind the bytes that are here now.

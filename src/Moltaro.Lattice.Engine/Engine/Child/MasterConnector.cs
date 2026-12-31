@@ -90,7 +90,7 @@ internal sealed class MasterConnector(LatticeDatabaseOptions options, MemoryBudg
 
         try
         {
-            connection = new FrameConnection(socket, budget);
+            connection = new FrameConnection(socket, budget, inputs?.SocketReceive);
             connection.AddHello(FrameKindEnum.Hello, hello);
             await connection.SendAsync(cancellationToken).ConfigureAwait(false);
 

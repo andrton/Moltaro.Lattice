@@ -100,7 +100,8 @@ internal sealed class ChildConnection
         _beforeAcknowledgement = testInputs?.BeforeMasterAcknowledgement;
         var deadline = new PeerDeadline(capture.Tail.Time, capture.Tail.PeerTimeout, Reset, graceExpired);
         _pause = new ReadingPause(writes.OperationTime, capture.Tail.PeerTimeout, Reset);
-        _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend, CheckDelivery, _pause);
+        _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend, CheckDelivery, _pause,
+            testInputs?.SocketReceive);
         _locks = new MasterLockConnection(writes.Locks, writes.Clock, writes.Budget);
         _lockReplies = new LockReplies(capture.Tail, writes.Budget, testInputs?.BeforeMasterLockReply);
         _replies = new RecordedReplies(capture.Tail, writes.Budget) { Locks = _lockReplies };
