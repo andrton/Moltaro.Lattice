@@ -70,12 +70,12 @@ public sealed class ReadThatEndsProbes(ITestOutputHelper output)
         }
     }
 
-    // A publication of any other entity falls into each look. A value nobody has costs one look where its entries lay in one
-    // leaf, whatever is written meanwhile, and one more for each publication where they lay on both sides of a separator.
+    // A publication of any other entity falls into each look. A value nobody has costs one look, whether its entries lay in one
+    // leaf or on both sides of a separator.
     [Theory]
     [InlineData(false, 1)]
-    [InlineData(true, 21)]
-    public async Task Look_for_a_value_nobody_has_is_made_again_only_where_it_reads_two_leaves(bool atABorder, int looks)
+    [InlineData(true, 1)]
+    public async Task Look_for_a_value_nobody_has_is_not_made_again_beside_writes_of_another_type(bool atABorder, int looks)
     {
         const int Published = 20;
         await using var course = await RelayCourse.OpenAsync(withChild: false, labelLength: 20);
@@ -91,7 +91,7 @@ public sealed class ReadThatEndsProbes(ITestOutputHelper output)
         Assert.False(found);
         Assert.Equal(looks, made);
 
-        // At the end of a look, and where it reads two leaves also between them.
+        // At the end of a look, and where it reads two leaves also between them and before the first of them is read again.
         void Publish(RootHandle root)
         {
             Assert.Equal(default, root);
@@ -104,7 +104,7 @@ public sealed class ReadThatEndsProbes(ITestOutputHelper output)
 
             if (atABorder)
             {
-                course.Master.ArmReadSwitch(_ => course.Master.ArmReadSwitch(Publish));
+                course.Master.ArmReadSwitch(_ => course.Master.ArmReadSwitch(_ => course.Master.ArmReadSwitch(Publish)));
             }
         }
     }

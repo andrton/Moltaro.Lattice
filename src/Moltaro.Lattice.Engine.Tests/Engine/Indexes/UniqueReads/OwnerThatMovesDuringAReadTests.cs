@@ -153,16 +153,8 @@ public sealed class OwnerThatMovesDuringAReadTests
     public async Task Value_that_moves_into_the_leaf_a_read_has_left_is_found_there(string node, string form)
     {
         await using var nodes = await NumberedNodes.OpenAsync(node);
-        var tree = await nodes.WriteAsync(batch =>
-        {
-            for (var id = 1L; id <= 300; id++)
-            {
-                batch.Insert(Of(id, 10 * id));
-            }
-        });
-        Assert.True(tree.Leaves.Count > 2, $"The tree has {tree.Leaves.Count} leaves.");
+        var tree = await nodes.FillAsync();
         var value = tree.Leaves[1][0];
-        Assert.Contains(value, tree.Separators);
 
         nodes.Reader.ArmReadSwitch(root =>
         {
@@ -176,6 +168,42 @@ public sealed class OwnerThatMovesDuringAReadTests
 
         Assert.Equal(1, await nodes.ReadAsync(form, value));
         Assert.Null(await nodes.ReadAsync(form, 10));
+    }
+
+    // The entry of the new owner stands in the first leaf already, and its root is not stored yet, when the read takes that
+    // root. The batch ends before the read goes on, so the second leaf has lost the entry of the old owner, and the first is
+    // the same node all the time: the number the new owner leaves lies in another leaf.
+    [Theory]
+    [MemberData(nameof(Reads))]
+    public async Task Value_whose_new_owner_had_only_its_entry_when_the_read_passed_it_is_found_there(string node, string form)
+    {
+        await using var nodes = await NumberedNodes.OpenAsync(node);
+        var tree = await nodes.FillAsync();
+        var value = tree.Leaves[2][0];
+        using var held = HeldPublication.Arm(nodes.Reader, PublicationPointEnum.AfterNewEntries);
+        var moving = OwnThread.Run(() => nodes.WriteAsync(batch =>
+        {
+            batch.Replace(Of(value / 10, Elsewhere * 10));
+            batch.Replace(Of(1, value));
+        }));
+        await held.ReachedAsync();
+        var offered = new List<RootHandle>();
+        nodes.Reader.ArmReadSwitch(root =>
+        {
+            offered.Add(root);
+            nodes.Reader.ArmReadSwitch(EndTheBatch);
+        });
+
+        Assert.Equal(1, await nodes.ReadAsync(form, value));
+        Assert.Equal([false, true], offered.Select(root => root == default));
+        Assert.DoesNotContain(10L, (await moving.WaitAsync(Bound)).Leaves[0]);
+
+        void EndTheBatch(RootHandle root)
+        {
+            offered.Add(root);
+            held.Release();
+            moving.WaitAsync(Bound).GetAwaiter().GetResult();
+        }
     }
 
     // Another value is written in every look, before the look says what it found.

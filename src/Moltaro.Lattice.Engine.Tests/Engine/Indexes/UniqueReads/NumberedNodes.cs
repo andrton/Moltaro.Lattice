@@ -52,7 +52,24 @@ internal sealed class NumberedNodes : IAsyncDisposable
         return IndexTree<long>.Of(Reader, "Numbered", "ByNumber");
     }
 
-    // The same for the switch of a read, whose thread waits here inside the protection of reads.
+    // Entities 1 to 300, each with ten times its id, in several full leaves whose separators are copies of their first entries.
+    public async Task<IndexTree<long>> FillAsync()
+    {
+        var tree = await WriteAsync(batch =>
+        {
+            for (var id = 1L; id <= 300; id++)
+            {
+                batch.Insert(Of(id, 10 * id));
+            }
+        });
+        Assert.True(tree.Leaves.Count > 3, $"The tree has {tree.Leaves.Count} leaves.");
+        Assert.Contains(tree.Leaves[1][0], tree.Separators);
+        Assert.Contains(tree.Leaves[2][0], tree.Separators);
+
+        return tree;
+    }
+
+    // The same as WriteAsync for the switch of a read, whose thread waits here inside the protection of reads.
     public IndexTree<long> WriteMeanwhile(Action<ILatticeWriteBatch> members) =>
         OwnThread.Run(() => WriteAsync(members)).WaitAsync(Bound).GetAwaiter().GetResult();
 
