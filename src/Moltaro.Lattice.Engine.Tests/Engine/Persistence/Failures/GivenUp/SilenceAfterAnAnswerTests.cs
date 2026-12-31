@@ -120,8 +120,7 @@ public sealed class SilenceAfterAnAnswerTests
         stalled.Move(Tick);
         await stalled.AskedAsync(0, "at its next check");
         stalled.Move(Attempt);
-        await stalled.MoveInsideWindowAsync(Recovery - Tick);
-        stalled.Move(Tick);
+        await LastsARecoveryWaitAsync(stalled);
         await stalled.FaultsAsync("40 seconds after the last word of its store");
     }
 
@@ -194,8 +193,7 @@ public sealed class SilenceAfterAnAnswerTests
         Assert.Equal(LatticeDatabaseStateEnum.Ready, stalled.Master.State);
         Assert.Equal(1, stalled.Asked);
         stalled.Move(Tick);
-        await stalled.MoveInsideWindowAsync(Recovery - Tick);
-        stalled.Move(Tick);
+        await LastsARecoveryWaitAsync(stalled);
         await stalled.FaultsAsync("an attempt and a recovery wait after its check");
     }
 
@@ -214,8 +212,7 @@ public sealed class SilenceAfterAnAnswerTests
         await FailureAsync(write, LatticeErrorEnum.Unavailable, stalled.Ids[1]);
         await stalled.AskedAsync(0, "for the check behind the write");
         stalled.Move(Attempt);
-        await stalled.MoveInsideWindowAsync(Recovery - Tick);
-        stalled.Move(Tick);
+        await LastsARecoveryWaitAsync(stalled);
         await stalled.FaultsAsync("an attempt and a recovery wait after the rejection");
     }
 
@@ -230,7 +227,10 @@ public sealed class SilenceAfterAnAnswerTests
 
         stalled.Move(Attempt - Step);
         stalled.Provider.CommitProgress!();
-        stalled.Move(Attempt - Tick);
+
+        // The timer of the attempt falls due and arms itself for what the report has left it.
+        stalled.Move(Step);
+        stalled.Move(Attempt - Step - Tick);
         Assert.Equal(0, stalled.Asked);
         stalled.Move(Tick);
         await stalled.AskedAsync(0, "once the commit was given up");
@@ -257,6 +257,16 @@ public sealed class SilenceAfterAnAnswerTests
         await Eventually.EndsAsync(asking);
         await commit.BegunAsync();
         return (commit, write);
+    }
+
+    // The attempt of a question has just ended, and the silence begins with it. The last question but one ends an attempt before
+    // the end, and only a master that is still there pauses after it: one that had ended by then would not.
+    private static async Task LastsARecoveryWaitAsync(StalledMaster stalled)
+    {
+        await stalled.MoveInsideWindowAsync(Recovery - Attempt - Step);
+        stalled.Move(Attempt);
+        await stalled.MoveInsideWindowAsync(Step - Tick);
+        stalled.Move(Tick);
     }
 
     // Since the clock moved last.
