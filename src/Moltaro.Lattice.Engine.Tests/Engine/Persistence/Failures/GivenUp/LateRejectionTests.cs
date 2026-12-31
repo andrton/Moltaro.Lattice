@@ -58,17 +58,21 @@ public sealed class LateRejectionTests
         await ExpectRefusedOnceAsync(stalled);
     }
 
-    // The store can hold the second one by then.
+    // The rejection is not of the last commit, so it says nothing of the group: the receipt does.
     [Fact]
-    public async Task A_rejection_of_the_first_commit_that_comes_after_the_group_was_sent_again_counts_for_nothing()
+    public async Task After_a_rejection_of_the_first_commit_a_second_one_that_arrived_and_is_given_up_too_is_found_and_published()
     {
         await using var stalled = await OpenAsync();
-        var (first, second, write) = await SendTwiceAsync(stalled);
+        var (first, second, write) = await SendTwiceAsync(stalled, secondArrives: true);
 
         await RefuseAsync(first);
-        second.Return();
+        await stalled.GiveUpAsync(second);
+        await stalled.PausesAsync();
+        stalled.Move(Step);
         Assert.Equal(1UL, (await stalled.ResultAsync(write)).Position.Sequence);
         Assert.Equal(2, stalled.Provider.Commits.Count);
+        second.Return();
+        await stalled.ReturnedAsync();
         await stalled.GoesOnAsync(2, position: 2);
     }
 
@@ -144,12 +148,13 @@ public sealed class LateRejectionTests
     }
 
     // The first commit is given up and not found, and the second one is out.
-    private static async Task<(StuckCall First, StuckCall Second, Task<LatticeWriteResult> Write)> SendTwiceAsync(StalledMaster stalled)
+    private static async Task<(StuckCall First, StuckCall Second, Task<LatticeWriteResult> Write)> SendTwiceAsync(StalledMaster stalled,
+        bool secondArrives = false)
     {
         var first = stalled.HoldNextCommit(arrived: false);
         var write = stalled.Insert(1);
         await first.BegunAsync();
-        var second = stalled.HoldNextCommit(arrived: false);
+        var second = stalled.HoldNextCommit(arrived: secondArrives);
         stalled.Move(Attempt);
         await second.BegunAsync();
         return (first, second, write);

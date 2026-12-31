@@ -52,9 +52,11 @@ public sealed class SilentServerTests
         var lookup = OwnThread.Run(() => session.FindReceiptAsync(ProviderWrites.Admission(1).OperationId, Token));
         Assert.Equal(LatticeErrorEnum.LeadershipLost, Assert.IsType<LatticeException>(await Eventually.EndsAsync(lookup)).Error);
 
-        // The driver keeps the connection of the call, which may hold the store: the close waits for it as long as its own token allows.
+        // The driver keeps the connection of the call, which may hold the store: the close waits for it as long as its own token
+        // allows. It gives its task back once it waits.
         using var release = new CancellationTokenSource();
-        var closing = OwnThread.Run(() => session.CloseAsync(release.Token));
+        var closing = await OwnThread.Run<Task>(() => session.CloseAsync(release.Token).AsTask()).WaitAsync(TestWait.Bound, Token);
+        Assert.False(closing.IsCompleted, "The close did not wait for the connection of the call.");
         await release.CancelAsync();
         Assert.IsAssignableFrom<OperationCanceledException>(await Eventually.EndsAsync(closing));
         await server.DisposeAsync();

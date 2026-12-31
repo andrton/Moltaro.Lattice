@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.GivenUp;
 public sealed class CloseBesideAQuestionTests(PostgreSqlDatabase database) : IClassFixture<PostgreSqlDatabase>
 {
     [PostgreSqlFact]
-    public async Task A_master_closed_while_it_asks_a_healthy_store_whether_it_leads_leaves_the_store_free_for_an_open_at_once()
+    public async Task A_close_that_cuts_the_question_whether_the_master_leads_ends_with_its_connection_and_the_store_is_free_a_moment_later()
     {
         const string Store = "closed_asking";
         await using var proxy = new NetworkProxy(database.ConnectionString);
@@ -28,6 +28,7 @@ public sealed class CloseBesideAQuestionTests(PostgreSqlDatabase database) : ICl
 
         await proxy.ReleaseNextAsync();
         Assert.Null(await Eventually.EndsAsync(closing));
+        await Eventually.HoldsAsync(async _ => !await database.StoreLockHeldAsync(Store), "The store was still held after the close.");
         await using (await LatticeDatabase.OpenAsync(Options(proxy.ConnectionString, Store)))
         {
             proxy.ReleaseReplies();
