@@ -42,6 +42,8 @@ internal sealed class StoreRun : IThreadPoolWorkItem
             (call, _call) = (_call, null);
         }
 
+        // The callers of the group before may still wait for this thread. If the provider blocks it while every other one is
+        // busy, they hear their outcome late; nothing is lost or told twice.
         call?.Execute();
     }
 

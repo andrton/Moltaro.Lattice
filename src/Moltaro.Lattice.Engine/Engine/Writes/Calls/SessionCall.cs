@@ -3,7 +3,7 @@ using Moltaro.Lattice.Replication;
 namespace Moltaro.Lattice.Engine.Writes.Calls;
 
 // One call to the session of the store. It is made on a thread on which nobody waits (StoreRun, or the pool), so that a
-// provider that blocks holds up nothing else, and its caller waits until it ends or is given up
+// provider that blocks stops nothing else, and its caller waits until it ends or is given up
 // (docs/design/milestone-1-engine-contract.md, "How a failure of the store ends"). The lock protects the timer and what has
 // happened to the call; the provider, the token and the caller go on outside it. Given up, the call holds its session and
 // what it was lent, and nothing else of the engine.

@@ -2693,7 +2693,9 @@ for the call or for the end of its attempt, whichever comes first.
   pool or on the one on which the provider ended the call before, until it waits for the next call. The call is
   made only then, with nothing of the run left on the thread. So a commit costs no hand-over to another thread
   while the store answers. The run may not block its thread on a call it has started, since that call is made
-  only once the thread is free. A run that did would fail at the end of the attempt and not hang.
+  only once the thread is free. A run that did would fail at the end of the attempt and not hang. When a provider
+  blocks the thread of a call while every other thread of the pool is busy, the callers of the group before it can
+  hear their outcome late, once another thread takes them over. Nothing is lost or told twice.
 - A status, the rotation, the retirement and the check of the leadership have no such run. Their calls are made
   on a thread of the pool, and what they do next runs on another one. So a provider that blocks holds up no thread
   of the application.
