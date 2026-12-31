@@ -16,8 +16,9 @@ internal sealed partial class PostgreSqlSession
     // Of the control row. Every commit advances the number of commits, also one that changes only the admission state.
     private Counters _stored = (head.Sequence, head.LastRootId, commits);
 
-    // What the control row holds if the commit that is out, or whose outcome is unknown, committed; null when there is none.
-    private Counters? _sent;
+    // What the control row holds if the commit that is out, or whose outcome is unknown, committed, and the connection it went
+    // over, by which a commit that was given up knows its own note; null when there is none.
+    private (Counters Counters, StoreConnection Over)? _sent;
 
     // The transactions of the base, as the generation in the row of the position counts them (Count).
     private long _confirmedBase = baseTransactions;
@@ -35,7 +36,7 @@ internal sealed partial class PostgreSqlSession
     // which the engine then settles by its operation ID. The number of commits finds a lost commit that changed neither the
     // sequence nor the last root ID, such as one of refusals or of the admission state alone.
     private bool Holds((long Number, Counters Counters, bool Base) held) =>
-        held.Number == leadershipNumber && held.Base && (held.Counters == _stored || held.Counters == _sent);
+        held.Number == leadershipNumber && held.Base && (held.Counters == _stored || held.Counters == _sent?.Counters);
 
     // After the check of the control row failed, which checks the leadership number as well: true when the number is still the
     // session's own and the store holds what this session last committed, so that the check refused the request itself.

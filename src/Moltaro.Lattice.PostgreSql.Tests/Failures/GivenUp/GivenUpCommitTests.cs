@@ -134,4 +134,49 @@ public sealed class GivenUpCommitTests(EncryptedServer encrypted)
         Task UntilStoredAsync(long receipts) => Eventually.HoldsAsync(async _ => await server.AskAsync<long>($"SELECT count(*) FROM {Store}.receipts") == receipts,
             $"The store does not hold {receipts} commits.");
     }
+
+    // As above, for a first commit that the store refused, which takes back its own note: the same group sent again has the same
+    // counters, so that the two notes differ by nothing else.
+    [PostgreSqlFact]
+    public async Task The_late_refusal_of_a_commit_given_up_does_not_take_back_that_the_same_group_sent_again_is_in_doubt()
+    {
+        const string Store = "refused_then_doubt";
+        var server = await encrypted.StartedAsync();
+        await using var proxy = new NetworkProxy(server.ConnectionString);
+        await ProviderWrites.InSessionAsync(new LatticePostgreSqlProvider(EncryptedServer.ConnectionString(proxy, encrypted: false), Store), async (session, token) =>
+        {
+            // The driver has read the refusal and waits for the answers to the rest, which the proxy keeps from the server.
+            var refusal = await StoreRefusal.OfAsync(server.ConnectionString, Store, "commit");
+            var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var first = new CancellationTokenSource();
+            proxy.AtByte(Transfer.LargeGroupBytes, proxy.StallLast);
+            var refused = refusal.WhenReadAsync(read.SetResult, () => StoreChange.SendAsync(session, "commit", Large, first.Token));
+            await read.Task.WaitAsync(token);
+            await Eventually.HoldsAsync(() => refused.IsCompleted || proxy.HeldBytes > 0, "Nothing of the commit was left to arrive.");
+            proxy.Restore();
+            proxy.HoldNext();
+            var connections = proxy.Connections;
+            var firing = OwnThread.Run(first.Cancel);
+            await Eventually.HoldsAsync(() => proxy.Connections > connections, "The driver sent no cancel request.");
+
+            Assert.True(await PostgreSqlDatabase.EndLeadershipAsync(server.ConnectionString, Store));
+            await SessionUse.ConfirmBesideAsync(session, "The session took a store that does not hold its commit for one it has lost.", token);
+            await refusal.LiftAsync();
+            proxy.DropRepliesOfLast();
+            using var second = new CancellationTokenSource();
+            var again = StoreChange.SendAsync(session, "commit", Large, second.Token);
+            await Eventually.HoldsAsync(async _ => await server.AskAsync<long>($"SELECT count(*) FROM {Store}.receipts") == Large,
+                "The store does not hold the group.");
+            Assert.False(refused.IsCompleted, "The refused commit returned before the driver had its answer.");
+
+            await proxy.ReleaseAsync();
+            Assert.Equal(LatticeErrorEnum.Unavailable, Assert.IsType<LatticeException>(await Eventually.EndsAsync(refused)).Error);
+            await firing;
+            await second.CancelAsync();
+            WaitingCall.ExpectInDoubt("second commit", await Eventually.EndsAsync(again));
+
+            await SessionUse.ConfirmBesideAsync(session, TakenForLost, token);
+            await SessionUse.CommitNextAsync(session, Large, token);
+        }, create: true);
+    }
 }

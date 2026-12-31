@@ -4,7 +4,7 @@ namespace Moltaro.Lattice.PostgreSql;
 
 // How a call begins and how it ends. A call that was given up can still be out while the next ones run, so what a call
 // changes of the session it changes under _gate, in one step with a look at its token. Once that has fired, the next call may
-// have begun: the call changes nothing any more, and its connection goes with it.
+// have begun: the call changes nothing any more but a note of its own that it takes back, and its connection goes with it.
 internal sealed partial class PostgreSqlSession
 {
     // Protects the connection, the processes, and of the control row what was confirmed and what is in doubt
@@ -68,7 +68,7 @@ internal sealed partial class PostgreSqlSession
         {
             var taken = Take(token) ?? throw LeadershipLost();
             var sent = (sequence, lastRootId, _stored.Commits + 1);
-            _sent = sent;
+            _sent = (sent, taken);
             return (taken, _stored, sent);
         }
     }
@@ -87,13 +87,13 @@ internal sealed partial class PostgreSqlSession
         }
     }
 
-    // PostgreSQL rolled the commit back, which is in doubt no more. A note found by one that was given up can be that of a
-    // later commit.
+    // PostgreSQL rolled the commit back, which is in doubt no more, also when it was given up. The note can be that of a later
+    // commit by then, over another connection: the same group sent again has the same counters.
     private void RolledBack(StoreConnection taken, CancellationToken token)
     {
         lock (_gate)
         {
-            if (!token.IsCancellationRequested)
+            if (_sent?.Over == taken)
             {
                 _sent = null;
             }
