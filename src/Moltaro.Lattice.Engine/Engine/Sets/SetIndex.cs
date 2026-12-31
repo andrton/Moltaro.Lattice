@@ -51,7 +51,7 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
     public LatticeIndexCondition<TEntity> Condition(IndexKey key)
     {
-        var keys = IndexKeys.Of(_operations.Table.Indexes[_place].Layout, key);
+        var keys = _operations.BindKeys(_place, key);
 
         return new LatticeIndexCondition<TEntity>(_operations, _place, keys.Key, keys.Count);
     }
@@ -152,16 +152,33 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
         return _operations.TryViewOwner(_place, bound, (_operations.BindView<TView, TEntity>(), state, viewer), ViewerCall<TEntity>.RunWithState<TView, TState, TResult>, out result);
     }
 
-    // The two forms of Find for a key with a set of values or with conditions. Not inlined: the frame of an ordinary search
-    // would hold the state of this one, and every search would zero it (JIT listing of Find: 560 bytes in place of 232).
+    // The two forms of Find for a key with a set of values or with conditions; a set in which one value is left is an ordinary
+    // search by that value. Not inlined: the frame of an ordinary search would hold the state of this one, and every search
+    // would zero it (JIT listing of Find: 560 bytes in place of 232).
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private MatchesByKeys<TCopy, TEntity> FindByKeys(in IndexKey key, LatticeIndexCondition<TEntity>[]? conditions) =>
-        new(_operations, _place, key, conditions, _prototype);
+    private IEnumerable<TEntity> FindByKeys(in IndexKey key, LatticeIndexCondition<TEntity>[]? conditions)
+    {
+        var keys = _operations.BindKeys(_place, key);
+
+        if (conditions is null && !keys.Key.HasSet)
+        {
+            return new IndexMatches<TCopy, TEntity>(_operations, _place, keys.Key, _prototype);
+        }
+
+        return new MatchesByKeys<TCopy, TEntity>(_operations, _place, key, conditions, _prototype, _operations.PrepareSearch<TEntity>(_place, keys, conditions));
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private LatticeFindResult<TEntity> FindByKeys(in IndexKey key, LatticeFindOptions options, LatticeIndexCondition<TEntity>[]? conditions)
     {
-        var search = _operations.PrepareSearch<TEntity>(_place, key, conditions);
+        var keys = _operations.BindKeys(_place, key);
+
+        if (conditions is null && !keys.Key.HasSet)
+        {
+            return Find(keys.Key, options);
+        }
+
+        var search = _operations.PrepareSearch<TEntity>(_place, keys, conditions);
         var items = new List<TEntity>();
         var hasMore = false;
 

@@ -255,15 +255,13 @@ internal sealed class SetOperations : IUpdateExecutor
         return new IndexSearch(Reads, index, key, reverse, offset);
     }
 
-    // A search through the index at the place by a key with a set or with conditions, not begun. ArgumentException for a key
-    // the index cannot serve, then for a condition that is null or not of this entity type.
-    public SearchByKeys PrepareSearch<TEntity>(int place, in IndexKey key, ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
-        where TEntity : class
-    {
-        var keys = IndexKeys.Of(Table.Indexes[place].Layout, key);
+    // The keys the key looks for in the index at the place. ArgumentException for a key the index cannot serve.
+    public IndexKeys BindKeys(int place, in IndexKey key) => IndexKeys.Of(Table.Indexes[place].Layout, key);
 
-        return new SearchByKeys(this, place, keys, SearchCondition.Of(this, conditions));
-    }
+    // A search through the index at the place by several keys or with conditions, not begun. ArgumentException for a condition
+    // that is null or not of this entity type.
+    public SearchByKeys PrepareSearch<TEntity>(int place, in IndexKeys keys, ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
+        where TEntity : class => new(this, place, keys, SearchCondition.Of(this, conditions));
 
     // The read limits of the database, for the enumerations and searches of this entity type.
     public ReadSettings Reads { get; }
