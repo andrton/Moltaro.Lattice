@@ -28,6 +28,9 @@ internal sealed class SteppedRead : IAsyncDisposable
 
     private int _stepsLeft;
 
+    // The offers of the switch in the read that is made, and those of them after its last step.
+    private int _offers;
+
     private int _offersAtRest;
 
     private SteppedRead(LeafNodes nodes, string name, int seed, int reads)
@@ -38,9 +41,6 @@ internal sealed class SteppedRead : IAsyncDisposable
         _crowd = new Crowd(nodes.Master, _random, (reads + 1) * (MostSteps + 4));
         _publications = new SteppedPublications(nodes, _crowd, _random);
     }
-
-    // The offers of the switch in the read that is made.
-    public int Offers { get; private set; }
 
     // Reads that found nobody.
     public int Absent { get; private set; }
@@ -55,9 +55,9 @@ internal sealed class SteppedRead : IAsyncDisposable
     public static async Task<SteppedRead> OpenAsync(string node, int seed, int reads) =>
         new(await LeafNodes.OpenAsync(node), $"The {node}, seed {seed}", seed, reads);
 
-    // One read by the function given, which is told the number. Null when its answer was so at a position from the one the node
-    // had before the read to the one it had after it, otherwise what happened.
-    public async Task<string?> ReadAsync(int number, Func<long, SlotOwner> read)
+    // One read in the form given. Asserts that its answer was so at a position from the one the node had before the read to the
+    // one it had after it.
+    public async Task ReadAsync(int number, string form)
     {
         _publications.Told.Clear();
         _crowd.Focus = NextFocus();
@@ -69,7 +69,7 @@ internal sealed class SteppedRead : IAsyncDisposable
         }
 
         _stepsLeft = _random.Next(3) == 0 ? _random.Next(1, MostSteps + 1) : _random.Next(1, 5);
-        (_offersAtRest, Offers) = (0, 0);
+        (_offers, _offersAtRest) = (0, 0);
         _met.Clear();
         Reader.ArmReadSwitch(Offered);
 
@@ -80,7 +80,7 @@ internal sealed class SteppedRead : IAsyncDisposable
             made = await OwnThread.Run(() =>
             {
                 var before = (long)Reader.Position.Sequence;
-                var answer = read(focus);
+                var answer = BerthRead.Of(Reader, form, focus);
 
                 return (answer, before, (long)Reader.Position.Sequence);
             }).WaitAsync(Bound);
@@ -89,25 +89,24 @@ internal sealed class SteppedRead : IAsyncDisposable
         {
             Reader.ArmReadSwitch(static _ => { });
             await _publications.AbandonAsync();
-            throw new InvalidOperationException($"{_name}, read {number}, of {focus}, failed after: {string.Join("; ", _publications.Told)}.", failure);
+            throw new InvalidOperationException($"{_name}, read {number}, {form} of {focus}, failed after: {string.Join("; ", _publications.Told)}.", failure);
         }
 
         Reader.ArmReadSwitch(static _ => { });
         await _publications.FinishAsync();
         Count(focus, made.Answer, made.Before, made.After);
 
-        return _crowd.Owners.Had(Crowd.PlaceOf(focus), made.Answer, made.Before, made.After)
-            ? null
-            : $"{_name}, read {number}: {focus} had {made.Answer} by the read between position {made.Before} and position {made.After} of the node, and "
-                + $"{_crowd.Owners.Describe(Crowd.PlaceOf(focus), made.Before, made.After)}. The steps: {string.Join("; ", _publications.Told)}.";
+        Assert.True(_crowd.Owners.Had(Crowd.PlaceOf(focus), made.Answer, made.Before, made.After),
+            $"{_name}, read {number}, {form}: {focus} had {made.Answer} by the read between position {made.Before} and position {made.After} of the node, and "
+            + $"{_crowd.Owners.Describe(Crowd.PlaceOf(focus), made.Before, made.After)}. The steps: {string.Join("; ", _publications.Told)}.");
     }
 
     public ValueTask DisposeAsync() => _nodes.DisposeAsync();
 
     private void Offered(RootHandle root)
     {
-        Offers++;
-        _publications.Told.Add($"offer {Offers} of {(root == default ? "no root" : root)} at {Reader.Position.Sequence}");
+        _offers++;
+        _publications.Told.Add($"offer {_offers} of {(root == default ? "no root" : root)} at {Reader.Position.Sequence}");
 
         if (_stepsLeft == 0)
         {
@@ -147,6 +146,6 @@ internal sealed class SteppedRead : IAsyncDisposable
 
         Absent += answer.Id == 0 ? 1 : 0;
         HandedOn += owners.Count > 1 && !owners.Contains(0) ? 1 : 0;
-        MostOffers = Math.Max(MostOffers, Offers);
+        MostOffers = Math.Max(MostOffers, _offers);
     }
 }
