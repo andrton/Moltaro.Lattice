@@ -1,4 +1,5 @@
 using Moltaro.Lattice.TestSupport.Indexes;
+using Xunit.Sdk;
 
 namespace Moltaro.Lattice.Tests.Indexes.Model;
 
@@ -52,6 +53,29 @@ public sealed class IndexModelTests
         Assert.Equal([4L, 5L, 1L], ofSecond.Select(entry => entry.Id));
         Assert.Equal([2L, 3L, 4L], ofFirst.Select(entry => entry.Id));
         Assert.Empty(model.Answer(entries, new ModelSearch([new ModelSet([])], null, null, Reverse: false)));
+    }
+
+    [Fact]
+    public void Answer_with_an_entity_twice_in_place_of_another_of_its_key_is_not_that_of_the_model()
+    {
+        var model = new IndexModel(IndexModel.ByValue);
+        ModelEntry[] expected = [new(1, [5]), new(2, [5])];
+
+        model.Expect("In the other order", expected, [expected[1], expected[0]]);
+        Assert.ThrowsAny<XunitException>(() => model.Expect("One of them twice", expected, [expected[0], expected[0]]));
+    }
+
+    // Each pair is one key of an index and two values to store.
+    [Fact]
+    public void Entity_with_another_spelling_of_its_value_is_not_as_it_was_stored()
+    {
+        (object Stored, object Returned)[] values = [(1.0m, 1.00m), (0.0, -0.0), (0f, -0f)];
+
+        foreach (var (stored, returned) in values)
+        {
+            IndexModel.ExpectStored("The same", [new(1, [stored])], [new(1, [stored])]);
+            Assert.ThrowsAny<XunitException>(() => IndexModel.ExpectStored("Another", [new(1, [stored])], [new(1, [returned])]));
+        }
     }
 
     // The values an index of one part finds.
