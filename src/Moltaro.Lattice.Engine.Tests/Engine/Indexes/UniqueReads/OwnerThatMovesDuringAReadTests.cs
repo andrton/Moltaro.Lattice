@@ -206,6 +206,56 @@ public sealed class OwnerThatMovesDuringAReadTests
         }
     }
 
+    // Between the two leaves a batch gives the value to an entity whose entry goes into the first, so the second is read
+    // empty. Before the first is read again a batch gives the value back, and that leaf holds what it held, in another node.
+    [Theory]
+    [MemberData(nameof(Reads))]
+    public async Task Value_that_moves_into_the_leaf_a_read_has_left_and_back_is_found_with_its_owner(string node, string form)
+    {
+        await using var nodes = await NumberedNodes.OpenAsync(node);
+        var full = await nodes.FillAsync();
+        var value = full.Leaves[2][0];
+        var owner = value / 10;
+
+        // Room for one more entry, so that the first leaf does not split.
+        var before = await nodes.WriteAsync(batch => batch.Delete<UniqueSchema.Numbered, long>(full.Leaves[1][5] / 10));
+        var after = before;
+        var offers = 0;
+        nodes.Reader.ArmReadSwitch(Offered);
+
+        Assert.Equal(owner, await nodes.ReadAsync(form, value));
+        Assert.Equal(3, offers);
+        Assert.Equal(before.Leaves[1], after.Leaves[1]);
+
+        // Between the leaves, at the end of the look and before the first leaf is read again.
+        void Offered(RootHandle root)
+        {
+            Assert.Equal(default, root);
+            offers++;
+
+            if (offers == 1)
+            {
+                var moved = Move(owner, Elsewhere * 10, 1, value);
+                Assert.Contains(value, moved.Leaves[1]);
+            }
+
+            if (offers == 3)
+            {
+                after = Move(owner, value, 1, 10);
+
+                return;
+            }
+
+            nodes.Reader.ArmReadSwitch(Offered);
+        }
+
+        IndexTree<long> Move(long one, long numberOfOne, long other, long numberOfOther) => nodes.WriteMeanwhile(batch =>
+        {
+            batch.Replace(Of(one, numberOfOne));
+            batch.Replace(Of(other, numberOfOther));
+        });
+    }
+
     // Another value is written in every look, before the look says what it found.
     [Theory]
     [MemberData(nameof(Reads))]
