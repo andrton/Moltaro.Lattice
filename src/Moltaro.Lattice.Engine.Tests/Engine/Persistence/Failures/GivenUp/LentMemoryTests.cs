@@ -35,7 +35,7 @@ public sealed class LentMemoryTests
             await user.Insert(id, data: Data).WaitAsync(Bound);
         }
 
-        Assert.Equal(1, stalled.Provider.CallsOut);
+        await stalled.ReturnedAsync(but: 1);
         loan.ExpectIntact($"before the call returned: {afterwards}");
         call.Return();
         await stalled.ReturnedAsync();
@@ -55,9 +55,15 @@ public sealed class LentMemoryTests
         Assert.True(length >= Data, $"The commit was given only {length} bytes of entries.");
         await stalled.BringAboutAsync(afterwards);
         await Eventually.EndsAsync(write);
-        if (afterwards != AfterwardsEnum.Faulted)
+
+        // The turn of the group has ended, or the session of the master that ended is let go, and with it all that they let go.
+        if (afterwards == AfterwardsEnum.Faulted)
         {
-            // The turn of the group has ended, and with it everything that it let go by itself.
+            await Eventually.HoldsAsync(() => stalled.Provider.CloseCalls == 1, "The master that ended did not let its store go.");
+            await stalled.ReturnedAsync(but: 1);
+        }
+        else
+        {
             await stalled.Insert(2).WaitAsync(Bound);
         }
 
@@ -66,6 +72,24 @@ public sealed class LentMemoryTests
         await stalled.ReturnedAsync();
         await Eventually.HoldsAsync(() => stalled.Master.Budget.Charged <= charged - length,
             () => $"The call returned, and the master holds {stalled.Master.Budget.Charged} bytes after {charged}: the {length} bytes of its entries were given back before, or never.");
+    }
+
+    // The close gives everything back but what the call was lent, and the return of the call the rest.
+    [Fact(Skip = StalledCalls.NotGivenUpYet)]
+    public async Task After_a_close_nothing_but_what_was_given_to_a_commit_is_charged_and_nothing_once_the_call_has_returned()
+    {
+        await using var stalled = await OpenAsync();
+        var call = stalled.HoldNextCommit(arrived: false);
+        var write = stalled.Insert(1, data: Data);
+        await call.BegunAsync();
+        await stalled.BringAboutAsync(AfterwardsEnum.Closed);
+        await Eventually.EndsAsync(write);
+        Assert.InRange(stalled.Master.Budget.Charged, 0, 2 * Data);
+
+        call.Return();
+        await stalled.ReturnedAsync();
+        await Eventually.HoldsAsync(() => stalled.Master.Budget.Charged == 0,
+            () => $"The closed master still charges {stalled.Master.Budget.Charged} bytes once its call has returned.");
     }
 
     // A commit of three writes, one of them refused as a duplicate, that does not return.

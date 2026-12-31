@@ -31,6 +31,7 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
     public Task A_master_that_writes_rides_out_a_path_that_is_silent_for_the_whole_recovery_wait(int bytes, bool tls) =>
         RepeatAsync($"rides_{bytes}_{tls}", tls, async (path, master, run) =>
         {
+            await UntilAnyMomentAsync(run);
             await path.CutAsync();
             var write = PutAsync(master, run, bytes);
             await Task.Delay(Defaults.PersistenceRecoveryTimeout);
@@ -38,18 +39,50 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
             await write.WaitAsync(TestWait.Bound);
         });
 
-    // The silence begins at any moment between two checks of the leadership.
     [Theory(Skip = "Started by hand; LATTICE_SILENT_RUNS says how often.", SkipUnless = nameof(LaneEnabled))]
     [InlineData(false)]
     [InlineData(true)]
     public Task An_idle_master_rides_out_a_path_that_is_silent_for_the_whole_recovery_wait(bool tls) =>
         RepeatAsync($"idle_{tls}", tls, async (path, _, run) =>
         {
-            await Task.Delay(new Random(run).NextDouble() * Defaults.LeadershipCheckInterval);
+            await UntilAnyMomentAsync(run);
             await path.CutAsync();
             await Task.Delay(Defaults.PersistenceRecoveryTimeout);
             await path.MendAsync();
         });
+
+    // The connection never comes back, and new ones reach the store all the time, as when a router has forgotten it. The server
+    // learns of it after some 10 seconds and frees the store then.
+    [Theory(Skip = "Started by hand; LATTICE_SILENT_RUNS says how often.", SkipUnless = nameof(LaneEnabled))]
+    [InlineData(Small, false)]
+    [InlineData(Small, true)]
+    [InlineData(Large, false)]
+    [InlineData(Large, true)]
+    public Task A_master_whose_connection_is_lost_for_good_goes_on_over_a_new_one(int bytes, bool tls)
+    {
+        var store = $"lost_{bytes}_{tls}".ToLowerInvariant();
+        return RepeatAsync(store, tls, async (path, master, run) =>
+        {
+            await UntilAnyMomentAsync(run);
+            var process = await path.LeaderAsync(store);
+
+            // A large write is on its way by then, so that the server waits for the rest of it.
+            var write = bytes == Large ? PutAsync(master, run, bytes) : null;
+            await path.LoseAsync();
+            try
+            {
+                write ??= PutAsync(master, run, bytes);
+                await Task.Delay(TimeSpan.FromSeconds(10));
+                await path.NoticeAsync(process);
+                Assert.Null(await Eventually.EndsAsync(write));
+            }
+            finally
+            {
+                // A master that still waits for its call would not end.
+                path.EndLost();
+            }
+        });
+    }
 
     // The store comes back just before the window ends, again and again.
     [Theory(Skip = "Started by hand; LATTICE_SILENT_RUNS says how often.", SkipUnless = nameof(LaneEnabled))]
@@ -92,13 +125,14 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
             try
             {
                 await PutAsync(master, 1, 1);
+                var process = await path.LeaderAsync(store);
                 await path.CutAsync();
                 var watch = Stopwatch.StartNew();
                 var write = bytes == 0 ? Task.CompletedTask : PutAsync(master, 2, bytes);
                 var behind = bytes == 0 ? Task.CompletedTask : PutAsync(master, 3, 1);
 
                 await Task.Delay(TimeSpan.FromSeconds(10));
-                await path.NoticeAsync(store);
+                await path.NoticeAsync(process);
                 await using var second = await OpenAsync(path.Beside, store);
                 await PutAsync(second, 1, 2);
                 var taken = watch.Elapsed;
@@ -139,6 +173,9 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
                 $"Run {run} of {name}: the master is {master.State}. {told ?? after}");
         }
     }
+
+    // An absence begins at any moment between two checks of the leadership.
+    private static Task UntilAnyMomentAsync(int run) => Task.Delay(new Random(run).NextDouble() * Defaults.LeadershipCheckInterval);
 
     private static void Tell(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
 

@@ -1,12 +1,13 @@
 using System.Diagnostics;
 using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.GivenUp.Probes;
 
-// The path of a master to its store, which goes silent for a while and loses nothing meanwhile. Without variables it is a proxy
-// in front of a server in a container. A run by hand gives a real one: LATTICE_SILENT_STORE is a connection string over the path,
-// LATTICE_SILENT_BESIDE one past it, and LATTICE_SILENT_CUT and LATTICE_SILENT_MEND are commands of the shell.
+// The path of a master to its store, which goes silent for a while and loses nothing meanwhile, or loses a connection for good.
+// It is a proxy in front of a server in a container, or of the one that LATTICE_SILENT_STORE names. A run by hand gives a real
+// path with LATTICE_SILENT_CUT, _MEND and _LOSE, commands of the shell: _STORE leads over it then, and _BESIDE past it.
 internal sealed class SilentPath : IAsyncDisposable
 {
     private readonly NetworkProxy? _proxy;
@@ -25,14 +26,14 @@ internal sealed class SilentPath : IAsyncDisposable
 
     public static async Task<SilentPath> OfAsync(EncryptedServer encrypted, bool tls)
     {
-        if (Given("STORE") is { } store)
+        var store = Given("STORE") ?? (await encrypted.StartedAsync()).ConnectionString;
+        if (Given("CUT") is not null)
         {
             return new(null, Over(store, tls), Given("BESIDE") ?? store);
         }
 
-        var server = await encrypted.StartedAsync();
-        var proxy = new NetworkProxy(server.ConnectionString);
-        return new(proxy, Over(proxy.ConnectionString, tls), server.ConnectionString);
+        var proxy = new NetworkProxy(store);
+        return new(proxy, Over(proxy.ConnectionString, tls), store);
     }
 
     public async Task CutAsync()
@@ -49,13 +50,40 @@ internal sealed class SilentPath : IAsyncDisposable
         await RunAsync("MEND");
     }
 
-    // The server ends the session of a client that has not answered for some 10 seconds, which one behind the proxy still does.
-    public async Task NoticeAsync(string store)
+    // The connections open now are silent for good, and new ones pass.
+    public async Task LoseAsync()
     {
-        if (_proxy is not null)
+        Assert.SkipWhen(_proxy is null && Given("LOSE") is null, "LATTICE_SILENT_LOSE does not say how the real path loses a connection.");
+        _proxy?.SilenceOpen();
+        await RunAsync("LOSE");
+    }
+
+    // The system of the client gives the lost connections up, at the latest once a test has seen what it wants.
+    public void EndLost() => _proxy?.CutSilent();
+
+    // The process of the server that holds the store.
+    public async Task<int> LeaderAsync(string store)
+    {
+        await using var connection = new NpgsqlConnection(Beside);
+        await SystemPort.AskAsync(() => connection.OpenAsync());
+        await using var leader = new NpgsqlCommand(PostgreSqlDatabase.StoreLockBackend, connection);
+        leader.Parameters.AddWithValue(store);
+        return (int)(await leader.ExecuteScalarAsync())!;
+    }
+
+    // The server ends a process whose client has not answered for some 10 seconds, which one behind the proxy still does.
+    public async Task NoticeAsync(int process)
+    {
+        if (_proxy is null)
         {
-            await PostgreSqlDatabase.EndLeadershipAsync(Beside, store);
+            return;
         }
+
+        await using var connection = new NpgsqlConnection(Beside);
+        await SystemPort.AskAsync(() => connection.OpenAsync());
+        await using var end = new NpgsqlCommand("SELECT pg_terminate_backend($1, 10000)", connection);
+        end.Parameters.AddWithValue(process);
+        await end.ExecuteScalarAsync();
     }
 
     public async ValueTask DisposeAsync()

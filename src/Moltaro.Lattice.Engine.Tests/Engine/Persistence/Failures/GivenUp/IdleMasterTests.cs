@@ -8,6 +8,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp;
 // the provider returns. So the master ends at most one LeadershipCheckInterval later than one that commits.
 public sealed class IdleMasterTests
 {
+    // 40 seconds by default. A provider that also ignores the token of the last question of the window makes it 45: the engine
+    // waits one more attempt for a call whose token has fired before it goes on (UnreachableStoreTests).
     [Theory(Skip = StalledCalls.NotGivenUpYet)]
     [InlineData(false)]
     [InlineData(true)]
@@ -40,7 +42,7 @@ public sealed class IdleMasterTests
 
         stalled.Move(Tick);
         await stalled.FaultsAsync("at the end of its window");
-        Assert.Equal(neverReturns ? 1 : 0, stalled.Provider.CallsOut);
+        await stalled.ReturnedAsync(but: neverReturns ? 1 : 0);
         Assert.Empty(stalled.Provider.Commits);
         stalled.ExpectOneCallAtATime();
     }

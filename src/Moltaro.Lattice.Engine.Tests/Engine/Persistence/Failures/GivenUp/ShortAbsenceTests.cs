@@ -65,6 +65,9 @@ public sealed class ShortAbsenceTests
             await Eventually.HoldsAsync(() => stalled.Provider.Confirmations > confirmed, "The master did not ask the store that is back.");
             await stalled.WaitsAsync();
             Assert.Equal(LatticeDatabaseStateEnum.Ready, stalled.Master.State);
+
+            // The next round begins with a whole interval.
+            await Eventually.HoldsAsync(() => stalled.Clock.HasTimerDueIn(Interval), "The master does not wait for its next check.");
         }
 
         await stalled.ReturnedAsync(but: Absences);

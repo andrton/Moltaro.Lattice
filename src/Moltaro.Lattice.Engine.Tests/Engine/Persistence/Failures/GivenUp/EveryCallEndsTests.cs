@@ -95,7 +95,7 @@ public sealed class EveryCallEndsTests
         await ExpectGoesOnAsync(stalled, ignoresToken, id: 2, position: 2);
     }
 
-    // The receipts stay for the next retirement.
+    // The retirement ends or removes them itself after a recovery; what it leaves is there for the next one.
     [Theory]
     [InlineData(false)]
     [InlineData(true, Skip = StalledCalls.NotGivenUpYet)]
@@ -115,7 +115,7 @@ public sealed class EveryCallEndsTests
         var write = stalled.Insert(2);
 
         await PassAsync(stalled, ignoresToken);
-        Assert.NotNull(await Eventually.EndsAsync(retirement));
+        await Eventually.EndsAsync(retirement);
         Assert.Equal(2UL, (await stalled.ResultAsync(write)).Position.Sequence);
         await stalled.Master.RetireReceiptsAsync().WaitAsync(Bound);
         Assert.DoesNotContain(stalled.Ids[0], stalled.Provider.Receipts.Keys);

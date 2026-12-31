@@ -46,13 +46,13 @@ public sealed class SilentServerTests
 
         // The driver sends its cancel request on the thread that fires the token, and holds it.
         var firing = OwnThread.Run(attempt.Cancel);
-        Assert.NotNull(await Eventually.EndsAsync(called));
+        SessionUse.ExpectCut(call, await Eventually.EndsAsync(called));
 
         // It answers at once: no statement goes over the connection of the call given up.
         var lookup = OwnThread.Run(() => session.FindReceiptAsync(ProviderWrites.Admission(1).OperationId, Token));
         Assert.Equal(LatticeErrorEnum.LeadershipLost, Assert.IsType<LatticeException>(await Eventually.EndsAsync(lookup)).Error);
         var closing = OwnThread.Run(() => session.CloseAsync(Token));
-        await Eventually.EndsAsync(closing);
+        Assert.Null(await Eventually.EndsAsync(closing));
         await server.DisposeAsync();
         await Eventually.EndsAsync(firing);
     }

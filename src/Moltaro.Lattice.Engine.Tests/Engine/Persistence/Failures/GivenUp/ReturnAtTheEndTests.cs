@@ -26,7 +26,7 @@ public sealed class ReturnAtTheEndTests
         var call = stalled.HoldNextCommit(arrived);
         var write = stalled.Insert(1);
         await call.BegunAsync();
-        await EndAsync(stalled, call, moment, Attempt);
+        await EndAsync(stalled, call, moment, Attempt, ends: write);
 
         Assert.Equal((stalled.Ids[0], 1UL), Outcome(await stalled.ResultAsync(write)));
         await stalled.ReturnedAsync();
@@ -96,9 +96,10 @@ public sealed class ReturnAtTheEndTests
         var question = stalled.HoldNextQuestion("the last question of the window", ignoresToken: false);
         stalled.Move(Recovery - Step);
         await question.BegunAsync();
-        await EndAsync(stalled, question, moment, Step, others: 1);
+        await EndAsync(stalled, question, moment, Step, ends: write, others: 1);
 
         var failure = await Eventually.EndsAsync(write);
+        Assert.True(moment != MomentEnum.Before || failure is null, $"The answer came inside the window and did not count: {failure}");
         stalled.ReturnStore();
         if (failure is null)
         {
@@ -117,9 +118,10 @@ public sealed class ReturnAtTheEndTests
 
     private static (LatticeOperationId Id, ulong Sequence) Outcome(LatticeWriteResult result) => (result.OperationId, result.Position.Sequence);
 
-    // The call returns and the time passes, in the order given. At: both at once, each on a thread of its own. others: the
-    // calls that stay out.
-    private static async Task EndAsync(StalledMaster stalled, StuckCall call, MomentEnum moment, TimeSpan time, int others = 0)
+    // The call returns and the time passes, in the order given. At: both at once, each on a thread of its own. ends: what ends
+    // with a call that returns in time, which shows that the engine has seen its answer before the rest of the time passes.
+    // others: the calls that stay out.
+    private static async Task EndAsync(StalledMaster stalled, StuckCall call, MomentEnum moment, TimeSpan time, Task? ends = null, int others = 0)
     {
         switch (moment)
         {
@@ -127,6 +129,11 @@ public sealed class ReturnAtTheEndTests
                 stalled.Move(time - Late);
                 call.Return();
                 await stalled.ReturnedAsync(others);
+                if (ends is not null)
+                {
+                    await Eventually.EndsAsync(ends);
+                }
+
                 stalled.Move(Late);
                 break;
 

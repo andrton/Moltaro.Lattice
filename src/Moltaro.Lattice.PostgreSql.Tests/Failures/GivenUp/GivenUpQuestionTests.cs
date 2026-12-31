@@ -32,7 +32,7 @@ public sealed class GivenUpQuestionTests(EncryptedServer encrypted)
             var firing = OwnThread.Run(attempt.Cancel);
             await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
 
-            Assert.NotNull(await Eventually.EndsAsync(called));
+            SessionUse.ExpectCut(call, await Eventually.EndsAsync(called));
             await SessionUse.ConfirmBesideAsync(session, "The session took its store for one it has lost.", token);
             await SessionUse.CommitNextAsync(session, 1, token);
             Assert.NotEqual(process, await SessionUse.LeaderAsync(server, store));
@@ -68,7 +68,7 @@ public sealed class GivenUpQuestionTests(EncryptedServer encrypted)
             proxy.HoldNext();
             var firing = OwnThread.Run(attempt.Cancel);
             await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
-            Assert.NotNull(await Eventually.EndsAsync(question));
+            SessionUse.ExpectCut("confirmation", await Eventually.EndsAsync(question));
 
             // The process of the late connection holds the store until it ends, by itself or by the next question.
             if (answered)

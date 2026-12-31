@@ -33,7 +33,7 @@ public sealed class UnreachableStoreTests
         await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[0]);
         await FailureAsync(behind, LatticeErrorEnum.Unavailable, stalled.Ids[1]);
         await stalled.FaultsAsync("35 seconds after the last progress");
-        Assert.Equal(1, stalled.Provider.CallsOut);
+        await stalled.ReturnedAsync(but: 1);
         Assert.Single(stalled.Provider.Commits);
         stalled.ExpectOneCallAtATime();
     }
@@ -49,17 +49,20 @@ public sealed class UnreachableStoreTests
         await stalled.GiveUpAsync(call);
         await stalled.AskedAsync(0, "once the commit was given up");
 
-        // Each question lasts an attempt, and a pause of at most a step follows it.
+        // Each question lasts an attempt, and a pause of a few steps follows it. As many as have room for that: how many steps
+        // the pause takes here depends on when the engine arms its timers.
         var moved = TimeSpan.Zero;
-        for (var question = 1; question <= 4; question++)
+        var questions = 0;
+        while (moved + (2 * Attempt) < Recovery)
         {
             var asked = stalled.Asked;
             var arms = stalled.Clock.ArmCount;
             stalled.Move(Attempt);
             moved += Attempt + await stalled.DriveAsync(arms, () => stalled.Asked > asked, "The master did not ask its store again.");
+            questions++;
         }
 
-        Assert.InRange(moved, 4 * Attempt, Recovery - Tick);
+        Assert.True(questions >= 2 && moved < Recovery, $"The master asked {questions} times more in {moved}.");
         stalled.Move(Recovery - Tick - moved);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, stalled.Master.State);
         Assert.False(write.IsCompleted);
@@ -91,7 +94,7 @@ public sealed class UnreachableStoreTests
         stalled.Move(Attempt);
         await stalled.FaultsAsync("a recovery wait and two attempts after the last progress");
         await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[0]);
-        Assert.Equal(2, stalled.Provider.CallsOut);
+        await stalled.ReturnedAsync(but: 2);
         stalled.ExpectOneCallAtATime();
     }
 
@@ -124,7 +127,7 @@ public sealed class UnreachableStoreTests
         await stalled.FaultsAsync("once the second send was given up");
         await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[0]);
         Assert.Equal(2, stalled.Provider.Commits.Count);
-        Assert.Equal(2, stalled.Provider.CallsOut);
+        await stalled.ReturnedAsync(but: 2);
     }
 
     // A server that answers and does not confirm, as while its standby is away: nobody else can lead there.

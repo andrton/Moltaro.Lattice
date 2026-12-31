@@ -309,6 +309,15 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
+    // As SilenceLast, for every connection open now: a path that has lost them and takes new ones.
+    public void SilenceOpen()
+    {
+        lock (_gate)
+        {
+            _pairs.ForEach(pair => pair.Silent = true);
+        }
+    }
+
     // Ends the silent connections, as the system of a client does that has waited long enough.
     public void CutSilent()
     {
@@ -316,10 +325,14 @@ internal sealed class NetworkProxy : IAsyncDisposable
         lock (_gate)
         {
             pairs = [.. _pairs.Where(pair => pair.Silent)];
-            pairs.ForEach(pair => pair.Silent = false);
         }
 
+        // Before the proxy reads them again: what it has not taken from the client would still pass on.
         End(pairs);
+        lock (_gate)
+        {
+            pairs.ForEach(pair => pair.Silent = false);
+        }
     }
 
     // Holds what the client of the connection opened next sends, until ReleaseAsync or ReleaseNextAsync. The others pass on.

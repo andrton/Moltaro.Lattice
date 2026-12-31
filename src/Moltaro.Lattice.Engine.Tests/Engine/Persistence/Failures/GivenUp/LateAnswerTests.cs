@@ -62,6 +62,10 @@ public sealed class LateAnswerTests
 
         await stalled.CloseAsync();
         await stalled.ExpectAfterReopenAsync(stalled.Ids[0], key: 1, committed: published || answer == LateAnswerEnum.Success);
+
+        // Read again once an engine that took the answer for one of its own would have gone on with it.
+        Assert.Equal(published ? 2UL : 0UL, clock.Sequence);
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, stalled.Master.State);
     }
 
     // The admission state of the commit is older than the one that was committed since.

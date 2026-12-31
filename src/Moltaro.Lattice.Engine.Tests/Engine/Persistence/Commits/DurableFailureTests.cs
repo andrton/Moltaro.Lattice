@@ -1,4 +1,3 @@
-using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -62,37 +61,6 @@ public sealed class DurableFailureTests
         Assert.Equal(result, await pieces.InsertAsync(piece, id));
         Assert.Single(provider.Journal);
         Assert.Equal(lostReply ? 1 : 2, provider.Commits.Count);
-    }
-
-    // Its provider says at its token that it did not commit, which counts for nothing by then: the store is asked.
-    [Fact(Skip = StalledCalls.NotGivenUpYet)]
-    public async Task A_commit_is_given_up_exactly_after_the_attempt_timeout_and_the_group_is_sent_again_once_the_store_does_not_have_it()
-    {
-        var provider = new ControlledProvider();
-        var time = new ControlledTime();
-        var id = default(LatticeOperationId);
-        var timeout = TimeSpan.FromSeconds(3);
-        await using var master = await OpenAsync(provider, time, value => id = value, attempt: timeout);
-        var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
-        provider.Committing = token =>
-        {
-            provider.Committing = null;
-            entered.SetResult(token);
-            return Task.Delay(Bound, token);
-        };
-
-        var write = master.Set("Piece").DeleteAsync(1L).AsTask();
-        var deadline = await entered.Task.WaitAsync(Bound);
-        time.Advance(timeout - TimeSpan.FromTicks(1));
-        time.DeliverDueTimers();
-        Assert.False(deadline.IsCancellationRequested);
-        time.Advance(TimeSpan.FromTicks(1));
-        time.DeliverDueTimers();
-        Assert.True(deadline.IsCancellationRequested);
-        Assert.Equal(id, (await write.WaitAsync(Bound)).OperationId);
-        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
-        Assert.Single(provider.Journal);
-        Assert.True(provider.Receipts.ContainsKey(id));
     }
 
     [Fact]

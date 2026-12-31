@@ -12,8 +12,9 @@ using Npgsql;
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.GivenUp;
 
 // Plays a PostgreSQL server, over TLS when asked, up to the statement at which it falls silent: from then on the system takes
-// connections and bytes for it until its buffers are full, and nobody answers. It knows the first command of a connection of
-// the provider (StoreConnection.ConnectAsync) alone. Disposed, it resets every connection.
+// new connections and the bytes of that one until its buffers are full, and nobody answers there. A connection opened before
+// has its answers still. It knows the first command of a connection of the provider (StoreConnection.ConnectAsync) alone.
+// Disposed, it resets every connection.
 internal sealed class SilentServer : IAsyncDisposable
 {
     // The codes of the requests that a client can send in place of its first message.

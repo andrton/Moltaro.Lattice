@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
-using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp;
@@ -46,8 +45,11 @@ internal sealed class StalledMaster : IAsyncDisposable
         return stalled;
     }
 
-    // Until the master waits for the next check, rotation and retirement, so none of its own work uses the store.
-    public Task WaitsAsync() => WatchingAsync(Clock, waits: 3);
+    // Until nothing uses the store and the master waits for its next check, rotation and retirement. The timers of a window, an
+    // attempt and a wait for the turn count on the clock as well, so the use of the store is read before and after it.
+    public Task WaitsAsync() =>
+        Eventually.HoldsAsync(() => NothingUnderWay() && Clock.ArmedTimers >= 3 && NothingUnderWay(),
+            () => $"The master did not come to rest: {string.Join("; ", Master.UnderWay().UnderWay)}. {Describe()}");
 
     public Task<LatticeWriteResult> Insert(long id, int name = 4, int? data = null) => Pieces.InsertAsync(PieceSchema.Of(id, name, data: data)).AsTask();
 
@@ -57,9 +59,9 @@ internal sealed class StalledMaster : IAsyncDisposable
         Clock.DeliverDueTimers();
     }
 
-    public StuckCall Stuck(string name, bool ignoresToken = true)
+    public StuckCall Stuck(string name, bool ignoresToken = true, BlockedThreadEnum blocks = BlockedThreadEnum.None)
     {
-        var call = new StuckCall(name, ignoresToken);
+        var call = new StuckCall(name, ignoresToken, blocks);
         _calls.Add(call);
         return call;
     }
@@ -74,9 +76,9 @@ internal sealed class StalledMaster : IAsyncDisposable
 
     // The next commit of writes does not return. Arrived: the store has it, and only the answer is missing. The commits that
     // the master makes for itself go through, and so does each later one.
-    public StuckCall HoldNextCommit(bool arrived)
+    public StuckCall HoldNextCommit(bool arrived, BlockedThreadEnum blocks = BlockedThreadEnum.None)
     {
-        var call = Stuck(arrived ? "a commit whose answer does not come" : "a commit that does not arrive");
+        var call = Stuck(arrived ? "a commit whose answer does not come" : "a commit that does not arrive", blocks: blocks);
         if (arrived)
         {
             Provider.Answering = HoldAsync;
@@ -102,9 +104,10 @@ internal sealed class StalledMaster : IAsyncDisposable
 
     // The next question of the master, whether it still leads, does not return. Once it does, its answer is the one given. The
     // questions behind it find the store as it was set before.
-    public StuckCall HoldNextQuestion(string name = "the question whether the master leads", bool ignoresToken = true, bool leads = true)
+    public StuckCall HoldNextQuestion(string name = "the question whether the master leads", bool ignoresToken = true, bool leads = true,
+        BlockedThreadEnum blocks = BlockedThreadEnum.None)
     {
-        var call = Stuck(name, ignoresToken);
+        var call = Stuck(name, ignoresToken, blocks);
         var behind = Provider.Confirming;
         Provider.Confirming = async cancellationToken =>
         {
@@ -272,6 +275,8 @@ internal sealed class StalledMaster : IAsyncDisposable
         ReturnStore();
         await Master.DisposeAsync().AsTask().WaitAsync(Bound);
     }
+
+    private bool NothingUnderWay() => Master.UnderWay().UnderWay.Count == 0;
 
     private string Describe() =>
         $"It is {Master.State}, was asked {Asked} times and {Provider.CallsOut} calls to the store are out. The clock: {Clock.Describe()}.";

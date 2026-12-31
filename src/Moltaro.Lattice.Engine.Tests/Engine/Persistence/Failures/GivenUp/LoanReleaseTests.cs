@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp;
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class LoanReleaseTests
 {
-    private const string Failure = "The store refused a commit that was given up.";
+    private const string Failure = "The store refused a call that was given up.";
 
     [Fact(Skip = StalledCalls.NotGivenUpYet)]
     public async Task What_a_commit_was_given_is_let_go_once_the_call_returns_after_the_close()
@@ -55,6 +55,26 @@ public sealed class LoanReleaseTests
 
             await Eventually.EndsAsync(write);
             call.Fail(new LatticeException(LatticeErrorEnum.Unavailable, Failure));
+            await stalled.ReturnedAsync();
+        });
+    }
+
+    // As above, for a call that is not a commit.
+    [Fact(Skip = StalledCalls.NotGivenUpYet)]
+    public async Task The_failure_of_a_question_that_was_given_up_leaves_no_unobserved_exception()
+    {
+        await using var stalled = await OpenAsync();
+        await UnobservedFailures.ExpectNoneAsync(Failure, async () =>
+        {
+            var question = stalled.HoldNextQuestion();
+            stalled.LoseNextAnswer();
+            var write = stalled.Insert(1);
+            await question.BegunAsync();
+            var arms = stalled.Clock.ArmCount;
+            stalled.Move(Attempt);
+            await stalled.PassOneMoreAttemptAsync();
+            await stalled.DriveAsync(arms, () => write.IsCompleted, "The group was not settled.");
+            question.Fail(new LatticeException(LatticeErrorEnum.Unavailable, Failure));
             await stalled.ReturnedAsync();
         });
     }

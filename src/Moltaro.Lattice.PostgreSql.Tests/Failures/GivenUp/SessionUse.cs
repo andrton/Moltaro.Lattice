@@ -15,6 +15,13 @@ internal static class SessionUse
         Assert.True(await question, otherwise);
     }
 
+    // How a "lookup", a "removal" or a "confirmation" tells that its token cut it once it was sent. A removal changes the store, so
+    // its outcome is unknown. A confirmation says that only of its last statement (CutQuestionTests): the engine would take a
+    // silent store for one that answers.
+    public static void ExpectCut(string call, Exception? told) =>
+        Assert.True(call == "removal" ? told is LatticeException { Error: LatticeErrorEnum.IndeterminateOutcome } : told is OperationCanceledException,
+            $"The {call} that its token cut was told as {told?.ToString() ?? "a success"}.");
+
     // The commit of one write after so many that the store holds.
     public static async Task CommitNextAsync(ILatticePersistenceSession session, int sequence, CancellationToken token)
     {

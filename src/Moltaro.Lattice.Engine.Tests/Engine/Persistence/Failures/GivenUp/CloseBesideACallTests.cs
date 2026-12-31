@@ -17,7 +17,7 @@ public sealed class CloseBesideACallTests
     public async Task A_close_of_a_Ready_master_beside_a_call_that_never_returns_ends_within_two_attempts(StoreCallKindEnum kind)
     {
         await using var stalled = await OpenAsync(checks: kind == StoreCallKindEnum.Check);
-        var (call, caller) = await BeginAsync(stalled, kind);
+        var (call, told) = await BeginAsync(stalled, kind);
 
         // The attempt of the call, and then the one more that the engine waits for a call to which nothing is lent.
         var closing = stalled.Master.CloseAsync().AsTask();
@@ -29,7 +29,7 @@ public sealed class CloseBesideACallTests
         }
 
         await closing.WaitAsync(Bound);
-        await ExpectClosedAsync(stalled, call, caller);
+        await ExpectClosedAsync(stalled, call, told);
     }
 
     // The master has ended by itself: its session is released without waiting for the close, and nothing more has to pass.
@@ -40,7 +40,7 @@ public sealed class CloseBesideACallTests
     public async Task A_close_of_a_Faulted_master_beside_a_call_that_never_returned_ends_at_once(StoreCallKindEnum kind)
     {
         await using var stalled = await OpenAsync(checks: kind == StoreCallKindEnum.Check);
-        var (call, caller) = await BeginAsync(stalled, kind);
+        var (call, told) = await BeginAsync(stalled, kind);
         stalled.TakeStoreAway();
         stalled.Move(Attempt);
         await stalled.WindowBeginsAsync();
@@ -54,7 +54,7 @@ public sealed class CloseBesideACallTests
         await Eventually.HoldsAsync(() => stalled.Provider.CloseCalls == 1, "The master that ended did not let its store go.");
 
         await stalled.CloseAsync();
-        await ExpectClosedAsync(stalled, call, caller);
+        await ExpectClosedAsync(stalled, call, told);
     }
 
     // Two instances of one process have nothing in common: the call that is out belongs to the first one alone.
@@ -62,12 +62,14 @@ public sealed class CloseBesideACallTests
     public async Task The_store_can_be_opened_again_in_the_same_process_while_a_call_of_the_closed_master_is_still_out()
     {
         await using var stalled = await OpenAsync();
-        var (call, caller) = await BeginAsync(stalled, StoreCallKindEnum.Commit);
+        var (call, told) = await BeginAsync(stalled, StoreCallKindEnum.Commit);
         var closing = stalled.Master.CloseAsync().AsTask();
         stalled.Move(Attempt);
         await closing.WaitAsync(Bound);
-        await FailureAsync(caller, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[0]);
+        await told();
 
+        // The second master commits its first state as it opens.
+        stalled.Provider.Committing = null;
         await using var reopened = await DurableMaster.OpenAsync(stalled.Provider, stalled.Clock);
         var pieces = reopened.Set<PieceSchema.Piece>();
         Assert.Equal(1UL, (await pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask().WaitAsync(Bound)).Position.Sequence);
@@ -78,7 +80,7 @@ public sealed class CloseBesideACallTests
         Assert.Equal(LatticeOperationStateEnum.Unknown, (await reopened.GetOperationStatusAsync(stalled.Ids[0]).AsTask().WaitAsync(Bound)).State);
     }
 
-    private static async Task ExpectClosedAsync(StalledMaster stalled, StuckCall call, Task caller)
+    private static async Task ExpectClosedAsync(StalledMaster stalled, StuckCall call, Func<Task> told)
     {
         Assert.Equal(LatticeDatabaseStateEnum.Closed, stalled.Master.State);
         Assert.Equal(1, stalled.Provider.CloseCalls);
@@ -86,46 +88,49 @@ public sealed class CloseBesideACallTests
         stalled.ExpectOneCallAtATime();
 
         // The caller has its outcome before the call returns, and the return of the call concerns nobody.
-        await Eventually.EndsAsync(caller);
+        await told();
         call.Return();
         await stalled.ReturnedAsync();
         Assert.Equal(1, stalled.Provider.CloseCalls);
     }
 
-    // Makes a call of the kind that never returns, and gives with it what somebody waits for because of it.
-    private static async Task<(StuckCall Call, Task Caller)> BeginAsync(StalledMaster stalled, StoreCallKindEnum kind)
+    // Makes a call of the kind that never returns, and gives with it the check of what the one who waits for it is told: an
+    // unknown outcome for a write that the store may hold, and a refusal for a write of which nothing was executed.
+    private static async Task<(StuckCall Call, Func<Task> Told)> BeginAsync(StalledMaster stalled, StoreCallKindEnum kind)
     {
         var provider = stalled.Provider;
         var call = stalled.Stuck(kind.ToString());
-        var caller = Task.CompletedTask;
+        var told = () => Task.CompletedTask;
         switch (kind)
         {
             case StoreCallKindEnum.Commit:
                 provider.Committing = call.HoldAsync;
-                caller = stalled.Insert(1);
+                told = InDoubt(stalled.Insert(1));
                 break;
 
             case StoreCallKindEnum.ArrivedCommit:
                 provider.Answering = call.HoldAsync;
-                caller = stalled.Insert(1);
+                told = InDoubt(stalled.Insert(1));
                 break;
 
             case StoreCallKindEnum.SettlingLookup:
                 stalled.LoseNextAnswer();
                 provider.LookingUp = call.HoldAsync;
-                caller = stalled.Insert(1);
+                told = InDoubt(stalled.Insert(1));
                 break;
 
             case StoreCallKindEnum.RepeatLookup:
                 await stalled.Insert(1).WaitAsync(Bound);
                 provider.LookingUp = call.HoldAsync;
-                caller = stalled.Pieces.InsertAsync(PieceSchema.Of(1, 4), stalled.Ids[0]).AsTask();
+                var repeat = stalled.Pieces.InsertAsync(PieceSchema.Of(1, 4), stalled.Ids[0]).AsTask();
+                told = () => FailureAsync(repeat, LatticeErrorEnum.Unavailable, stalled.Ids[0]);
                 break;
 
             case StoreCallKindEnum.StatusLookup:
                 await stalled.Insert(1).WaitAsync(Bound);
                 provider.LookingUp = call.HoldAsync;
-                caller = stalled.Master.GetOperationStatusAsync(stalled.Ids[0]).AsTask();
+                var status = stalled.Master.GetOperationStatusAsync(stalled.Ids[0]).AsTask();
+                told = async () => Assert.Equal(LatticeOperationStateEnum.Unknown, (await status.WaitAsync(Bound)).State);
                 break;
 
             case StoreCallKindEnum.Check:
@@ -136,14 +141,15 @@ public sealed class CloseBesideACallTests
             case StoreCallKindEnum.RecoveryQuestion:
                 stalled.LoseNextAnswer();
                 provider.Confirming = ConfirmAsync;
-                caller = stalled.Insert(1);
+                told = InDoubt(stalled.Insert(1));
                 break;
 
             case StoreCallKindEnum.Removal:
                 await stalled.Insert(1).WaitAsync(Bound);
                 stalled.Clock.Advance(new LatticeDatabaseOptions().OperationRetention + (3 * WriteCoordinator.GenerationDuration));
                 provider.Removing = (_, cancellationToken) => call.HoldAsync(cancellationToken);
-                caller = stalled.Master.RetireReceiptsAsync();
+                var retirement = stalled.Master.RetireReceiptsAsync();
+                told = () => Eventually.EndsAsync(retirement);
                 break;
 
             default:
@@ -153,7 +159,9 @@ public sealed class CloseBesideACallTests
         }
 
         await call.BegunAsync();
-        return (call, caller);
+        return (call, told);
+
+        Func<Task> InDoubt(Task write) => () => FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[0]);
 
         async Task<bool> ConfirmAsync(CancellationToken cancellationToken)
         {
