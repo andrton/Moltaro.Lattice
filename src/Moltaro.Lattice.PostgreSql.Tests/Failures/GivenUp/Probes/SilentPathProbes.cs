@@ -30,12 +30,20 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
     private static readonly TimeSpan Longest = Defaults.PersistenceRecoveryTimeout + TimeSpan.FromSeconds(1);
     private static readonly TimeSpan LongestSinceAnswer = Longest + Defaults.LeadershipCheckInterval;
 
-    // The row of a store that comes back just before the window ends.
+    // The rows of a store that comes back just before the window ends.
     private static readonly TimeSpan Away = TimeSpan.FromSeconds(28);
-    private static readonly TimeSpan Back = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan BackShortly = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan BackLonger = TimeSpan.FromSeconds(6);
+
+    // The longest pause between two tries to connect is as long as the short return, so a master can miss that one. While this
+    // is true such a run fails; otherwise it is only told.
+    private static readonly bool IsShortReturnJudged = true;
 
     // How late a question may be seen here after the engine began to count its time.
     private static readonly TimeSpan SeenLate = TimeSpan.FromSeconds(0.5);
+
+    // How much a timer may end before its time.
+    private static readonly TimeSpan Rounding = TimeSpan.FromSeconds(0.1);
 
     public static bool LaneEnabled => Runs > 0;
 
@@ -76,11 +84,10 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
     [InlineData(Large, true)]
     public Task A_master_whose_connection_is_lost_for_good_goes_on_over_a_new_one(int bytes, bool tls)
     {
-        var store = $"lost_{bytes}_{tls}".ToLowerInvariant();
-        return RepeatAsync(store, tls, TimeSpan.Zero, async (path, master, run) =>
+        return RepeatAsync($"lost_{bytes}_{tls}", tls, TimeSpan.Zero, async (path, master, run) =>
         {
             await UntilAnyMomentAsync(run);
-            var process = await path.LeaderAsync(store);
+            var process = await path.LeaderAsync(path.Store);
 
             // A large write is cut in its middle, so that the server waits for the rest of it.
             Task? write = null;
@@ -111,26 +118,12 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
     [Theory(Skip = "Started by hand; LATTICE_SILENT_RUNS says how often.", SkipUnless = nameof(LaneEnabled))]
     [InlineData(false)]
     [InlineData(true)]
-    public Task A_master_rides_out_28_seconds_of_silence_and_3_of_a_path_again_and_again(bool tls) =>
-        RepeatAsync($"back_{tls}", tls, Away, async (path, master, run) =>
-        {
-            await path.CutAsync();
-            var write = PutAsync(master, run, Small);
-            for (var absence = 1; ; absence++)
-            {
-                await Task.Delay(Away);
-                await path.MendAsync();
-                await Task.Delay(Back);
-                if (absence == 5 || master.State != LatticeDatabaseStateEnum.Ready)
-                {
-                    break;
-                }
+    public Task A_master_rides_out_28_seconds_of_silence_and_3_of_a_path_again_and_again(bool tls) => ComesBackAsync($"back3_{tls}", tls, BackShortly);
 
-                await path.CutAsync();
-            }
-
-            await write.WaitAsync(TestWait.Bound);
-        });
+    [Theory(Skip = "Started by hand; LATTICE_SILENT_RUNS says how often.", SkipUnless = nameof(LaneEnabled))]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task A_master_rides_out_28_seconds_of_silence_and_6_of_a_path_again_and_again(bool tls) => ComesBackAsync($"back6_{tls}", tls, BackLonger);
 
     // A silence without an end: another master takes the store, and the first one is never heard with an old value after its time,
     // which an idle master has one interval of its check later.
@@ -185,39 +178,91 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
         }
     }
 
-    // Each run on the same master, which leads its store after it. One that is no proof (WhyNoProof) is told and done again, in
-    // all as often as the row has runs, with another store when it left its master Faulted.
-    private async Task RepeatAsync(string name, bool tls, TimeSpan away, Func<SilentPath, ILatticeDatabase, int, Task> absence)
+    private Task ComesBackAsync(string name, bool tls, TimeSpan back) =>
+        RepeatAsync(name, tls, Away, async (path, master, run) =>
+        {
+            await path.CutAsync();
+            var write = WriteAsync();
+            for (var absence = 1; ; absence++)
+            {
+                await Task.Delay(Away);
+                await path.MendAsync();
+                await Task.Delay(back);
+                if (absence == 5 || master.State != LatticeDatabaseStateEnum.Ready)
+                {
+                    break;
+                }
+
+                await path.CutAsync();
+            }
+
+            await write.WaitAsync(TestWait.Bound);
+
+            async Task WriteAsync()
+            {
+                await PutAsync(master, run, Small);
+                path.Note("the write of the row: settled");
+            }
+        }, back);
+
+    // Each run on the same master while it leads its store, and on a new one with another store after a run that did not hold, so
+    // that a row always says how many of its runs did. A run that does not count (Judge) is told and done again, in all as
+    // often as the row has runs.
+    private async Task RepeatAsync(string name, bool tls, TimeSpan away, Func<SilentPath, ILatticeDatabase, int, Task> absence, TimeSpan back = default)
     {
         await using var path = await SilentPath.OfAsync(encrypted, tls);
-        var master = await OpenAsync(path.ConnectionString, name.ToLowerInvariant(), path);
-        try
+        var failures = new List<string>();
+        var (counted, others, opened) = (0, 0, 0);
+        ILatticeDatabase? master = null;
+        while (counted < Runs && others <= Runs && !path.IsCut)
         {
-            await PutAsync(master, 0, 1);
-            var again = 0;
-            for (var run = FirstSeed; run < FirstSeed + Runs; run++)
+            if (master is null)
             {
-                while (!await IsProofAsync(path, master, name, run, away, absence))
-                {
-                    again++;
-                    Assert.True(again <= Runs, $"{name} is not complete: {again} runs were no proof.");
-                    if (master.State != LatticeDatabaseStateEnum.Ready)
-                    {
-                        await master.DisposeAsync();
-                        master = await OpenAsync(path.ConnectionString, $"{name}_{again}".ToLowerInvariant(), path);
-                    }
-                }
+                master = await OpenAsync(path.ConnectionString, $"{name}_{++opened}".ToLowerInvariant(), path);
+                await PutAsync(master, 0, 1);
+            }
+
+            var (counts, failure) = await RunAsync(path, master, name, FirstSeed + counted, away, back, absence);
+            counted += counts ? 1 : 0;
+            others += counts ? 0 : 1;
+            if (failure is not null)
+            {
+                failures.Add(failure);
+            }
+
+            if (failure is not null || master.State != LatticeDatabaseStateEnum.Ready)
+            {
+                await CloseAsync(master);
+                master = null;
             }
         }
-        finally
+
+        if (master is not null)
         {
-            await master.DisposeAsync();
+            await CloseAsync(master);
+        }
+
+        if (counted < Runs)
+        {
+            failures.Add($"Not complete: {counted} of {Runs} runs count.");
+        }
+
+        Assert.True(failures.Count == 0, $"{name}: {string.Join(Environment.NewLine, failures)}");
+
+        // A master whose call never returns must not hold the runs after it.
+        async Task CloseAsync(ILatticeDatabase ending)
+        {
+            var close = OwnThread.Run(() => ending.DisposeAsync());
+            if (await Record.ExceptionAsync(() => close.WaitAsync(TestWait.Bound)) is { } open)
+            {
+                failures.Add($"The close of {path.Store} did not end well: {open.Message}");
+            }
         }
     }
 
-    // One run, told with its silences. Fails when the master did not hold what it promises, false when the run shows nothing.
-    private static async Task<bool> IsProofAsync(
-        SilentPath path, ILatticeDatabase master, string name, int run, TimeSpan away, Func<SilentPath, ILatticeDatabase, int, Task> absence)
+    // One run, told with its silences: whether it counts, and what it failed with.
+    private static async Task<(bool Counts, string? Failure)> RunAsync(SilentPath path, ILatticeDatabase master, string name, int run, TimeSpan away,
+        TimeSpan back, Func<SilentPath, ILatticeDatabase, int, Task> absence)
     {
         var begin = path.Now;
         using var ended = new CancellationTokenSource();
@@ -226,19 +271,14 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
             ?? await Record.ExceptionAsync(() => PutAsync(master, -run, 1).WaitAsync(TestWait.Bound));
         var end = $"{master.State} after {(path.Now - begin).TotalSeconds:F1} s";
         await ended.CancelAsync();
-
-        var isEarly = false;
         if (await watching is { } faulted)
         {
-            var time = faulted - path.LastHeard(faulted).Question;
-            isEarly = time < Promised - SeenLate;
-            end = $"Faulted after {(faulted - begin).TotalSeconds:F1} s, {time.TotalSeconds:F1} s after the first question without an answer";
+            end = $"Faulted after {(faulted - begin).TotalSeconds:F1} s, {(faulted - path.LastHeard(faulted).Question).TotalSeconds:F1} s after the first question without an answer";
         }
 
         var silences = path.SilencesSince(begin);
-        var noProof = isEarly ? null : WhyNoProof(path, silences, away);
         var isHeld = told is null && master.State == LatticeDatabaseStateEnum.Ready;
-        var verdict = noProof ?? (isEarly ? "RED, Faulted too early" : isHeld ? "held" : "RED");
+        var (verdict, counts, fails) = Judge(path, silences, away, back, await watching, isHeld);
         Tell($"{name}, run {run}: {verdict}. {end}. Silent: {string.Join(", ", silences.Select(Describe))}");
         if (verdict != "held")
         {
@@ -248,58 +288,104 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
             }
         }
 
-        Assert.True(noProof is not null || isHeld, $"Run {run} of {name}: the master is {master.State}. {told}");
-        return noProof is null;
+        return (counts, fails ? $"Run {run}: {verdict}. {end}. {told}" : null);
     }
 
-    // Decided by what the path did and never by how the run ended, for a run that held as well; null for a run that counts.
-    // The first thing that went another way than the row asks is told. OPEN is a case of its own, neither held nor set aside: the
-    // path was back as long as the row says, the master got no confirmation, and so the silences add up for it.
-    private static string? WhyNoProof(SilentPath path, IReadOnlyList<SilentPath.Silence> silences, TimeSpan away)
+    // What a run shows. Whether it counts is decided by what the path did and never by how the run ended, for one that held as well.
+    private static (string Verdict, bool Counts, bool Fails) Judge(
+        SilentPath path, IReadOnlyList<SilentPath.Silence> silences, TimeSpan away, TimeSpan back, TimeSpan? faulted, bool isHeld)
     {
+        if (faulted is { } at && at - path.LastHeard(at).Question < Promised - SeenLate)
+        {
+            // An answer does not renew the window of a write, which goes on from the silence before it.
+            var before = silences.LastOrDefault(silence => silence.Back.Latest < at && silence.Confirmed is not null);
+            return before is not null && at - before.Question >= Promised - SeenLate
+                ? ($"RED (b), the store confirmed and a write was not settled before the path was silent again: Faulted {(at - before.Question).TotalSeconds:F1} s "
+                    + "after the first question without an answer in the silence before", true, true)
+                : ("RED, Faulted too early", true, true);
+        }
+
+        var isConfirmed = true;
+        string? undecided = null;
+        string? easier = null;
+        string? unconfirmed = null;
         foreach (var silence in silences)
         {
-            var silent = path.Between(silence.Answer, silence.Mend.Returned);
-            if (silence.SinceQuestion > Longest || silence.SinceAnswer > LongestSinceAnswer)
+            // Without a confirmation since the last silence the two add up for the master. How long this one was, the path says.
+            var (answer, question) = isConfirmed ? (silence.Answer, silence.Question) : (silence.Cut.Started, silence.Cut.Started);
+            var silent = path.Between(silence.Cut.Started, silence.Back.Latest);
+            if (silence.Back.Earliest - question > Longest || silence.Back.Earliest - answer > LongestSinceAnswer)
             {
-                return $"set aside, silent for too long {silent}";
+                return ($"set aside, silent for too long {silent}", false, false);
             }
 
-            // A timer may end a little early.
-            if (silence.Mend.Started - silence.Answer < away - TimeSpan.FromSeconds(0.1))
+            if (silence.Back.Latest - question > Longest || silence.Back.Latest - answer > LongestSinceAnswer)
             {
-                return $"set aside, silent for too short a time {silent}";
+                undecided ??= $"UNDECIDED, perhaps silent for too long {silent}";
             }
 
-            if (silence.Next is { } next)
+            if (silence.Back.Latest - answer < away - Rounding)
             {
-                var back = path.Between(silence.Mend.Started, next.Returned);
-                if (silence.Confirmed is null)
-                {
-                    return $"OPEN, no confirmation while the path was back {back}";
-                }
+                easier ??= $"set aside, silent for too short a time {silent}";
+            }
 
-                if (next.Returned - silence.Mend.Started > Back + TimeSpan.FromSeconds(1))
-                {
-                    return $"set aside, the path was back for too long {back}";
-                }
+            if (silence.Next is not { } next)
+            {
+                continue;
+            }
+
+            var isBack = path.Between(silence.Back.Earliest, next.Returned);
+            if (next.Started - silence.Back.Latest < back - Rounding)
+            {
+                return ($"set aside, the path was back for too short a time {isBack}", false, false);
+            }
+
+            if (next.Returned - silence.Back.Earliest > back + TimeSpan.FromSeconds(1))
+            {
+                easier ??= $"set aside, the path was back for too long {isBack}";
+            }
+
+            isConfirmed = silence.Confirmed is not null;
+            if (!isConfirmed)
+            {
+                unconfirmed ??= $"(a), no confirmation while the path was back {isBack}, questions then: {path.QuestionsAfter(silence)}";
             }
         }
 
-        return null;
+        if (undecided is not null)
+        {
+            return isHeld ? (undecided, false, false) : ($"{undecided}, unexplained", false, true);
+        }
+
+        // One that did not hold although the path asked less of it failed all the more.
+        if (isHeld)
+        {
+            return easier is null ? ("held", true, false) : (easier, false, false);
+        }
+
+        return unconfirmed is null ? ("RED", true, true)
+            : back == BackShortly && !IsShortReturnJudged ? ($"told {unconfirmed}", true, false)
+            : ($"RED {unconfirmed}", true, true);
     }
 
-    // The seconds since the last answer and since the first question without one, and what came of the time until the next cut.
+    // The seconds until the path was back, since the last answer and since the first question without one, and what came of the
+    // time until the next cut.
     private static string Describe(SilentPath.Silence silence)
     {
-        var silent = $"{silence.SinceAnswer.TotalSeconds:F1}/{silence.SinceQuestion.TotalSeconds:F1}";
-        if (silence.Next is not { } next)
+        var back = silence.Back.Latest;
+        var told = $"{(back - silence.Answer).TotalSeconds:F1}/{(back - silence.Question).TotalSeconds:F1}";
+        if (back < silence.Mend.Started || back - silence.Mend.Returned > TimeSpan.FromSeconds(0.3))
         {
-            return silent;
+            told += $" (the command ran {(silence.Mend.Started - back).TotalSeconds:+0.0;-0.0} to {(silence.Mend.Returned - back).TotalSeconds:+0.0;-0.0} s from the answer to a pulse)";
         }
 
-        var confirmed = silence.Confirmed is { } at ? $"confirmed at {(at - silence.Mend.Started).TotalSeconds:F1}" : "not confirmed";
-        return $"{silent} (back {(next.Returned - silence.Mend.Started).TotalSeconds:F1}, {confirmed})";
+        if (silence.Next is { } next)
+        {
+            var confirmed = silence.Confirmed is { } at ? $"confirmed at {(at - back).TotalSeconds:F1}" : "not confirmed";
+            told += $" (back {(next.Started - back).TotalSeconds:F1} to {(next.Returned - silence.Back.Earliest).TotalSeconds:F1}, {confirmed})";
+        }
+
+        return told;
     }
 
     // When the master was seen Faulted, null when it was not before the run ended. Nothing tells of the state, so it is asked.
@@ -315,6 +401,7 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
             await Task.Delay(10, CancellationToken.None);
         }
 
+        path.Note("Faulted");
         return path.Now;
     }
 
@@ -332,7 +419,7 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
     private static async Task<ILatticeDatabase> OpenAsync(string connectionString, string store, SilentPath? watched = null)
     {
         ILatticePersistenceProvider provider = new LatticePostgreSqlProvider(connectionString, store);
-        provider = watched?.Watch(provider) ?? provider;
+        provider = watched?.Watch(provider, store) ?? provider;
         return await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
