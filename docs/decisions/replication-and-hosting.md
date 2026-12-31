@@ -1546,10 +1546,19 @@ default times it is Faulted and answers nothing any more at most 35 seconds afte
 progress of a write, or 36 when that word was that the store does not confirm; a master that nobody writes to is after
 40. If the store fell silent while it waited for a synchronous standby, each is five seconds more, 41 and 45. That holds
 whatever the driver does with the call that hangs. A master that stopped reading at the first silence
-would fail every read at each short pause of the store instead. One case has no such bound: the old primary of a
-PostgreSQL failover that waits for a synchronous standby goes on answering its master and confirms nothing. That master
-commits nothing either, and stays Ready with `StoreNotConfirming` until somebody closes it or that server falls silent
-([hosting](../guide/hosting.md#promoting-the-standby)).
+would fail every read at each short pause of the store instead.
+
+Two cases last longer. The old primary of a PostgreSQL failover that waits for a synchronous standby goes on answering
+its master and confirms nothing. That master commits nothing either, and stays Ready with `StoreNotConfirming` until
+somebody closes it or that server falls silent ([hosting](../guide/hosting.md#promoting-the-standby)).
+
+The other is a path that goes on taking the bytes of a write for a server that no longer gets them, as something between
+the two can that acknowledges in its place. The time then counts from the last bytes the path took. Only the write that is
+under way can prolong it so, not the one after it, and it does for as long as its bytes last. On PostgreSQL, with times
+shortened so that 8 seconds are promised, a path that took 8 MiB at 1 MiB/s let the old value be read for 13.9 seconds. By
+calculation 8 MiB taken 8 KiB at a time, each piece just before the 5 seconds of an attempt are over, would last some 85
+minutes. The rule stays all the same: a large write over a slow path has to be able to end, and the master cannot tell the
+two apart.
 
 **Also decided on 14 November 2026:** a child's open has a finite, configurable
 timeout, 30 seconds by default; an empty child whose master stays unreachable fails

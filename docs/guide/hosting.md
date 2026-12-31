@@ -87,7 +87,8 @@ Without it anyone on the way can read your data, and nothing proves that the ser
 that session ends while the master lives, the master takes the lock again on a new session
 unless another master took the store meanwhile. Stop the old master before starting its
 replacement. Use a direct connection: a proxy that pools connections per transaction cannot
-keep the lock.
+keep the lock. And if something in between goes on taking data after PostgreSQL is gone, a master
+that was replaced can go on answering for longer than the times given below.
 
 When the master's process ends, its connection closes and the store is free almost at once.
 When its machine stops or the network path drops, PostgreSQL needs about 11 seconds to notice.
