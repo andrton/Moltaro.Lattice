@@ -33,7 +33,7 @@ namespace Moltaro.Lattice.Access;
 /// order of the index or its reverse, never in the order the values were given in. Values that the
 /// comparison of the field holds equal are one: <c>1</c> and <c>1L</c>, "Paid" and "PAID" in a field
 /// compared without case, <c>1.0m</c> and <c>1.00m</c>, the two zeros, every NaN. The number of
-/// values has no limit; a search counts them against
+/// values has no limit; a search by two or more different ones counts them against
 /// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/>.
 /// </para>
 /// <para>
