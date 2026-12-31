@@ -8,10 +8,11 @@ namespace Moltaro.Lattice;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The engine serializes calls, including enumeration, with one exception: it saves the
-/// base (<see cref="SaveBaseAsync"/> and <see cref="MoveBaseAsync"/>) and reads the journal
-/// for it (<see cref="ReadJournalAsync"/>), one of these calls at a time, while another call
-/// may be in progress. It supplies IDs from this store's history.
+/// Apart from a call it has given up (below), the engine serializes calls, including
+/// enumeration, with one exception: it saves the base (<see cref="SaveBaseAsync"/> and
+/// <see cref="MoveBaseAsync"/>) and reads the journal for it (<see cref="ReadJournalAsync"/>),
+/// one of these calls at a time, while another call may be in progress. It supplies IDs from
+/// this store's history.
 /// Compare IDs exactly. Borrow the inputs of a call only until its task ends.
 /// The engine alone interprets admission state, outcomes, effects and saved roots. Each
 /// commit checks the session's leadership number under a shared lock held through commit,
@@ -19,14 +20,21 @@ namespace Moltaro.Lattice;
 /// Access database control, generation state and receipts in that order.
 /// </para>
 /// <para>
-/// The engine waits for one of these calls at a time, and it can give one up. Once the token of a
-/// commit, a lookup, a removal of receipts or a confirmation of the leadership has fired, it may
-/// stop waiting and make its next call beside that one, or close the session. A call given up uses
-/// no connection but its own, which goes with the call. It changes nothing of the session, and its
-/// result counts for nothing, a success as little as a failure. What it was given stays as it is
-/// until its task ends, also past the close. Of these calls only a commit may outlast its token,
-/// because what it was given can still be on its way to the store. The others return as soon as
-/// their token fires, and let their connection go behind them.
+/// The engine waits for one call at a time, the calls for the base apart, and it can give one up.
+/// Once the token of a commit, a lookup, a removal of receipts or a confirmation of the leadership
+/// has fired, it may stop waiting and make its next call beside that one, or close the session. A
+/// call given up uses no connection but its own, which goes with the call. It changes nothing of
+/// the session, and its result counts for nothing, a success as little as a failure. What it was
+/// given stays as it is until its task ends, also past the close. Of these calls only a commit may
+/// outlast its token, because what it was given can still be on its way to the store. The others
+/// return as soon as their token fires, and let their connection go behind them. So a lookup sends
+/// a copy of the IDs it was given.
+/// </para>
+/// <para>
+/// The engine starts each call on a thread of the thread pool, though not each step of an
+/// enumeration, so a call that blocks its thread holds up nothing but itself. A call can therefore
+/// begin after it was given up. So each call looks at its token before it touches anything of the
+/// session: one whose token has fired by then sends nothing, notes nothing and takes no connection.
 /// </para>
 /// <para>
 /// A session goes on only on a store that holds everything it saw confirmed: every commit,
@@ -373,14 +381,14 @@ public interface ILatticePersistenceSession
     ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Releases leadership and all session resources before completing. On cancellation,
-    /// even at entry, discard the leadership connection immediately. Never return a live
-    /// leadership connection to a pool.
+    /// Releases leadership and every resource of the session before completing, except what a call
+    /// given up still uses. On cancellation, even at entry, discard the leadership connection
+    /// immediately. Never return a live leadership connection to a pool.
     /// </summary>
     /// <remarks>
-    /// Report a failed or cancelled release only once everything of the session is let go: the
-    /// engine does not call the session again. Do not wait for a call the engine has given up: let go
-    /// of what that call uses when it ends.
+    /// Report a failed or cancelled release only once everything of the session is let go except what
+    /// a call given up still uses: the engine does not call the session again. Do not wait for such a
+    /// call: let go of what it uses when it ends.
     /// </remarks>
     /// <exception cref="OperationCanceledException">Graceful release was cancelled.</exception>
     /// <exception cref="LatticeException">
