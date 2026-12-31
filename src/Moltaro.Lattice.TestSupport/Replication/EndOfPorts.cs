@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Xunit;
@@ -17,10 +18,9 @@ internal sealed class EndOfPorts : IDisposable
     // The ports a round begins with. An attempt that connects several times still ends among them.
     private const int Beginning = 16;
 
-    private const int Rounds = 5;
-
-    // How long a test waits for another socket to give up a port that the system has to remember.
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    // How long a test makes rounds, and waits for another socket to give up a port. Where these tests run alone it is longer
+    // than the two minutes for which no bind gets a port the system remembers: what ran before leaves such ports.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(Environment.GetEnvironmentVariable("LATTICE_PORTS_ALONE") == "1" ? 150 : 10);
 
     private readonly TcpListener _last;
 
@@ -38,7 +38,7 @@ internal sealed class EndOfPorts : IDisposable
     // The same for an attempt that connects to the listener, which ends the connection: the attempt gives that failure. With
     // remembered, it meets the other refusal of a connect.
     public Task PassAsync(EndingListener listener, Func<Task<Exception>> attempt, bool remembered = false) =>
-        remembered ? PassRememberedAsync(listener, attempt) : PassAsync(Last - 1, listener, attempt);
+        remembered ? PassRememberedAsync(listener, attempt) : PassAsync(Last - 1, () => ReachAsync(listener, attempt));
 
     public void Dispose() => _last.Dispose();
 
@@ -47,39 +47,49 @@ internal sealed class EndOfPorts : IDisposable
     // not remembered: for up to two minutes no bind would get it, and no test would come to the end by the way above.
     private static async Task PassRememberedAsync(EndingListener listener, Func<Task<Exception>> attempt)
     {
-        await using (var other = new EndingListener(LoopbackAddresses.Next()))
+        await using var other = new EndingListener(LoopbackAddresses.Next());
+        using var beforeLast = Take(Last - 1);
+        await PassAsync(Last - 3, () => ReachAsync(listener, attempt), async () =>
         {
             await RememberAsync(other, Last - 2);
-        }
-
-        await RememberAsync(listener, First);
-        using var beforeLast = Take(Last - 1);
-        await PassAsync(Last - 3, listener, attempt);
+            await RememberAsync(listener, First);
+        });
     }
 
-    private static Task PassAsync(int before, EndingListener listener, Func<Task<Exception>> attempt) => PassAsync(before, async () =>
+    private static async Task<int> ReachAsync(EndingListener listener, Func<Task<Exception>> attempt)
     {
         var failure = await attempt().WaitAsync(TestWait.Bound);
         Assert.False(SystemPort.IsRefused(failure), $"The system refused a port: {failure}");
         var port = listener.TakePort();
         Assert.True(port != 0, $"The attempt did not reach the listener: {failure}");
         return port;
-    });
+    }
 
     // Plain binds lead to the port given, then comes the one attempt, which gives the port it got. A port of the
     // beginning shows that the attempt passed the end, and that is enough; otherwise others asked meanwhile, and it is made
     // again. What stays possible: another caller between the two takes the refusal, and the attempt passes without one.
-    private static async Task PassAsync(int before, Func<Task<int>> attempt)
+    private static async Task PassAsync(int before, Func<Task<int>> attempt, Func<Task>? remember = null)
     {
-        for (var round = 0; round < Rounds; round++)
+        // An attempt that got a first port that was remembered met no refusal: the system had forgotten it meanwhile.
+        var least = remember is null ? First : First + 1;
+        var began = Stopwatch.GetTimestamp();
+        var rounds = 0;
+        do
         {
-            if (await OwnThread.Run(() => Lead(before)) && await attempt() is >= First and < First + Beginning)
+            rounds++;
+            if (remember is not null)
+            {
+                await remember();
+            }
+
+            if (await OwnThread.Run(() => Lead(before)) && await attempt() is var port && port >= least && port < First + Beginning)
             {
                 return;
             }
         }
+        while (Stopwatch.GetElapsedTime(began) < Patience);
 
-        Assert.Skip($"In {Rounds} rounds no attempt was the next after port {before} and got one of the first ports: others asked for ports meanwhile, or the ports of this system end elsewhere.");
+        Assert.Skip($"In {rounds} rounds no attempt was the next after port {before} and got one of the first ports: others asked for ports meanwhile or have one of these, or the ports of this system end elsewhere. {Holders()}");
     }
 
     // Whether a bind of one round got the port. Skips the test where the system has another range of ports.
@@ -111,7 +121,7 @@ internal sealed class EndOfPorts : IDisposable
         catch (SocketException taken)
         {
             listener.Dispose();
-            Assert.Skip($"The test cannot have port {port}, one of the last Windows gives out: {taken.Message}");
+            Assert.Skip($"The test cannot have port {port}, one of the last Windows gives out: {taken.Message} {Holders()}");
         }
 
         return listener;
@@ -130,9 +140,24 @@ internal sealed class EndOfPorts : IDisposable
             }
             catch (SocketException taken)
             {
-                Assert.SkipWhen(Stopwatch.GetElapsedTime(began) > Patience, $"The test cannot have port {port}, which the system has to remember: {taken.Message}");
+                if (Stopwatch.GetElapsedTime(began) > Patience)
+                {
+                    Assert.Skip($"The test cannot have port {port}, which the system has to remember: {taken.Message} {Holders()}");
+                }
+
                 await Task.Delay(TimeSpan.FromMilliseconds(50));
             }
         }
     }
+
+    // Who has a port of the end or the beginning on this machine, or had it and is remembered, this test included.
+    private static string Holders()
+    {
+        var tcp = IPGlobalProperties.GetIPGlobalProperties();
+        var connections = tcp.GetActiveTcpConnections().Where(connection => IsOfARound(connection.LocalEndPoint)).Select(connection => $"{connection.LocalEndPoint} to {connection.RemoteEndPoint} {connection.State}");
+        var listeners = tcp.GetActiveTcpListeners().Where(IsOfARound).Select(listener => $"{listener} listens");
+        return $"At these ports: {string.Join(", ", listeners.Concat(connections))}.";
+    }
+
+    private static bool IsOfARound(IPEndPoint end) => end.Port is (>= First and < First + Beginning) or (>= Last - 3 and <= Last);
 }
