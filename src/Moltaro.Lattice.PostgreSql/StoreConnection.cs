@@ -230,15 +230,12 @@ internal sealed class StoreConnection : IAsyncDisposable
         }
     }
 
-    // No statement of a batch returns a row: Npgsql could wait for itself for ever when the connection ends just before it
-    // reads one (docs/design/milestone-1-engine-contract.md, "How a failure of the store ends"). A row is refused each time,
-    // not only then. The reader stops at each statement that returns columns, as every one that carries data does. Npgsql
-    // reads the failures behind an error barrier without a word to the caller and cannot stop sending; the streams of the
-    // payload go on reporting meanwhile (ProgressStream).
+    // Every batch is read here, and no statement of one returns a row (docs/design/milestone-1-engine-contract.md, "How a failure
+    // of the store ends"). The reader stops at each statement that returns columns, as every one that carries data does.
     private static async Task ReadEachAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
     {
-        // Behind an error barrier: the registration of Npgsql on the token ends once it has read an error, although it reads on.
-        await using var ending = reportProgress is null ? default : token.Register(batch.Cancel);
+        // For a call that fails before the end: the disposal of the reader then reads what is left, without the token.
+        await using var ending = token.Register(batch.Cancel);
         await using var reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false);
         do
         {
