@@ -176,13 +176,14 @@ public sealed class LatticeDatabaseOptions
     /// <remarks>
     /// An attempt ends once this long passes without progress. Only a large commit or save of the base
     /// reports progress, while the store keeps taking it, and may take longer in all; the provider's
-    /// documentation says from which size. Ending a call can take the provider longer; its
-    /// documentation says how long.
-    /// A commit that times out ends as the provider reports it. When the provider is certain that
-    /// nothing committed, the write reports <see cref="LatticeErrorEnum.Unavailable"/> and the master
-    /// stays Ready. When the commit may have committed, or the master lost its connection to the
-    /// store, the master waits for the store within <see cref="PersistenceRecoveryTimeout"/> before
-    /// it reports the outcome. The master sets this deadline independently of caller cancellation.
+    /// documentation says from which size. The master does not wait longer for a commit whose call to the
+    /// store has not returned by then; what the commit was sent from stays in memory until it returns. A
+    /// save of the base can take the provider longer to end; its documentation says how long.
+    /// When the provider is certain that nothing committed, the write reports
+    /// <see cref="LatticeErrorEnum.Unavailable"/> and the master stays Ready. When the commit may have
+    /// committed, as one that timed out, or the master lost its connection to the store, the master
+    /// waits for the store within <see cref="PersistenceRecoveryTimeout"/> before it reports the
+    /// outcome. The master sets this deadline independently of caller cancellation.
     /// For status lookup it includes queue time and expiry of the deadline gives
     /// <see cref="LatticeOperationStateEnum.Unknown"/>.
     /// <see cref="Validate"/> requires a positive value of at most one day.
@@ -202,6 +203,13 @@ public sealed class LatticeDatabaseOptions
     /// taken the store in the meantime. A commit whose outcome it did not know is then settled by
     /// its operation ID: a commit that reached the store is published, one that did not is sent
     /// again. When the store comes back in time, the waiting writes complete as usual, only later.
+    /// </para>
+    /// <para>
+    /// The wait begins when the first attempt that failed ends: when the connection fails, or
+    /// <see cref="PersistenceAttemptTimeout"/> after the last progress of a call that does not return. So a
+    /// write has its outcome within about 35 seconds by default, or 40 when the master sent it again just
+    /// before the wait ended. A master that cannot reach its store answers reads until then, also when
+    /// another master has taken the store meanwhile, and its answers can be old.
     /// </para>
     /// <para>
     /// One deadline bounds one wait, and a failed attempt does not extend it: once it has passed the
@@ -239,8 +247,8 @@ public sealed class LatticeDatabaseOptions
     /// </para>
     /// <para>
     /// A child waits for the answer of its master no longer than its own <see cref="SlowPeerTimeout"/>.
-    /// Give that more time than this wait and <see cref="PersistenceAttemptTimeout"/> together, 35 seconds
-    /// by default, if a child is to pass on the answer of its master instead of disconnecting.
+    /// Give that more time than the 40 seconds the master can take by default, for example 45 seconds, if a
+    /// child is to pass on the answer of its master instead of disconnecting.
     /// </para>
     /// <para>
     /// Raise it to ride out longer interruptions of the store, such as a failover of PostgreSQL,
@@ -263,7 +271,8 @@ public sealed class LatticeDatabaseOptions
     /// interval and then waits for its store as <see cref="PersistenceRecoveryTimeout"/> says. While
     /// the store answers and does not confirm, the master asks it again at each interval. A
     /// master that another master replaced becomes <see cref="LatticeDatabaseStateEnum.Faulted"/>
-    /// and stops answering, even while nobody writes to it. No master ever commits a write after
+    /// and stops answering, even while nobody writes to it: at the next check if it reaches the store,
+    /// and by default within 40 seconds if it does not. No master ever commits a write after
     /// another master took its store, whatever this interval.
     /// </para>
     /// <para>

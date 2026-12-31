@@ -1532,12 +1532,23 @@ Durable master takes the leadership of its store when it opens and holds it whil
 open; a second master that opens the same store is refused at once and takes nothing
 over. When the master closes or its process dies, the store is free for another. A
 master that lost its leadership while still running commits nothing more to the store.
+It can go on answering reads for a bounded time (amended below).
 This is exclusion, not election: the engine still appoints no master, promotes no child
 and moves no leadership, and it adds no service of its own. Which process is started as
 the master, and where, stays the environment's choice. The mechanism — a session lock in
 PostgreSQL, a leadership number checked by every transaction that changes the store —
 and its starting interval are in the
 [milestone contract](../design/milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary).
+
+**Amended on 31 December 2026: how long a replaced master can answer.** A master that cannot reach its store
+does not know whether another one has taken it, and it goes on answering reads, so its answers can be old. With the
+default times it is Faulted and answers nothing any more at most 35 seconds after the last progress of a write, or 40
+when it sent that write again just before the end; a master that nobody writes to is after 40. That holds whatever
+the driver does with the call that hangs. A master that stopped reading at the first silence would fail every read at
+each short pause of the store instead. One case has no such bound: the old primary of a PostgreSQL failover that
+waits for a synchronous standby still answers its master and confirms nothing. That master commits nothing either, and
+stays Ready with `StoreNotConfirming` until somebody closes it
+([hosting](../guide/hosting.md#promoting-the-standby)).
 
 **Also decided on 14 November 2026:** a child's open has a finite, configurable
 timeout, 30 seconds by default; an empty child whose master stays unreachable fails

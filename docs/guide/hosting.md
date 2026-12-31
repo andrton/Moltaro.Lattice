@@ -73,14 +73,15 @@ driver's reason is in its `InnerException`. When the server's certificate comes 
 certificate authority the machine does not trust, name that authority's certificate with
 `Root Certificate=<file>`.
 
-One fault of encrypted connections is known: if the connection stalls while the master sends a
-large change, the call to the store may never end. You notice it by writes that do not return for
-minutes, while `GetLocalStatus()` can still say `Ready` without a reason. Closing the master does
-not end either. End its process before you start a master again, here or elsewhere: until then it can
-go on answering reads with old data. If the open says that another master owns the store, try again.
-Then look up by operation ID the writes that had not returned
-([when the reply is lost](writes-and-outcomes.md#when-the-reply-is-lost)). Keep the encryption on all the same. Without it anyone on the way can read your data, and
-nothing proves that the server is yours.
+One fault of encrypted connections is known: if the connection stalls while the master sends much
+data, the driver may not let go of it for a long time, or never. Your writes do not wait for that. They
+end in time, as described under "When storage fails" below; only the memory of the write that stalled
+stays in use until the driver lets go, on Linux for about 16 minutes. But an open, a close and a background save
+of the base still wait for the driver. If a close or an open has not ended minutes after its time, end the process
+and open the store again; if the open says that another master owns the store, try again. No confirmed write is
+lost. Look up by operation ID the writes that had not returned
+([when the reply is lost](writes-and-outcomes.md#when-the-reply-is-lost)). Keep the encryption on all the same.
+Without it anyone on the way can read your data, and nothing proves that the server is yours.
 
 **One master per store.** Leadership is a lock held by the master's PostgreSQL session. If
 that session ends while the master lives, the master takes the lock again on a new session
@@ -92,6 +93,11 @@ When the master's process ends, its connection closes and the store is free almo
 When its machine stops or the network path drops, PostgreSQL needs about 11 seconds to notice.
 Until then a replacement's open fails with `Unavailable`, saying that another master owns the
 store: try again.
+
+If only the network path of the old master dropped and it still runs, it does not know that another
+master has taken the store. It goes on answering reads for a while, and its answers can then be old. By
+default it becomes Faulted and stops answering after about 35 seconds, or 40 if nobody writes to it or if it
+sent a write again just before. If your application must not serve such reads, stop the old master first.
 
 **The connection needs no tuning.** Leave `Command Timeout` and PostgreSQL's own timeouts, such
 as `statement_timeout`, out of the connection string. The provider sets what it needs on its
@@ -134,11 +140,13 @@ name the values of a row, into the message itself.
 If the server cannot be reached, or the connection ends while a commit is under way, the
 writes wait and reads go on from what was already published. The master connects again,
 checks whether the commit arrived, and then completes each waiting write once. It waits for
-the server at most `PersistenceRecoveryTimeout`, 30 seconds by default, counted from the first
-failure; a large write it began to send again in that time may take longer, while PostgreSQL
-keeps taking it. A longer wait rides out longer outages, and callers wait longer before they
-learn of one. A write repeated with its operation ID (`repeatOf`), or forwarded by a child, waits
-for the server in the same way before it checks its operation ID.
+the server at most `PersistenceRecoveryTimeout`, 30 seconds by default. That wait begins when the
+connection fails. On a network gone silent it begins five seconds (`PersistenceAttemptTimeout`)
+after the commit last made progress. So a commit has its outcome within about 35 seconds by default,
+or 40 if the master sent it again just before that wait ended; a large one sent again may take
+longer, while PostgreSQL keeps taking it. A longer wait rides out longer outages, and callers wait
+longer before they learn of one. A write repeated with its operation ID (`repeatOf`), or forwarded by
+a child, waits for the server in the same way before it checks its operation ID.
 
 If the server is still unreachable when that wait ends, a write that may have committed gets
 `IndeterminateOutcome`, every other waiting write gets `Unavailable`, and the master becomes
@@ -156,7 +164,8 @@ Do it within `OperationRetention`, 15 minutes after the write by default: later 
 executed: submit it again as a new write, unless it was
 [itself a repeat or its ID was repeated elsewhere](writes-and-outcomes.md#when-a-write-is-unavailable).
 You need not close a faulted master first for another one to open the store: it releases the
-store once its calls to PostgreSQL in progress, a background save of the base among them, end.
+store once a background save of the base in progress has ended. A connection that the network cut is
+released by PostgreSQL itself, when it notices ([connection settings](#connection-settings)).
 
 **Leadership is checked.** Every `LeadershipCheckInterval`, five seconds by default, the master
 checks that it still holds its store, even when nobody writes. If its PostgreSQL session was
@@ -238,12 +247,13 @@ there. If you must know the outcome of every write over a longer absence, open t
 `OperationRetention` beforehand, up to one day.
 
 **A write through a child.** A child waits for the answer to its write for its own `SlowPeerTimeout`, 30
-seconds by default, which is less than the 35 seconds its master can take. So while the standby is away, the
-child can give up first: the caller gets `IndeterminateOutcome`, and the child disconnects. It connects again by
-itself, serves reads all the time and does not load the database again, but it has lost
+seconds by default, which is less than the 35 seconds its master can take, or 40 if it sent the write again just
+before its own wait ended. So while the standby is away, the child can give up first: the caller gets
+`IndeterminateOutcome`, and the child disconnects. It connects again by itself, serves reads all the time and
+does not load the database again, but it has lost
 [its advisory locks](advisory-locks.md#while-postgresql-does-not-confirm). To have it wait for the answer
-of its master, give the child a `SlowPeerTimeout` longer than the master's `PersistenceAttemptTimeout` and
-`PersistenceRecoveryTimeout` together, for example 40 seconds. The cost is that it notices a stalled write that
+of its master, give the child a longer `SlowPeerTimeout`: 45 seconds with the default times of the master, and
+more by as much as you raise its `PersistenceRecoveryTimeout`. The cost is that it notices a stalled write that
 much later.
 
 ### Promoting the standby
@@ -313,7 +323,7 @@ as PostgreSQL keeps taking its data or finishing parts of it; that holds for a s
 too. Increase the timeout when your network or disk cannot take 2 MiB in that time, about
 3.4 Mbit/s with the default; the cost is that a failure is noticed later. The lookup of an outcome
 has one deadline of that length, its wait included, and returns `Unknown` when it cannot finish in
-time. On a network that has gone silent, ending a call takes longer
+time. On a network that has gone silent, an open, a close and a save of the base take longer to end
 ([connection settings](#connection-settings)).
 
 **Known limit: a very slow network.** This concerns you if your network to PostgreSQL is slower than
@@ -341,13 +351,13 @@ helps here too.
 What you may change in the connection string of the provider, and what you may not. The defaults
 are safe, and most applications change nothing here.
 
-**When the network goes silent.** Callers can then wait longer than the timeouts above: ending a
-call can take up to twice the connection string's `Timeout` more, 30 seconds with its default of
-15, plus the lookup of the host name. That holds for an open, a close and a save of the base too.
-The lookup depends on the resolver of your system, so use one that is reliable.
+**When the network goes silent.** Writes and reads keep the times above. An open, a close and a save of
+the base can take longer: up to twice the connection string's `Timeout` more, 30 seconds with its
+default of 15, plus the lookup of the host name. That lookup depends on the resolver of your system, so
+use one that is reliable. Over an encrypted connection that stalled while much data was on its way they
+may [not end at all](#keeping-data-in-postgresql).
 
-- If your callers need an answer sooner, set `Timeout=5` for a connection string that names one
-  server. One that names several needs `Timeout=3`, so that the master
+- A connection string that names several servers needs `Timeout=3`, so that the master
   [finds the promoted standby](#promoting-the-standby). A server that needs longer than that
   to accept a connection can then not be opened.
 - If you do not use GSS (Kerberos) encryption, `GssEncryptionMode=Disable` halves the extra time.
