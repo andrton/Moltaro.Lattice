@@ -100,6 +100,21 @@ internal sealed class StalledMaster : IAsyncDisposable
         }
     }
 
+    // The next question of the master, whether it still leads, does not return. Once it does, its answer is the one given. The
+    // questions behind it find the store as it was set before.
+    public StuckCall HoldNextQuestion(string name = "the question whether the master leads", bool ignoresToken = true, bool leads = true)
+    {
+        var call = Stuck(name, ignoresToken);
+        var behind = Provider.Confirming;
+        Provider.Confirming = async cancellationToken =>
+        {
+            Provider.Confirming = behind;
+            await call.HoldAsync(cancellationToken);
+            return leads;
+        };
+        return call;
+    }
+
     // The write waits for its commit, which does not return and has just been given up.
     public async Task GiveUpAsync(StuckCall commit)
     {

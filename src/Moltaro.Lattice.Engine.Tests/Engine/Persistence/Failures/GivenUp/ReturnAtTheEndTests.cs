@@ -93,12 +93,7 @@ public sealed class ReturnAtTheEndTests
         await stalled.PausesAsync();
 
         // Asked one step before the end of the window, so its own attempt does not end first.
-        var question = stalled.Stuck("the last question of the window", ignoresToken: false);
-        stalled.Provider.Confirming = async cancellationToken =>
-        {
-            await question.HoldAsync(cancellationToken);
-            return true;
-        };
+        var question = stalled.HoldNextQuestion("the last question of the window", ignoresToken: false);
         stalled.Move(Recovery - Step);
         await question.BegunAsync();
         await EndAsync(stalled, question, moment, Step, others: 1);

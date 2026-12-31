@@ -18,13 +18,8 @@ public sealed class IdleMasterTests
         Assert.Equal(TimeSpan.FromSeconds(40), Interval + Attempt + Recovery);
 
         // The store falls silent just after the master had it, the worst moment of the interval.
-        var question = stalled.Stuck("the check of the leadership", ignoresToken: neverReturns);
-        stalled.Provider.Confirming = async cancellationToken =>
-        {
-            stalled.TakeStoreAway();
-            await question.HoldAsync(cancellationToken);
-            return true;
-        };
+        stalled.TakeStoreAway();
+        var question = stalled.HoldNextQuestion("the check of the leadership", ignoresToken: neverReturns);
         stalled.Move(Interval);
         await question.BegunAsync();
 
@@ -55,13 +50,7 @@ public sealed class IdleMasterTests
     public async Task A_check_of_the_leadership_that_never_returns_is_given_up_and_the_write_that_waited_behind_it_commits()
     {
         await using var stalled = await OpenAsync(checks: true);
-        var question = stalled.Stuck("the check of the leadership");
-        stalled.Provider.Confirming = async cancellationToken =>
-        {
-            stalled.ReturnStore();
-            await question.HoldAsync(cancellationToken);
-            return true;
-        };
+        var question = stalled.HoldNextQuestion("the check of the leadership");
         stalled.Move(Interval);
         await question.BegunAsync();
         var write = stalled.Insert(1);

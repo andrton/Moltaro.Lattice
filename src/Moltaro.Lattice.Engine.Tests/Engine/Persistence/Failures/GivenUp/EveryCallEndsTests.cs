@@ -82,14 +82,8 @@ public sealed class EveryCallEndsTests
     public async Task A_question_of_a_recovery_that_does_not_return_is_asked_again_and_the_group_is_published(bool ignoresToken)
     {
         await using var stalled = await OpenAsync();
-        var question = stalled.Stuck("the question whether the master leads", ignoresToken);
+        var question = stalled.HoldNextQuestion(ignoresToken: ignoresToken);
         stalled.LoseNextAnswer();
-        stalled.Provider.Confirming = async cancellationToken =>
-        {
-            stalled.ReturnStore();
-            await question.HoldAsync(cancellationToken);
-            return true;
-        };
         var write = stalled.Insert(1);
         await question.BegunAsync();
 

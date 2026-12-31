@@ -82,12 +82,7 @@ public sealed class UnreachableStoreTests
         await stalled.AskedAsync(0, "once the commit was given up");
         await stalled.PausesAsync();
 
-        var question = stalled.Stuck("the last question of the window");
-        stalled.Provider.Confirming = async cancellationToken =>
-        {
-            await question.HoldAsync(cancellationToken);
-            return true;
-        };
+        var question = stalled.HoldNextQuestion("the last question of the window");
         stalled.Move(Recovery - Step);
         await question.BegunAsync();
         stalled.Move(Step);

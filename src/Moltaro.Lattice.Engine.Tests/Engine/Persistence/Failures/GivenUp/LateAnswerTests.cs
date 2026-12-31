@@ -113,14 +113,8 @@ public sealed class LateAnswerTests
     public async Task The_late_answer_of_a_question_whether_the_master_leads_changes_nothing(bool leads)
     {
         await using var stalled = await OpenAsync();
-        var question = stalled.Stuck("the question whether the master leads");
+        var question = stalled.HoldNextQuestion(leads: leads);
         stalled.LoseNextAnswer();
-        stalled.Provider.Confirming = async cancellationToken =>
-        {
-            stalled.ReturnStore();
-            await question.HoldAsync(cancellationToken);
-            return leads;
-        };
         var write = stalled.Insert(1);
         await question.BegunAsync();
         var arms = stalled.Clock.ArmCount;

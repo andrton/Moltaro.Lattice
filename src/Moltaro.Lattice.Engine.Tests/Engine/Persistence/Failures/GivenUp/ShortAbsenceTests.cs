@@ -47,13 +47,8 @@ public sealed class ShortAbsenceTests
         await using var stalled = await OpenAsync(checks: true);
         for (var absence = 1; absence <= Absences; absence++)
         {
-            var question = stalled.Stuck("the check of the leadership");
-            stalled.Provider.Confirming = async cancellationToken =>
-            {
-                stalled.TakeStoreAway();
-                await question.HoldAsync(cancellationToken);
-                return true;
-            };
+            stalled.TakeStoreAway();
+            var question = stalled.HoldNextQuestion("the check of the leadership");
             var asked = stalled.Asked;
             stalled.Move(Interval);
             await question.BegunAsync();
