@@ -15,11 +15,9 @@ public sealed class CallNeverMadeTests
     [Fact]
     public async Task A_commit_whose_attempt_ends_before_its_call_has_begun_is_never_made_and_its_group_is_sent_again_and_published_once()
     {
-        using var held = new HeldEngineCallback();
-        Action? next = null;
-        await using var stalled = await OpenAsync(beforeStoreCall: () => Interlocked.Exchange(ref next, null)?.Invoke());
+        await using var stalled = await OpenAsync();
         await stalled.Insert(1).WaitAsync(Bound);
-        Volatile.Write(ref next, held.Hold);
+        var held = stalled.HoldNextCallBeforeItBegins();
         var write = stalled.Insert(2, data: Data);
         await held.ReachedAsync(write);
         var charged = stalled.Master.Budget.Charged;

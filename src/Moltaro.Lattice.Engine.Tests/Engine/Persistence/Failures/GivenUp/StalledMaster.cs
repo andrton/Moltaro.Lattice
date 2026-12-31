@@ -17,6 +17,8 @@ internal sealed class StalledMaster : IAsyncDisposable
     public static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
 
     private readonly List<StuckCall> _calls = [];
+    private readonly List<HeldEngineCallback> _notBegun = [];
+    private Action? _beforeNextCall;
     private EngineDatabase? _master;
     private int _asked;
 
@@ -39,9 +41,15 @@ internal sealed class StalledMaster : IAsyncDisposable
     {
         var stalled = new StalledMaster(provider ?? new ControlledProvider());
         stalled._master = await DurableMaster.OpenAsync(stalled.Provider, stalled.Clock, stalled.Ids.Add, attempt: Attempt,
-            leadership: stalled.Clock, recovery: Recovery, interval: checks ? interval ?? Interval : TimeSpan.FromDays(1), beforeStoreCall: beforeStoreCall);
+            leadership: stalled.Clock, recovery: Recovery, interval: checks ? interval ?? Interval : TimeSpan.FromDays(1), beforeStoreCall: BeforeCall);
         await stalled.WaitsAsync();
         return stalled;
+
+        void BeforeCall()
+        {
+            beforeStoreCall?.Invoke();
+            Interlocked.Exchange(ref stalled._beforeNextCall, null)?.Invoke();
+        }
     }
 
     // Until nothing uses the store and the master waits for its next check, rotation and retirement. The timers of a window, an
@@ -142,6 +150,16 @@ internal sealed class StalledMaster : IAsyncDisposable
             return call.HoldAsync(cancellationToken);
         };
         return call;
+    }
+
+    // The next call has no thread until the test gives it one. If its attempt ends before, it is never made: the provider never
+    // sees it, and the connection of the session stays as it is. Closing this lets it go on.
+    public HeldEngineCallback HoldNextCallBeforeItBegins()
+    {
+        var held = new HeldEngineCallback();
+        _notBegun.Add(held);
+        Volatile.Write(ref _beforeNextCall, held.Hold);
+        return held;
     }
 
     // The write waits for its commit, which does not return and has just been given up.
@@ -300,6 +318,11 @@ internal sealed class StalledMaster : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        foreach (var held in _notBegun)
+        {
+            held.Release();
+        }
+
         foreach (var call in _calls)
         {
             call.Return();

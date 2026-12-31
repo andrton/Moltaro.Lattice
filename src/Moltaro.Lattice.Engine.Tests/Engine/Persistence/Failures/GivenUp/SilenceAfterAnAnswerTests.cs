@@ -197,7 +197,7 @@ public sealed class SilenceAfterAnAnswerTests
         await stalled.FaultsAsync("an attempt and a recovery wait after its check");
     }
 
-    // A lookup without an answer, and behind it a commit that the store rolls back. That is a word of the store, so the silence
+    // A lookup that was never made, and behind it a commit that the store rolls back. That is a word of the store, so the silence
     // begins anew with the check behind both.
     [Fact]
     public async Task A_definite_rejection_is_a_word_of_the_store()
@@ -205,7 +205,7 @@ public sealed class SilenceAfterAnAnswerTests
         await using var stalled = await OpenAsync(checks: true);
         await stalled.ResultAsync(stalled.Insert(1));
         stalled.Move(Step);
-        var (commit, write) = await SendBehindASilentLookupAsync(stalled);
+        var (commit, write) = await SendBehindALookupNeverMadeAsync(stalled);
         await UntilATurnIsWaitedForAsync(stalled);
 
         await RefuseAsync(commit);
@@ -216,14 +216,14 @@ public sealed class SilenceAfterAnAnswerTests
         await stalled.FaultsAsync("an attempt and a recovery wait after the rejection");
     }
 
-    // A lookup without an answer, and behind it a commit that makes progress for longer than a recovery wait and then loses its
+    // A lookup that was never made, and behind it a commit that makes progress for longer than a recovery wait and then loses its
     // connection. The progress ended the silence of the lookup, so the store is asked again, and it is there.
     [Fact]
     public async Task A_master_whose_commit_made_progress_for_long_and_then_lost_its_connection_asks_its_store_again_and_goes_on()
     {
         await using var stalled = await OpenAsync();
         await stalled.ResultAsync(stalled.Insert(1));
-        var (commit, write) = await SendBehindASilentLookupAsync(stalled);
+        var (commit, write) = await SendBehindALookupNeverMadeAsync(stalled);
         MakeProgressBeyondARecoveryWait(stalled);
         var confirmations = stalled.Provider.Confirmations;
 
@@ -241,7 +241,7 @@ public sealed class SilenceAfterAnAnswerTests
         await using var stalled = await OpenAsync();
         Assert.Equal(TimeSpan.FromSeconds(35), Attempt + Recovery);
         await stalled.ResultAsync(stalled.Insert(1));
-        var (_, write) = await SendBehindASilentLookupAsync(stalled);
+        var (_, write) = await SendBehindALookupNeverMadeAsync(stalled);
         MakeProgressBeyondARecoveryWait(stalled);
 
         // The timer of the attempt falls due and arms itself for what the last report has left it.
@@ -257,14 +257,15 @@ public sealed class SilenceAfterAnAnswerTests
         stalled.ExpectOneCallAtATime();
     }
 
-    // The attempt of a lookup has just ended, and the commit of the write that waited behind it is out. Every question of the
-    // master is silent.
-    private static async Task<(StuckCall Commit, Task<LatticeWriteResult> Write)> SendBehindASilentLookupAsync(StalledMaster stalled)
+    // The attempt of a lookup has just ended before the lookup had a thread, and the commit of the write that waited behind it
+    // is out. A lookup that was made would have taken its connection with it, and no commit goes out without one
+    // (ILatticePersistenceSession). Every question of the master is silent.
+    private static async Task<(StuckCall Commit, Task<LatticeWriteResult> Write)> SendBehindALookupNeverMadeAsync(StalledMaster stalled)
     {
-        var lookup = stalled.HoldNextLookup("the lookup of the status", ignoresToken: false);
+        var lookup = stalled.HoldNextCallBeforeItBegins();
         stalled.SilenceStore();
         var asking = stalled.Master.GetOperationStatusAsync(stalled.Ids[0]).AsTask();
-        await lookup.BegunAsync();
+        await lookup.ReachedAsync(asking);
         var commit = stalled.HoldNextCommit(arrived: false);
         var write = stalled.Insert(2);
         await UntilATurnIsWaitedForAsync(stalled);
