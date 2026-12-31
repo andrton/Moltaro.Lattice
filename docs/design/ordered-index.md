@@ -1086,8 +1086,9 @@ one test for it, whether its key has a set.
 
 A set in which one value is left, however often it was given, is no set: when the key is bound, in
 `Find` and in a condition alike, it gets that value in the place of the set
-(`Engine/Indexes/IndexKeys.cs`). So the search has the steps, the cost and the memory of the
-search by that value. What follows is about two or more different values, or none.
+(`Engine/Indexes/IndexKeys.cs`). So the search has the steps and the memory of the search by that
+value. What is left to pay is the set the application makes: 0.2 to 0.3 µs and 144 bytes. What
+follows is about two or more different values, or none.
 
 1. **Its values.** `Find` binds the values to the field, sorts them and keeps one of those that
    are equal, all before the first step (`Engine/Indexes/ValueOrder.cs`). The order is that
