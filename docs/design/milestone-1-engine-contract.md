@@ -2658,10 +2658,11 @@ write.
   next. Once it has lasted `PersistenceRecoveryTimeout` the master becomes Faulted, and who still waits is told
   as at the deadline. A word of the store is the answer to a call under the turn that is still waited for: a
   success, a definite rejection, or the answer to a confirmation of the leadership that the store does not
-  confirm. A report of progress is none, since what it reports can still be in a buffer; it prolongs the
-  attempt of its commit and nothing else. A time in which nothing was asked does not count: the silence ends
-  when the turn falls free, and the next call, the check of the leadership at the latest, has a whole attempt
-  and the whole time after it.
+  confirm. A report of progress before the end of its attempt ends the silence as a word does: otherwise a large
+  commit behind a lookup without an answer, which goes on for longer than this time and then loses its
+  connection, would end the master without one more question. A time in which nothing was asked does not count:
+  the silence ends when the turn falls free, and the next call, the check of the leadership at the latest, has a
+  whole attempt and the whole time after it.
 - The attempt of a call to the store ends once `PersistenceAttemptTimeout` passes without progress,
   which the provider reports for each stretch of a large commit or save it sent and each
   statement of it that the store completed. What then becomes of the call is said below (A call that
@@ -3001,7 +3002,7 @@ so that a test can move one and leave the other.
 | The turn of the store | `PersistenceRecoveryTimeout` and twice `PersistenceAttemptTimeout`; operation clock | when the group, or the lookup before it, comes to wait | at each handover of the turn and each progress of its holder |
 | The attempt of one call to the store: a send, a lookup or a removal of receipts, a confirmation of the leadership | `PersistenceAttemptTimeout`; operation clock | with the call | at each progress of that call, which only a large send reports before its end |
 | The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt that failed, whether its call has returned or not | after each window in which the store answered and did not confirm, for a group whose callers were told |
-| The silence of the store | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt without a word of the store | after each word of the store, and when the turn falls free |
+| The silence of the store | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt without a word of the store | after each word of the store and each progress of a send, and when the turn falls free |
 | The return of a call whose attempt has ended | none for a send, which is given up at once; for any other `PersistenceAttemptTimeout` once more, which our provider does not need; operation clock | at the end of the attempt | never |
 | All of these for a store that is silent, up to `Faulted` | `PersistenceAttemptTimeout` and `PersistenceRecoveryTimeout`, 35 s by default, and up to 2 s more after an answer that the store does not confirm. For a master that nobody writes to, one `LeadershipCheckInterval` more than the 35 s, 40 s in all. One `PersistenceAttemptTimeout` more with a provider that does not return at its token | with the last word of the store or the last progress of a write | never |
 | The loan of a commit that was given up | none of the engine; until the provider returns | at the end of the attempt | never |
