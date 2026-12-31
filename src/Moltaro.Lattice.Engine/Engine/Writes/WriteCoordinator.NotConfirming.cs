@@ -1,4 +1,4 @@
-using Moltaro.Lattice.Storage;
+using Moltaro.Lattice.Engine.Writes.Calls;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
@@ -37,8 +37,7 @@ internal sealed partial class WriteCoordinator
     // nothing else of this master is sent before: a group in the store is published in its place, one that is not is given
     // back, and it is never sent again. What is prepared behind it is prepared on the published state, waits for the turn
     // and is refused at the end of each window.
-    private async ValueTask SettleAsync(DurableStore store, UnsettledGroupException unsettled, long lastRoot,
-        ReadOnlyMemory<LatticePersistenceDecision> decisions)
+    private async ValueTask SettleAsync(DurableStore store, UnsettledGroupException unsettled, long lastRoot, LentDecisions decisions)
     {
         ToldGroup told;
         lock (_writes)
@@ -67,7 +66,7 @@ internal sealed partial class WriteCoordinator
                 }
                 else if (holds == true)
                 {
-                    wake = PublishConfirmed(store, lastRoot, decisions.Span, ref hold);
+                    wake = PublishConfirmed(store, lastRoot, decisions, ref hold);
                     StartReadyAndCommit(ref hold);
                 }
                 else
