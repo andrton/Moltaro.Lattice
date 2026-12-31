@@ -2905,8 +2905,8 @@ provider cancels the batch itself when the token fires: a refused call that make
 ends as any other does. An ordinary group or save has one synchronization at its end. It reports no
 progress, and the driver gives the provider its refusal only at that end. So on a path that does
 not carry one of up to 2 MiB within `PersistenceAttemptTimeout` its outcome is unknown, refused
-or not, unless the driver still reads the refusal while its cancel request is out (below). The group can
-still commit late, when the system had taken all of it from the driver. Otherwise
+or not: a refusal that comes later is not heard (below). The group can still commit late, when the system
+had taken all of it from the driver. Otherwise
 it is sent again, and the master is Faulted when the recovery ends.
 
 The end of an answer is a message of its own, a few bytes, and the driver reads it without the token
@@ -2941,6 +2941,20 @@ Prefer, after the lookup of the host name. Whoever ends the connection meanwhile
 TLS the driver then says goodbye before it closes the socket, and behind a send that stalled that message
 waits until the system gives the socket up. With a silent network that took about 16 minutes on Linux; with
 a server process that had stopped it had not happened after 20.
+
+While that request is out the driver reads on, but not past the next statement that returns a column: it stops
+there, and leaving the statement waits for the callback (`NpgsqlDataReader.NextResult`). Once the request has its
+answer, the read is cancelled, since `CancellationTimeout` is -1, and the driver hears only what is in its buffer by
+then. It reports an error at the message that ends the answer, which PostgreSQL sends apart from the error. So a
+refusal that comes after the token counts only when it is that of the statement the driver is reading and its end
+comes while the request is out. In a large group that is the next answer to come, since each statement is answered
+by itself. An ordinary group is answered as a whole, and the driver stops at the check of the leadership, the first
+that returns a column: the refusal of a later one is not heard, unless its end happened to come in one piece with
+it. A lookup then settles the group, which is sent once more when the store does not hold it. When the receipts
+cannot be read before the recovery ends, as behind a long `VACUUM FULL`, the write ends with
+`IndeterminateOutcome` and the master is Faulted, although the server is healthy. Read in the source of Npgsql
+10.0.3 (`NpgsqlConnector.PerformUserCancellationUnsynchronized`, `NpgsqlReadBuffer.EnsureLong`) and of PostgreSQL 18
+(`send_message_to_frontend` in `elog.c`).
 
 So the provider lets no caller wait for the driver where it can. The driver gets a token of its own for each
 command; the provider returns when the token of the call fires, cancels the driver on another thread, and ends
