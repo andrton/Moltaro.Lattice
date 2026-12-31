@@ -7,7 +7,9 @@ internal sealed class StuckCall(string name, bool ignoresToken, BlockedThreadEnu
 {
     private readonly TaskCompletionSource<CancellationToken> _begun = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _blocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // What waits for the end goes on inside Return and Fail, on the thread that ends the call (StalledMaster.RefuseAsync).
+    private readonly TaskCompletionSource _ended = new();
 
     public bool HasBegun => _begun.Task.IsCompleted;
 

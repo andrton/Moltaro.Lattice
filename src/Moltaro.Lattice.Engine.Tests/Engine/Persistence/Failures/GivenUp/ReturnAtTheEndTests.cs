@@ -75,6 +75,63 @@ public sealed class ReturnAtTheEndTests
         await stalled.ExpectAfterReopenAsync(stalled.Ids[0], key: 1, committed: succeeds);
     }
 
+    // The store rolled the commit back. That is the outcome of the write when the engine has heard it before it ends the
+    // window. A caller that was told before that the outcome is unknown has only that one. The master has ended either way.
+    [Theory]
+    [InlineData(MomentEnum.Before)]
+    [InlineData(MomentEnum.At)]
+    [InlineData(MomentEnum.After)]
+    public async Task A_rejection_that_comes_around_the_end_of_the_window_leaves_one_outcome_a_Faulted_master_and_nothing_in_the_store(MomentEnum moment)
+    {
+        await using var stalled = await OpenAsync();
+        var (commit, write) = await GiveUpWhileAwayAsync(stalled);
+        switch (moment)
+        {
+            case MomentEnum.Before:
+                stalled.Move(Recovery - Late);
+                await RefuseAsync(commit);
+                stalled.Move(Late);
+                await FailureAsync(write, LatticeErrorEnum.Unavailable, stalled.Ids[0]);
+                break;
+
+            case MomentEnum.At:
+                stalled.Move(Recovery - Late);
+                await TogetherAsync(() => Refuse(commit), () => stalled.Move(Late));
+                var told = Assert.IsType<LatticeException>(await Eventually.EndsAsync(write)).Error;
+                Assert.True(told is LatticeErrorEnum.Unavailable or LatticeErrorEnum.IndeterminateOutcome, $"The write was told {told}.");
+                break;
+
+            default:
+                stalled.Move(Recovery);
+                await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[0]);
+                await RefuseAsync(commit);
+                await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[0]);
+                break;
+        }
+
+        await ExpectRefusedAsync(stalled);
+    }
+
+    // The window has no time left, and the engine still waits for the last question, whose provider does not return at its
+    // token. The rejection counts: what decides is the one look the engine takes when it ends the window for its callers.
+    [Fact]
+    public async Task A_rejection_that_comes_after_the_time_of_the_window_and_before_the_master_has_ended_is_the_outcome_of_the_write()
+    {
+        await using var stalled = await OpenAsync();
+        var (commit, write) = await GiveUpWhileAwayAsync(stalled);
+        var question = stalled.HoldNextQuestion("the last question of the window");
+        stalled.Move(Recovery - Step);
+        await question.BegunAsync();
+        stalled.Move(Step);
+
+        await RefuseAsync(commit);
+        Assert.False(write.IsCompleted, "The write had its outcome before the engine had ended the window.");
+        await stalled.PassOneMoreAttemptAsync();
+        await FailureAsync(write, LatticeErrorEnum.Unavailable, stalled.Ids[0]);
+        question.Return();
+        await ExpectRefusedAsync(stalled);
+    }
+
     // The question succeeds as the window ends: the master leads and the write is published, or it has ended and the write
     // is in doubt. Never one of each.
     [Theory]
@@ -117,6 +174,29 @@ public sealed class ReturnAtTheEndTests
 
     private static (LatticeOperationId Id, ulong Sequence) Outcome(LatticeWriteResult result) => (result.OperationId, result.Position.Sequence);
 
+    // A write whose commit is given up while the store is away, at the beginning of the window.
+    private static async Task<(StuckCall Commit, Task Write)> GiveUpWhileAwayAsync(StalledMaster stalled)
+    {
+        var commit = stalled.HoldNextCommit(arrived: false);
+        stalled.TakeStoreAway();
+        var write = stalled.Insert(1);
+        await stalled.GiveUpAsync(commit);
+        await stalled.AskedAsync(0, "once the commit was given up");
+        await stalled.PausesAsync();
+        return (commit, write);
+    }
+
+    // The commit was sent once, the master has ended, and the store holds nothing of the write.
+    private static async Task ExpectRefusedAsync(StalledMaster stalled)
+    {
+        await stalled.FaultsAsync("at the end of its window");
+        await stalled.ReturnedAsync();
+        Assert.Single(stalled.Provider.Commits);
+        Assert.Empty(stalled.Provider.Lookups);
+        await stalled.CloseAsync();
+        await stalled.ExpectAfterReopenAsync(stalled.Ids[0], key: 1, committed: false);
+    }
+
     // The call returns and the time passes, in the order given. At: both at once, each on a thread of its own. ends: what ends
     // with a call that returns in time, which shows that the engine has seen its answer before the rest of the time passes.
     // others: the calls that stay out.
@@ -138,27 +218,26 @@ public sealed class ReturnAtTheEndTests
 
             case MomentEnum.At:
                 stalled.Move(time - Late);
-                using (var together = new Barrier(2))
-                {
-                    var returning = OwnThread.Run(() =>
-                    {
-                        together.SignalAndWait(Bound);
-                        call.Return();
-                    });
-                    var passing = OwnThread.Run(() =>
-                    {
-                        together.SignalAndWait(Bound);
-                        stalled.Move(Late);
-                    });
-                    await Task.WhenAll(returning, passing).WaitAsync(Bound);
-                }
-
+                await TogetherAsync(call.Return, () => stalled.Move(Late));
                 break;
 
             default:
                 stalled.Move(time);
                 call.Return();
                 break;
+        }
+    }
+
+    // Both at once, each on a thread of its own.
+    private static async Task TogetherAsync(Action one, Action other)
+    {
+        using var together = new Barrier(2);
+        await Task.WhenAll(OwnThread.Run(() => Meet(one)), OwnThread.Run(() => Meet(other))).WaitAsync(Bound);
+
+        void Meet(Action action)
+        {
+            together.SignalAndWait(Bound);
+            action();
         }
     }
 }

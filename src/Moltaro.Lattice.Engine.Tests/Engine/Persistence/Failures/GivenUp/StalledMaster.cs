@@ -116,12 +116,31 @@ internal sealed class StalledMaster : IAsyncDisposable
         return call;
     }
 
+    // The next lookup does not return. Once it does, it answers with what the store holds.
+    public StuckCall HoldNextLookup(string name, bool ignoresToken = true)
+    {
+        var call = Stuck(name, ignoresToken);
+        Provider.LookingUp = cancellationToken =>
+        {
+            Provider.LookingUp = null;
+            return call.HoldAsync(cancellationToken);
+        };
+        return call;
+    }
+
     // The write waits for its commit, which does not return and has just been given up.
     public async Task GiveUpAsync(StuckCall commit)
     {
         await commit.BegunAsync();
         Move(Attempt);
     }
+
+    // The provider says now that the store rolled the commit back. The engine has heard it once this returns: on a thread with
+    // nothing around it, all that follows from the end of the call runs inside Refuse.
+    public static Task RefuseAsync(StuckCall commit) => OwnThread.Run(() => Refuse(commit));
+
+    public static void Refuse(StuckCall commit) =>
+        commit.Fail(new LatticeException(LatticeErrorEnum.Unavailable, "The store rolled the commit back."));
 
     // The commit of a write is out: it is given up, and what follows from that takes place.
     public async Task BringAboutAsync(AfterwardsEnum afterwards)

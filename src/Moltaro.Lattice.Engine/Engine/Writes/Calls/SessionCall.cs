@@ -70,6 +70,11 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
     {
     }
 
+    // The provider has failed the call, also one that was given up, after what it was lent has gone back.
+    protected virtual void Failed(Exception failure)
+    {
+    }
+
     // The store has taken more of the call; for the provider, on any thread. A report after the end of the attempt is none.
     protected void Report()
     {
@@ -102,6 +107,11 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
         }
 
         LetGo();
+        if (failure is not null)
+        {
+            Failed(failure);
+        }
+
         End(result, failure);
     }
 
@@ -115,7 +125,7 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
         }
     }
 
-    // The provider has returned. What it says of a call that was given up counts for nothing.
+    // The provider has returned. The caller of a call that was given up gets no second outcome.
     private void End(T result, Exception? failure)
     {
         lock (_gate)

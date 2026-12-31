@@ -193,9 +193,10 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     }
 
     // Under the turn: commits the transaction, through a recovery when it fails (see the class). Without decisions it only
-    // replaces the admission state. A definite failure is thrown as the session gave it, and NotConfirmedException when the
-    // window ended, the store does not confirm and nothing can be in it. UnsettledGroupException for a group that can be in
-    // it. Once the store has ended, IndeterminateOutcome when the transaction may have committed, otherwise Unavailable.
+    // replaces the admission state. A definite failure is thrown as the session gave it, also one of a send that was given up,
+    // and NotConfirmedException when the window ended, the store does not confirm and nothing can be in it.
+    // UnsettledGroupException for a group that can be in it. Once the store has ended, IndeterminateOutcome when the
+    // transaction may have committed, otherwise Unavailable.
     public async ValueTask<ulong> CommitAsync(AdmissionState state, long lastRoot, LentDecisions? decisions)
     {
         ThrowIfEnded();
@@ -204,10 +205,17 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
         using var recovery = new StoreRecovery(recoveryWait, leadershipTime);
         var step = StoreStepEnum.Send;
 
-        // True while the transaction may have committed.
+        // True while the transaction may have committed, by its last send that was made.
         var uncertain = false;
+        CommitCall? sent = null;
         while (true)
         {
+            // The store leads again and has rolled the last send back meanwhile: the group is settled, and is not sent again.
+            if (step != StoreStepEnum.Recover && sent?.Rejection is { } rejection)
+            {
+                throw rejection;
+            }
+
             switch (step)
             {
                 case StoreStepEnum.Send:
@@ -219,9 +227,9 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
                             "The storage recovery wait passed before the write could be sent again.");
                     }
 
+                    var call = new CommitCall(session, expected, lastRoot, encoded, decisions);
                     try
                     {
-                        var call = new CommitCall(session, expected, lastRoot, encoded, decisions);
                         var committed = await CallAsync(call, recovery, CancellationToken.None).ConfigureAwait(false);
                         _state = state;
                         return committed;
@@ -230,6 +238,11 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
                     {
                         // A lost leadership sent nothing; any other failure may have committed.
                         uncertain = error is not LatticeException { Error: LatticeErrorEnum.LeadershipLost };
+                        if (uncertain)
+                        {
+                            sent = call;
+                        }
+
                         recovery.Fail(error);
                         step = StoreStepEnum.Recover;
                     }
@@ -258,9 +271,9 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
                 default:
                     // One without decisions is sent again: it comes to the same.
                     var settles = uncertain && decisions is not null;
-                    if (!await RecoverAsync(recovery, uncertain).ConfigureAwait(false))
+                    if (!await RecoverAsync(recovery, uncertain, sent).ConfigureAwait(false))
                     {
-                        throw settles
+                        throw settles && sent!.Rejection is null
                             ? new UnsettledGroupException(state, decisions!.First, recovery.Reason)
                             : new NotConfirmedException(recovery.Reason);
                     }

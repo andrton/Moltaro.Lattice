@@ -24,11 +24,19 @@ namespace Moltaro.Lattice;
 /// Once the token of a commit, a lookup, a removal of receipts or a confirmation of the leadership
 /// has fired, it may stop waiting and make its next call beside that one, or close the session. A
 /// call given up uses no connection but its own, which goes with the call. It changes nothing of
-/// the session, and its result counts for nothing, a success as little as a failure. What it was
-/// given stays as it is until its task ends, also past the close. Of these calls only a commit may
-/// outlast its token, because what it was given can still be on its way to the store. The others
-/// return as soon as their token fires, and let their connection go behind them. So a lookup sends
-/// a copy of the IDs it was given.
+/// the session, and its result counts for nothing, a success as little as a failure, with the one
+/// exception below. What it was given stays as it is until its task ends, also past the close. Of
+/// these calls only a commit may outlast its token, because what it was given can still be on its
+/// way to the store. The others return as soon as their token fires, and let their connection go
+/// behind them. So a lookup sends a copy of the IDs it was given.
+/// </para>
+/// <para>
+/// The exception is a commit that was given up and then ends with
+/// <see cref="LatticeErrorEnum.Unavailable"/>, the definite rejection described below: nothing of that
+/// transaction took effect, and nothing of it can. While the outcome of the group is still open, the
+/// engine takes this rejection for it and does not send the group again. A rejection that it hears
+/// after it has sent the group once more, or after it has told the callers an outcome, counts for
+/// nothing.
 /// </para>
 /// <para>
 /// The engine starts each call on a thread of the thread pool, though not each step of an
@@ -124,7 +132,9 @@ public interface ILatticePersistenceSession
     /// has rejected it. The engine may give the commit up and call
     /// <see cref="ConfirmLeadershipAsync"/> while it is still out: without the note a commit that
     /// arrived would look like a store that is not the session's any more. One that returns after
-    /// it was given up does not change what the session saw confirmed.
+    /// it was given up does not change what the session saw confirmed. If the store rejected it, it
+    /// takes back its own note and never that of a later commit: a group that is sent again has the
+    /// same counters.
     /// </para>
     /// </remarks>
     /// <param name="expectedSequence">Last committed sequence before this group.</param>

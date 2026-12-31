@@ -7,7 +7,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp;
 
 // The result of a call given up counts for nothing, a success as little as a failure: it publishes nothing, gives no caller
-// a second outcome and changes nothing of the master. What the store holds then is what a reopen shows, by the ID.
+// a second outcome and changes nothing of the master. What the store holds then is what a reopen shows, by the ID. The one
+// exception, a rejection that comes while the outcome is still open, is in LateRejectionTests.
 public sealed class LateAnswerTests
 {
     // Settled: the store has the commit, which only answers late. Otherwise a success means that the store finishes it late,
@@ -137,12 +138,7 @@ public sealed class LateAnswerTests
     {
         await using var stalled = await OpenAsync();
         var original = await stalled.Insert(1).WaitAsync(Bound);
-        var lookup = stalled.Stuck("the lookup of the repeat");
-        stalled.Provider.LookingUp = cancellationToken =>
-        {
-            stalled.Provider.LookingUp = null;
-            return lookup.HoldAsync(cancellationToken);
-        };
+        var lookup = stalled.HoldNextLookup("the lookup of the repeat");
         var repeat = stalled.Pieces.InsertAsync(PieceSchema.Of(1, 4), original.OperationId).AsTask();
         await lookup.BegunAsync();
         stalled.Move(Attempt);

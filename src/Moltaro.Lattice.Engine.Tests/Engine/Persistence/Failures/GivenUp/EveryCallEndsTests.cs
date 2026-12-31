@@ -17,9 +17,8 @@ public sealed class EveryCallEndsTests
     public async Task A_lookup_that_settles_a_group_and_does_not_return_is_made_again_and_the_group_is_published(bool ignoresToken)
     {
         await using var stalled = await OpenAsync();
-        var lookup = stalled.Stuck("the lookup that settles the group", ignoresToken);
+        var lookup = stalled.HoldNextLookup("the lookup that settles the group", ignoresToken);
         stalled.LoseNextAnswer();
-        stalled.Provider.LookingUp = HoldOnce(stalled, lookup);
         var write = stalled.Insert(1);
         await lookup.BegunAsync();
 
@@ -39,8 +38,7 @@ public sealed class EveryCallEndsTests
     {
         await using var stalled = await OpenAsync();
         var original = await stalled.Insert(1).WaitAsync(Bound);
-        var lookup = stalled.Stuck("the lookup of the repeat", ignoresToken);
-        stalled.Provider.LookingUp = HoldOnce(stalled, lookup);
+        var lookup = stalled.HoldNextLookup("the lookup of the repeat", ignoresToken);
         var repeat = stalled.Pieces.InsertAsync(PieceSchema.Of(1, 4), original.OperationId).AsTask();
         await lookup.BegunAsync();
 
@@ -57,8 +55,7 @@ public sealed class EveryCallEndsTests
     {
         await using var stalled = await OpenAsync();
         var original = await stalled.Insert(1).WaitAsync(Bound);
-        var lookup = stalled.Stuck("the lookup of the status", ignoresToken);
-        stalled.Provider.LookingUp = HoldOnce(stalled, lookup);
+        var lookup = stalled.HoldNextLookup("the lookup of the status", ignoresToken);
         var status = stalled.Master.GetOperationStatusAsync(original.OperationId).AsTask();
         await lookup.BegunAsync();
         var write = stalled.Insert(2);
@@ -161,10 +158,4 @@ public sealed class EveryCallEndsTests
         await stalled.GoesOnAsync(id, position);
         await stalled.ReturnedAsync(but: ignoresToken ? 1 : 0);
     }
-
-    private static Func<CancellationToken, Task> HoldOnce(StalledMaster stalled, StuckCall lookup) => cancellationToken =>
-    {
-        stalled.Provider.LookingUp = null;
-        return lookup.HoldAsync(cancellationToken);
-    };
 }
