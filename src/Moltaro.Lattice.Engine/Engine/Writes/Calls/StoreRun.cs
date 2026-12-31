@@ -1,0 +1,72 @@
+namespace Moltaro.Lattice.Engine.Writes.Calls;
+
+// One run of the writes through the store (WriteCoordinator.RunDurableAsync), whose calls start on its own threads. A provider
+// may block the thread that calls it, so no caller may be below its call on the stack. Each part of the run goes on inside
+// GoOn and returns once the run waits; only then the call it has started is made. A hand-over to the pool instead costs a
+// commit of 1 KiB 13 to 44 µs, 12 % of it on a fast ARM64 machine. Whoever has no run starts its calls on the pool.
+internal sealed class StoreRun : IThreadPoolWorkItem
+{
+    private readonly Lock _gate = new();
+
+    // Let go once the run begins: a provider can hold a thread, and this object with it, long after the master has closed.
+    private Func<StoreRun, Task>? _run;
+
+    // Under _gate: a part of the run goes on, and the call that waits for its end.
+    private bool _goesOn;
+    private IThreadPoolWorkItem? _call;
+
+    private StoreRun(Func<StoreRun, Task> run) => _run = run;
+
+    // Runs it on a thread of the pool, without the ambient values of the caller.
+    public static void Begin(Func<StoreRun, Task> run) => ThreadPool.UnsafeQueueUserWorkItem(new StoreRun(run), preferLocal: true);
+
+    void IThreadPoolWorkItem.Execute() => GoOn(BeginRun);
+
+    // Lets the run go on, on this thread and until it waits, and then makes the call it has started.
+    public void GoOn(Action part)
+    {
+        lock (_gate)
+        {
+            _goesOn = true;
+        }
+
+        try
+        {
+            part();
+        }
+        finally
+        {
+            IThreadPoolWorkItem? call;
+            lock (_gate)
+            {
+                _goesOn = false;
+                (call, _call) = (_call, null);
+            }
+
+            call?.Execute();
+        }
+    }
+
+    // The part that goes on makes the call at its end, whichever thread the run has come to since. When none goes on, or it has
+    // a call already, the pool does.
+    public void Start(IThreadPoolWorkItem call)
+    {
+        lock (_gate)
+        {
+            if (_goesOn && _call is null)
+            {
+                _call = call;
+                return;
+            }
+        }
+
+        ThreadPool.UnsafeQueueUserWorkItem(call, preferLocal: false);
+    }
+
+    private void BeginRun()
+    {
+        var run = _run!;
+        _run = null;
+        _ = run(this);
+    }
+}

@@ -2684,9 +2684,16 @@ write.
 **A call that does not return.** A driver can keep a call for minutes after its token has fired, or for
 ever, and can block the thread that calls it. So the engine keeps the end of each attempt itself, for the
 four calls under the turn: a commit, a lookup of receipts, a removal of receipts and a confirmation of the
-leadership (`Writes.Calls.SessionCall`). Each runs on a thread of the pool, and its caller waits for the
-call or for the end of its attempt, whichever comes first.
+leadership (`Writes.Calls.SessionCall`). Each is made on a thread on which nobody waits, and its caller waits
+for the call or for the end of its attempt, whichever comes first.
 
+- The run that stores the writes makes its own calls (`Writes.Calls.StoreRun`). It goes on, on a thread of the
+  pool or on the one on which the provider ended the call before, until it waits for the next call. The call is
+  made only then, with nothing of the run left on the thread. So a commit costs no hand-over to another thread
+  while the store answers.
+- A status, the rotation, the retirement and the check of the leadership have no such run. Their calls are made
+  on a thread of the pool, and what they do next runs on another one. So a provider that blocks holds up no thread
+  of the application.
 - At the end of the attempt the recovery begins, and only then the token of the call fires, on another
   thread, since the driver can block in it.
 - A commit is given up at that moment. Its outcome is unknown, and the master asks for the leadership over

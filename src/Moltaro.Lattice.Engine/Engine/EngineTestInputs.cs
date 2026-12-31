@@ -71,8 +71,8 @@ internal sealed class EngineTestInputs
     // knows the wait has begun before it moves a clock: the wait's bound counts from no later than this call.
     public Action? WaitingForTurn { get; init; }
 
-    // On the thread of the pool, before each call in the turn of the store begins, outside locks: a test holds a call that
-    // has not begun when its attempt ends.
+    // On the thread that makes the call, before each call in the turn of the store begins, outside locks: a test holds a call
+    // that has not begun when its attempt ends.
     public Action? BeforeStoreCall { get; init; }
 
     // The source of the timestamps a read takes for its time limit, in ticks of Stopwatch, so that a test

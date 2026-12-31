@@ -96,7 +96,14 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     public Task EnterAsync(CancellationToken cancellationToken, bool endsWithWindow = false) =>
         _turn.EnterAsync(time, cancellationToken, endsWithWindow);
 
-    public void Leave() => _turn.Leave();
+    // Under the turn: the run of the writes that holds it, on whose threads its calls start. Every other holder has none.
+    public StoreRun? Run { get; set; }
+
+    public void Leave()
+    {
+        Run = null;
+        _turn.Leave();
+    }
 
     // For the tests of the engine (EngineDatabase.UnderWay).
     public bool IsInUse => _turn.IsHeld;
@@ -332,7 +339,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     // progress, inside the bound given. No caller's token reaches it: a token that fires during a call ends the connection
     // that holds the store.
     private Task<T> CallAsync<T>(SessionCall<T> call, StoreRecovery recovery, CancellationToken bound) =>
-        call.StartAsync(timeout, _turn.Progress, recovery, bound, beforeCall);
+        call.StartAsync(timeout, _turn.Progress, recovery, bound, Run, beforeCall);
 
     private void ThrowIfEnded()
     {

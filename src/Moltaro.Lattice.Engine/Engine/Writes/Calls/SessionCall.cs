@@ -2,14 +2,17 @@ using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Writes.Calls;
 
-// One call to the session of the store. It runs on a thread of the pool, so that a provider that blocks holds up nothing
-// else, and its caller waits until it ends or is given up (docs/design/milestone-1-engine-contract.md, "How a failure of
-// the store ends"). The lock protects the timer and what has happened to the call; the provider, the token and the caller
-// go on outside it. Given up, the call holds its session and what it was lent, and nothing else of the engine.
+// One call to the session of the store. It is made on a thread on which nobody waits (StoreRun, or the pool), so that a
+// provider that blocks holds up nothing else, and its caller waits until it ends or is given up
+// (docs/design/milestone-1-engine-contract.md, "How a failure of the store ends"). The lock protects the timer and what has
+// happened to the call; the provider, the token and the caller go on outside it. Given up, the call holds its session and
+// what it was lent, and nothing else of the engine.
 internal abstract class SessionCall<T> : IThreadPoolWorkItem
 {
     private readonly Lock _gate = new();
-    private readonly TaskCompletionSource<T> _outcome = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // The caller goes on inside its completion: see End and HandOver for the thread.
+    private readonly TaskCompletionSource<T> _outcome = new();
 
     // Never disposed: it has no timer and no link, and the provider may use the token of a call given up at any time.
     private readonly CancellationTokenSource _token = new();
@@ -17,6 +20,7 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
     // Set by StartAsync.
     private TimeSpan _timeout;
     private AttemptProgress _progress = null!;
+    private StoreRun? _run;
     private Action? _before;
 
     // Under _gate, the timer with it: since when the call is waited for, in its attempt or in the one more after it.
@@ -39,15 +43,18 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
     // Whether the store has said something with the failure: it refused the call, and nothing of it took effect.
     protected virtual bool IsAnswer(Exception failure) => failure is LatticeException { Error: LatticeErrorEnum.Unavailable };
 
-    // Arms the attempt, which ends once the timeout passes without a progress or the bound fires, and hands the call to the
-    // pool. The window begins with the end of the attempt. before runs on the thread of the pool, for the tests of the engine.
-    public Task<T> StartAsync(TimeSpan timeout, AttemptProgress progress, StoreRecovery? window, CancellationToken bound, Action? before)
+    // Arms the attempt, which ends once the timeout passes without a progress or the bound fires, and gives the call to the
+    // run of its caller, or to the pool when there is none. The window begins with the end of the attempt. before runs on the
+    // thread that makes the call, for the tests of the engine.
+    public Task<T> StartAsync(TimeSpan timeout, AttemptProgress progress, StoreRecovery? window, CancellationToken bound, StoreRun? run,
+        Action? before)
     {
         lock (_gate)
         {
             _timeout = timeout;
             _progress = progress;
             _window = window;
+            _run = run;
             _before = before;
             _since = progress.Time.GetTimestamp();
             using (ExecutionContext.SuppressFlow())
@@ -60,7 +67,15 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
             _bound = bound.UnsafeRegister(static state => ((SessionCall<T>)state!).EndAtBound(), this);
         }
 
-        ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
+        if (run is null)
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
+        }
+        else
+        {
+            run.Start(this);
+        }
+
         return _outcome.Task;
     }
 
@@ -102,9 +117,12 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
 
         T result = default!;
         Exception? failure = null;
+        var atOnce = true;
         try
         {
-            result = await MakeAsync(_token.Token).ConfigureAwait(false);
+            var making = MakeAsync(_token.Token);
+            atOnce = making.IsCompleted;
+            result = await making.ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -117,7 +135,7 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
             Failed(failure);
         }
 
-        End(result, failure);
+        End(result, failure, atOnce);
     }
 
     // A call that was given up before it began is never made.
@@ -130,9 +148,10 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
         }
     }
 
-    // The provider has returned. The caller of a call that was given up gets no second outcome.
-    private void End(T result, Exception? failure)
+    // The provider has returned, at once or later. The caller of a call that was given up gets no second outcome.
+    private void End(T result, Exception? failure, bool atOnce)
     {
+        bool late;
         lock (_gate)
         {
             if (_told)
@@ -149,6 +168,7 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
                 _window?.Miss();
             }
 
+            late = _over;
             StopWaiting();
             if (failure is null)
             {
@@ -156,13 +176,44 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
             }
         }
 
-        if (failure is null)
+        // The run goes on here, unless the provider may have returned inside a callback of its token, which it would hold up,
+        // or has returned inside the call: the calls of a provider that always does would nest without an end.
+        if (_run is null || late || atOnce)
         {
-            _outcome.SetResult(result);
+            HandOver(result, failure);
         }
         else
         {
-            _outcome.SetException(failure);
+            Tell(result, failure);
+        }
+    }
+
+    private void HandOver(T result, Exception? failure) =>
+        ThreadPool.UnsafeQueueUserWorkItem(static end => end.Call.Tell(end.Result, end.Failure), (Call: this, Result: result, Failure: failure),
+            preferLocal: false);
+
+    // The caller goes on, on this thread.
+    private void Tell(T result, Exception? failure)
+    {
+        if (_run is null)
+        {
+            Complete();
+        }
+        else
+        {
+            _run.GoOn(Complete);
+        }
+
+        void Complete()
+        {
+            if (failure is null)
+            {
+                _outcome.SetResult(result);
+            }
+            else
+            {
+                _outcome.SetException(failure);
+            }
         }
     }
 
@@ -252,7 +303,8 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
             LetGo();
         }
 
-        _outcome.SetException(FailureOfGivenUp());
+        // This is the thread of a timer or of whoever ended the bound.
+        HandOver(default!, FailureOfGivenUp());
     }
 
     // What a callback of the provider throws reaches nobody, also not as an exception that nobody observed.
