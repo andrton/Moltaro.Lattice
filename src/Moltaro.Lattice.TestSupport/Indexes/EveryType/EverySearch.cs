@@ -3,40 +3,15 @@ using Moltaro.Lattice.Access;
 namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 
 // A search of the model: values for the first fields of the index, a set for the one after them, or no set, then values
-// again and a range. The matches come from a plain filter over the rows, and the key is made of other spellings of the values.
-internal sealed record EverySearch(EveryIndex Index, object?[] Before, object?[]? Set, object?[] After, (object Value, bool Inclusive)? From, (object Value, bool Inclusive)? To)
+// again and a range. The matches come from the model of the index, and the key is made of other spellings of the values.
+internal sealed record EverySearch(EveryIndex Index, object?[] Before, object?[]? Set, object?[] After, RangeEnd? From, RangeEnd? To)
 {
-    private int RangePlace => Before.Length + (Set is null ? 0 : 1) + After.Length;
+    private ModelSearch Asked { get; } = new(Set is null ? [.. Before, .. After] : [.. Before, new ModelSet(Set), .. After], From, To, Reverse: false);
 
-    public bool Matches(EveryRow row)
-    {
-        for (var place = 0; place < Before.Length; place++)
-        {
-            if (Compare(place, row, Before[place]) != 0)
-            {
-                return false;
-            }
-        }
-
-        if (Set is not null && !Set.Any(value => Compare(Before.Length, row, value) == 0))
-        {
-            return false;
-        }
-
-        for (var place = 0; place < After.Length; place++)
-        {
-            if (Compare(Before.Length + 1 + place, row, After[place]) != 0)
-            {
-                return false;
-            }
-        }
-
-        return IsInRange(row);
-    }
+    public bool Matches(EveryRow row) => Index.Model.Matches(Asked, Index.KeyOf(row));
 
     // The order of the index, in which two rows of equal values have no order.
-    public int Compare(EveryRow left, EveryRow right) =>
-        Index.Fields.Select(field => field.Compare(left[field], right[field])).FirstOrDefault(order => order != 0);
+    public int Compare(EveryRow left, EveryRow right) => Index.Model.CompareKeys(Index.KeyOf(left), Index.KeyOf(right));
 
     // The value of the row in the field of the set.
     public object? OfSet(EveryRow row) => row[Index.Fields[Before.Length]];
@@ -120,42 +95,21 @@ internal sealed record EverySearch(EveryIndex Index, object?[] Before, object?[]
     {
         null => "null",
         string text => text.Length > 12 ? $"\"{text[..4]}..{text[^2..]}\" of {text.Length}" : $"\"{text}\"",
-        (object bound, bool inclusive) => $"{Show(bound)} {(inclusive ? "inclusive" : "exclusive")}",
+        RangeEnd end => $"{Show(end.Value)} {(end.Inclusive ? "inclusive" : "exclusive")}",
         _ => FormattableString.Invariant($"{value}"),
     };
 
-    private int Compare(int place, EveryRow row, object? value) => Index.Fields[place].Compare(row[Index.Fields[place]], value);
-
     private object? Spell(int place, object? value, Random random) => value is null ? null : Index.Fields[place].Respell(value, random);
 
-    private IndexBound? Bound((object Value, bool Inclusive)? end, Random random)
+    private IndexBound? Bound(RangeEnd? end, Random random)
     {
-        if (end is not { } given)
+        if (end is null)
         {
             return null;
         }
 
-        var value = Spell(RangePlace, given.Value, random)!;
+        var value = Spell(Asked.Leading.Count, end.Value, random)!;
 
-        return given.Inclusive ? IndexBound.Inclusive(value) : IndexBound.Exclusive(value);
-    }
-
-    // No range holds a null.
-    private bool IsInRange(EveryRow row)
-    {
-        if (From is null && To is null)
-        {
-            return true;
-        }
-
-        if (row[Index.Fields[RangePlace]] is null)
-        {
-            return false;
-        }
-
-        var from = From is { } low ? Compare(RangePlace, row, low.Value) : 1;
-        var to = To is { } high ? Compare(RangePlace, row, high.Value) : -1;
-
-        return (from > 0 || (from == 0 && From!.Value.Inclusive)) && (to < 0 || (to == 0 && To!.Value.Inclusive));
+        return end.Inclusive ? IndexBound.Inclusive(value) : IndexBound.Exclusive(value);
     }
 }

@@ -10,7 +10,7 @@ internal sealed record MoverState(long Id, int? Group, string? Tag, long? Number
     public object? this[MoverPartEnum part] => part switch
     {
         MoverPartEnum.Group => Group,
-        MoverPartEnum.Tag => Tag?.ToUpperInvariant(),
+        MoverPartEnum.Tag => Tag,
         MoverPartEnum.Number => Number,
         _ => Slot,
     };

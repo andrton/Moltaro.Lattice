@@ -4,22 +4,10 @@ using Xunit;
 
 namespace Moltaro.Lattice.TestSupport.Indexes;
 
-// The model of a search of an index: the stored entities in a plain list, ordered and matched by the rules
-// of the order alone, never by the engine (docs/design/ordered-index.md, "Entries and their order" and "How
-// a range is walked"; docs/decisions/queries.md, Q07.3.6, "Floating-point special values"; the decision on
-// strings, Q46):
-// - an index orders its entries part by part, each part by its own order: ByValue, CompareTo of the .NET
-//   type of the value, so numbers as numbers, an Enum as its integer, NaN first and the two zeros equal, a
-//   Decimal by its value whatever its scale, a DateTimeOffset by its instant, a text by its UTF-16 code
-//   units; Ordinal, the code units; WithoutCase, the code units of the simple uppercase mapping
-//   (CaseRule). A null comes after every value of its part and equals another null;
-// - a search matches the entries whose leading parts equal its values, a null equal to a null, and, with a
-//   range, whose next part is not null and lies between its ends; a null is in no range;
-// - the answer is the matches in that order, and in reverse its exact mirror, so that a null comes first.
-// Entities of one key come in no order the contract states, so an answer is held as its sequence of keys
-// and the set of its ids (Expect), a page as far as the contract states it (ExpectPage), and each entity
-// returned as the value it was stored with, bit for bit (ExpectStored). A failure names the search and the
-// first place where the answer leaves the model.
+// The model of a search of an index: the stored entities in a plain list, ordered and matched by the rules of the order
+// alone, never by the engine (docs/design/ordered-index.md, "Entries and their order", "How a range is walked" and "A set
+// of values"). Entities of one key come in no order the contract states, so an answer is held as its sequence of keys and
+// the set of its ids. IndexModelTests holds the model itself against answers written out.
 internal sealed class IndexModel
 {
     private readonly IReadOnlyList<IComparer<object>> _parts;
@@ -31,12 +19,15 @@ internal sealed class IndexModel
         _parts = parts;
     }
 
+    // CompareTo of the .NET type of the value: a NaN first and the two zeros equal, a Decimal whatever its scale, a
+    // DateTimeOffset by its instant (docs/decisions/queries.md, Q07.3.6). A text by its UTF-16 code units.
     public static IComparer<object> ByValue { get; } = Comparer<object>.Create(static (left, right) =>
         left is string text ? Math.Sign(string.CompareOrdinal(text, (string)right)) : Math.Sign(Comparer<object>.Default.Compare(left, right)));
 
     public static IComparer<object> Ordinal { get; } = Comparer<object>.Create(static (left, right) =>
         Math.Sign(string.CompareOrdinal((string)left, (string)right)));
 
+    // By the code units of the simple uppercase mapping (CaseRule; the decision on strings, Q46).
     public static IComparer<object> WithoutCase { get; } = Comparer<object>.Create(static (left, right) =>
         string.Equals((string)left, (string)right, StringComparison.Ordinal) ? 0 : Math.Sign(string.CompareOrdinal(UppercaseOf((string)left), UppercaseOf((string)right))));
 
@@ -53,16 +44,20 @@ internal sealed class IndexModel
     public static object? AsRead(object? value) =>
         value is DateTimeOffset moment ? new DateTimeOffset(moment.UtcTicks, TimeSpan.Zero) : value;
 
-    // The order of two values of a part: below zero when the first comes first.
-    public int ComparePart(int part, object? left, object? right)
+    // The order of two values by the order given: below zero when the first comes first. A null comes after every value and
+    // equals another null.
+    public static int Compare(IComparer<object> order, object? left, object? right)
     {
         if (left is null || right is null)
         {
             return left is null == right is null ? 0 : left is null ? 1 : -1;
         }
 
-        return Math.Sign(_parts[part].Compare(left, right));
+        return Math.Sign(order.Compare(left, right));
     }
+
+    // The order of two values of a part.
+    public int ComparePart(int part, object? left, object? right) => Compare(_parts[part], left, right);
 
     // The order of two keys, over the first parts given or every part of the index.
     public int CompareKeys(IReadOnlyList<object?> left, IReadOnlyList<object?> right, int? parts = null)
@@ -80,25 +75,30 @@ internal sealed class IndexModel
         return 0;
     }
 
-    // Whether the entry matches the search.
-    public bool Matches(ModelSearch search, ModelEntry entry)
+    // Whether an entity with the key matches the search: each leading part equals the value given or one of the set, a null
+    // a null, and the next part lies in the range, which holds no null.
+    public bool Matches(ModelSearch search, IReadOnlyList<object?> key)
     {
         for (var part = 0; part < search.Leading.Count; part++)
         {
-            if (ComparePart(part, search.Leading[part], entry.Key[part]) != 0)
+            var matches = search.Leading[part] is ModelSet set
+                ? set.Values.Any(value => ComparePart(part, value, key[part]) == 0)
+                : ComparePart(part, search.Leading[part], key[part]) == 0;
+
+            if (!matches)
             {
                 return false;
             }
         }
 
-        return !search.HasRange || InRange(search.Leading.Count, entry.Key[search.Leading.Count], search.From, search.To);
+        return !search.HasRange || InRange(search.Leading.Count, key[search.Leading.Count], search.From, search.To);
     }
 
     // The answer of the search over the entries: its matches in the order of the index, or in the exact
     // reverse of it.
     public List<ModelEntry> Answer(IEnumerable<ModelEntry> entries, ModelSearch search)
     {
-        var matches = entries.Where(entry => Matches(search, entry)).ToList();
+        var matches = entries.Where(entry => Matches(search, entry.Key)).ToList();
 
         matches.Sort((left, right) => CompareKeys(left.Key, right.Key));
 

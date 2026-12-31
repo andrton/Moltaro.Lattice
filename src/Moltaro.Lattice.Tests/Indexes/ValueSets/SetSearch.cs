@@ -8,8 +8,6 @@ namespace Moltaro.Lattice.Tests.Indexes.ValueSets;
 // either end open, or none. Key makes the IndexKey, Answer the matches of the rows by the rules of the order.
 internal sealed record SetSearch(int Parts, object?[] Before, object?[] Set, object?[] After, RangeEnd? From = null, RangeEnd? To = null)
 {
-    private bool HasRange => From is not null || To is not null;
-
     public string Index => WalkSchema.Indexes[Parts - 1];
 
     public IndexModel Model => new WalkShape(Parts, 0, null, null, null, Reverse: false).Model;
@@ -33,55 +31,19 @@ internal sealed record SetSearch(int Parts, object?[] Before, object?[] Set, obj
             key = ThenEqual(key, Before.Length + 1 + place, After[place]);
         }
 
-        return HasRange ? key.Range(From?.Bound(), To?.Bound()) : key;
+        return From is null && To is null ? key : key.Range(From?.Bound(), To?.Bound());
     }
 
-    public List<ModelEntry> Answer(IEnumerable<Row> rows, bool reverse)
-    {
-        var matches = rows.Select(row => row.Entry()).Where(Matches).ToList();
-
-        matches.Sort((left, right) => Model.CompareKeys(left.Key, right.Key));
-
-        if (reverse)
-        {
-            matches.Reverse();
-        }
-
-        return matches;
-    }
+    public List<ModelEntry> Answer(IEnumerable<Row> rows, bool reverse) => Model.Answer(rows.Select(row => row.Entry()), Asked(reverse));
 
     public static ModelEntry EntryOf(Row row) => row.Entry();
 
     public static ModelEntry EntryOf(LatticeRecord record) =>
         new(record.Get<long>("Id"), [record["A"], record["B"], record["C"], record["D"]]);
 
-    public override string ToString() =>
-        $"{Index}({string.Join(", ", [.. Before.Select(ModelEntry.Show), $"in [{string.Join(", ", Set.Select(ModelEntry.Show))}]", .. After.Select(ModelEntry.Show)])}){(HasRange ? $" from {From} to {To}" : "")}";
+    public override string ToString() => $"{Index}{Asked(reverse: false)}";
 
-    private bool Matches(ModelEntry entry)
-    {
-        var place = Before.Length;
-        var next = place + 1 + After.Length;
-
-        return Before.Index().All(value => Model.ComparePart(value.Index, value.Item, entry.Key[value.Index]) == 0)
-            && Set.Any(value => Model.ComparePart(place, value, entry.Key[place]) == 0)
-            && After.Index().All(value => Model.ComparePart(place + 1 + value.Index, value.Item, entry.Key[place + 1 + value.Index]) == 0)
-            && (!HasRange || InRange(next, entry.Key[next]));
-    }
-
-    // No range holds a null.
-    private bool InRange(int part, object? value)
-    {
-        if (value is null)
-        {
-            return false;
-        }
-
-        var fromSide = From is null ? 1 : Model.ComparePart(part, value, From.Value);
-        var toSide = To is null ? -1 : Model.ComparePart(part, value, To.Value);
-
-        return (fromSide > 0 || (fromSide == 0 && From!.Inclusive)) && (toSide < 0 || (toSide == 0 && To!.Inclusive));
-    }
+    private ModelSearch Asked(bool reverse) => new([.. Before, new ModelSet(Set), .. After], From, To, reverse);
 
     // The fields of Row: A an Int32, B and D a String, C an Int64.
     private static IndexKey ThenEqual(IndexKey key, int place, object? value) =>

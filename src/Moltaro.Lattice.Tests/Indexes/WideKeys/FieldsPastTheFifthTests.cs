@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport.Indexes;
 using Moltaro.Lattice.TestSupport.Indexes.EveryType;
 
 namespace Moltaro.Lattice.Tests.Indexes.WideKeys;
@@ -83,9 +84,9 @@ public sealed class FieldsPastTheFifthTests
         }
 
         // A range there, open at either end, and one after it, behind a value and behind a set.
-        yield return new EverySearch(index, before, null, [], (values[0]!, true), null);
-        yield return new EverySearch(index, before, null, [], null, (values[1]!, false));
-        yield return new EverySearch(index, [.. before, values[1]], null, [], null, (last[0], true));
-        yield return new EverySearch(index, before, values, [], (last[0], false), null);
+        yield return new EverySearch(index, before, null, [], RangeEnd.Including(values[0]!), null);
+        yield return new EverySearch(index, before, null, [], null, RangeEnd.Excluding(values[1]!));
+        yield return new EverySearch(index, [.. before, values[1]], null, [], null, RangeEnd.Including(last[0]));
+        yield return new EverySearch(index, before, values, [], RangeEnd.Excluding(last[0]), null);
     }
 }
