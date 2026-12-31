@@ -57,7 +57,7 @@ public sealed class ReturnAtTheEndTests
             await call.HoldAsync(cancellationToken);
             if (!succeeds)
             {
-                throw new LatticeException(LatticeErrorEnum.Unavailable, "The store rolled the commit back.");
+                throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The store did not say how the commit ended.");
             }
         };
         stalled.TakeStoreAway();
