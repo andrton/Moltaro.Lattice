@@ -4,10 +4,10 @@ using Moltaro.Lattice.Engine.Indexes;
 
 namespace Moltaro.Lattice.Engine.Sets;
 
-// One search by each of its keys after the other, of which there is one or one for each value of a set, in the order of the
-// index or its reverse, with conditions on indexes or none. The keys share what was returned, the Offset and the read limits
-// (docs/design/ordered-index.md, "A set of values" and "Conditions on several indexes"). It belongs to one caller, as an
-// IndexSearch does.
+// One search by each of its keys after the other, in the order of the index or its reverse, with conditions on indexes or
+// none; by one key and without conditions it is an ordinary search (SetIndex). The keys share what was returned, the Offset
+// and the read limits (docs/design/ordered-index.md, "A set of values" and "Conditions on several indexes"). It belongs to
+// one caller, as an IndexSearch does.
 internal struct SearchByKeys
 {
     private readonly SetOperations _operations;
