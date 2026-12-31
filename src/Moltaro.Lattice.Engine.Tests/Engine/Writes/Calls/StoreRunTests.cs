@@ -9,7 +9,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Writes.Calls;
 public sealed class StoreRunTests
 {
     // A provider can block the thread long after the master has closed. As in a master that has run for a while: the runtime
-    // has then optimized the start of a run into one method, which can keep on the stack what the start has left there.
+    // has then optimized the start of a run into one method, which can keep on the stack what the start has left there. A sure
+    // guard only in a process of its own: in a full run the code may have been optimized for another case before.
     [Fact]
     public async Task A_call_that_blocks_the_thread_of_its_run_keeps_nothing_of_the_owner_of_a_run_that_has_ended()
     {
@@ -30,32 +31,44 @@ public sealed class StoreRunTests
         Assert.False(held.HasContinued, "The call did not block its thread for as long as the test looked.");
     }
 
-    // The runtime optimizes a method after some 30 calls and a pause of 100 ms, twice, the second time with the profile of the
-    // first, and gives no sign of it.
+    // Until a run finds that its start has become one method, or for three seconds where it never does, as in a Debug build. The
+    // runtime optimizes a method beside the runs and in two steps, each after some 30 calls and a pause: so a few runs at a time.
     private static async Task BeginRunsUntilOptimizedAsync()
     {
+        const int RunsAtATime = 10;
         var started = Stopwatch.StartNew();
-        while (started.Elapsed < TimeSpan.FromSeconds(1.5))
+        var optimized = false;
+        while (!optimized && started.Elapsed < TimeSpan.FromSeconds(3))
         {
-            var call = new Call(static () => { });
-            Begin(call);
-            await call.Outcome.WaitAsync(TestWait.Bound);
+            for (var run = 1; run <= RunsAtATime; run++)
+            {
+                var call = new Call(static () => { });
+                Begin(call, run == RunsAtATime ? () => optimized = IsTheStartOneMethod() : null);
+                await call.Outcome.WaitAsync(TestWait.Bound);
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(10));
         }
     }
 
+    // Inside a run that begins: a method that the runtime has made part of its caller has no frame on the stack.
+    private static bool IsTheStartOneMethod() =>
+        !new StackTrace().GetFrames().Any(frame => frame.GetMethod()?.Name is "BeginRun" or nameof(Owner.RunAsync));
+
     // Not inlined, so that no frame of the test keeps the owner.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference Begin(Call call)
+    private static WeakReference Begin(Call call, Action? begun = null)
     {
-        var owner = new Owner(call);
+        var owner = new Owner(call, begun);
         StoreRun.Begin(owner.RunAsync);
         return new WeakReference(owner);
     }
 
-    private sealed class Owner(Call call)
+    private sealed class Owner(Call call, Action? begun)
     {
         public async Task RunAsync(StoreRun run)
         {
+            begun?.Invoke();
             run.Start(call);
             await call.Outcome;
         }
