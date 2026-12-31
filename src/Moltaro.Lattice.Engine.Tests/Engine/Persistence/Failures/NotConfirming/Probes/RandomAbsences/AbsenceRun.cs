@@ -25,14 +25,18 @@ internal sealed class AbsenceRun : IAsyncDisposable
     private const int Silence = 3;
     private const int Answering = 6;
 
+    // How many notes of the calls to the store a failure tells.
+    private const int LastNotes = 60;
+
     private readonly StoreWithStandby _store = new();
     private readonly ConcurrentQueue<RandomWrite> _writes = new();
     private readonly ConcurrentQueue<(RandomWrite Write, LatticeOperationStateEnum State, ulong? Position)> _statuses = new();
     private readonly ConcurrentQueue<(string Node, RandomWrite Write, long Key, int? Count, ulong? Told)> _reads = new();
     private readonly ConcurrentQueue<string> _log = new();
 
-    // Each call to the store that has its thread and, behind it, what the store was asked and said, with their steps. One that
-    // was given up before it had its thread is followed by nothing.
+    // The last calls to the store that had their thread and, behind each, what the store was asked and said, with their steps.
+    // One given up before it had its thread is followed by nothing. No more are kept, since every assertion of the run makes its
+    // message, whether it fails or not.
     private readonly ConcurrentQueue<string> _calls = new();
     private readonly AsyncLocal<RandomWrite?> _submitted = new();
     private readonly CancellationTokenSource _stop = new();
@@ -749,8 +753,15 @@ internal sealed class AbsenceRun : IAsyncDisposable
         }
     }
 
-    private void Note(string what) => _calls.Enqueue($"{_steps} {what}");
+    private void Note(string what)
+    {
+        _calls.Enqueue($"{_steps} {what}");
+        if (_calls.Count > LastNotes)
+        {
+            _calls.TryDequeue(out _);
+        }
+    }
 
     private string Describe() =>
-        $"Seed {_seed}, step {_steps}, {_writes.Count} writes, {_store.Answers} answers; the store {string.Join(", ", _log.TakeLast(12))}; its last calls: {string.Join(", ", _calls.TakeLast(60))}; the master is {_master.State} with {_master.GetLocalStatus().Reason}.";
+        $"Seed {_seed}, step {_steps}, {_writes.Count} writes, {_store.Answers} answers; the store {string.Join(", ", _log.TakeLast(12))}; its last calls: {string.Join(", ", _calls)}; the master is {_master.State} with {_master.GetLocalStatus().Reason}.";
 }
