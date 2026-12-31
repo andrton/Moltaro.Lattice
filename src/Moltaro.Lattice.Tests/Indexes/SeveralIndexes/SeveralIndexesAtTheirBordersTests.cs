@@ -3,8 +3,8 @@ using Moltaro.Lattice.TestSupport.Indexes;
 namespace Moltaro.Lattice.Tests.Indexes.SeveralIndexes;
 
 // Searches with conditions where an answer is easily one entity too many or too few: at the ends of a condition, over
-// long runs of entities that a condition rejects, at the one owner of a unique value, and at a null. The expected answers
-// are those of the model of each index (NumberedSearch).
+// long runs of entities that a condition rejects, at the one owner of a unique value, at a null, and at texts that differ
+// only at their ends. The expected answers are those of the model of each index (NumberedSearch), or written out.
 public sealed class SeveralIndexesAtTheirBordersTests
 {
     // Of the runs that a condition rejects whole: more than twice what a step looks at in one round.
@@ -95,15 +95,50 @@ public sealed class SeveralIndexesAtTheirBordersTests
         [
             new Numbered { Id = 1, First = 1, Code = "a" }, new Numbered { Id = 2, First = 2 }, new Numbered { Id = 3, First = 3, Code = "b" }, new Numbered { Id = 4, First = 4 },
         ]);
-        var byCode = database.Set<Numbered>().Index("ByCode");
 
-        Assert.Equal([2, 4], Found(IndexKey.Equal<string?>(null)));
-        Assert.Equal([2, 3, 4], Found(IndexKey.In<string?>(["b", null])));
-        Assert.Equal([1, 3], Found(IndexKey.All.Range(IndexBound.Inclusive("a"), null)));
-        Assert.Equal([1], Found(IndexKey.All.Range(null, IndexBound.Exclusive("b"))));
-        Assert.Equal([1, 2, 3, 4], Found(IndexKey.All));
+        Assert.Equal([2, 4], FoundByCode(database, IndexKey.Equal<string?>(null)));
+        Assert.Equal([2, 3, 4], FoundByCode(database, IndexKey.In<string?>(["b", null])));
+        Assert.Equal([1, 3], FoundByCode(database, IndexKey.All.Range(IndexBound.Inclusive("a"), null)));
+        Assert.Equal([1], FoundByCode(database, IndexKey.All.Range(null, IndexBound.Exclusive("b"))));
+        Assert.Equal([1, 2, 3, 4], FoundByCode(database, IndexKey.All));
+    }
 
-        long[] Found(IndexKey code) => [.. database.Set<Numbered>().Index("ByFirst").Find(IndexKey.All, byCode.Condition(code)).Select(row => row.Id)];
+    // The nulls of a field lie behind its values, where such a range ends. A search compares the first five fields of a key
+    // by other code than those after them, so the range stands in each of six.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public async Task Condition_by_a_range_without_an_upper_end_rejects_a_null_in_whichever_field_the_range_is(int fieldsBefore)
+    {
+        object[] lowest = [1, "a", 1L, "a", 1, "a"];
+        await using var database = await TestDatabases.OpenMasterAsync(WideSchema.Schema);
+        await WideSchema.InsertAsync(database, WideSchema.Rows);
+
+        var before = fieldsBefore == 0 ? IndexKey.All : WideSchema.Key(lowest[..fieldsBefore], inEqual: 1);
+        var condition = database.Set<Wide>().Index("BySix").Condition(before.Range(IndexBound.Inclusive(lowest[fieldsBefore]), null));
+        var expected = WideSchema.Rows.Where(row => row.Values().Take(fieldsBefore).SequenceEqual(lowest.Take(fieldsBefore)) && row.Values()[fieldsBefore] is not null);
+
+        Assert.Equal(expected.Select(row => row.Id), database.Set<Wide>().Index("ByFour").Find(IndexKey.All, condition).Select(row => row.Id).Order());
+    }
+
+    // The common part is longer than the first chunk of a stored text, which holds 65,504 bytes.
+    [Fact]
+    public async Task Condition_tells_long_texts_apart_that_differ_only_behind_their_first_chunk()
+    {
+        var common = new string('x', 70_000);
+        await using var database = await NumberedSchema.OpenAsync(
+            new[] { "", "a", "b", "c" }.Select((end, place) => new Numbered { Id = place + 1, First = place, Code = common + end }));
+
+        Assert.Equal([3], FoundByCode(database, IndexKey.Equal(common + "b")));
+        Assert.Empty(FoundByCode(database, IndexKey.Equal(common + "d")));
+        Assert.Equal([2, 4], FoundByCode(database, IndexKey.In<string>([common + "c", common + "a"])));
+        Assert.Equal([3, 4], FoundByCode(database, IndexKey.All.Range(IndexBound.Inclusive(common + "b"), null)));
+        Assert.Equal([1, 2], FoundByCode(database, IndexKey.All.Range(null, IndexBound.Exclusive(common + "b"))));
+        Assert.Equal([3], FoundByCode(database, IndexKey.All.Range(IndexBound.Exclusive(common + "a"), IndexBound.Inclusive(common + "b"))));
     }
 
     // A search binds the values of a set past the third place of a key one after the other, which must not be seen by another
@@ -154,6 +189,14 @@ public sealed class SeveralIndexesAtTheirBordersTests
         NumberedSearch.Range("ByCode", RangeEnd.Excluding(CodeOf(20)), RangeEnd.Including(CodeOf(70))),
         NumberedSearch.All("ByCode"),
     ];
+
+    // Of a search of every row by its first number, with a condition of its code.
+    private static long[] FoundByCode(ILatticeDatabase database, IndexKey code)
+    {
+        var rows = database.Set<Numbered>();
+
+        return [.. rows.Index("ByFirst").Find(IndexKey.All, rows.Index("ByCode").Condition(code)).Select(row => row.Id)];
+    }
 
     private static string CodeOf(int id) => $"code {id:D4}";
 }
