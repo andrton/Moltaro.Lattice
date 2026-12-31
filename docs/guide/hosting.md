@@ -467,16 +467,20 @@ the message gives the address or the name, and the reason:
 Only an address that the machine does not have is left out, such as an old entry in DNS, and only
 while the machine has another address of the name.
 
+<a id="when-a-child-cannot-reach-its-master"></a>
 **When the master is open and a child cannot reach it.** The child tries again and again, and its open
 fails with `Unavailable` after its `OpenTimeout`. The message says how the last attempt that failed
-ended. Your code finds the same in `InnerException`, usually a `SocketException` with this
-`SocketErrorCode`:
+ended. Your code finds the same in `InnerException`. It is usually a `SocketException`, whose
+`SocketErrorCode` tells the cause:
 
-| `SocketErrorCode` | Cause | What to do |
+| `InnerException` | Cause | What to do |
 | --- | --- | --- |
-| `ConnectionRefused` | Nothing listens at that address and port. | Check the port in `MasterUri`, and at which address the master listens, as described below. |
+| `ConnectionRefused` | Nothing listens at that address and port, or a firewall rejects the connection. | Check the port in `MasterUri`, at which address the master listens, as described below, and the firewall. |
 | `HostNotFound` or `TryAgain` | The child's machine could not resolve the name. | Correct the name, or check the machine's name server. |
-| `TimedOut`, or no `InnerException` | No answer came at all. | Check the firewall between the two machines. |
+| `HostUnreachable` or `NetworkUnreachable` | The network knows no way from the child's machine to that address. | Check the address, and the network between the two machines. |
+| `TimedOut`, or no `InnerException` | No answer came: from the master's machine, or from the name server that was asked for its address. | Check the firewall between the two machines and the name server of the child's machine. An IP address needs no lookup. |
+| `ConnectionReset`, or an `IOException` that says "The peer ended the connection." | Something took the connection and ended it without an answer: another program or a proxy at that port, a master of a very different version of Lattice, or a master that loads as many children as it may and has a shorter `OpenTimeout` than the child. | Check the port, and compare the versions of Lattice on both nodes. For a busy master see its [delivery settings](replication.md#delivery-settings-on-the-master). |
+| A `TimeoutException`, which is not `TimedOut` | Something took the connection and then said nothing: another program, or a master that loads as many children as it may. | Check the port. For a busy master see its [delivery settings](replication.md#delivery-settings-on-the-master). |
 | `AddressAlreadyInUse` or `NoBufferSpaceAvailable` | Windows on the child's own machine had no port left for the connection. | Find the program there that opens and ends very many connections. Windows remembers each for up to two minutes, so open the child again after that. |
 
 If a name has several addresses, the error is the one of the last address tried.

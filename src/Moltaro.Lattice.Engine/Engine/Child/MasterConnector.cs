@@ -26,7 +26,7 @@ internal sealed class MasterConnector(LatticeDatabaseOptions options, MemoryBudg
     public Task PauseAsync(TimeSpan pause, CancellationToken cancellationToken) =>
         Task.Delay(PeerDeadline.TimerDelay(pause), _time, cancellationToken);
 
-    // Unavailable when the master could not be reached within OpenTimeout, with the last failure of an attempt (NotReached),
+    // Unavailable when the master could not be reached within OpenTimeout, with the last failure of an attempt (LastFailure),
     // when it accepted the connection and replied nothing in what was left of that time, and when the two cannot go together;
     // InvalidConfiguration when it serves a database of another name; ValidationFailed for a reply that is not valid;
     // OperationCanceledException for the token.
@@ -40,7 +40,7 @@ internal sealed class MasterConnector(LatticeDatabaseOptions options, MemoryBudg
         {
             if (patience.Left <= TimeSpan.Zero)
             {
-                throw patience.Renewed ? NoTurn(null) : NotReached(lastFailure);
+                throw patience.Renewed ? NoTurn(lastFailure) : NotReached(lastFailure);
             }
 
             try
@@ -267,24 +267,27 @@ internal sealed class MasterConnector(LatticeDatabaseOptions options, MemoryBudg
             ? new IPEndPoint(host, address.Port)
             : new DnsEndPoint(address.DnsSafeHost, address.Port);
 
-    // Without a failure the time passed while the connect of every attempt still waited, for the address of a name as well.
-    private LatticeException NotReached(Exception? lastFailure)
+    // Null: the time passed during the first connect, the lookup of its name included.
+    private static string LastFailure(Exception? failure) => failure switch
     {
-        var why = lastFailure switch
-        {
-            null => "No attempt had failed by then: the connect was still waiting for an answer.",
-            SocketException refused => $"The last attempt that failed ended with the socket error {refused.SocketErrorCode}.",
-            _ => $"The last attempt that failed ended with: {lastFailure.Message}",
-        };
+        null => "No attempt had failed by then: the connect, or the lookup of the name before it, was still waiting for an answer.",
+        SocketException refused => $"The last attempt that failed ended with the socket error {refused.SocketErrorCode}.",
+        _ => $"The last attempt that failed ended with: {failure.Message}",
+    };
 
-        return new LatticeException(LatticeErrorEnum.Unavailable, $"The master at {_address} could not be reached within the open timeout of {_openTimeout}. {why}", lastFailure);
-    }
+    private LatticeException NotReached(Exception? lastFailure) =>
+        new(LatticeErrorEnum.Unavailable, $"The master at {_address} could not be reached within the open timeout of {_openTimeout}. {LastFailure(lastFailure)}", lastFailure);
 
     private LatticeException NotAccepted(Exception? innerException) =>
         new(LatticeErrorEnum.Unavailable, $"The master at {_address} did not accept this child within the open timeout of {_openTimeout}: it replied nothing to the Hello.", innerException);
 
-    private LatticeException NoTurn(Exception? innerException) =>
-        new(LatticeErrorEnum.Unavailable, $"The master at {_address} gave this child no turn to load within the open timeout of {_openTimeout} after the last turn that freed: it loads at most {nameof(LatticeDatabaseOptions.ConcurrentChildLoadLimit)} children at once. Raise OpenTimeout on this child and on the master, or that limit on the master; the replication guide, \"Delivery settings on the master\", says what each costs.", innerException);
+    private LatticeException NoTurn(Exception? innerException)
+    {
+        // With a TimeoutException the child still stood in the line when the time was up: no failure ended its wait.
+        var why = innerException is TimeoutException ? "" : $" {LastFailure(innerException)}";
+
+        return new LatticeException(LatticeErrorEnum.Unavailable, $"The master at {_address} gave this child no turn to load within the open timeout of {_openTimeout} after the last turn that freed: it loads at most {nameof(LatticeDatabaseOptions.ConcurrentChildLoadLimit)} children at once. Raise OpenTimeout on this child and on the master, or that limit on the master; the replication guide, \"Delivery settings on the master\", says what each costs.{why}", innerException);
+    }
 
     // The time in which the master has to answer: OpenTimeout, which every Waiting frame starts again.
     private sealed class Patience(TimeSpan timeout, TimeProvider time)
