@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Tests.Indexes.ValueSets.Movers;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
 // What one search by a set of movers returned, held step by step against the states the model has while the step walks: no
 // other thread writes. A step owes every match of the values it has not come to yet, and of the value it is at only what kept

@@ -1,6 +1,7 @@
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.TestSupport.Indexes;
 
-namespace Moltaro.Lattice.Tests.Indexes.ValueSets.Movers;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
 // A search of movers by one value of each part but the one of the set, all of the leading parts of an index, and by a range
 // of numbers or none.

@@ -1,6 +1,8 @@
+using Moltaro.Lattice.Access;
+using Moltaro.Lattice.TestSupport.Indexes;
 using Moltaro.Lattice.TestSupport.Lanes;
 
-namespace Moltaro.Lattice.Tests.Indexes.ValueSets.Movers;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
 // Writes that move, delete, create and exchange entities between two steps of a search by a set, on one thread, so that the
 // state each entity is returned in is known. Those within Find with options run in the code of the application that a search
@@ -22,7 +24,7 @@ public sealed class SetsWithWritesBetweenStepsTests(ITestOutputHelper output)
 
         for (var seed = FirstSeed; seed < FirstSeed + Seeds; seed++)
         {
-            await using var database = await TestDatabases.OpenMasterAsync(MoverSchema.Schema);
+            await using var database = await EngineMaster.OpenAsync(MoverSchema.Schema);
             var random = new Random(seed);
             var model = new MoverModel(database, random);
 
@@ -54,7 +56,7 @@ public sealed class SetsWithWritesBetweenStepsTests(ITestOutputHelper output)
         Assert.True(figures.Kept > Searches && figures.Failed > 0 && figures.More > 0, $"The searches met too little: {figures}.");
     }
 
-    private static void StepThrough(ILatticeDatabase database, MoverModel model, MoverSearch search, Random random, string what, Figures figures)
+    private static void StepThrough(EngineDatabase database, MoverModel model, MoverSearch search, Random random, string what, Figures figures)
     {
         var kept = model.Watch(search);
         using var steps = database.Set<Mover>().Index(search.Index).Find(search.Key()).GetEnumerator();
@@ -102,7 +104,7 @@ public sealed class SetsWithWritesBetweenStepsTests(ITestOutputHelper output)
         ExpectNoneMissed(what, kept, walk.Returned, skipped: 0, figures);
     }
 
-    private static void FindPage(ILatticeDatabase database, MoverModel model, MoverSearch search, Random random, string what, Figures figures)
+    private static void FindPage(EngineDatabase database, MoverModel model, MoverSearch search, Random random, string what, Figures figures)
     {
         var options = new LatticeFindOptions
         {

@@ -1,8 +1,10 @@
-namespace Moltaro.Lattice.Tests.Indexes.ValueSets.Movers;
+using Moltaro.Lattice.TestSupport.Indexes;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
 // The movers of a database and what is known of them: every write goes through here, on the thread of its caller, and is
 // taken into the model once it completed. A search under way is told of each entity that did not keep its indexed values.
-internal sealed class MoverModel(ILatticeDatabase database, Random random)
+internal sealed class MoverModel(EngineDatabase database, Random random)
 {
     private const int Ids = 40;
 

@@ -1,8 +1,11 @@
-namespace Moltaro.Lattice.Tests.Indexes.ValueSets.Movers;
+using Moltaro.Lattice.Access;
+using Moltaro.Lattice.TestSupport.Indexes;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
 // One reader of SetsUnderWritersTests: searches one node by sets, a form after the other, and holds each step only against
 // what the node had promised before that step began.
-internal sealed class MovementReader(Movement movement, ILatticeDatabase node, bool isChild, int reader)
+internal sealed class MovementReader(Movement movement, EngineDatabase node, bool isChild, int reader)
 {
     private static readonly MoverPartEnum[] Three = [MoverPartEnum.Group, MoverPartEnum.Tag, MoverPartEnum.Number];
 

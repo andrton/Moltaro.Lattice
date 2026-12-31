@@ -1,4 +1,6 @@
-namespace Moltaro.Lattice.Tests.Indexes.ValueSets.Movers;
+using Moltaro.Lattice.TestSupport.Indexes;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
 // One state of a Mover, as the model of the movers holds it.
 internal sealed record MoverState(long Id, int? Group, string? Tag, long? Number, int? Slot, long Version)

@@ -1,4 +1,4 @@
-using Moltaro.Lattice.Tests.Indexes.ValueSets.Movers;
+using Moltaro.Lattice.TestSupport.Indexes;
 using Moltaro.Lattice.TestSupport.Indexes.EveryType;
 using Moltaro.Lattice.TestSupport.Lanes;
 

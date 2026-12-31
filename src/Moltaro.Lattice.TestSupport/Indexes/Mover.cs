@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Tests.Indexes.ValueSets.Movers;
+namespace Moltaro.Lattice.TestSupport.Indexes;
 
 // An entity that writes move between the values of a set. A search that builds one runs a code on its thread, once for each
 // object and with it, its Id set, outside the protection of reads: the code of an application, which may write.
