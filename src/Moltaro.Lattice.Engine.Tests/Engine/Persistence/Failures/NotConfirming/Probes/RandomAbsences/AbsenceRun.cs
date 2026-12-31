@@ -322,11 +322,13 @@ internal sealed class AbsenceRun : IAsyncDisposable
         }
     }
 
-    // The clock of the attempts, by more than one of them. The store answers every call at once, so the clock waits until none
-    // is out, also none that still waits for its thread: given up for that, a window of them would pass as one of silence.
+    // The clock of the attempts, by more than one of them. The store answers every call at once, so the clock moves as the one
+    // that is out ends, also one that still waits for its thread: given up for that, a window of them would pass as one of silence.
     private async Task PassAsync(TimeSpan time)
     {
-        await Eventually.HoldsAsync(() => _store.Time.TryAdvance(time, IsCall), () => $"A call to the store did not end. {Describe()}");
+        var moved = _store.Time.AdvanceOnceEndedAsync(time, IsCall);
+        await moved.WaitAsync(Bound).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Assert.True(moved.IsCompleted, $"A call to the store did not end. {Describe()}");
         _store.Time.DeliverDueTimers();
     }
 
