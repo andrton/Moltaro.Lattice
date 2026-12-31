@@ -51,8 +51,12 @@ public sealed class SilentServerTests
         // It answers at once: no statement goes over the connection of the call given up.
         var lookup = OwnThread.Run(() => session.FindReceiptAsync(ProviderWrites.Admission(1).OperationId, Token));
         Assert.Equal(LatticeErrorEnum.LeadershipLost, Assert.IsType<LatticeException>(await Eventually.EndsAsync(lookup)).Error);
-        var closing = OwnThread.Run(() => session.CloseAsync(Token));
-        Assert.Null(await Eventually.EndsAsync(closing));
+
+        // The driver keeps the connection of the call, which may hold the store: the close waits for it as long as its own token allows.
+        using var release = new CancellationTokenSource();
+        var closing = OwnThread.Run(() => session.CloseAsync(release.Token));
+        await release.CancelAsync();
+        Assert.IsAssignableFrom<OperationCanceledException>(await Eventually.EndsAsync(closing));
         await server.DisposeAsync();
         await Eventually.EndsAsync(firing);
     }
