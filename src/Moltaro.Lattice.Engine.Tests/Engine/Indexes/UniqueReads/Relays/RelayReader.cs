@@ -170,7 +170,7 @@ internal sealed class RelayReader
             Assert.Fail($"{form} on the {_course.NameOf(_node)} found relay {found.Id} of slot {found.Slot} and turn {found.Turn} at the slot {_owners.Slots[slot]}, the node at {_node.Position.Sequence}.");
         }
 
-        var expected = found.Id == 0 ? default : RevisionOf(found.Turn, _node.Position);
+        var expected = found.Id == 0 ? default : SlotOwner.RevisionOf(found.Turn, _node.Position);
 
         if (revision is { } given && given != expected)
         {

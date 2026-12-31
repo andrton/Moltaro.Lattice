@@ -151,7 +151,7 @@ internal sealed class RelayCourse : IAsyncDisposable
 
         for (var place = 0; place < given.Count; place++)
         {
-            batch.Insert(Of(given[place].Id, given[place].Slot, TurnOf(sequence, place, given.Count)));
+            batch.Insert(Of(given[place].Id, given[place].Slot, SlotOwner.TurnOf(sequence, place, given.Count)));
         }
 
         await batch.CommitAsync();

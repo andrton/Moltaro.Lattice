@@ -4,8 +4,8 @@ using Moltaro.Lattice.Schema;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.SmallLeaves;
 
 // Berth has a number and three texts that follow from it, all four in one unique index, and the write that left it so
-// (Relays.RelaySchema.TurnOf). The widest entries are four to a leaf, so a few writes split and merge leaves, empty them and
-// give the tree a level or take one away. The numbers of three figures or fewer have wide and narrow entries, the others wide.
+// (SlotOwner.TurnOf). The widest entries are four to a leaf, so a few writes split and merge leaves, empty them and give the
+// tree a level or take one away. Numbers below 1,000 have wide and narrow entries, the others wide ones.
 internal static class LeafSchema
 {
     public const string ByNumber = "ByNumber";

@@ -31,7 +31,8 @@ public sealed class ReadBetweenPublicationsTests(ITestOutputHelper output)
                 await reads.ReadAsync(number, BerthRead.Forms[number % BerthRead.Forms.Length]);
             }
 
-            output.WriteLine($"The {node}, seed {seed}: {ReadsOfASeed} reads, {reads.Absent} found nobody, {reads.HandedOn} of a number that was handed on and never free; at most {reads.MostOffers} offers.");
+            output.WriteLine($"The {node}, seed {seed}: {ReadsOfASeed} reads, {reads.Absent} found nobody, "
+                + $"{reads.HandedOn} of a number that was handed on and never free; at most {reads.MostOffers} offers.");
             absent += reads.Absent;
             handedOn += reads.HandedOn;
         }

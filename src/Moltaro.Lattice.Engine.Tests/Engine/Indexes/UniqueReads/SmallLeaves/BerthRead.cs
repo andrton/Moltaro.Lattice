@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.SmallLeaves.LeafSchema;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.SmallLeaves;
@@ -37,7 +36,10 @@ internal static class BerthRead
                 break;
 
             case "TryView by name":
-                byName.TryView(key, static (LatticeRecordView view) => (view["Id"].Get<long>(), view["Number"].Get<long>(), view["Turn"].Get<long>()), out found);
+                byName.TryView(
+                    key,
+                    static (LatticeRecordView view) => (view["Id"].Get<long>(), view["Number"].Get<long>(), view["Turn"].Get<long>()),
+                    out found);
                 break;
 
             default:
@@ -46,8 +48,9 @@ internal static class BerthRead
 
         Assert.True(found.Id == 0 || found.Number == number, $"{form} of the number {number} found berth {found.Id}, which has {found.Number}.");
 
-        var expected = found.Id == 0 ? default : RelaySchema.RevisionOf(found.Turn, node.Position);
-        Assert.True(revision is null || found.Turn == 0 || revision == expected, $"{form} of the number {number} gave berth {found.Id} the revision {revision} and not {expected}.");
+        var expected = found.Id == 0 ? default : SlotOwner.RevisionOf(found.Turn, node.Position);
+        Assert.True(revision is null || revision == expected,
+            $"{form} of the number {number} gave berth {found.Id} of turn {found.Turn} the revision {revision} and not {expected}.");
 
         return new SlotOwner(found.Id, found.Turn);
     }

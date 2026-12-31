@@ -1,11 +1,10 @@
-using Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.SmallLeaves;
 
 // One node and reads of it, each of which stops at every switch while the publications of the node take the steps a seed draws
-// (SteppedPublications). The number read is a separator of the tree more often than not, so its walk goes over two leaves.
+// (SteppedPublications). The number read is the one the writes gather about (Crowd.MoveFocus).
 internal sealed class SteppedRead : IAsyncDisposable
 {
     private const int MostSteps = 16;
@@ -60,7 +59,7 @@ internal sealed class SteppedRead : IAsyncDisposable
     public async Task ReadAsync(int number, string form)
     {
         _publications.Told.Clear();
-        _crowd.Focus = NextFocus();
+        _crowd.MoveFocus(Reader);
         var focus = _crowd.Focus;
 
         for (var step = _random.Next(3); step > 0; step--)
@@ -126,13 +125,6 @@ internal sealed class SteppedRead : IAsyncDisposable
 
         _publications.LetTheReadGo(root != default ? [root] : _met);
         Reader.ArmReadSwitch(Offered);
-    }
-
-    private long NextFocus()
-    {
-        var separators = LeafSchema.TreeOf(Reader).Separators;
-
-        return separators.Count > 0 && _random.Next(5) > 0 ? separators[_random.Next(separators.Count)] : _random.Next(1, Crowd.Numbers + 1);
     }
 
     private void Count(long focus, SlotOwner answer, long before, long after)

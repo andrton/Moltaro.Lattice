@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 using Moltaro.Lattice.Storage;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.SmallLeaves.LeafSchema;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -60,8 +59,8 @@ public sealed class LeavesThatChangeBetweenTwoReadsTests
         Assert.Equal((default, course.Offers), (answer, offers));
     }
 
-    // The number goes and comes to an entity whose entry lies after the separator the walk goes on from. The first leaf, full and
-    // now the last, gets a leaf beside it, so the walk goes through the first leaf twice before it reaches that one.
+    // The number goes and comes to an entity whose entry lies after the separator the walk goes on from. The first leaf, full
+    // and now the last, gets a leaf beside it, so the walk goes through the first leaf twice before it reaches that one.
     [Theory]
     [MemberData(nameof(Reads))]
     public async Task Walk_that_a_new_separator_sends_through_the_first_leaf_again_finds_the_owner(string node, string form)
@@ -82,8 +81,8 @@ public sealed class LeavesThatChangeBetweenTwoReadsTests
         Assert.Equal((30, 3), (answer.Id, offers));
     }
 
-    // The same, and the new owner has gone before the walk goes on: over more than two leaves nothing is said of the value, and the
-    // next look says it.
+    // The same, and the new owner has gone before the walk goes on: over more than two leaves nothing is said of the value, and
+    // the next look says it.
     [Theory]
     [MemberData(nameof(Reads))]
     public async Task Number_is_absent_only_after_another_look_when_a_new_separator_made_the_walk_longer(string node, string form)
@@ -108,8 +107,8 @@ public sealed class LeavesThatChangeBetweenTwoReadsTests
     }
 
     // The number goes, and comes to an entity whose entry lies before the separator the walk goes on from. The entry is then
-    // in a leaf the walk reaches behind it, and the first leaf is the same node: the read says absent, as was so between the two
-    // batches. In one batch the number is never free, the entry goes into the first leaf, and the read finds the owner.
+    // in a leaf the walk reaches behind it, and the first leaf is the same node: the read says absent, as was so between the
+    // two batches. In one batch the number is never free, the entry goes into the first leaf, and the read finds the owner.
     [Theory]
     [MemberData(nameof(Reads))]
     public async Task Owner_whose_entry_the_walk_goes_past_is_missed_only_when_the_number_was_free_meanwhile(string node, string form)
@@ -190,6 +189,6 @@ public sealed class LeavesThatChangeBetweenTwoReadsTests
     }
 
     // The berths there are, the one whose number is read and which goes, those that go with it, what is written while the read
-    // stands, the offers of the switch the read then makes, and the height of the tree before and after, 2 where it stays.
+    // stands, the offers of the switch the read then makes, and the height of the tree before and after, 2 when not given.
     private sealed record Course(int Berths, long Free, long[] Gone, Action<ILatticeWriteBatch>[] Writes, int Offers, (int Before, int After)? Height = null);
 }

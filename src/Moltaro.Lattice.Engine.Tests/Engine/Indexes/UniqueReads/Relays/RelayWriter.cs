@@ -218,7 +218,7 @@ internal sealed class RelayWriter
 
         foreach (var (id, slot, upper) in _members)
         {
-            var turn = TurnOf(sequence, place++, count);
+            var turn = SlotOwner.TurnOf(sequence, place++, count);
             var relay = _course.Of(id, slot, turn, upper);
 
             if (_deleted.Remove(id))

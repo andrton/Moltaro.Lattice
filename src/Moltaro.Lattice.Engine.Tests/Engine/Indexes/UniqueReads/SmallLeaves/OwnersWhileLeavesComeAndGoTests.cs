@@ -30,10 +30,9 @@ public sealed class OwnersWhileLeavesComeAndGoTests(ITestOutputHelper output)
     private async Task RunAsync(int seed)
     {
         await using var nodes = await LeafNodes.OpenAsync("child");
-        var random = new Random(seed);
-        var crowd = new Crowd(nodes.Master, random, Writes);
-        var readers = new[] { nodes.Master, nodes.Child! }
-            .SelectMany(node => Enumerable.Range(0, ReadersOfANode).Select(number => new Reader(crowd, node, ReferenceEquals(node, nodes.Master) ? "master" : "child", (seed * 100) + number)))
+        var crowd = new Crowd(nodes.Master, new Random(seed), Writes);
+        var readers = new[] { (Node: nodes.Master, Name: "master"), (Node: nodes.Child!, Name: "child") }
+            .SelectMany(node => Enumerable.Range(0, ReadersOfANode).Select(number => new Reader(crowd, node.Node, node.Name, (seed * 100) + number)))
             .ToList();
 
         await ReadersAndWriter.RunAsync(readers.Count, number => readers[number].Read, async () =>
@@ -42,8 +41,7 @@ public sealed class OwnersWhileLeavesComeAndGoTests(ITestOutputHelper output)
             {
                 if (write % Stretch == 0)
                 {
-                    var separators = LeafSchema.TreeOf(nodes.Master).Separators;
-                    crowd.Focus = separators.Count > 0 && random.Next(5) > 0 ? separators[random.Next(separators.Count)] : random.Next(1, Crowd.Numbers + 1);
+                    crowd.MoveFocus(nodes.Master);
                 }
 
                 await crowd.WriteAsync();
@@ -54,8 +52,9 @@ public sealed class OwnersWhileLeavesComeAndGoTests(ITestOutputHelper output)
 
         foreach (var reader in readers)
         {
-            output.WriteLine($"Seed {seed}, the {reader.Node}: {reader.Reads} reads beside {Writes} writes; {reader.Raced} met a write that changed the owner, {reader.Absent} found nobody, "
-                + $"{reader.AbsentWhileMoving} of them while the position moved.");
+            output.WriteLine($"Seed {seed}, the {reader.Node}: {reader.Reads} reads beside {Writes} writes; "
+                + $"{reader.Raced} met a write that changed the owner, "
+                + $"{reader.Absent} found nobody, {reader.AbsentWhileMoving} of them while the position moved.");
         }
     }
 
@@ -88,7 +87,8 @@ public sealed class OwnersWhileLeavesComeAndGoTests(ITestOutputHelper output)
             AbsentWhileMoving += answer.Id == 0 && before != after ? 1 : 0;
 
             Assert.True(crowd.Owners.Had(place, answer, before, after),
-                $"{form} on the {name} answered {answer} for the number {number}, between position {before} and position {after} of the node. The number had {crowd.Owners.Describe(place, before, after)}.");
+                $"{form} on the {name} answered {answer} for the number {number}, between position {before} and position {after} of the node. "
+                + $"The number had {crowd.Owners.Describe(place, before, after)}.");
         }
     }
 }

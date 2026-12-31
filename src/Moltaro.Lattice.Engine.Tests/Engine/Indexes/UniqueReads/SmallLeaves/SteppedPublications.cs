@@ -77,8 +77,9 @@ internal sealed class SteppedPublications(LeafNodes nodes, Crowd crowd, Random r
         _ = LeafSchema.TreeOf(_reader);
     }
 
-    // Before the read takes one of the roots, all it has met when it may take those of its first leaf again: a publication that
-    // stands before its position and has stored such a root, or is to store one of a new berth, would hold the read for ever.
+    // Called before the read takes a root, with that root, and with all it has met before it may take those of its first leaf
+    // again. The read waits for a publication that has stored such a root, or has still to store that of a new berth, and
+    // stands before its position: that publication goes on.
     public void LetTheReadGo(IReadOnlyCollection<RootHandle> roots)
     {
         if (_held is not { } held || !roots.Any(Waits))

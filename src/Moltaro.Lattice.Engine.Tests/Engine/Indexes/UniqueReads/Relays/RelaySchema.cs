@@ -4,7 +4,7 @@ using Moltaro.Lattice.Schema;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 
 // Relay has a slot and the label of that slot, which is compared without case, each in a unique index of its own, and the
-// sequence of the write that left it so. Noise is in no index: a write of it moves the position and nothing else.
+// write that left it so (SlotOwner.TurnOf). Noise is in no index: a write of it moves the position and nothing else.
 internal static class RelaySchema
 {
     public static LatticeSchema Schema { get; } = LatticeSchema.Compile($$"""
@@ -36,13 +36,6 @@ internal static class RelaySchema
     // The labels of the length given are in the order of their slots, and differ only at their ends.
     public static string LabelOf(long slot, int length, bool upper = false) =>
         slot.ToString("D15", CultureInfo.InvariantCulture).PadLeft(length, upper ? 'X' : 'x');
-
-    // What a relay says of the write that left it so: the sequence of the write and the number of the relay in its batch, from
-    // which its revision follows.
-    public static long TurnOf(long sequence, int place, int count) => (sequence * 1_000) + RevisionParts.MemberNumber(place, count);
-
-    public static LatticeRevision RevisionOf(long turn, LatticePosition ofTheHistory) =>
-        new RevisionParts(ofTheHistory.History, (ulong)(turn / 1_000), RevisionParts.MemberMarkOf((uint)(turn % 1_000), ofTheHistory.Leadership)).Revision;
 
     public static long SlotOf(string label) => long.Parse(label.AsSpan(label.Length - 15), CultureInfo.InvariantCulture);
 

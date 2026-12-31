@@ -23,13 +23,16 @@ public sealed class ReadHeldBetweenItsLeavesTests(ITestOutputHelper output)
     [InlineData(3)]
     public async Task Write_that_needs_memory_the_read_holds_waits_until_the_read_has_ended(int held)
     {
-        await using var database = await EngineMaster.OpenAsync(UniqueSchema.Schema, new EngineTestInputs
+        await using var nodes = await NumberedNodes.OpenAsync(new EngineTestInputs
         {
             Arena = TwoSegments,
             Allocator = new NativeAllocator(),
             DisableBackgroundMaintenance = true,
         });
-        var value = await FillAsync(database);
+        var value = (await nodes.FillAsync()).Leaves[1][0];
+        var tree = await nodes.WriteAsync(batch => batch.Delete<UniqueSchema.Numbered, long>(value / 10));
+        Assert.Contains(value, tree.Separators);
+        var database = nodes.Reader;
         var accounts = database.Set<UniqueSchema.Account>();
         await accounts.InsertAsync(UniqueSchema.Of(1, "login", data: Large));
         using var hold = new HeldEngineCallback();
@@ -62,7 +65,7 @@ public sealed class ReadHeldBetweenItsLeavesTests(ITestOutputHelper output)
             else if (offers == 1)
             {
                 // Moves the position, so that the read reads its first leaf again.
-                OwnThread.Run(() => database.Set<UniqueSchema.Numbered>().InsertAsync(NumberedNodes.Of(1_000, 100_000))).WaitAsync(Bound).GetAwaiter().GetResult();
+                nodes.WriteMeanwhile(batch => batch.Insert(NumberedNodes.Of(1_000, 100_000)));
             }
 
             if (offers < held)
@@ -87,7 +90,8 @@ public sealed class ReadHeldBetweenItsLeavesTests(ITestOutputHelper output)
 
         Assert.Null(await nodes.ReadAsync("Get", value));
 
-        output.WriteLine($"A read of {Looks + 1} looks, each beside a write into its first leaf, kept {retired[^1]} bytes, {(retired[^1] - retired[0]) / (Looks - 1)} a write.");
+        output.WriteLine($"A read of {Looks + 1} looks, each beside a write into its first leaf, kept {retired[^1]} bytes, "
+            + $"{(retired[^1] - retired[0]) / (Looks - 1)} a write.");
         Assert.Equal((Looks, (3 * Looks) + 2), (written, offers));
         Assert.True(retired.Zip(retired.Skip(1)).All(pair => pair.First < pair.Second), "A write retired nothing.");
         nodes.Reader.DrainRetired();
@@ -108,23 +112,5 @@ public sealed class ReadHeldBetweenItsLeavesTests(ITestOutputHelper output)
             Assert.True(offers <= (3 * Looks) + 2, "The read goes on.");
             nodes.Reader.ArmReadSwitch(Offered);
         }
-    }
-
-    // Numbers in full leaves, of which the first of the second leaf then has nobody: that number.
-    private static async Task<long> FillAsync(EngineDatabase database)
-    {
-        using var batch = database.CreateWriteBatch();
-
-        for (var id = 1L; id <= 300; id++)
-        {
-            batch.Insert(NumberedNodes.Of(id, 10 * id));
-        }
-
-        await batch.CommitAsync();
-        var value = IndexTree<long>.Of(database, "Numbered", "ByNumber").Leaves[1][0];
-        await database.Set<UniqueSchema.Numbered>().DeleteAsync(value / 10);
-        Assert.Contains(value, IndexTree<long>.Of(database, "Numbered", "ByNumber").Separators);
-
-        return value;
     }
 }

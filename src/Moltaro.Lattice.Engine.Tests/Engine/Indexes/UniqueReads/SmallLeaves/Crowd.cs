@@ -1,11 +1,10 @@
-using Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.SmallLeaves.LeafSchema;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.SmallLeaves;
 
 // The one writer of the berths, a few dozen entities on a few dozen numbers. Each batch it draws hands on or frees the number
-// in focus, or changes what lies about it, so that its leaf and those beside it split, merge, leave the tree or are written back, or
-// writes into other leaves only. It writes down who has every number before it submits the batch (SlotOwners).
+// in focus, or changes what lies about it, so that its leaf and those beside it split, merge, leave the tree or are written
+// back, or writes into other leaves only. It writes down who has every number before it submits the batch (SlotOwners).
 internal sealed class Crowd
 {
     public const int Numbers = 48;
@@ -53,7 +52,7 @@ internal sealed class Crowd
     public long Focus
     {
         get => Volatile.Read(ref _focus);
-        set => Volatile.Write(ref _focus, value);
+        private set => Volatile.Write(ref _focus, value);
     }
 
     // The position of the last batch submitted.
@@ -62,6 +61,14 @@ internal sealed class Crowd
     public string LastWrite { get; private set; } = "";
 
     public static int PlaceOf(long number) => (int)number - 1;
+
+    // Draws the next number in focus: more often than not a separator in the tree of the node, so that a read of it goes over
+    // two leaves.
+    public void MoveFocus(EngineDatabase node)
+    {
+        var separators = TreeOf(node).Separators;
+        Focus = separators.Count > 0 && _random.Next(5) > 0 ? separators[_random.Next(separators.Count)] : _random.Next(1, Numbers + 1);
+    }
 
     // Commits one batch, on a master that nothing else writes.
     public async Task WriteAsync()
@@ -211,7 +218,11 @@ internal sealed class Crowd
     // New berths take the free numbers on one side of the focus, one after another away from it or towards it.
     private void Fill(int side)
     {
-        var numbers = Enumerable.Range(1, 12).Select(step => Focus + (side * step)).Where(number => number is >= 1 and <= Numbers && _idOf[number] == 0).Take(_random.Next(2, 8)).ToList();
+        var numbers = Enumerable.Range(1, 12)
+            .Select(step => Focus + (side * step))
+            .Where(number => number is >= 1 and <= Numbers && _idOf[number] == 0)
+            .Take(_random.Next(2, 8))
+            .ToList();
 
         if (_random.Next(2) == 0)
         {
@@ -326,7 +337,7 @@ internal sealed class Crowd
         {
             var id = members[place];
             var number = _numberOf[id];
-            _turnOf[id] = RelaySchema.TurnOf(Sequence + 1, place, members.Length);
+            _turnOf[id] = SlotOwner.TurnOf(Sequence + 1, place, members.Length);
             told.Add(number == 0 ? $"{id} goes" : $"{(_isStored[id] ? "" : "new ")}{id} at {number}");
 
             if (number == 0)
