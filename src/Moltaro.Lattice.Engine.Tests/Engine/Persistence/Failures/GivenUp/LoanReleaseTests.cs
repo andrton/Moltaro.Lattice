@@ -90,6 +90,30 @@ public sealed class LoanReleaseTests
         });
     }
 
+    // As a driver that cannot send its cancel request.
+    [Fact]
+    public async Task What_a_provider_throws_at_the_token_of_a_commit_leaves_no_unobserved_exception()
+    {
+        await using var stalled = await OpenAsync();
+        await UnobservedFailures.ExpectNoneAsync(Failure, async () =>
+        {
+            var thrown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var call = stalled.HoldNextCommit(arrived: false);
+            var write = stalled.Insert(1);
+            var token = await call.BegunAsync();
+            token.Register(() =>
+            {
+                thrown.SetResult();
+                throw new InvalidOperationException(Failure);
+            });
+            await stalled.GiveUpAsync(call);
+            await thrown.Task.WaitAsync(Bound);
+            Assert.Equal(1UL, (await stalled.ResultAsync(write)).Position.Sequence);
+            call.Return();
+            await stalled.ReturnedAsync();
+        });
+    }
+
     // The parts of the open database and its coordinator. Not inlined, so that no frame of the test keeps one.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference[] PartsOf(EngineDatabase master) => [new(master.Parts), new(master.Parts!.Coordinator), new(master.Parts.Roots)];

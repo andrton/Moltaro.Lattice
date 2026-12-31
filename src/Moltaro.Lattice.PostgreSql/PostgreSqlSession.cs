@@ -37,7 +37,7 @@ internal sealed partial class PostgreSqlSession(
         Action reportProgress,
         CancellationToken cancellationToken)
     {
-        // Before anything it was lent: what a call given up before it began was lent has gone back already.
+        // A call can begin after it was given up; then it touches nothing.
         cancellationToken.ThrowIfCancellationRequested();
         var successes = Validate(decisions.Span);
         if (ulong.MaxValue - expectedSequence < (uint)successes)
@@ -515,6 +515,7 @@ internal sealed partial class PostgreSqlSession(
 
         if (await fresh.ReadScalarAsync(acquire, token).ConfigureAwait(false) is true)
         {
+            token.ThrowIfCancellationRequested();
             return true;
         }
 

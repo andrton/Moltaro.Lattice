@@ -228,12 +228,16 @@ internal sealed class StoreConnection : IAsyncDisposable
         if (!answer.IsCompleted)
         {
             _ = EndAfterAsync(answer);
-            _ = driving.CancelAsync();
+            _ = CancelAsync(driving);
             throw new OperationCanceledException(token);
         }
 
         await EndAsync(answer, token).ConfigureAwait(false);
         return await answer.ConfigureAwait(false);
+
+        // What the driver throws at its token reaches nobody, also not as an exception that nobody observed.
+        static async Task CancelAsync(CancellationTokenSource driving) =>
+            await driving.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     // The end of every call. An answer counts only when the token has not fired and PostgreSQL did not give up waiting for a

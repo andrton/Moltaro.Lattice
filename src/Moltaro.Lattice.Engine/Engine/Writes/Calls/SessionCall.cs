@@ -228,7 +228,7 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
     // at its token runs on another thread, which it may block, as Npgsql does while it sends its cancel request.
     private void TellEnd(bool givenUp)
     {
-        _ = _token.CancelAsync();
+        _ = EndTokenAsync();
         if (!givenUp)
         {
             return;
@@ -241,6 +241,9 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
 
         _outcome.SetException(FailureOfGivenUp());
     }
+
+    // What a callback of the provider throws reaches nobody, also not as an exception that nobody observed.
+    private async Task EndTokenAsync() => await _token.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
     // As the provider tells a call that its token cut (ILatticePersistenceSession): one that changes the store may have taken
     // effect, unless it was never made.
