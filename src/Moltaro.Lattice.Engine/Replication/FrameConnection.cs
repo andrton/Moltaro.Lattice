@@ -459,12 +459,12 @@ internal sealed class FrameConnection : IDisposable
         }
     }
 
-    // Every operation of the socket that takes a token passes here once it has begun. A cancellation that meets its begin
-    // ends it at once, and .NET on Windows then reports the abort of the system without a look at the token
+    // Every receive and send of the connection's own passes here once it has begun. A cancellation that meets its begin ends
+    // it at once, and .NET on Windows then reports the abort of the system without a look at the token
     // (AwaitableSocketAsyncEventArgs): here it is a cancellation. An abort that no token asked for stays a failure.
     private static ValueTask<int> Begun(ValueTask<int> operation, CancellationToken cancellationToken)
     {
-        if (!operation.IsFaulted || !cancellationToken.IsCancellationRequested)
+        if (!cancellationToken.IsCancellationRequested || !operation.IsFaulted)
         {
             return operation;
         }

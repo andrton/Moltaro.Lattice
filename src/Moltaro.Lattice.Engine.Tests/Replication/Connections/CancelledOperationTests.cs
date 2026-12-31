@@ -139,6 +139,8 @@ public sealed class CancelledOperationTests
             var end = await Eventually.EndsAsync(operation);
             if (endedAtOnce)
             {
+                Assert.True(source.IsCancellationRequested, "The operation ended without the event of .NET that cancels it as it begins.");
+
                 return (peer, end);
             }
 
