@@ -467,11 +467,24 @@ the message gives the address or the name, and the reason:
 Only an address that the machine does not have is left out, such as an old entry in DNS, and only
 while the machine has another address of the name.
 
-**When the master is open and a child cannot reach it.** The child's open fails with `Unavailable`
-after its `OpenTimeout`. Look the name up on the master's machine. On some Linux systems
-`/etc/hosts` gives `127.0.1.1` for the machine's full name, such as `orders-master.example.com`. The
-master then listens where no other machine reaches it: give it its IP address or `0.0.0.0` instead.
-If the name is right, check the firewall between the two machines.
+**When the master is open and a child cannot reach it.** The child tries again and again, and its open
+fails with `Unavailable` after its `OpenTimeout`. The message says how the last attempt that failed
+ended. Your code finds the same in `InnerException`, usually a `SocketException` with this
+`SocketErrorCode`:
+
+| `SocketErrorCode` | Cause | What to do |
+| --- | --- | --- |
+| `ConnectionRefused` | Nothing listens at that address and port. | Check the port in `MasterUri`, and at which address the master listens, as described below. |
+| `HostNotFound` or `TryAgain` | The child's machine could not resolve the name. | Correct the name, or check the machine's name server. |
+| `TimedOut`, or no `InnerException` | No answer came at all. | Check the firewall between the two machines. |
+| `AddressAlreadyInUse` or `NoBufferSpaceAvailable` | Windows on the child's own machine had no port left for the connection. | Find the program there that opens and ends very many connections. Windows remembers each for up to two minutes, so open the child again after that. |
+
+If a name has several addresses, the error is the one of the last address tried.
+
+To see at which address the master listens, look its name up on the master's machine. On some Linux
+systems `/etc/hosts` gives `127.0.1.1` for the machine's full name, such as
+`orders-master.example.com`. The master then listens where no other machine reaches it: give it its IP
+address or `0.0.0.0` instead.
 
 **A port the system chooses.** With port 0 the system chooses a free port, which suits a test. The
 open master reports it in `master.ListenUri`, with the host you gave:
