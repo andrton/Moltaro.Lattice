@@ -29,6 +29,10 @@ internal sealed class AbsenceRun : IAsyncDisposable
     private readonly ConcurrentQueue<(RandomWrite Write, LatticeOperationStateEnum State, ulong? Position)> _statuses = new();
     private readonly ConcurrentQueue<(string Node, RandomWrite Write, long Key, int? Count, ulong? Told)> _reads = new();
     private readonly ConcurrentQueue<string> _log = new();
+
+    // Each call to the store that has its thread and, behind it, what the store was asked and said, with their steps. One that
+    // was given up before it had its thread is followed by nothing.
+    private readonly ConcurrentQueue<string> _calls = new();
     private readonly AsyncLocal<RandomWrite?> _submitted = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly Random _chaos;
@@ -67,7 +71,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
         var (confirming, looking, committing) = (_store.Provider.Confirming!, _store.Provider.LookingUp!, _store.Provider.Committing!);
 
         // While the standby flickers, every third question is confirmed and the next call finds the standby gone again.
-        _store.Provider.Confirming = token =>
+        _store.Provider.Confirming = async token =>
         {
             lock (_changing)
             {
@@ -77,15 +81,27 @@ internal sealed class AbsenceRun : IAsyncDisposable
                 }
             }
 
-            return confirming(token);
+            try
+            {
+                var leads = await confirming(token);
+                Note(leads ? "question confirmed" : "question lost");
+                return leads;
+            }
+            catch (LatticeException failure)
+            {
+                Note($"question {failure.Error}");
+                throw;
+            }
         };
         _store.Provider.LookingUp = token =>
         {
+            Note("lookup");
             Flicker(disconnects: true);
             return looking(token);
         };
         _store.Provider.Committing = token =>
         {
+            Note("commit");
             Flicker(disconnects: false);
             return committing(token);
         };
@@ -247,7 +263,13 @@ internal sealed class AbsenceRun : IAsyncDisposable
             PersistenceAttemptTimeout = _attempt,
             PersistenceRecoveryTimeout = StoreWithStandby.Recovery,
             LeadershipCheckInterval = StoreWithStandby.Step,
-        }, new EngineTestInputs { OperationTime = _store.Time, LeadershipTime = _store.Leadership, DisableBackgroundMaintenance = true });
+        }, new EngineTestInputs
+        {
+            OperationTime = _store.Time,
+            LeadershipTime = _store.Leadership,
+            BeforeStoreCall = () => Note("call"),
+            DisableBackgroundMaintenance = true,
+        });
         await ReplicationNodes.OpenListeningAsync(_master);
         await DurableMaster.WatchingAsync(_store.Time);
         await DurableMaster.WatchingAsync(_store.Leadership, waits: 1);
@@ -715,6 +737,8 @@ internal sealed class AbsenceRun : IAsyncDisposable
         }
     }
 
+    private void Note(string what) => _calls.Enqueue($"{_steps} {what}");
+
     private string Describe() =>
-        $"Seed {_seed}, step {_steps}, {_writes.Count} writes, {_store.Answers} answers; the store {string.Join(", ", _log.TakeLast(12))}; the master is {_master.State} with {_master.GetLocalStatus().Reason}.";
+        $"Seed {_seed}, step {_steps}, {_writes.Count} writes, {_store.Answers} answers; the store {string.Join(", ", _log.TakeLast(12))}; its last calls: {string.Join(", ", _calls.TakeLast(60))}; the master is {_master.State} with {_master.GetLocalStatus().Reason}.";
 }
