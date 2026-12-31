@@ -1556,9 +1556,9 @@ The other is a path that goes on taking the bytes of a write for a server that n
 the two can that acknowledges in its place. The time then counts from the last bytes the path took. Only the write that is
 under way can prolong it so, not the one after it, and it does for as long as its bytes last. On PostgreSQL, with times
 shortened so that 8 seconds are promised, a path that took 8 MiB at 1 MiB/s let the old value be read for 13.9 seconds. By
-calculation 8 MiB taken 8 KiB at a time, each piece just before the 5 seconds of an attempt are over, would last some 85
-minutes. The rule stays all the same: a large write over a slow path has to be able to end, and the master cannot tell the
-two apart.
+calculation 8 MiB taken 64 KiB at a time, which is what one report of progress stands for, each just before the 5 seconds
+of an attempt are over, would last some 11 minutes. The rule stays all the same: a large write over a slow path has to be
+able to end, and the master cannot tell the two apart.
 
 **Also decided on 14 November 2026:** a child's open has a finite, configurable
 timeout, 30 seconds by default; an empty child whose master stays unreachable fails
