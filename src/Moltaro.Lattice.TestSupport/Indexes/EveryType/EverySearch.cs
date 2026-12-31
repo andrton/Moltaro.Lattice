@@ -77,27 +77,7 @@ internal sealed record EverySearch(EveryIndex Index, object?[] Before, object?[]
         return From is null && To is null ? key : key.Range(Bound(From, random), Bound(To, random));
     }
 
-    public override string ToString()
-    {
-        var places = Before.Select(Show).ToList();
-
-        if (Set is not null)
-        {
-            places.Add($"in [{string.Join(", ", Set.Select(Show))}]");
-        }
-
-        places.AddRange(After.Select(Show));
-
-        return $"{Index} by ({string.Join(" | ", places)}){(From is null && To is null ? "" : $" from {Show(From)} to {Show(To)}")}";
-    }
-
-    public static string Show(object? value) => value switch
-    {
-        null => "null",
-        string text => text.Length > 12 ? $"\"{text[..4]}..{text[^2..]}\" of {text.Length}" : $"\"{text}\"",
-        RangeEnd end => $"{Show(end.Value)} {(end.Inclusive ? "inclusive" : "exclusive")}",
-        _ => FormattableString.Invariant($"{value}"),
-    };
+    public override string ToString() => $"{Index} by {Asked}";
 
     private object? Spell(int place, object? value, Random random) => value is null ? null : Index.Fields[place].Respell(value, random);
 

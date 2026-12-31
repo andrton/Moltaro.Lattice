@@ -120,5 +120,5 @@ internal static class EveryAnswer
     }
 
     private static string Show(EverySearch search, Dictionary<object, EveryRow> rows, List<object> ids) =>
-        ids.Count == 0 ? "none" : string.Join("; ", ids.Take(4).Select(id => $"{id} ({string.Join(" | ", search.Index.Fields.Select(field => EverySearch.Show(rows[id][field])))})"));
+        ids.Count == 0 ? "none" : string.Join("; ", ids.Take(4).Select(id => $"{id} ({string.Join(" | ", search.Index.Fields.Select(field => ModelEntry.Show(rows[id][field])))})"));
 }

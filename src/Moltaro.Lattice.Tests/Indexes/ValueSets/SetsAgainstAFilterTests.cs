@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Tests.Indexes.Model.Scalars;
 using Moltaro.Lattice.TestSupport.Indexes;
 using Moltaro.Lattice.TestSupport.Indexes.EveryType;
 using Moltaro.Lattice.TestSupport.Lanes;
@@ -79,26 +80,27 @@ public sealed class SetsAgainstAFilterTests(ITestOutputHelper output)
         }
     }
 
-    // More entities of a value than a step walks in one round, and far more values than have any.
+    // More entities of a value than a step walks in one round, and far more values than have any. The field is never null, so
+    // that the engine compares its entries as one number each.
     [Fact]
     public async Task Values_of_many_entities_among_thousands_without_one_keep_their_borders()
     {
         const int many = 600;
-        var index = new EveryIndex("ByNumber", [EveryField.All.Single(field => field.Name == "Int64")], Unique: false);
-        await using var database = await TestDatabases.OpenMasterAsync(EverySchema.Compile<long>("Int64", "Utf8", [index]));
-        var entities = database.Set<EveryEntity<long>>();
+        var schema = ScalarSchema.Of(new ScalarCell(ScalarTypes.Int64, Nullable: false), typeof(Sample<long>));
+        await using var database = await TestDatabases.OpenMasterAsync(schema);
+        var samples = database.Set<Sample<long>>();
         long[] numbers = [.. Enumerable.Repeat(-7L, many), 0L, .. Enumerable.Repeat(9L, many), .. Enumerable.Repeat(4L, 50)];
         new Random(1).Shuffle(numbers);
 
         foreach (var (place, number) in numbers.Index())
         {
-            await entities.InsertAsync(new EveryEntity<long> { Id = place, Int64 = number });
+            await samples.InsertAsync(new Sample<long> { Id = place, Value = number });
         }
 
         // The number 4 lies between two of the set and is not in it.
         long[] values = [9, 0, -7, long.MaxValue, long.MinValue, .. Enumerable.Range(100, 3_000).Select(value => (long)value), 9, -7];
         var key = IndexKey.In<long>(values);
-        var byNumber = entities.Index(index.Name);
+        var byNumber = samples.Index("ByValue");
         List<long> forward = [.. new long[] { -7, 0, 9 }.SelectMany(number => byNumber.Find(IndexKey.Equal(number)).Select(row => row.Id))];
 
         Assert.Equal((2 * many) + 1, forward.Distinct().Count());
