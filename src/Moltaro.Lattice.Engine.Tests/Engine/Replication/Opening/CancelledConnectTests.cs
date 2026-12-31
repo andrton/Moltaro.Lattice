@@ -13,8 +13,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Opening;
 // .NET's own, and the tests hold for it too.
 public sealed class CancelledConnectTests
 {
-    private const string OnlyWindows = "The connect is cancelled as it begins by an event that .NET writes on Windows.";
-
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(30);
 
     private static readonly HelloBody Hello =
@@ -26,7 +24,7 @@ public sealed class CancelledConnectTests
     [InlineData(true)]
     public async Task A_connect_whose_token_ends_it_as_it_begins_is_cancelled(bool byName)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), CancelledBegin.OnlyWindows);
 
         using var port = new ClosedPort();
         using var source = new CancellationTokenSource();
@@ -40,7 +38,7 @@ public sealed class CancelledConnectTests
     [Fact]
     public async Task An_open_whose_time_passes_as_its_first_connect_begins_says_that_no_attempt_had_failed()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), CancelledBegin.OnlyWindows);
 
         using var port = new ClosedPort();
         using var begins = new CancellationTokenSource();
@@ -59,7 +57,7 @@ public sealed class CancelledConnectTests
     [Fact]
     public async Task An_open_whose_time_passes_as_a_later_connect_begins_carries_the_failure_before_it_and_names_that()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), CancelledBegin.OnlyWindows);
 
         using var port = new ClosedPort();
         using var begins = new CancellationTokenSource();

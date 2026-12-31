@@ -25,7 +25,7 @@ public sealed class CancelledOperationTests
     [InlineData(ConnectionOperationEnum.SendPart)]
     public async Task An_operation_whose_token_ends_it_as_it_begins_is_cancelled(ConnectionOperationEnum operation)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), CancelledBegin.OnlyWindows);
 
         var (peer, end) = await CancelledAsItBeginsAsync((peer, token) => peer.Begin(operation, token));
         using var connected = peer;
@@ -36,7 +36,7 @@ public sealed class CancelledOperationTests
     [Fact]
     public async Task A_receive_ahead_whose_token_ends_it_as_it_begins_goes_on_with_the_next_byte()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), CancelledBegin.OnlyWindows);
 
         var (peer, end) = await CancelledAsItBeginsAsync((peer, token) => peer.Begin(ConnectionOperationEnum.ReceiveAhead, token));
         using var connected = peer;
@@ -54,7 +54,7 @@ public sealed class CancelledOperationTests
     [Fact]
     public async Task A_receive_whose_time_is_up_as_it_begins_says_that_the_peer_was_silent()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), CancelledBegin.OnlyWindows);
 
         var (peer, end) = await CancelledAsItBeginsAsync(async (peer, moment) =>
         {
@@ -78,7 +78,7 @@ public sealed class CancelledOperationTests
     [Fact]
     public async Task A_late_timer_that_meets_the_begin_of_a_later_receive_lets_the_reader_read_on()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), CancelledBegin.OnlyWindows);
 
         ControlledTime time = null!;
         ReadProgress reading = null!;
@@ -120,7 +120,7 @@ public sealed class CancelledOperationTests
     [InlineData(ConnectionOperationEnum.SendPart)]
     public async Task An_operation_that_finds_the_connection_reset_fails_with_the_reset_although_its_token_ends_it_too(ConnectionOperationEnum operation)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
+        Assert.SkipUnless(OperatingSystem.IsWindows(), CancelledBegin.OnlyWindows);
 
         var (peer, end) = await CancelledAsItBeginsAsync((peer, token) => peer.Begin(operation, token), before: async peer =>
         {

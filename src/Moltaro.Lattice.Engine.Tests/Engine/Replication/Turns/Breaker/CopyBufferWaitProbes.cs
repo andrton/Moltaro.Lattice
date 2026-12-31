@@ -308,22 +308,13 @@ public sealed class CopyBufferWaitProbes
     [Fact]
     public async Task A_load_that_is_aborted_once_in_each_of_two_waits_for_memory_goes_on()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
-
-        using var aborts = new AtTheAbort();
+        var asks = new SocketAsks();
         var reservations = new ConcurrentQueue<long>();
         await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs
         {
             DisableBackgroundMaintenance = true,
             BeforeChildLoadReservation = reservations.Enqueue,
-
-            // The loop that accepts a connection begins it right after this.
-            DescriptorNumber = accepted =>
-            {
-                aborts.Follow();
-
-                return accepted.Handle;
-            },
+            SocketReceive = asks.ReceiveAsync,
         }, memoryLimit: Limit);
         await Pieces.InsertAsync(master, 1, 2, dataBytes: 16);
         await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(3, name: 8, data: 256 * 1024));
@@ -332,21 +323,24 @@ public sealed class CopyBufferWaitProbes
         Assert.True(master.Budget.TryReserveWithinLimit(held), "No room for the piece released later.");
         LoadRoom? room = LoadRoom.Leave(master, loadBytes);
 
+        // The load joins the line of memory before the master watches the child for that wait.
+        var inTheFirstWait = asks.HoldNextAsync(() => RunningLeader(master) is not null);
+
         try
         {
             await using var child = TurnChild.Start(master);
-            await Eventually.HoldsAsync(() => reservations.Count == 2 && Free(master) == 0 && RunningLeader(master) is not null,
+            await Eventually.HoldsAsync(() => reservations.Count == 2 && Free(master) == 0 && inTheFirstWait.IsCompleted,
                 "The load did not come to its first wait for a piece.");
             var first = RunningLeader(master);
             var connection = Assert.Single(ConnectionProbe.Connections(master));
-            await AbortAsync();
+            var inTheSecondWait = asks.HoldNextAsync(() => RunningLeader(master) is { } second && second != first);
+            await AbortAsync(inTheFirstWait);
 
             master.Budget.Release(held);
             held = 0;
-            await Eventually.HoldsAsync(() => !IsKept() || (RunningLeader(master) is { } second && second != first),
-                "The load did not come to its second wait for a piece.");
+            await Eventually.HoldsAsync(() => !IsKept() || inTheSecondWait.IsCompleted, "The load did not come to its second wait for a piece.");
             Assert.True(IsKept(), "The abort in the first wait ended the connection.");
-            await AbortAsync();
+            await AbortAsync(inTheSecondWait);
 
             room.Dispose();
             room = null;
@@ -358,8 +352,13 @@ public sealed class CopyBufferWaitProbes
 
             bool IsKept() => ConnectionProbe.Connections(master).Contains(connection);
 
-            // Memory that comes before the receive has thrown would end it as cancelled.
-            Task AbortAsync() => aborts.OnceAsync(ConnectionProbe.SocketOf(ConnectionProbe.Frames(connection)));
+            // Memory comes only once the master watches the child again: it ends that receive as cancelled.
+            async Task AbortAsync(Task<HeldAsk> watch)
+            {
+                var asked = asks.Count;
+                (await watch).Abort();
+                await Eventually.HoldsAsync(() => !IsKept() || asks.Count > asked, "The receive was not asked for once more.");
+            }
         }
         finally
         {

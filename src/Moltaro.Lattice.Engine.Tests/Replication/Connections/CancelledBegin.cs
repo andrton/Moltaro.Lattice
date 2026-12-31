@@ -8,6 +8,9 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
 // thread for a moment, so that the end comes in before .NET has set the operation up.
 internal sealed class CancelledBegin(CancellationTokenSource source) : EventListener
 {
+    // Why a test of such an end skips elsewhere.
+    public const string OnlyWindows = "The operation is cancelled as it begins by an event that .NET writes on Windows.";
+
     private static readonly TimeSpan Hold = TimeSpan.FromMilliseconds(20);
 
     private readonly int _thread = Environment.CurrentManagedThreadId;

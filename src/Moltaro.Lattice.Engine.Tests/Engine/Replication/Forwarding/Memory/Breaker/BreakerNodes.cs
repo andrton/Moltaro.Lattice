@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using Moltaro.Lattice.Engine.Child.Forwarding;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Engine.Tests.Replication.Connections;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -16,6 +17,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory.Brea
 // child's SlowPeerTimeout is ForwardingNodes.TimeLeft.
 internal sealed class BreakerNodes : IAsyncDisposable
 {
+    private static readonly TimeSpan ChildSilence = TimeSpan.FromDays(1);
+
     private readonly ConcurrentQueue<long> _pieceAttempts = new();
 
     private Action? _atChildAdmission;
@@ -50,9 +53,10 @@ internal sealed class BreakerNodes : IAsyncDisposable
     // Runs on the thread of each attempt of a piece, after it is counted and before the budget is asked.
     public Action<int, long>? BeforePiece { get; set; }
 
-    // onTheReaders runs on the flow that receives at each end of the link, before it receives.
+    // With asks, the receives of that end of the link go through them.
     public static async Task<BreakerNodes> OpenAsync(LatticeSchema? schema = null, long limit = ForwardingNodes.Limit, long? childLimit = null,
-        Func<Socket, ReadOnlyMemory<byte>, CancellationToken, ValueTask<int>>? send = null, bool relay = false, Action? onTheReaders = null)
+        Func<Socket, ReadOnlyMemory<byte>, CancellationToken, ValueTask<int>>? send = null, bool relay = false,
+        SocketAsks? asksOfTheMaster = null, SocketAsks? asksOfTheChild = null)
     {
         var nodes = new BreakerNodes();
         try
@@ -73,14 +77,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
                 // Apart: a heartbeat comes due while the time a request may wait stands still.
                 SilenceTime = nodes.Silence,
                 BeforeForwardedPieceReservation = nodes.OnPiece,
-
-                // The loop that accepts a connection begins it right after this.
-                DescriptorNumber = accepted =>
-                {
-                    onTheReaders?.Invoke();
-
-                    return accepted.Handle;
-                },
+                SocketReceive = asksOfTheMaster is null ? null : asksOfTheMaster.ReceiveAsync,
             });
             await ReplicationNodes.OpenListeningAsync(nodes.Master);
             nodes._relay = relay ? FrameRelay.Start(nodes.Master.ListenUri!) : null;
@@ -92,7 +89,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
                 MasterUri = nodes._relay?.Address ?? nodes.Master.ListenUri,
                 MemoryLimit = childLimit ?? limit,
                 SlowPeerTimeout = ForwardingNodes.TimeLeft,
-                PeerSilenceTimeout = TimeSpan.FromDays(1),
+                PeerSilenceTimeout = ChildSilence,
                 SynchronizationTimeout = Bound,
             }, new EngineTestInputs
             {
@@ -100,7 +97,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
                 DeliveryTime = nodes.ChildTime,
                 DisableBackgroundMaintenance = true,
                 ChildSocketSend = send,
-                BeforeChildSocketRead = onTheReaders,
+                SocketReceive = asksOfTheChild is null ? null : asksOfTheChild.ReceiveAsync,
                 BeforeChildWriteAdmission = (sender, _) =>
                 {
                     nodes.Sender = sender;
@@ -114,6 +111,13 @@ internal sealed class BreakerNodes : IAsyncDisposable
             await nodes.DisposeAsync();
             throw;
         }
+    }
+
+    // A heartbeat of the master comes due: a third of the PeerSilenceTimeout of the child has passed.
+    public void PassAHeartbeat()
+    {
+        Silence.Advance(ChildSilence / 3);
+        Silence.DeliverDueTimers();
     }
 
     // Runs the action once, on the thread of the next write the child admits, once the child has charged its
@@ -148,7 +152,7 @@ internal sealed class BreakerNodes : IAsyncDisposable
             MasterUri = Master.ListenUri,
             MemoryLimit = Master.Counters.MemoryLimit,
             SlowPeerTimeout = ForwardingNodes.TimeLeft,
-            PeerSilenceTimeout = TimeSpan.FromDays(1),
+            PeerSilenceTimeout = ChildSilence,
             SynchronizationTimeout = Bound,
         }, new EngineTestInputs
         {

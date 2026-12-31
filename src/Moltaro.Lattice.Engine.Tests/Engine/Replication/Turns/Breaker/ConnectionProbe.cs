@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Children;
@@ -147,8 +146,11 @@ internal static class ConnectionProbe
     public static FrameConnection Frames(ChildConnection connection) =>
         (FrameConnection)typeof(ChildConnection).GetField("_connection", Private)!.GetValue(connection)!;
 
-    public static Socket SocketOf(FrameConnection frames) =>
-        (Socket)typeof(FrameConnection).GetField("_socket", Private)!.GetValue(frames)!;
+    // Whether the connection has taken the first frame of a request, also when that waits for memory (RequestReceiver._lastId).
+    // To be read on the flow of the connection that receives.
+    public static bool HasTakenARequest(ChildConnection connection) =>
+        typeof(ChildConnection).GetField("_requests", Private)!.GetValue(connection) is RequestReceiver requests
+        && (ulong)typeof(RequestReceiver).GetField("_lastId", Private)!.GetValue(requests)! != 0;
 
     public static ChildConnection[] Connections(EngineDatabase master)
     {

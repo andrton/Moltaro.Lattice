@@ -1,4 +1,3 @@
-using System.Net.Sockets;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Children;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory.Breaker;
@@ -18,23 +17,32 @@ public sealed class AbortedWaitTests
     [Fact]
     public async Task A_write_whose_request_waits_for_memory_commits_once_when_the_system_aborts_the_receive_at_both_ends_of_the_link()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
-
-        using var aborts = new AtTheAbort();
-        await using var nodes = await BreakerNodes.OpenAsync(onTheReaders: aborts.Follow);
+        var asksOfTheMaster = new SocketAsks();
+        var asksOfTheChild = new SocketAsks();
+        await using var nodes = await BreakerNodes.OpenAsync(asksOfTheMaster: asksOfTheMaster, asksOfTheChild: asksOfTheChild);
         var (master, child) = (nodes.Master, nodes.Child);
         var follower = child.Follower!;
+
         var start = master.Position.Sequence;
+        var heldAtTheChild = asksOfTheChild.HoldNextAsync();
         ChildConnection connection;
         Task<LatticeWriteResult> writing;
 
+        // The child already waits at its socket: after a heartbeat of the master it asks anew.
+        await Eventually.HoldsAsync(() =>
+        {
+            nodes.PassAHeartbeat();
+
+            return heldAtTheChild.IsCompleted;
+        }, "The child did not ask anew after a heartbeat.");
+
         using (LoadRoom.Leave(master, 0))
         {
-            (connection, writing) = await WaitForMemoryAsync(nodes);
+            (connection, var heldAtTheMaster, writing) = await WaitForMemoryAsync(nodes, asksOfTheMaster);
 
-            // Memory comes only after these: before the receive of the master has thrown, it would end it as cancelled.
-            await aborts.OnceAsync(SocketOf(connection));
-            await aborts.OnceAsync(ConnectionProbe.SocketOf(follower.Link.Connection));
+            // Memory comes only after these: it ends the receive of the master.
+            await AbortAsync(asksOfTheMaster, heldAtTheMaster);
+            await AbortAsync(asksOfTheChild, await heldAtTheChild);
         }
 
         Assert.Null(await Eventually.EndsAsync(writing));
@@ -51,23 +59,24 @@ public sealed class AbortedWaitTests
     [Fact]
     public async Task A_connection_whose_receive_the_system_aborts_twice_in_a_row_while_a_request_waits_for_memory_ends()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
-
-        using var aborts = new AtTheAbort();
-        await using var nodes = await BreakerNodes.OpenAsync(onTheReaders: aborts.Follow);
+        var asks = new SocketAsks();
+        await using var nodes = await BreakerNodes.OpenAsync(asksOfTheMaster: asks);
         var master = nodes.Master;
         Task writing;
 
         using (LoadRoom.Leave(master, 0))
         {
-            (var connection, writing) = await WaitForMemoryAsync(nodes);
-            var socket = SocketOf(connection);
-            await aborts.OnceAsync(socket);
-            await aborts.OnceAsync(socket);
+            (var connection, var held, writing) = await WaitForMemoryAsync(nodes, asks);
+            var heldOnceMore = asks.HoldNextAsync();
+            held.Abort();
+            await Eventually.HoldsAsync(() => heldOnceMore.IsCompleted || !IsKept(), "The receive was not asked for once more.");
+            Assert.True(IsKept(), "The first abort ended the connection.");
+            (await heldOnceMore).Abort();
 
             // The child comes back at once, on another connection.
-            await Eventually.HoldsAsync(() => !ConnectionProbe.Connections(master).Contains(connection),
-                "The master still held the connection after its receive had been aborted twice in a row.");
+            await Eventually.HoldsAsync(() => !IsKept(), "The master still held the connection after its receive had been aborted twice in a row.");
+
+            bool IsKept() => ConnectionProbe.Connections(master).Contains(connection);
         }
 
         // The child has sent the request and does not learn what became of it.
@@ -75,15 +84,25 @@ public sealed class AbortedWaitTests
         Assert.Null(master.Set<PieceSchema.Piece>().Get(1L));
     }
 
-    // A write of the child whose request waits on the master in the line of memory, and its connection there.
-    private static async Task<(ChildConnection Connection, Task<LatticeWriteResult> Writing)> WaitForMemoryAsync(BreakerNodes nodes)
+    // A write of the child whose request waits on the master in the line of memory, its connection there and the receive by which
+    // the master watches the child meanwhile: the first after the frame of the request.
+    private static async Task<(ChildConnection Connection, HeldAsk Watch, Task<LatticeWriteResult> Writing)> WaitForMemoryAsync(BreakerNodes nodes, SocketAsks asks)
     {
+        var connection = Assert.Single(ConnectionProbe.Connections(nodes.Master));
+        var watch = asks.HoldNextAsync(() => ConnectionProbe.HasTakenARequest(connection));
         var writing = nodes.Child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8)).AsTask();
-        await Eventually.HoldsAsync(() => writing.IsCompleted || (nodes.PieceAttempts.Count == 1 && nodes.Master.Budget.HasWaiter),
+        await Eventually.HoldsAsync(() => writing.IsCompleted || (watch.IsCompleted && nodes.PieceAttempts.Count == 1 && nodes.Master.Budget.HasWaiter),
             "The piece of the request did not come to wait in the line of memory.");
+        Assert.False(writing.IsCompleted, "The write ended without a wait for memory.");
 
-        return (Assert.Single(ConnectionProbe.Connections(nodes.Master)), writing);
+        return (connection, await watch, writing);
     }
 
-    private static Socket SocketOf(ChildConnection connection) => ConnectionProbe.SocketOf(ConnectionProbe.Frames(connection));
+    // Aborts the receive and waits until it has been asked for once more.
+    private static async Task AbortAsync(SocketAsks asks, HeldAsk held)
+    {
+        var asked = asks.Count;
+        held.Abort();
+        await Eventually.HoldsAsync(() => asks.Count > asked, "The receive was not asked for once more.");
+    }
 }
