@@ -12,12 +12,9 @@ internal sealed class ConnectedPeer : IDisposable
 {
     private readonly Socket _peer;
 
-    private readonly SocketAsks? _asks;
-
     private ConnectedPeer(Socket peer, Socket socket, SocketAsks? asks)
     {
         _peer = peer;
-        _asks = asks;
         Socket = socket;
         Connection = new FrameConnection(socket, new MemoryBudget(), sendDeadline: null, beforeMasterSend: asks is null ? null : asks.BeforeSendAsync,
             checkDelivery: null, receive: asks is null ? null : asks.ReceiveAsync);
@@ -64,7 +61,7 @@ internal sealed class ConnectedPeer : IDisposable
             ConnectionOperationEnum.Receive => Connection.ReceiveAsync(reading: null, token).AsTask(),
             ConnectionOperationEnum.ReceiveWithReading => ReceiveWithReadingAsync(token),
             ConnectionOperationEnum.Send => Connection.SendAsync(token).AsTask(),
-            _ => Connection.SendPartAsync(Connection.TakeOutgoing(), _asks is null ? null : _asks.SendAsync, token).AsTask(),
+            _ => Connection.SendPartAsync(Connection.TakeOutgoing(), send: null, token).AsTask(),
         };
     }
 

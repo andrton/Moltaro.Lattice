@@ -2,9 +2,9 @@ using System.Net.Sockets;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
 
-// Stands between a connection and its socket (EngineTestInputs.SocketReceive). An ask that the test holds waits here, without
-// the socket, until its token ends it or the test aborts it (HeldAsk); every other ask goes to the socket. So the test knows
-// which ask it aborts, and no byte is lost with it. The lock protects the holds.
+// Stands between a connection and its socket (EngineTestInputs.SocketReceive and ChildSocketSend). An ask that the test holds
+// waits here, without the socket, until its token ends it or the test aborts it (HeldAsk); every other ask goes to the socket.
+// So the test knows which ask it aborts, and no byte is lost with it. The lock protects the holds.
 internal sealed class SocketAsks
 {
     private readonly Lock _lock = new();

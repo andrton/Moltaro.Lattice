@@ -1,6 +1,8 @@
+using System.Net.Sockets;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Engine.Tests.Replication.Connections;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
@@ -138,6 +140,73 @@ public sealed class RequestsOverALossTests
         var next = await InsertAsync(child, 2);
         Assert.Equal(status.Result!.Value.Position.Sequence + 1, next.Position.Sequence);
         Assert.Equal(next.Position, master.Position);
+    }
+
+    // The system aborts the send of a request although no token asked for it. A part of such a send may have left, or all of it
+    // (docs/design/milestone-1-engine-contract.md, "Waiting"): here nothing has, or the whole request.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_write_whose_send_the_system_aborts_ends_IndeterminateOutcome_and_is_neither_sent_again_nor_stored_twice(bool hasLeft)
+    {
+        var storage = new HeldPersistence(holding: hasLeft);
+        var asks = new SocketAsks();
+        await using var master = await OpenMasterAsync(new EngineTestInputs { Persistence = storage });
+        try
+        {
+            await using var link = ReturningLink.Start(master.ListenUri!);
+            await using var child = await OpenChildAsync(link, new EngineTestInputs { ChildSocketSend = SendAsync });
+
+            // What the child says of its load does not share the send that is aborted.
+            await AnsweredAsync(child);
+            var start = master.Position.Sequence;
+            var held = asks.HoldNextAsync();
+            var writing = InsertAsync(child, 1);
+            var sending = await held.WaitAsync(Bound);
+            if (hasLeft)
+            {
+                // The master has the whole request and does not answer it yet.
+                await storage.NextAsync();
+            }
+
+            sending.Abort();
+
+            var end = await Eventually.EndsAsync(writing);
+            Assert.True(asks.Count == 1, $"The child sent the request {asks.Count} times over the connection whose send was aborted. The write ended with {end?.Message ?? "success"}");
+            Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, Assert.IsType<LatticeException>(end).Error);
+            await link.Passes[0].ChildEndedAsync();
+            Assert.Equal(hasLeft ? 1 : 0, RequestsOf(link.Passes[0]).Length);
+
+            // The next write is the only request of the next connection.
+            var pass = await ResumedAsync(child, link);
+            storage.ReleaseAll();
+            var next = await InsertAsync(child, 2);
+            Assert.Single(RequestsOf(pass));
+            long[] stored = hasLeft ? [1, 2] : [2];
+            Assert.Equal(stored, KeysOf(master));
+            Assert.Equal(stored, KeysOf(child));
+            Assert.Equal(start + (ulong)stored.Length, next.Position.Sequence);
+            Assert.Equal(next.Position, master.Position);
+        }
+        finally
+        {
+            storage.ReleaseAll();
+        }
+
+        async ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken token)
+        {
+            if (!WireFrame.TakeAll(bytes.Span).Exists(frame => frame.Kind == FrameKindEnum.WriteRequest))
+            {
+                return await socket.SendAsync(bytes, SocketFlags.None, token);
+            }
+
+            if (hasLeft && asks.Count == 0)
+            {
+                await LoopbackLink.SendAsync(socket, bytes, token);
+            }
+
+            return await asks.SendAsync(socket, bytes, token);
+        }
     }
 
     // Both writes have the number 1 on their connection. The first is still executed when the second arrives; its token

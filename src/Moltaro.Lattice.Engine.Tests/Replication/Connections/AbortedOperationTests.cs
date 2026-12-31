@@ -8,8 +8,8 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
 
 // The abort of an operation that waits on the socket, asked for by no token (docs/design/milestone-1-engine-contract.md,
 // "Waiting"). Windows can give it to a receive of a healthy connection, which is asked for once more; a second abort of the
-// same receive ends the connection. A send is never repeated: a part of it may have left. Here the tests give the abort, in
-// place of the socket (SocketAsks).
+// same receive ends the connection. Here the tests give the abort, in place of the socket (SocketAsks). A send is never
+// repeated: a part of it may have left (RequestsOverALossTests).
 public sealed class AbortedOperationTests
 {
     // The bytes of a frame without a payload.
@@ -243,7 +243,6 @@ public sealed class AbortedOperationTests
 
     [Theory]
     [InlineData(ConnectionOperationEnum.Send)]
-    [InlineData(ConnectionOperationEnum.SendPart)]
     public async Task An_abort_that_no_token_asked_for_fails_a_send(ConnectionOperationEnum operation)
     {
         var asks = new SocketAsks();
