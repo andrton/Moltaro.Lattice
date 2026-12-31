@@ -5,9 +5,9 @@ namespace Moltaro.Lattice.Tests.Indexes.Walk;
 // A walk whose entity the code of the application fails to build, a set accessor that throws, leaves the
 // walk where it stood before that entity: the step that built it throws, and the next step returns it and
 // the walk goes on, so it returns every entity of its search once, as an enumeration does
-// (ApplicationCodeDuringReadsTests), also when it has a condition. By a full key, whose walk stands at an identity in the run of the key,
-// and by a range, which stands after the entry of the entity it returned last. HookedEntity runs the code
-// of the test when its Text is set; the index ByText is over Text.
+// (ApplicationCodeDuringReadsTests), also when it has a condition. By a full key, whose walk stands at an
+// identity in the run of the key, and by a range, which stands after the entry of the entity it returned
+// last. HookedEntity runs the code of the test when its Text is set; the index ByText is over Text.
 public sealed class FailedBuildDuringAWalkTests
 {
     private const int Rows = 5;

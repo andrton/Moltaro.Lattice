@@ -6,8 +6,9 @@ using Moltaro.Lattice.TestSupport.Lanes;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
 // Searches by a set and with conditions in every form, on a master and on its child, while one writer moves entities between
-// the values of the set and of the conditions and out of them and exchanges unique slots by batches. No entity comes twice, each as some write left it, no older than
-// what the node had promised before the step that returned it began, and those that never move come every time.
+// the values of the set and of the conditions and out of them, and exchanges unique slots by batches. No entity comes twice,
+// each as some write left it, no older than what the node had promised before the step that returned it began, and those
+// that never move come every time.
 // LATTICE_SET_WRITES gives the writes of a long run.
 public sealed class SetsUnderWritersTests(ITestOutputHelper output)
 {

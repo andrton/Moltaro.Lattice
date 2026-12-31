@@ -33,9 +33,6 @@ internal sealed class SetOperations : IUpdateExecutor
 
     private readonly Forwarder? _forwarder;
 
-    // The read settings shared by the enumerations and searches of this entity type.
-    private readonly ReadSettings _reads;
-
     private readonly ReloadWaits _reloads;
 
     private EntityTable _table;
@@ -50,7 +47,7 @@ internal sealed class SetOperations : IUpdateExecutor
         _table = table;
         _writes = writes;
         _forwarder = forwarder;
-        _reads = reads;
+        Reads = reads;
         _reloads = reloads;
         _checksCollections = table.Layout.Structure.HoldsCollections;
     }
@@ -239,7 +236,7 @@ internal sealed class SetOperations : IUpdateExecutor
         new Enumeration<TCopy, TResult>(this, prototype);
 
     // A new enumeration pass with the database's read limits.
-    public EntityPass StartPass() => TableForManySteps().StartPass(_reads);
+    public EntityPass StartPass() => TableForManySteps().StartPass(Reads);
 
     // A forward search for a lazy Find through the index at the place among the declared ones, with the database's read
     // limits. The search keeps the index it is given here: it ends with the load of that index.
@@ -247,7 +244,7 @@ internal sealed class SetOperations : IUpdateExecutor
     {
         index = TableForManySteps().Indexes[place];
 
-        return new IndexSearch(_reads, index, key);
+        return new IndexSearch(Reads, index, key);
     }
 
     // The same for Find with options, in the chosen direction, skipping Offset matches.
@@ -255,7 +252,7 @@ internal sealed class SetOperations : IUpdateExecutor
     {
         index = TableForManySteps().Indexes[place];
 
-        return new IndexSearch(_reads, index, key, reverse, offset);
+        return new IndexSearch(Reads, index, key, reverse, offset);
     }
 
     // A search through the index at the place by a key with a set or with conditions, not begun. ArgumentException for a key
@@ -268,8 +265,8 @@ internal sealed class SetOperations : IUpdateExecutor
         return new SearchByKeys(this, place, keys, SearchCondition.Of(this, conditions));
     }
 
-    // The read limits of the database, for a search that begins in a table it took (TableForManySteps).
-    public ReadSettings Reads => _reads;
+    // The read limits of the database, for the enumerations and searches of this entity type.
+    public ReadSettings Reads { get; }
 
     // For a read of many steps, which belongs to one load from its beginning: the table served now, after a wait for it
     // while the child loads again. Taken once for a read, with every index the read uses.

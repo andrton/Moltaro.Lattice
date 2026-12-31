@@ -782,7 +782,7 @@ internal sealed class EntityTable
                         // The conditions of a search that has any, on the state that would be copied. An entity they reject is as
                         // one without the key: not counted by Offset and not remembered. The type is asked first, which the JIT
                         // answers and drops: a call of the copy of a class is not inlined, since all classes share its code (JIT
-                        // listing of Step over ClassCopy: 5,817 bytes, as without the test; 6,091 when every copy is asked).
+                        // listing of Step over ClassCopy: no byte more than without the test, 274 more when every copy is asked).
                         if (default(TCopy) is IHasConditions && !copy.Accepts(reader, identity))
                         {
                             continue;

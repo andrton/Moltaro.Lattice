@@ -222,8 +222,9 @@ You get only orders that match everything, in the order of the index you called 
 latest first across both statuses. `Offset`, `Limit` and `HasMore` count only those orders.
 
 **Which index to search.** The search looks at the orders of the region one after another, until the
-page is full, and copies only those with the right status. So its time depends on how many
-matches the key of `Find` has:
+page is full, and copies only those with the right status. Then it looks for one more match, to
+answer `HasMore`: on the last page it looks at every order that is left. So its time depends on how
+many matches the key of `Find` has:
 
 - Call `Find` on the index with the fewest matches, or on the one whose order you need.
 - Do not add an index only to use it as a condition. It makes no search faster.

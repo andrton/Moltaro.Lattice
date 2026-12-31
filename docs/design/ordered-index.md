@@ -1137,9 +1137,9 @@ checks more before it copies an entity. No other index is descended, and no entr
    256 entries, rejected ones too, so the time limit, a close and a reload are seen in the middle of
    a long run of them.
 4. **What is promised.** An entity that keeps its values in the index of the search and matches the
-   conditions throughout is returned, once. An entity may be missed when a write moves it from one
-   value of the set in the key to one already searched, or when it does not match at the moment the
-   step comes to it.
+   conditions throughout is returned, once. An entity may be missed when a write moves it in the
+   index of the search to a place the search has passed, or when it does not match at the moment
+   the step comes to it.
 5. **Memory.** The values of the set of a condition are bound and sorted once, when the condition is
    made, and its searches share them. Each search still counts them against `ReadMemoryLimit` as
    those of its own key, 32 bytes each and 24 for the array, for as long as it holds them. It
