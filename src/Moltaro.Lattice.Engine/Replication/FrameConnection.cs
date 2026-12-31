@@ -172,7 +172,7 @@ internal sealed class FrameConnection : IDisposable
     {
         do
         {
-            await _socket.ReceiveAsync(Memory<byte>.Empty, SocketFlags.None, cancellationToken).ConfigureAwait(false);
+            await Begun(_socket.ReceiveAsync(Memory<byte>.Empty, SocketFlags.None, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         while (!_socket.Poll(0, SelectMode.SelectRead));
     }
@@ -184,7 +184,7 @@ internal sealed class FrameConnection : IDisposable
     {
         while (_end < _received.Length)
         {
-            var read = await _socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, cancellationToken).ConfigureAwait(false);
+            var read = await Begun(_socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, cancellationToken), cancellationToken).ConfigureAwait(false);
             if (read == 0)
             {
                 return true;
@@ -234,7 +234,7 @@ internal sealed class FrameConnection : IDisposable
 
     public ValueTask<int> SendPartAsync(ReadOnlyMemory<byte> bytes,
         Func<Socket, ReadOnlyMemory<byte>, CancellationToken, ValueTask<int>>? send, CancellationToken cancellationToken) =>
-        send is null ? _socket.SendAsync(bytes, SocketFlags.None, cancellationToken) : send(_socket, bytes, cancellationToken);
+        send is null ? Begun(_socket.SendAsync(bytes, SocketFlags.None, cancellationToken), cancellationToken) : send(_socket, bytes, cancellationToken);
 
     // Sends every frame added since the last send. A failure of the socket passes through as the
     // socket reports it; the token ends the wait with OperationCanceledException.
@@ -256,7 +256,7 @@ internal sealed class FrameConnection : IDisposable
 
             _checkDelivery?.Invoke();
             _sendDeadline?.Admit();
-            var sending = _socket.SendAsync(unsent, SocketFlags.None, cancellationToken);
+            var sending = Begun(_socket.SendAsync(unsent, SocketFlags.None, cancellationToken), cancellationToken);
 
             // A send the socket does not take at once waits for the peer. One that fails ends the connection and its pause.
             var waits = !sending.IsCompleted;
@@ -316,7 +316,7 @@ internal sealed class FrameConnection : IDisposable
 
                 try
                 {
-                    read = await _socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, token).ConfigureAwait(false);
+                    read = await Begun(_socket.ReceiveAsync(_received.AsMemory(_end), SocketFlags.None, token), token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (reading is not null && !cancellationToken.IsCancellationRequested)
                 {
@@ -457,6 +457,23 @@ internal sealed class FrameConnection : IDisposable
             held.Add(new HeldArray(nameof(FrameConnection), typeof(byte), received.Length));
             held.Add(new HeldArray(nameof(FrameConnection), typeof(byte), outgoing.Capacity));
         }
+    }
+
+    // Every operation of the socket that takes a token passes here once it has begun. A cancellation that meets its begin
+    // ends it at once, and .NET on Windows then reports the abort of the system without a look at the token
+    // (AwaitableSocketAsyncEventArgs): here it is a cancellation. An abort that no token asked for stays a failure.
+    private static ValueTask<int> Begun(ValueTask<int> operation, CancellationToken cancellationToken)
+    {
+        if (!operation.IsFaulted || !cancellationToken.IsCancellationRequested)
+        {
+            return operation;
+        }
+
+        var ended = operation.AsTask();
+
+        return ended.Exception?.InnerException is SocketException { SocketErrorCode: SocketError.OperationAborted }
+            ? ValueTask.FromCanceled<int>(cancellationToken)
+            : new ValueTask<int>(ended);
     }
 
     // Takes the next whole frame from the received bytes, when they hold one.
