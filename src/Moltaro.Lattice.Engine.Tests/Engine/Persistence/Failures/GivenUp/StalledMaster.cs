@@ -33,12 +33,13 @@ internal sealed class StalledMaster : IAsyncDisposable
     // How often the master has asked a store that a test took away whether it leads.
     public int Asked => Volatile.Read(ref _asked);
 
-    // Without the check of its leadership, unless the test is about it.
-    public static async Task<StalledMaster> OpenAsync(bool checks = false, ControlledProvider? provider = null, Action? beforeStoreCall = null)
+    // Without the check of its leadership, unless the test is about it, and then at the default interval or the one given.
+    public static async Task<StalledMaster> OpenAsync(bool checks = false, ControlledProvider? provider = null, Action? beforeStoreCall = null,
+        TimeSpan? interval = null)
     {
         var stalled = new StalledMaster(provider ?? new ControlledProvider());
         stalled._master = await DurableMaster.OpenAsync(stalled.Provider, stalled.Clock, stalled.Ids.Add, attempt: Attempt,
-            leadership: stalled.Clock, recovery: Recovery, interval: checks ? Interval : TimeSpan.FromDays(1), beforeStoreCall: beforeStoreCall);
+            leadership: stalled.Clock, recovery: Recovery, interval: checks ? interval ?? Interval : TimeSpan.FromDays(1), beforeStoreCall: beforeStoreCall);
         await stalled.WaitsAsync();
         return stalled;
     }
@@ -114,6 +115,21 @@ internal sealed class StalledMaster : IAsyncDisposable
             return leads;
         };
         return call;
+    }
+
+    // The next question gets an answer, that the master leads or that the store does not confirm. The questions behind it find
+    // the store as it was set before. The task completes with the answer.
+    public Task AnswerNextQuestion(bool leads)
+    {
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var behind = Provider.Confirming;
+        Provider.Confirming = _ =>
+        {
+            Provider.Confirming = behind;
+            answered.SetResult();
+            return leads ? Task.FromResult(true) : throw Failed(answers: true);
+        };
+        return answered.Task;
     }
 
     // The next lookup does not return. Once it does, it answers with what the store holds.
