@@ -258,9 +258,22 @@ internal sealed class SetOperations : IUpdateExecutor
         return new IndexSearch(_reads, index, key, reverse, offset);
     }
 
+    // A search through the index at the place by a key with a set or with conditions, not begun. ArgumentException for a key
+    // the index cannot serve, then for a condition that is null or not of this entity type.
+    public SearchByKeys PrepareSearch<TEntity>(int place, in IndexKey key, ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
+        where TEntity : class
+    {
+        var keys = IndexKeys.Of(Table.Indexes[place].Layout, key);
+
+        return new SearchByKeys(this, place, keys, SearchCondition.Of(this, conditions));
+    }
+
+    // The read limits of the database, for a search that begins in a table it took (TableForManySteps).
+    public ReadSettings Reads => _reads;
+
     // For a read of many steps, which belongs to one load from its beginning: the table served now, after a wait for it
-    // while the child loads again.
-    private EntityTable TableForManySteps()
+    // while the child loads again. Taken once for a read, with every index the read uses.
+    public EntityTable TableForManySteps()
     {
         _reloads.Wait();
 
@@ -327,6 +340,10 @@ internal sealed class SetOperations : IUpdateExecutor
     // (Entities.EntityTable.SearchHasMore).
     public bool HasMore(ref IndexSearch search, SecondaryIndex index, in IndexKey key, CancellationToken cancellationToken) =>
         Table.SearchHasMore(index, key, ref search, cancellationToken);
+
+    // The same for a search with conditions.
+    public bool HasMore(ref IndexSearch search, SecondaryIndex index, in IndexKey key, SearchCondition[] conditions, CancellationToken cancellationToken) =>
+        Table.SearchHasMore(index, key, ref search, conditions, cancellationToken);
 
     // The capacity to which Find with options grows its full list, as List<T> grows it, to 4 and then by doubling. The
     // search grows the list, so that the growth counts against the memory limit before it is made (Hold;

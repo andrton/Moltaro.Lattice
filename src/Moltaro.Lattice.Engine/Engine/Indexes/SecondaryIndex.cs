@@ -152,6 +152,41 @@ internal sealed class SecondaryIndex
         return _order.SameKey(written[..length], entry);
     }
 
+    // For a condition of a search, inside the protection of reads: whether a search of this index by one of the keys finds the
+    // root, its entry lying between the ends of that key. The entry is written under the identity it has: under none it would
+    // equal the end before every entry of a key. The entries of the keys lie apart and in their order, so halves find the one.
+    // Allocates nothing, and the scratch is not zeroed, as in HasKeyOf.
+    [SkipLocalsInit]
+    public bool HasOneOf(in RootReader root, RootHandle identity, ref IndexKeys keys)
+    {
+        Span<byte> written = stackalloc byte[Layout.WidestEntryBytes];
+        var entry = written[..Layout.WriteEntry(root, identity, written)];
+        var (first, last) = (0, keys.Count - 1);
+
+        while (first <= last)
+        {
+            var middle = first + ((last - first) / 2);
+            keys.StandAt(middle);
+            var side = IndexWalk.SideOf(this, keys.Key, entry);
+
+            if (side == 0)
+            {
+                return true;
+            }
+
+            if (side < 0)
+            {
+                last = middle - 1;
+            }
+            else
+            {
+                first = middle + 1;
+            }
+        }
+
+        return false;
+    }
+
     // Under the lock of the writes, in the hold that prepares a replace, once its new root is written: what
     // the replace does to the index, from the root the entity has and the root the write publishes, both the
     // write's own until it is published or withdrawn (see the class). None when they contribute entries of

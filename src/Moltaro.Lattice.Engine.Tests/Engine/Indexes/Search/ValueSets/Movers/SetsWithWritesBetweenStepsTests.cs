@@ -4,11 +4,11 @@ using Moltaro.Lattice.TestSupport.Lanes;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
-// Writes that move, delete, create and exchange the entities of SetsUnderWritersTests between two steps of a search by a set or
-// with conditions, on one thread, so that the state each is returned in is known. Those within Find with options run in the code of the application that a search
-// calls at each object it builds, which also fails now and then under a lazy search. No entity comes twice, each in its
-// present state and in the order of the index, and none is missed that kept its place or moved ahead (MoverWalk).
-// LATTICE_SET_SEEDS and LATTICE_SET_FIRST_SEED size a long run.
+// Writes that move, delete, create and exchange the entities of SetsUnderWritersTests between two steps of a search by a
+// set or with conditions, on one thread, so that the state each is returned in is known. Those within Find with options run
+// in the code of the application, called at each object built, which fails now and then under a lazy search. No entity comes
+// twice, each in its present state and in the order of the index, and none is missed that kept its place or moved ahead
+// (MoverWalk). LATTICE_SET_SEEDS and LATTICE_SET_FIRST_SEED size a long run.
 public sealed class SetsWithWritesBetweenStepsTests(ITestOutputHelper output)
 {
     private const int Searches = 250;

@@ -33,6 +33,8 @@ internal struct ClassCopy<TEntity> : IRootCopy<TEntity>
         _copier = copier;
     }
 
+    public readonly bool Accepts(in RootReader reader, RootHandle identity) => true;
+
     public void Copy(in RootReader reader, in RevisionParts state)
     {
         _fixedPart = ArrayPool<byte>.Shared.Rent(_copier.ScratchLength);

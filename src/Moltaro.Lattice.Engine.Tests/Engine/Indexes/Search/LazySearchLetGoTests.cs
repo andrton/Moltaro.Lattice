@@ -99,16 +99,20 @@ public sealed class LazySearchLetGoTests
         GC.KeepAlive(matches);
     }
 
-    // In a frame of its own, so that nothing of the test's frame references it: what the search remembers, and the values
-    // of the set of its key.
+    // In a frame of its own, so that nothing of the test's frame references it: what the search remembers, the values
+    // of the set of its key and its conditions.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference[] RememberedBy(IEnumerator<IndexSchema.Counted> walk, string by)
     {
-        if (walk is MatchesByValues<ClassCopy<IndexSchema.Counted>, IndexSchema.Counted> byValues)
+        if (walk is MatchesByKeys<ClassCopy<IndexSchema.Counted>, IndexSchema.Counted> byKeys)
         {
-            var progress = new WeakReference(Assert.IsType<WalkProgress>(byValues.Held.Progress));
+            var (values, conditions, progress) = byKeys.Held;
 
-            return by == "a set" ? [progress, new WeakReference(Assert.IsType<Array>(byValues.Held.Values, exactMatch: false))] : [progress];
+            return
+            [
+                new WeakReference(Assert.IsType<WalkProgress>(progress)),
+                new WeakReference(Assert.IsType<Array>(by == "a set" ? values : conditions, exactMatch: false)),
+            ];
         }
 
         var search = Assert.IsType<IndexMatches<ClassCopy<IndexSchema.Counted>, IndexSchema.Counted>>(walk);

@@ -25,6 +25,8 @@ internal struct RecordCopy : IRootCopy<LatticeRecord>
         _entityType = entityType;
     }
 
+    public readonly bool Accepts(in RootReader reader, RootHandle identity) => true;
+
     public void Copy(in RootReader reader, in RevisionParts state)
     {
         _record = new LatticeRecord(_entityType);
