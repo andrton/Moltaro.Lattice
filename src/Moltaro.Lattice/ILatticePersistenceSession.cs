@@ -40,13 +40,18 @@ namespace Moltaro.Lattice;
 /// </para>
 /// <para>
 /// The engine starts each call, though not each step of an enumeration, on a thread of the thread
-/// pool or on the thread on which the task of the call before completes, once nothing else waits for
-/// that thread. So a call that blocks its thread holds up nothing but itself. The engine goes on
-/// inside the completion of a task and may start its next call there, so complete a task outside
-/// your own locks. A call can begin after it was given up. So each call but the close looks at its
-/// token before it touches anything of the session: one whose token has fired by then sends nothing,
-/// notes nothing and takes no connection. That look, the taking of its connection and the note that
-/// a commit is in doubt are one step, which the next call cannot come between.
+/// pool or on the thread on which the task of the call before completes. A call should not block
+/// that thread: let it wait for the store asynchronously. A call that blocks is given up as any
+/// other, but until it returns it keeps the thread, and can delay callers whose writes are stored
+/// already. The engine goes on inside the completion of a task and may start its next call there.
+/// So complete a task outside your own locks, and not on a thread that your calls need: a call that
+/// blocked the only thread on which its own answer can arrive would never end.
+/// </para>
+/// <para>
+/// A call can begin after it was given up. So each call but the close looks at its token before it
+/// touches anything of the session: one whose token has fired by then sends nothing, notes nothing
+/// and takes no connection. That look, the taking of its connection and the note that a commit is
+/// in doubt are one step, which the next call cannot come between.
 /// </para>
 /// <para>
 /// A session goes on only on a store that holds everything it saw confirmed: every commit,
