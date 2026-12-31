@@ -59,6 +59,11 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     /// which has to be reliable. A shorter <c>Timeout</c> shortens the rest, and so does
     /// <c>GssEncryptionMode=Disable</c> where the server does not use GSS encryption.
     /// </para>
+    /// <para>
+    /// Over TLS that bound does not hold yet: if the connection stalls while a large change is being
+    /// sent, the call may never end, and the process then has to be ended. Keep TLS on all the same,
+    /// since without it nothing protects the data on its way or proves which server answers.
+    /// </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
     /// An argument is missing or blank, the connection string is malformed, sets an infinite
