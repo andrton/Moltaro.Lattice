@@ -196,4 +196,27 @@ in the meantime.
 | **Until when** | Before the close of Epic 1. |
 | **Decides** | The planner of Epic 1. |
 
+### Q108. What does a master do when a call to its store never returns?
+
+| | |
+| --- | --- |
+| **Found** | 31 December 2026, in CI: a close of a master whose store was cut did not end. The cause in Npgsql is known, and the provider avoids it ([engine contract](../design/milestone-1-engine-contract.md), "How a failure of the store ends"). |
+| **Question** | The engine ends a call to its store by the token of the call, and waits for as long as the provider does not return. A driver or a provider that never returns, for whatever cause, therefore stops the master without a word. Should the engine end the wait itself? |
+| **Measured** | A commit of 8 MiB was made to hang in Npgsql, on Linux x64 and ARM64, with a check of the leadership every second. For two minutes, until the close, the master stayed `Ready` without a reason and with no failed checkpoint. The commit and a write behind it did not end; a write behind it whose caller cancelled did. A second master opened the store at once and changed an entity, and the first one went on answering with the old value. Its close had not ended after a minute. A close whose own save hung had not ended after two. |
+| **Read, not run** | A save that hangs in the background of a running master: no failure is counted and no later checkpoint starts, so the journal grows, and a close waits for it. The save holds the connection that creates the partitions of the journal as well, so a commit fails once those that exist are used up, after about 131,072 commits or more. Until then the master writes and leads as before. |
+| **Until answered** | Nothing changes. No call is known that never returns. If one does, the process has to be ended; a new master opens the store. |
+| **Answers** | To look at first: a master whose call to the store has not returned by its bound faults itself. It then answers no read beside a second master, the writes behind the call get their end, and no memory has to be given up that the driver may still read. |
+| **Until when** | Before the first release. |
+| **Decides** | The planner. |
+
+### Q109. Should a child say why it has no master?
+
+| | |
+| --- | --- |
+| **Found** | 31 December 2026, during [S25Q](epic-1/sprints/s25q.md). |
+| **Question** | A child that lost its master refuses a write and an advisory lock with `Unavailable`, and does not say why it could not connect again. While the child still serves its data, `FollowingLoop.Failed` drops the failure of an attempt. The refusals are made in `Forwarder.NoMaster` and in `AdvisoryLocks`, which do not see the loop. Should they carry the last failure? |
+| **Until answered** | Nothing changes. The local status gives a reason, such as `ConnectionLost`, and not the failure of the last attempt. |
+| **Answers** | A field that keeps the last failure until the child is back, given as the inner exception of both refusals. |
+| **Decides** | The planner. |
+
 Answered entries are kept in the [answered questions](open-questions-answered.md).
