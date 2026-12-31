@@ -4,11 +4,11 @@ using Moltaro.Lattice.TestSupport.Lanes;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
-// Writes that move, delete, create and exchange the entities of SetsUnderWritersTests between two steps of a search by a set,
-// on one thread, so that the state each is returned in is known. Those within Find with options run in the code of the application that a search
-// calls at each object it builds, which also fails now and then under a lazy search. No entity comes twice, each in its
-// present state and in the order of the index, and none is missed that kept its place or moved ahead (MoverWalk).
-// LATTICE_SET_SEEDS and LATTICE_SET_FIRST_SEED size a long run.
+// Writes that move, delete, create and exchange the entities of SetsUnderWritersTests between two steps of a search by a
+// set or with conditions, on one thread, so that the state each is returned in is known. Those within Find with options run
+// in the code of the application, called at each object built, which fails now and then under a lazy search. No entity comes
+// twice, each in its present state and in the order of the index, and none is missed that kept its place or moved ahead
+// (MoverWalk). LATTICE_SET_SEEDS and LATTICE_SET_FIRST_SEED size a long run.
 public sealed class SetsWithWritesBetweenStepsTests(ITestOutputHelper output)
 {
     private const int Searches = 250;
@@ -18,7 +18,14 @@ public sealed class SetsWithWritesBetweenStepsTests(ITestOutputHelper output)
     private static readonly int FirstSeed = LongRun.Number("LATTICE_SET_FIRST_SEED", 1);
 
     [Fact]
-    public async Task Search_by_a_set_returns_what_kept_its_values_and_nothing_twice_whatever_is_written_between_its_steps()
+    public Task Search_by_a_set_returns_what_kept_its_values_and_nothing_twice_whatever_is_written_between_its_steps() =>
+        RunAsync(model => model.NextSearch());
+
+    [Fact]
+    public Task Search_with_conditions_returns_what_kept_its_place_and_matched_throughout_and_nothing_twice_whatever_is_written_between_its_steps() =>
+        RunAsync(model => model.NextWithConditions());
+
+    private async Task RunAsync(Func<MoverModel, MoverSearch> next)
     {
         var figures = new Figures();
 
@@ -37,7 +44,7 @@ public sealed class SetsWithWritesBetweenStepsTests(ITestOutputHelper output)
 
                 for (var number = 0; number < Searches; number++)
                 {
-                    var search = model.NextSearch();
+                    var search = next(model);
                     var what = $"Seed {seed}, search {number}, {search}";
 
                     if (random.Next(2) == 0)
@@ -59,7 +66,7 @@ public sealed class SetsWithWritesBetweenStepsTests(ITestOutputHelper output)
     private static void StepThrough(EngineDatabase database, MoverModel model, MoverSearch search, Random random, string what, Figures figures)
     {
         var kept = model.Watch(search);
-        using var steps = database.Set<Mover>().Index(search.Index).Find(search.Key()).GetEnumerator();
+        using var steps = search.Find(database).GetEnumerator();
         var walk = new MoverWalk(search, reverse: false, skips: false, what);
 
         while (true)
@@ -118,7 +125,7 @@ public sealed class SetsWithWritesBetweenStepsTests(ITestOutputHelper output)
         {
             states.Add(new Dictionary<long, MoverState>(model.States));
             model.WriteWithin(mover, 3);
-        }, () => database.Set<Mover>().Index(search.Index).Find(search.Key(), options));
+        }, () => search.Find(database, options));
 
         what = $"{what}, reverse {options.Reverse}, Offset {options.Offset}, Limit {options.Limit}";
 

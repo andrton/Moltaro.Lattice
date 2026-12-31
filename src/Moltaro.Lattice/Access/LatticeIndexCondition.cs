@@ -20,7 +20,24 @@ namespace Moltaro.Lattice.Access;
 public sealed class LatticeIndexCondition<TEntity>
     where TEntity : class
 {
-    internal LatticeIndexCondition()
+    internal LatticeIndexCondition(object owner, int place, in IndexKey key, int count)
     {
+        Owner = owner;
+        Place = place;
+        Key = key;
+        Count = count;
     }
+
+    // Stands for the entity type of the one database that made the condition: the same object for every set of it, also once
+    // a child has loaded the database again.
+    internal object Owner { get; }
+
+    // Which index of the entity type.
+    internal int Place { get; }
+
+    // Bound to the fields of the index. The values of a set are in the order of the index, the different ones first.
+    internal IndexKey Key { get; }
+
+    // How many different values the set has; 1 for a key without a set.
+    internal int Count { get; }
 }

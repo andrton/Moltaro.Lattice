@@ -823,9 +823,11 @@ public sealed class LatticeDatabaseOptions
     /// first entity included.
     /// </para>
     /// <para>
-    /// A search whose key has a set of values (<see cref="IndexKey.In{T}"/>) counts those values too,
-    /// from its first step until it ends: 32 bytes for each value the set was given, and 24 for their
-    /// array. Such a search remembers from its first step on, so everything its answer holds counts.
+    /// A search whose key has a set of values (<see cref="IndexKey.In{T}"/>), or that has conditions
+    /// (<see cref="ILatticeIndex{TEntity}.Condition"/>), remembers from its first step on, so everything
+    /// its answer holds counts. The values of every set, in the key and in the conditions, count too
+    /// until it ends: 32 bytes for each value the set was given, and 24 for their array. A match of the
+    /// key that a condition rejects counts nothing.
     /// </para>
     /// <para>
     /// An enumeration or a search that would exceed it fails with

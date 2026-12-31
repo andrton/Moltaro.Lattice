@@ -324,6 +324,13 @@ public readonly struct IndexKey
             To);
     }
 
+    // The key with an array of its own when WithValueAt writes one, for a search by the key of a condition, which other
+    // searches use at the same time.
+    internal IndexKey WithOwnArray() =>
+        _hasSet && _count > MostWithoutArray
+            ? new IndexKey(_count, _value1, _value2, _value3, IndexValue.OfSeveral([.. _value4.Several!]), From, To, _hasSet)
+            : this;
+
     // The key with the value of one field more.
     private IndexKey Then(in IndexValue value, bool hasSet)
     {

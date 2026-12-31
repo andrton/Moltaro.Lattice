@@ -4,11 +4,11 @@ using Moltaro.Lattice.Engine.Entities;
 
 namespace Moltaro.Lattice.Engine.Sets;
 
-// The entities a lazy search by a key with a set of values finds (SearchByValues), one object that is the enumerable and
-// its first enumerator, as IndexMatches is for any other key. Every further GetEnumerator is a search of its own, with
-// its own values, which begins in the load the database serves then. At its end, on Dispose and at a refusal a search lets
-// go of its values and of what it remembers.
-internal sealed class MatchesByValues<TCopy, TResult> : IEnumerable<TResult>, IEnumerator<TResult>
+// The entities a lazy search by a key with a set of values or with conditions finds (SearchByKeys), one object that is the
+// enumerable and its first enumerator, as IndexMatches is for any other. Every further GetEnumerator is a search of its own,
+// with its own keys and conditions, which begins in the load the database serves then. At its end, on Dispose and at a
+// refusal a search lets go of them and of what it remembers.
+internal sealed class MatchesByKeys<TCopy, TResult> : IEnumerable<TResult>, IEnumerator<TResult>
     where TCopy : struct, IRootCopy<TResult>
     where TResult : class
 {
@@ -22,12 +22,14 @@ internal sealed class MatchesByValues<TCopy, TResult> : IEnumerable<TResult>, IE
 
     private readonly SetOperations _operations;
 
-    // The key as it was given, for a further search.
+    // The key and the conditions as they were given, for a further search.
     private readonly IndexKey _key;
+
+    private readonly LatticeIndexCondition<TResult>[]? _conditions;
 
     private readonly TCopy _prototype;
 
-    private SearchByValues _search;
+    private SearchByKeys _search;
 
     private TResult? _current;
 
@@ -36,17 +38,19 @@ internal sealed class MatchesByValues<TCopy, TResult> : IEnumerable<TResult>, IE
 
     private int _state;
 
-    public MatchesByValues(SetOperations operations, int place, in IndexKey key, TCopy prototype)
+    // ArgumentException for a key the index cannot serve and for a condition that is null or not of this entity type.
+    public MatchesByKeys(SetOperations operations, int place, in IndexKey key, LatticeIndexCondition<TResult>[]? conditions, TCopy prototype)
     {
         _operations = operations;
         _place = place;
         _key = key;
+        _conditions = conditions;
         _prototype = prototype;
-        _search = new SearchByValues(operations, place, key);
+        _search = operations.PrepareSearch<TResult>(place, key, conditions);
     }
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md).
-    public (Array? Values, WalkProgress? Progress) Held => _search.Held;
+    public (Array? Values, Array? Conditions, WalkProgress? Progress) Held => _search.Held;
 
     public TResult Current => _current!;
 
@@ -55,7 +59,7 @@ internal sealed class MatchesByValues<TCopy, TResult> : IEnumerable<TResult>, IE
     public IEnumerator<TResult> GetEnumerator()
     {
         var isFirst = Interlocked.CompareExchange(ref _state, Enumerating, Made) == Made;
-        var matches = isFirst ? this : new MatchesByValues<TCopy, TResult>(_operations, _place, _key, _prototype) { _state = Enumerating };
+        var matches = isFirst ? this : new MatchesByKeys<TCopy, TResult>(_operations, _place, _key, _conditions, _prototype) { _state = Enumerating };
 
         matches._search.Start();
 

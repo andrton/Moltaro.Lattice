@@ -1,0 +1,72 @@
+using System.Diagnostics.CodeAnalysis;
+using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Access.Sets;
+using Moltaro.Lattice.Access.Values;
+using Moltaro.Lattice.Storage.Ordered;
+
+namespace Moltaro.Lattice.Engine.Indexes;
+
+// The keys that one search, or one condition of it, looks for in an index, bound to its fields: one, or one for each different
+// value of its set, in the order of the index. The entries of each lie apart from those of the others, in that order. It
+// stands at one of them, so it belongs to one caller.
+internal struct IndexKeys
+{
+    // What a value and the head of an array take in memory.
+    private const int ValueBytes = 32;
+
+    private const int ArrayHeadBytes = 24;
+
+    // The place of the set in the key.
+    private readonly int _place;
+
+    // The values of the set in the order of the index, no two equal, at the start of the array; null without a set.
+    private readonly IndexValue[]? _values;
+
+    private IndexKey _key;
+
+    private IndexKeys(in IndexKey key, int count)
+    {
+        _key = key;
+        Count = count;
+
+        if (key.HasSet)
+        {
+            _place = key.SetPlace;
+            _values = key.ValueAt(_place).Several;
+        }
+    }
+
+    public int Count { get; }
+
+    // The key it stands at; the bound key with its set before the first one.
+    [UnscopedRef]
+    public readonly ref readonly IndexKey Key => ref _key;
+
+    // What the values given, equal ones too, count against the memory limit of a read; 0 without a set.
+    public readonly long Bytes => _values is null ? 0 : ArrayHeadBytes + ((long)ValueBytes * _values.Length);
+
+    // For the tests of the engine (exception X3, docs/work/exceptions.md).
+    public readonly Array? Values => _values;
+
+    // Binds the key to the fields of the index and puts the values of its set in order. ArgumentException for a key the index
+    // cannot serve.
+    public static IndexKeys Of(IndexLayout layout, in IndexKey key)
+    {
+        var bound = IndexCriteria.Prepare(layout.Index, key);
+
+        return new IndexKeys(bound, bound.HasSet ? ValueOrder.SortDistinct(layout, bound.SetPlace, bound.ValueAt(bound.SetPlace).Several!) : 1);
+    }
+
+    // Those of a condition, for one search.
+    public static IndexKeys Of<TEntity>(LatticeIndexCondition<TEntity> condition)
+        where TEntity : class => new(condition.Key.WithOwnArray(), condition.Count);
+
+    // Moves to the key at the place, 0 to Count less one.
+    public void StandAt(int place)
+    {
+        if (_values is not null)
+        {
+            _key = _key.WithValueAt(_place, _values[place]);
+        }
+    }
+}

@@ -10,7 +10,8 @@ day); the milestone contract states its rules under
 `Engine/Entities/ChangePublisher.cs` the upkeep of every index with the data, and
 `Engine/Indexes/IndexWalk.cs` with `Engine/Entities/IndexSearch.cs` and
 `EntityTable.TrySearch` the search: by the full key, by the leading fields and a range on
-the next, by a set of values on one field, in the index order or its reverse, and in pages.
+the next, by a set of values on one field, with conditions on further indexes, in the index
+order or its reverse, and in pages.
 `Engine/Indexes/OwnerWalk.cs` with `EntityTable.TryTakeOwner` reads the one entity that has a
 value of a unique index.
 The [README](../../README.md) says what works.
@@ -968,8 +969,8 @@ protection.
    key it remembers. The set, the detached entry and its staging sit in one object
    (`WalkProgress`), made at the first step that returns an entity without seeing the end of
    the search, or that passes over a match by Offset; a search that finds one entity or none
-   and passes over no match never makes it. A search by a set of values makes it at its first
-   value ("A set of values", below). A lazy search by a full key of an integer or a
+   and passes over no match never makes it. A search by a set of values or with conditions makes
+   it at its first key ("A set of values" and "Conditions on several indexes", below). A lazy search by a full key of an integer or a
    Guid key makes it one step later: its first step keeps only the primary key of the entity
    it returns (`FirstKey`), taken from the root it copied in that step, and the next step
    makes the set and begins it with that key, so a search that takes the first of many
@@ -1079,7 +1080,7 @@ same (key, identity) order through branches and leaves in both directions.
 A key can give one of its leading fields several values, any of which matches
 (`IndexKey.In`, `ThenIn`). The search is then an ordinary search for each of the values, one
 after the other: the step above, unchanged, over the key with that value in the place of
-the set (`Engine/Sets/SearchByValues.cs`). It is not one walk from the first value to the
+the set (`Engine/Sets/SearchByKeys.cs`). It is not one walk from the first value to the
 last, which would look at every entry between two of them. A search by any other key pays
 one test for it, whether its key has a set.
 
@@ -1112,6 +1113,50 @@ one test for it, whether its key has a set.
    its end, for every value. So a reload ends it at its next step with `Unavailable`, also
    when that step would begin a value, and values bound before the reload are never looked
    for in the new data. An enumeration begun after the reload is a search of its own.
+
+## Conditions on several indexes
+
+A search can be given conditions, each a key of an index of the same entity type that an entity
+has to match as well (`ILatticeIndex.Condition`). It is still a search of the one index `Find` is
+called on, by its key or by each value of its set (`Engine/Sets/SearchByKeys.cs`). Its step only
+checks more before it copies an entity. No other index is descended, and no entry of one is read.
+
+1. **What is checked.** The step takes a root by its stamp and holds it against the key of the walk,
+   as ever. Then, before it looks at the keys returned, at the Offset or at the copy, it holds the
+   same root against each condition: it writes the entry this root has in the index of the
+   condition, and that entry has to lie between the two ends a walk of the key would have
+   (`SecondaryIndex.HasOneOf`, `IndexWalk.SideOf`). So a condition accepts exactly what a search
+   through its index alone finds, a null included. The entry is written under the identity of the
+   entity; under none it would equal the end before every entry of a value, and an upper bound
+   that is excluded would let it in. The values of a set are sorted, so halving finds the one.
+2. **One state.** The root that is checked is the root that is copied. Every entity returned
+   therefore matches everything in the state it is returned in, wherever the trees stand by then.
+3. **A rejected entity** is as one without the key. Offset does not count it, it does not make
+   `HasMore` true, and it is not remembered, so an entity that a write makes match ahead of the
+   search is returned. It allocates nothing (`RejectedEntitiesTests`). A round of a step ends after
+   256 entries, rejected ones too, so the time limit, a close and a reload are seen in the middle of
+   a long run of them.
+4. **What is promised.** An entity that keeps its values in the index of the search and matches the
+   conditions throughout is returned, once. An entity may be missed when a write moves it in the
+   index of the search to a place the search has passed, or when it does not match at the moment
+   the step comes to it.
+5. **Memory.** The values of the set of a condition are bound and sorted once, when the condition is
+   made, and its searches share them. Each search still counts them against `ReadMemoryLimit` as
+   those of its own key, 32 bytes each and 24 for the array, for as long as it holds them. It
+   remembers from its first step on, also when its key has no set.
+6. **A child that loads again.** A condition knows the place of its index in the entity type and
+   nothing of its data. A search takes its own index and those of its conditions together, from the
+   table of the load it begins in, so they are never of two loads. A condition belongs to the entity
+   type and the open database that made it, which the engine knows by one object that every set of
+   that type shares and that outlasts a load (`Engine/Sets/SetOperations.cs`).
+7. **Any other search pays nothing.** The step is compiled for each kind of copy, and a search with
+   conditions has one of its own (`Engine/Entities/MatchingCopy.cs`). The step asks the type of the
+   copy whether it has conditions, and the JIT answers that when it compiles the step: the machine
+   code of an ordinary step is what it was without conditions.
+
+The search looks at every match of its own key, so its cost follows the index it is called on. Two
+conditions that each match many entities and together match few stay slow whichever is walked. One
+index over the fields of both is the answer there.
 
 ## The keys a read has returned
 

@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Ordered;
@@ -98,6 +99,21 @@ internal ref struct IndexWalk
     // Whether the key gives every part of the index and no range: a run of one key.
     public static bool IsFullKey(IndexLayout layout, in IndexKey bound) =>
         bound.Count == layout.Index.Parts.Count && bound.From is null && bound.To is null;
+
+    // Where the entry of an entity lies in the order of the index: among those a walk of the bound key gives, 0, or before all of
+    // them, below zero, or after them. By the ends of the walk, so that a condition holds for what a search finds.
+    [SkipLocalsInit]
+    public static int SideOf(SecondaryIndex index, in IndexKey bound, ReadOnlySpan<byte> entry)
+    {
+        Span<byte> scratch = stackalloc byte[SearchKey.ScratchBytes];
+
+        if (index.Order.Compare(Lower(index.Layout, bound, scratch), entry) > 0)
+        {
+            return -1;
+        }
+
+        return index.Order.Compare(Upper(index.Layout, bound, scratch), entry) < 0 ? 1 : 0;
+    }
 
     // The next entry of the walk, true; false when the walk has no entry left. With an entry, whether the
     // walk shows that no entry of the search follows it.

@@ -607,6 +607,19 @@ internal sealed class EntityTable
         return Step<NoCopy, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
     }
 
+    // The same for a search with conditions, of which there may be none.
+    public bool SearchHasMore(SecondaryIndex index, in IndexKey key, ref IndexSearch search, SearchCondition[] conditions, CancellationToken cancellationToken)
+    {
+        if (search.EndsAt != 0)
+        {
+            return StepWithoutWalk(index, ref search, out _, out _, cancellationToken);
+        }
+
+        var none = new MatchingCopy<NoCopy, object>(default, conditions);
+
+        return Step<MatchingCopy<NoCopy, object>, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
+    }
+
     // A step of a search that has nothing to walk: one whose step before saw its end, which ends at the
     // sequence of that step. Kept apart from Step, whose frame holds the walk and the scratch of its
     // keys, which such a step needs neither of. It reads nothing of the arena, so it takes no slot of the
@@ -762,6 +775,15 @@ internal sealed class EntityTable
                         var reader = new RootReader(_arena, Layout, root);
 
                         if (!(full ? index.HasKey(reader, walk.Key) : index.HasKeyOf(reader, entry)))
+                        {
+                            continue;
+                        }
+
+                        // The conditions of a search that has any, on the state that would be copied. An entity they reject is as
+                        // one without the key: not counted by Offset and not remembered. The type is asked first, which the JIT
+                        // answers and drops: a call of the copy of a class is not inlined, since all classes share its code (JIT
+                        // listing of Step over ClassCopy: no byte more than without the test, 274 more when every copy is asked).
+                        if (default(TCopy) is IHasConditions && !copy.Accepts(reader, identity))
                         {
                             continue;
                         }
@@ -1230,6 +1252,8 @@ internal sealed class EntityTable
     // value type, so that the step is compiled for it without virtual dispatch, as for every copy.
     private struct NoCopy : IRootCopy<object>
     {
+        public readonly bool Accepts(in RootReader reader, RootHandle identity) => true;
+
         public readonly void Copy(in RootReader reader, in RevisionParts state)
         {
         }

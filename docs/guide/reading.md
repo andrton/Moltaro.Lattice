@@ -192,6 +192,9 @@ foreach (var order in byStatus.Find(IndexKey.In(ticked)))
   give does not matter, nor does giving one twice.
 - With nothing ticked, the set is empty and finds nothing. If that should mean "any status",
   search without it: `ticked.Length == 0 ? IndexKey.All : IndexKey.In(ticked)`.
+- A set saves calls, and with more than a few values memory, but not time: what it gives you is one
+  order and one page over all the values. For a single value write `IndexKey.Equal`, since a set of
+  one costs clearly more.
 
 On an index over several fields, one field can have a set, and a value or a range can follow
 it. With an index on (Region, Status, Created), this key finds the new and the paid orders of
@@ -201,6 +204,48 @@ one region since 2 March. They come status by status, and by date only within on
 var openInEurope = IndexKey.Equal("EU").ThenIn(["new", "paid"]);
 var sinceThatDay = openInEurope.Range(IndexBound.Inclusive(new DateOnly(2026, 3, 2)), null);
 ```
+
+### Several conditions at once
+
+A page shows the latest orders of one region, and the user ticks the statuses to see. One index,
+`ByRegionAndCreated`, has the orders of a region by date. Another, `ByStatus`, has them by status.
+Call `Find` on the index whose order you need, and make the other filter a condition:
+
+```csharp
+var orders = database.Set("Order");
+var newOrPaid = orders.Index("ByStatus").Condition(IndexKey.In(["new", "paid"]));
+
+var latest = orders.Index("ByRegionAndCreated").Find(
+    IndexKey.Equal("EU"),
+    new LatticeFindOptions { Reverse = true, Limit = 20 },
+    newOrPaid);
+```
+
+You get only orders that match everything, in the order of the index you called `Find` on, here the
+latest first across both statuses. `Offset`, `Limit` and `HasMore` count only those orders.
+
+**Which index to search.** The search looks at the orders of the region one after another, until the
+page is full, and copies only those with the right status. Then it looks for one more match, to
+answer `HasMore`: on the last page it looks at every order that is left. So its time depends on how
+many matches the key of `Find` has:
+
+- Call `Find` on the index with the fewest matches, or on the one whose order you need.
+- Do not add an index only to use it as a condition. It makes no search faster.
+- If a region has very many orders and only a few of them are new or paid, the search has to look at
+  many to fill a page. Declare one index over both fields instead, as in the
+  [example above](#any-of-several-values).
+
+**Conditions.**
+
+- A condition takes any key `Find` takes. Give as many conditions as you need, several on one index
+  too.
+- You can keep a condition and use it for many searches. It belongs to the entity type and the
+  database whose index made it: a search of another type or database refuses it with
+  `ArgumentException`.
+- Like any search, this one is not a snapshot. Every order you get matched everything in the state
+  you got it in. An order that is changed while the search runs may be missing.
+
+See the [sample of several conditions](../../src/Moltaro.Lattice.Samples/Indexes/SeveralConditionsSample.cs).
 
 ## Reading your own writes
 

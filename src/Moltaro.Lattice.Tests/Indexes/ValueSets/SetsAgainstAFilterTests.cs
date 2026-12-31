@@ -5,9 +5,10 @@ using Moltaro.Lattice.TestSupport.Lanes;
 
 namespace Moltaro.Lattice.Tests.Indexes.ValueSets;
 
-// Random searches by sets and by keys as wide as their index over every stored type give what a plain filter over the known
-// entities gives, once each, in the order of the index or its reverse, page by page. LATTICE_SET_SEEDS gives the count of
-// seeds of a long run and LATTICE_SET_FIRST_SEED the first of them; a failure names its seed.
+// Random searches by sets, by keys as wide as their index and with conditions on several indexes, over every stored type, give
+// what a plain filter over the known entities gives, once each, in the order of the index or its reverse, page by page.
+// LATTICE_SET_SEEDS gives the count of seeds of a long run and LATTICE_SET_FIRST_SEED the first of them; a failure names its
+// seed.
 public sealed class SetsAgainstAFilterTests(ITestOutputHelper output)
 {
     private const int Rows = 160;
@@ -19,32 +20,39 @@ public sealed class SetsAgainstAFilterTests(ITestOutputHelper output)
     private static readonly int FirstSeed = LongRun.Number("LATTICE_SET_FIRST_SEED", 1);
 
     [Fact]
-    public async Task Sets_and_wide_keys_over_every_type_find_what_a_filter_over_the_entities_finds()
+    public Task Sets_and_wide_keys_over_every_type_find_what_a_filter_over_the_entities_finds() =>
+        RunAsync(withConditions: false, "had matches of several values of their set");
+
+    [Fact]
+    public Task Conditions_on_one_to_three_indexes_over_every_type_find_what_a_filter_over_the_entities_finds() =>
+        RunAsync(withConditions: true, "had matches of which a condition rejected some and kept others");
+
+    private async Task RunAsync(bool withConditions, string told)
     {
-        var ofSeveral = 0;
+        var telling = 0;
 
         for (var seed = FirstSeed; seed < FirstSeed + Seeds; seed++)
         {
-            ofSeveral += (seed % 3) switch
+            telling += (seed % 3) switch
             {
-                0 => await RunAsync(new EveryData<string>(seed, Rows, "String", number => $"key {number}")),
-                1 => await RunAsync(new EveryData<long>(seed, Rows, "Int64", number => number - 20)),
-                _ => await RunAsync(new EveryData<Guid>(seed, Rows, "Guid", number => new Guid(number, 0, 0, new byte[8]))),
+                0 => await RunAsync(new EveryData<string>(seed, Rows, "String", number => $"key {number}"), withConditions),
+                1 => await RunAsync(new EveryData<long>(seed, Rows, "Int64", number => number - 20), withConditions),
+                _ => await RunAsync(new EveryData<Guid>(seed, Rows, "Guid", number => new Guid(number, 0, 0, new byte[8])), withConditions),
             };
         }
 
-        output.WriteLine($"{ofSeveral} of {Seeds * Searches} searches had matches of several values of their set.");
-        Assert.True(ofSeveral >= Seeds * Searches / 20, $"Only {ofSeveral} of {Seeds * Searches} searches had matches of several values.");
+        output.WriteLine($"{telling} of {Seeds * Searches} searches {told}.");
+        Assert.True(telling >= Seeds * Searches / 20, $"Only {telling} of {Seeds * Searches} searches {told}.");
     }
 
-    // Half of the searches come after changes, which leave the index another shape than the inserts did. How many of them had
-    // matches of several values.
-    private static async Task<int> RunAsync<TKey>(EveryData<TKey> data)
+    // Half of the searches come after changes, which leave the index another shape than the inserts did. How many of them met
+    // what they are made for.
+    private static async Task<int> RunAsync<TKey>(EveryData<TKey> data, bool withConditions)
         where TKey : notnull
     {
         await using var database = await TestDatabases.OpenMasterAsync(data.Schema);
         var set = database.Set<EveryEntity<TKey>>();
-        var ofSeveral = 0;
+        var telling = 0;
 
         foreach (var row in data.Rows)
         {
@@ -58,10 +66,26 @@ public sealed class SetsAgainstAFilterTests(ITestOutputHelper output)
                 await ChangeAsync(set, data);
             }
 
-            ofSeveral += EveryAnswer.Expect<TKey>(database, data.On("master"), data.Rows, data.NextSearch(), data.Random) > 1 ? 1 : 0;
+            var tells = withConditions
+                ? ExpectWithConditions(database, data)
+                : EveryAnswer.Expect<TKey>(database, data.On("master"), data.Rows, data.NextSearch(), data.Random) > 1;
+
+            telling += tells ? 1 : 0;
         }
 
-        return ofSeveral;
+        return telling;
+    }
+
+    // Whether the search has matches that its conditions reject and others that they do not.
+    private static bool ExpectWithConditions<TKey>(ILatticeDatabase database, EveryData<TKey> data)
+        where TKey : notnull
+    {
+        var (search, conditions) = data.NextWithConditions();
+        var kept = data.Rows.Where(search.Matches).ToLookup(row => conditions.All(condition => condition.Matches(row)));
+
+        EveryAnswer.Expect<TKey>(database, data.On("master"), data.Rows, search, data.Random, conditions);
+
+        return kept[true].Any() && kept[false].Any();
     }
 
     private static async Task ChangeAsync<TKey>(ILatticeSet<EveryEntity<TKey>> set, EveryData<TKey> data)

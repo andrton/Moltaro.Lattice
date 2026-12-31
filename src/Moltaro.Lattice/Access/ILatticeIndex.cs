@@ -74,7 +74,6 @@ public interface ILatticeIndex<TEntity>
     /// The index cannot serve the key, or the key is the default of <see cref="IndexKey"/>, which
     /// is no key.
     /// </exception>
-    /// <exception cref="NotSupportedException">Not implemented yet.</exception>
     LatticeIndexCondition<TEntity> Condition(IndexKey key);
 
     /// <summary>
@@ -177,7 +176,6 @@ public interface ILatticeIndex<TEntity>
     /// </exception>
     /// <exception cref="LatticeException">As for <see cref="Find(IndexKey)"/>.</exception>
     /// <exception cref="ObjectDisposedException">As for <see cref="Find(IndexKey)"/>.</exception>
-    /// <exception cref="NotSupportedException">Not implemented yet.</exception>
     // So that new() { Limit = 1 } or a bare null after the key means the options and not a condition.
     [OverloadResolutionPriority(-1)]
     IEnumerable<TEntity> Find(IndexKey key, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions);
@@ -214,7 +212,6 @@ public interface ILatticeIndex<TEntity>
     /// </exception>
     /// <exception cref="LatticeException">As for <see cref="Find(IndexKey, LatticeFindOptions)"/>.</exception>
     /// <exception cref="ObjectDisposedException">The database was closed.</exception>
-    /// <exception cref="NotSupportedException">Not implemented yet.</exception>
     LatticeFindResult<TEntity> Find(IndexKey key, LatticeFindOptions options, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions);
 
     /// <summary>
