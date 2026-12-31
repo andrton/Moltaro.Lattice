@@ -1855,8 +1855,17 @@ teardown. Local fault and close keep their lifecycle precedence.
 abort by the system, on Windows above all. Both nodes count it as a
 cancellation (Replication.SocketAbort), for every receive and send of a
 connection and for the connect of a child: an open does not name the end of
-its own time as the failure of an attempt. A reset, and an abort that no token
-asked for, are failures and end the connection.
+its own time as the failure of an attempt. A send that its token ended may
+still have left whole, so a write whose last frame it carried has an unknown
+outcome.
+
+A reset is a failure and ends the connection, and so is an abort of a send that
+no token asked for. A receive that ends by such an abort is asked for once more,
+with its token and within what is left of its time: on Windows the receive after
+a cancelled one can be aborted although nobody asked for it, on a connection
+that is healthy. As far as the source of .NET shows, that abort comes from below
+it; who errs is not proven. A second abort in a row, with no byte received and
+no frame taken between the two, ends the connection.
 
 The sender handles
 forwarded writes and acknowledgments. Ending either loop interrupts
