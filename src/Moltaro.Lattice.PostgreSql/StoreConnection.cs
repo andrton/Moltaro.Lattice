@@ -87,11 +87,12 @@ internal sealed class StoreConnection : IAsyncDisposable
         return EndAsync(command.ExecuteNonQueryAsync(token), token);
     }
 
-    // Sends a batch in one round trip, and with reportProgress reports each statement that completed (ReadEachAsync).
+    // Sends a batch, whose statements return no row, in one round trip, and with reportProgress reports each statement that
+    // completed (ReadEachAsync).
     public ValueTask ExecuteAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
     {
         batch.Connection = _driver;
-        return EndAsync(reportProgress is null ? batch.ExecuteNonQueryAsync(token) : ReadEachAsync(batch, reportProgress, token), token);
+        return EndAsync(ReadEachAsync(batch, reportProgress, token), token);
     }
 
     // Reads the whole answer of a statement (ReadAsync).
@@ -229,17 +230,21 @@ internal sealed class StoreConnection : IAsyncDisposable
         }
     }
 
-    // The reader stops at each statement that returns rows, as every statement that carries data does. Npgsql reads the
-    // failures behind an error barrier without a word to the caller and cannot stop sending; the streams of the payload go on
-    // reporting meanwhile (ProgressStream).
-    private static async Task ReadEachAsync(NpgsqlBatch batch, Action reportProgress, CancellationToken token)
+    // Every batch is read here, and no statement of one returns a row (docs/design/milestone-1-engine-contract.md, "How a failure
+    // of the store ends"). The reader stops at each statement that returns columns, as every one that carries data does.
+    private static async Task ReadEachAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
     {
-        // The registration of Npgsql on the token ends once it has read an error, although it reads on after it.
+        // For a call that fails before the end: the disposal of the reader then reads what is left, without the token.
         await using var ending = token.Register(batch.Cancel);
         await using var reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false);
         do
         {
-            reportProgress();
+            if (reader.HasRows)
+            {
+                throw new InvalidOperationException("A statement of a batch returned a row.");
+            }
+
+            reportProgress?.Invoke();
         }
         while (await reader.NextResultAsync(token).ConfigureAwait(false));
     }

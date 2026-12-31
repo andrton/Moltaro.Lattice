@@ -35,10 +35,14 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private byte[]? _heldFrom;
     private byte[]? _heldBehind;
     private int _answersToHeldEnd;
+    private JoinedAnswers? _joined;
     private long? _bytesPerSecond;
     private long _forwarded;
     private long _actionAt;
     private Action? _action;
+
+    // The connection that brought the server to the byte of the action, which runs it; null before.
+    private Pair? _atAction;
 
     // The buffer, in bytes, bounds what the system takes from a client ahead of the proxy: about twice as much on each side.
     // Without one the system decides, and can take several megabytes.
@@ -146,14 +150,16 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
-    // Runs the action once, when the server has been given that many bytes of what the clients send from now on and
-    // before it is given more; null disarms it. The action runs outside the gate, on the thread that forwards.
+    // Runs the action once, when the server has been given that many bytes of what the clients send from now on; null disarms
+    // it. The connection that reaches the byte gives nothing more before, and the others pass on from then on. The action
+    // runs outside the gate, on the thread that forwards, and also when the server has ended that connection.
     public void AtByte(long bytes, Action? action)
     {
         lock (_gate)
         {
             _actionAt = _forwarded + bytes;
             _action = action;
+            _atAction = null;
         }
     }
 
@@ -212,6 +218,16 @@ internal sealed class NetworkProxy : IAsyncDisposable
         lock (_gate)
         {
             _answersToHeldEnd = answer;
+        }
+    }
+
+    // Keeps what the server sends from now on until it has given that many answers, and passes them on in one piece with a
+    // notice of the text given behind each. Only one connection is to be answered meanwhile.
+    public void JoinAnswers(int answers, string notice)
+    {
+        lock (_gate)
+        {
+            _joined = new(answers, notice);
         }
     }
 
@@ -502,6 +518,11 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     pair.Taken += read;
                     _forwarded += read;
                     _taken.Add((Stopwatch.GetTimestamp(), read));
+                    if (_action is not null && _forwarded >= _actionAt)
+                    {
+                        _atAction ??= pair;
+                    }
+
                     held = pair.Held;
                     if (held)
                     {
@@ -513,16 +534,17 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     }
                 }
 
-                if (!held)
+                var given = held || await GiveAsync(pair, buffer.AsMemory(0, passing));
+                if (given && !held && passing < read)
                 {
-                    await pair.ServerStream.WriteAsync(buffer.AsMemory(0, passing), _listener.Stopping);
-                    if (passing < read)
-                    {
-                        HoldRest(pair, buffer.AsSpan(passing, read - passing));
-                    }
+                    HoldRest(pair, buffer.AsSpan(passing, read - passing));
                 }
 
-                RunDueAction();
+                RunDueAction(pair);
+                if (!given)
+                {
+                    break;
+                }
             }
         }
         catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
@@ -547,6 +569,20 @@ internal sealed class NetworkProxy : IAsyncDisposable
             {
                 // Already ended.
             }
+        }
+    }
+
+    // False when the server has ended the connection.
+    private async Task<bool> GiveAsync(Pair pair, ReadOnlyMemory<byte> sent)
+    {
+        try
+        {
+            await pair.ServerStream.WriteAsync(sent, _listener.Stopping);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException)
+        {
+            return false;
         }
     }
 
@@ -585,12 +621,12 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
-    private void RunDueAction()
+    private void RunDueAction(Pair pair)
     {
         Action due;
         lock (_gate)
         {
-            if (_action is null || _forwarded < _actionAt)
+            if (_action is null || _atAction != pair)
             {
                 return;
             }
@@ -624,7 +660,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     : _bytesPerSecond is { } rate
                         ? (long)(rate * Stopwatch.GetElapsedTime(pair.Since).TotalSeconds) - pair.Taken
                         : most;
-                if (_action is not null)
+                if (_action is not null && _atAction is null)
                 {
                     allowed = Math.Min(allowed, _actionAt - _forwarded);
                 }
@@ -652,19 +688,25 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     break;
                 }
 
+                var answer = Joined(buffer.AsMemory(0, read));
+                if (answer.IsEmpty)
+                {
+                    continue;
+                }
+
                 bool dropping;
                 Task? released;
                 var passing = 0;
                 lock (_gate)
                 {
                     pair.Answered = true;
-                    if (_answersToHeldEnd > 0 && EndsAnswer(buffer.AsSpan(0, read)) && --_answersToHeldEnd == 0)
+                    if (_answersToHeldEnd > 0 && EndsAnswer(answer.Span) && --_answersToHeldEnd == 0)
                     {
-                        passing = read - _ready.Length - 1;
+                        passing = answer.Length - _ready.Length - 1;
                         pair.Replies = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     }
 
-                    if (_heldFrom is { } text && buffer.AsSpan(0, read).IndexOf(text) >= 0)
+                    if (_heldFrom is { } text && answer.Span.IndexOf(text) >= 0)
                     {
                         _heldFrom = null;
                         pair.Replies = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -677,7 +719,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
                 if (passing > 0)
                 {
-                    await AnswerAsync(pair, buffer.AsMemory(0, passing));
+                    await AnswerAsync(pair, answer[..passing]);
                 }
 
                 if (released is not null)
@@ -687,7 +729,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
                 if (!dropping)
                 {
-                    await AnswerAsync(pair, buffer.AsMemory(passing, read - passing));
+                    await AnswerAsync(pair, answer[passing..]);
                 }
             }
         }
@@ -703,6 +745,26 @@ internal sealed class NetworkProxy : IAsyncDisposable
         catch (Exception error) when (error is SocketException or ObjectDisposedException)
         {
             // Already ended.
+        }
+    }
+
+    // What passes on of a part of an answer: the part, or with JoinAnswers nothing until all the answers have come.
+    private ReadOnlyMemory<byte> Joined(ReadOnlyMemory<byte> part)
+    {
+        lock (_gate)
+        {
+            if (_joined is null)
+            {
+                return part;
+            }
+
+            var whole = _joined.Add(part.Span);
+            if (whole is not null)
+            {
+                _joined = null;
+            }
+
+            return whole;
         }
     }
 
