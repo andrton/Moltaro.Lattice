@@ -4,8 +4,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 
 // While one writer hands values of unique indexes from entity to entity without a pause, every read by such a value on the
 // master and on a child that applies answers what was so at a position from the one its node had when it began to the one it
-// had when it ended. The values are the first of a leaf, whose owners lie on both sides of a separator that stays, and one in
-// the middle of a leaf. LATTICE_RELAY_WRITES, LATTICE_RELAY_SEEDS and LATTICE_RELAY_FIRST_SEED size a long run.
+// had when it ended. The values are the first of a leaf, whose owners lie on both sides of a separator that stays unless the
+// slot is crowded, and one in the middle of a leaf. LATTICE_RELAY_WRITES, LATTICE_RELAY_SEEDS and LATTICE_RELAY_FIRST_SEED
+// size a long run.
 public sealed class OwnersAtEveryPositionTests(ITestOutputHelper output)
 {
     private const int ReadersOfANode = 2;
@@ -69,7 +70,12 @@ public sealed class OwnersAtEveryPositionTests(ITestOutputHelper output)
 
         await writer.LeaveAllAsync();
         await course.FollowAsync();
-        ExpectBorders();
+
+        // Relays that crowd a slot and leave again split and merge the leaves about it, and its separator can go with them.
+        if (!Courses[moves].Contains(RelayMoveEnum.Crowd))
+        {
+            ExpectBorders();
+        }
 
         void ExpectBorders()
         {
