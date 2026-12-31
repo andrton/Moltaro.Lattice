@@ -90,7 +90,7 @@ internal sealed class MasterConnector(LatticeDatabaseOptions options, MemoryBudg
 
         try
         {
-            connection = new FrameConnection(socket, budget);
+            connection = new FrameConnection(socket, budget, inputs?.SocketReceive);
             connection.AddHello(FrameKindEnum.Hello, hello);
             await connection.SendAsync(cancellationToken).ConfigureAwait(false);
 
@@ -162,7 +162,7 @@ internal sealed class MasterConnector(LatticeDatabaseOptions options, MemoryBudg
 
         try
         {
-            await socket.ConnectAsync(endPoint, cancellationToken).ConfigureAwait(false);
+            await SocketAbort.AsCancellation(socket.ConnectAsync(endPoint, cancellationToken), cancellationToken).ConfigureAwait(false);
 
             return socket;
         }
