@@ -32,7 +32,8 @@ internal sealed class SilentPath : IAsyncDisposable
             return new(null, Over(store, tls), Given("BESIDE") ?? store);
         }
 
-        var proxy = new NetworkProxy(store);
+        // The systems of both sides take little ahead of the proxy, so that a large write is stuck while it is still being sent.
+        var proxy = new NetworkProxy(store, buffer: 64 * 1024);
         return new(proxy, Over(proxy.ConnectionString, tls), store);
     }
 
@@ -48,6 +49,24 @@ internal sealed class SilentPath : IAsyncDisposable
         _proxy?.ReleaseReplies();
         _proxy?.Restore();
         await RunAsync("MEND");
+    }
+
+    // The connections open now go silent for good once the server has been given so many bytes from now on. How much of a write
+    // passes on a real path is not known, and LoseAsync alone cuts it.
+    public Task SilentAtByteAsync(int bytes)
+    {
+        if (_proxy is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var silent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _proxy.AtByte(bytes, () =>
+        {
+            _proxy.SilenceOpen();
+            silent.SetResult();
+        });
+        return silent.Task;
     }
 
     // The connections open now are silent for good, and new ones pass.

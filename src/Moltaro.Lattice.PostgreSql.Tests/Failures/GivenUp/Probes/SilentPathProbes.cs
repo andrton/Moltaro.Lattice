@@ -66,8 +66,15 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
             await UntilAnyMomentAsync(run);
             var process = await path.LeaderAsync(store);
 
-            // A large write is on its way by then, so that the server waits for the rest of it.
-            var write = bytes == Large ? PutAsync(master, run, bytes) : null;
+            // A large write is cut in its middle, so that the server waits for the rest of it.
+            Task? write = null;
+            if (bytes == Large)
+            {
+                var silent = path.SilentAtByteAsync(bytes / 4);
+                write = PutAsync(master, run, bytes);
+                await silent.WaitAsync(TestWait.Bound);
+            }
+
             await path.LoseAsync();
             try
             {
