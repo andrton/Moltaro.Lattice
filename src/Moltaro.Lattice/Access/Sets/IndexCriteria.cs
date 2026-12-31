@@ -3,10 +3,10 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Access.Sets;
 
-// An index key checked against the index it is used with: values for the leading fields, and an optional
-// range on the field after them, the part at the place Count of the key. The key returned is the key given
-// with every value bound to its field (IndexValue.Bind), so an accepted key costs no allocation and no box.
-// A refusal is an ArgumentException for the parameter "key".
+// An index key checked against the index it is used with: a value or a set of values for each of its leading fields, and an
+// optional range on the field after them, the part at the place Count of the key. The key returned has every value bound to
+// its field (IndexValue.Bind), at no allocation and no box; only a set and the values past the fourth come in new arrays,
+// which belong to the search the key is prepared for. A refusal is an ArgumentException for the parameter "key".
 internal static class IndexCriteria
 {
     // Checks that the index can serve the key and brings its values to the field types.
@@ -27,11 +27,11 @@ internal static class IndexCriteria
         var value1 = Equal(index, key, 0);
         var value2 = Equal(index, key, 1);
         var value3 = Equal(index, key, 2);
-        var value4 = Equal(index, key, 3);
+        var value4 = key.Count > IndexKey.MostWithoutArray ? FourthAndFurther(index, key) : Equal(index, key, 3);
 
         if (key.From is null && key.To is null)
         {
-            return new IndexKey(key.Count, value1, value2, value3, value4, null, null);
+            return new IndexKey(key.Count, value1, value2, value3, value4, null, null, key.HasSet);
         }
 
         if (key.Count == parts.Count)
@@ -41,7 +41,7 @@ internal static class IndexCriteria
 
         var rangeField = parts[key.Count].Field;
 
-        return new IndexKey(key.Count, value1, value2, value3, value4, Range(rangeField, key.From), Range(rangeField, key.To));
+        return new IndexKey(key.Count, value1, value2, value3, value4, Range(rangeField, key.From), Range(rangeField, key.To), key.HasSet);
     }
 
     // Checks as Prepare does, and that at most one entity can match: the index is unique and every field of it has a
@@ -58,6 +58,11 @@ internal static class IndexCriteria
         if (bound.From is not null || bound.To is not null)
         {
             throw SeveralCouldMatch(index, "the key has a range");
+        }
+
+        if (bound.HasSet)
+        {
+            throw SeveralCouldMatch(index, "the key has a set of values");
         }
 
         for (var place = 0; place < index.Parts.Count; place++)
@@ -88,18 +93,55 @@ internal static class IndexCriteria
             return default;
         }
 
-        // A part can be null when its field is nullable or when an owned value on its path is, which
-        // is then absent; a null that can stand there is bound as a value is, by the type it was given
-        // as. A Reference is given as the key of its target.
         var part = index.Parts[place];
         var value = key.ValueAt(place);
 
-        if (value.IsNull && !part.CanBeNull)
+        // A value with a type is no null and no set.
+        if (value.Type != 0)
         {
-            throw new ArgumentException($"Index '{index.Name}': field '{part.Field.Name}' is never null.", nameof(key));
+            return value.Bind(part.Field, nameof(key));
         }
 
-        return value.Bind(part.Field, nameof(key));
+        return value.Several is { } set ? BindSet(index, part, set) : BindOne(index, part, value);
+    }
+
+    // The fourth value of a key of more, and those after it, bound to their fields.
+    private static IndexValue FourthAndFurther(LatticeIndex index, in IndexKey key)
+    {
+        const int first = IndexKey.MostWithoutArray - 1;
+        var bound = new IndexValue[key.Count - first];
+
+        for (var place = 0; place < bound.Length; place++)
+        {
+            bound[place] = Equal(index, key, first + place);
+        }
+
+        return IndexValue.OfSeveral(bound);
+    }
+
+    private static IndexValue BindSet(LatticeIndex index, LatticeIndexPart part, IndexValue[] set)
+    {
+        var bound = new IndexValue[set.Length];
+
+        for (var place = 0; place < bound.Length; place++)
+        {
+            bound[place] = BindOne(index, part, set[place]);
+        }
+
+        return IndexValue.OfSeveral(bound);
+    }
+
+    private static IndexValue BindOne(LatticeIndex index, LatticeIndexPart part, in IndexValue value)
+    {
+        // A part can be null when its field is nullable or when an owned value on its path is, which
+        // is then absent; a null that can stand there is bound as a value is, by the type it was given
+        // as. A Reference is given as the key of its target.
+        if (value.IsNull && !part.CanBeNull)
+        {
+            throw new ArgumentException($"Index '{index.Name}': field '{part.Field.Name}' is never null.", "key");
+        }
+
+        return value.Bind(part.Field, "key");
     }
 
     // A bound of the range bound to the field after the equal ones; a bound always has a value.

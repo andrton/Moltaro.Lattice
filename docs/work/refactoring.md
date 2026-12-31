@@ -149,23 +149,6 @@ From the independent review of `0730040f`, part "architecture, code health and t
   folder uses are passed to it, and then the test is made exact; a change of a test's
   assertion is not a refactoring, so the test's change is a sprint's.
 
-## After S33 and S34A
-
-Architectural review of the whole engine at `fc96c847`, 18 December 2026. Paths are in
-`src/Moltaro.Lattice.Engine/Engine`. Sound on inspection: the folders of Writes,
-Persistence and Locks depend in one direction, and `LockBudget`, `ForwardedAttemptGroup`
-and `LockReplies` stand where that direction puts them. One sender orders a child's
-writes and lock requests. The registration cutoff holds. The two ways of waiting for
-earlier uncertain writes differ on purpose (A08, A09 of [S34A](epic-1/sprints/s34a.md)).
-`LoadTurn` and `LoadTurns` are the hardest part to follow and are sound.
-
-The rest of this review is in the [archive](refactoring-archive.md#after-s33-and-s34a).
-
-- **B2, joined to [S25Q](epic-1/sprints/s25q.md).** How an enumeration returns each
-  entity once is written only in the 71-line head of `Entities/ReturnedKeys.cs`. S25Q
-  extends that guarantee; it moves the text into the
-  [ordered index](../design/ordered-index.md) and cuts the heads it touches.
-
 ## After S29
 
 Independent architectural review of `706b2949`, 15 December 2026. Paths are in

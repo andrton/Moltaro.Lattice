@@ -149,7 +149,7 @@ entry is written and answered is in [how the register is used](open-questions.md
 | --- | --- |
 | **Found** | 15 December 2026, the architect's review after S29 at `706b2949`. |
 | **Question** | Durable writes have their own path since S29. The asynchronous MemoryOnly completion (`WriteCoordinator.CompletePersistenceAsync`) is now reached only through the `HeldPersistence` test double, which 68 test files and 3 measurement scenarios use to hold a commit. Should it stay as the seam that holds a commit, or should those tests hold a durable provider and the branch go? |
-| **Answered** | By the planner on 18 December 2026: the seam stays. It is the one deterministic way the engine tests, 78 files at `fc96c847`, hold a commit, and moving them to a durable provider gains no behavior. Its redundant counter goes in S33FR: `MemoryOnlyPersistence` takes its sequence from the clock, as the durable commit does ([B1](refactoring.md#after-s33-and-s34a)). **Condition:** [S40](epic-1/sprints/s40.md) times the MemoryOnly write path; if the seam's dispatch shows a cost there, Q90 reopens. |
+| **Answered** | By the planner on 18 December 2026: the seam stays. It is the one deterministic way the engine tests, 78 files at `fc96c847`, hold a commit, and moving them to a durable provider gains no behavior. Its redundant counter goes in S33FR: `MemoryOnlyPersistence` takes its sequence from the clock, as the durable commit does ([B1](refactoring-archive.md#after-s33-and-s34a)). **Condition:** [S40](epic-1/sprints/s40.md) times the MemoryOnly write path; if the seam's dispatch shows a cost there, Q90 reopens. |
 
 ### Q86. How much may connections awaiting Hello hold?
 

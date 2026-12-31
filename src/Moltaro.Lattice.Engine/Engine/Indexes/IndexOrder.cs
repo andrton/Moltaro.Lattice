@@ -229,11 +229,10 @@ internal sealed class IndexOrder
     // The identity of an entry as the number the order compares: the RootHandle it begins with.
     private static ulong IdentityOf(ReadOnlySpan<byte> entry) => MemoryMarshal.Read<ulong>(entry);
 
-    // The order of two parts of which one at least is null: a null after every value, and equal to a
-    // null. The rule of the four loops of the order, which stay four because they read different sources
-    // (two entries, a search key against an entry, a root against a search key, two roots), and a source
-    // of a part made generic would cost more than it removes on the hottest path.
-    private static int NullOrder(bool leftNull, bool rightNull) => leftNull == rightNull ? 0 : leftNull ? 1 : -1;
+    // The order of two parts of which one at least is null: a null after every value, and equal to a null. For ValueOrder
+    // and the four loops here, which stay four because each reads other sources, and a source made generic would cost more
+    // than it removes on the hottest path.
+    public static int NullOrder(bool leftNull, bool rightNull) => leftNull == rightNull ? 0 : leftNull ? 1 : -1;
 
     // The parts of two entries, one after the other (see the class).
     private int CompareKeys(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right, ReadOnlySpan<byte[]> leftSegments = default)

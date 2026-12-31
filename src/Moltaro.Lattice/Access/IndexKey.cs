@@ -69,8 +69,8 @@ namespace Moltaro.Lattice.Access;
 /// </para>
 /// <para>
 /// Making a key of up to four values allocates nothing for scalar field types, their nullable
-/// forms or strings. Past the fourth value <see cref="ThenEqual{T}"/> may allocate one small array a
-/// call. A set takes one copy of its values. For each new non-null composite reference, a value of
+/// forms or strings. Past the fourth value <see cref="ThenEqual{T}"/> and <see cref="ThenIn{T}"/> allocate
+/// one small array a call. A set takes one copy of its values. For each new non-null composite reference, a value of
 /// a set included, the key may box the immutable <see cref="PrimaryKey"/> once, at most one object
 /// and 144 managed bytes. Its parts are never boxed separately. A typed null, a value already boxed and a bound passed
 /// to <see cref="Range"/> need no new box. Values of other types are held as objects
@@ -93,16 +93,16 @@ namespace Moltaro.Lattice.Access;
 /// </remarks>
 public readonly struct IndexKey
 {
-    // The values one Equal takes at most, in the order of the index fields.
-    private const int MostValues = 4;
+    // The values a key holds without an array of its own, in the order of the index fields.
+    internal const int MostWithoutArray = 4;
 
-    private const string SetNotImplemented = "A set of values in an index key is not implemented yet.";
-
-    // How many of the values below the key has: one for each leading field, at most MostValues.
+    // How many values the key has: one for each leading field, the set included.
     private readonly int _count;
 
     // Whether a factory made the key; false only for the default value, which is no key.
     private readonly bool _made;
+
+    private readonly bool _hasSet;
 
     private readonly IndexValue _value1;
 
@@ -110,12 +110,14 @@ public readonly struct IndexKey
 
     private readonly IndexValue _value3;
 
+    // The fourth value; in a key of more, the array of the fourth and all after it (IndexValue.Several).
     private readonly IndexValue _value4;
 
-    internal IndexKey(int count, IndexValue value1, IndexValue value2, IndexValue value3, IndexValue value4, IndexBound? from, IndexBound? to)
+    internal IndexKey(int count, IndexValue value1, IndexValue value2, IndexValue value3, IndexValue value4, IndexBound? from, IndexBound? to, bool hasSet = false)
     {
         _count = count;
         _made = true;
+        _hasSet = hasSet;
         _value1 = value1;
         _value2 = value2;
         _value3 = value3;
@@ -135,6 +137,25 @@ public readonly struct IndexKey
 
     // The values of the leading index fields that must be equal: as many as the key has.
     internal int Count => _count;
+
+    // Whether the value of one field is a set of values, any of which matches (IndexValue.Several).
+    internal bool HasSet => _hasSet;
+
+    // The place of the set, in a key that has one.
+    internal int SetPlace
+    {
+        get
+        {
+            var place = 0;
+
+            while (ValueAt(place).Several is null)
+            {
+                place++;
+            }
+
+            return place;
+        }
+    }
 
     // Range on the field after the equal ones; either end may be open.
     internal IndexBound? From { get; }
@@ -175,7 +196,7 @@ public readonly struct IndexKey
     /// <param name="value3">The value of the third index field.</param>
     /// <param name="value4">The value of the fourth index field.</param>
     public static IndexKey Equal<T1, T2, T3, T4>(T1 value1, T2 value2, T3 value3, T4 value4) =>
-        new(MostValues, IndexValue.Of(value1), IndexValue.Of(value2), IndexValue.Of(value3), IndexValue.Of(value4), null, null);
+        new(MostWithoutArray, IndexValue.Of(value1), IndexValue.Of(value2), IndexValue.Of(value3), IndexValue.Of(value4), null, null);
 
     /// <summary>Entities whose first index field has one of these values.</summary>
     /// <remarks>
@@ -184,9 +205,7 @@ public readonly struct IndexKey
     /// </remarks>
     /// <typeparam name="T">The type of the values: the type of the first index field, or one the remarks accept for it.</typeparam>
     /// <param name="values">The values of the first index field, in any order; equal ones count once.</param>
-    /// <exception cref="NotSupportedException">Not implemented yet.</exception>
-    public static IndexKey In<T>(ReadOnlySpan<T> values) =>
-        throw new NotSupportedException(SetNotImplemented);
+    public static IndexKey In<T>(ReadOnlySpan<T> values) => All.ThenIn(values);
 
     /// <summary>
     /// Narrows the key to the entities whose next index field, the one after the fields that already
@@ -202,13 +221,24 @@ public readonly struct IndexKey
     /// The key already has a set of values or a range, or it is the default of <see cref="IndexKey"/>,
     /// which is no key.
     /// </exception>
-    /// <exception cref="NotSupportedException">Not implemented yet.</exception>
     public IndexKey ThenIn<T>(ReadOnlySpan<T> values)
     {
         ThrowIfDefault();
         ThrowIfRanged();
 
-        throw new NotSupportedException(SetNotImplemented);
+        if (_hasSet)
+        {
+            throw new InvalidOperationException("The key already has a set of values.");
+        }
+
+        var set = new IndexValue[values.Length];
+
+        for (var place = 0; place < set.Length; place++)
+        {
+            set[place] = IndexValue.Of(values[place]);
+        }
+
+        return Then(IndexValue.OfSeveral(set), hasSet: true);
     }
 
     /// <summary>
@@ -224,13 +254,12 @@ public readonly struct IndexKey
     /// <exception cref="InvalidOperationException">
     /// The key already has a range, or it is the default of <see cref="IndexKey"/>, which is no key.
     /// </exception>
-    /// <exception cref="NotSupportedException">Not implemented yet.</exception>
     public IndexKey ThenEqual<T>(T value)
     {
         ThrowIfDefault();
         ThrowIfRanged();
 
-        throw new NotSupportedException("Adding a value to an index key is not implemented yet.");
+        return Then(IndexValue.Of(value), _hasSet);
     }
 
     /// <summary>
@@ -258,7 +287,7 @@ public readonly struct IndexKey
 
         ThrowIfRanged();
 
-        return new IndexKey(_count, _value1, _value2, _value3, _value4, from, to);
+        return new IndexKey(_count, _value1, _value2, _value3, _value4, from, to, _hasSet);
     }
 
     // The value of a leading index field, 0 to Count less one, as the key holds it.
@@ -267,9 +296,68 @@ public readonly struct IndexKey
         0 when _count > 0 => _value1,
         1 when _count > 1 => _value2,
         2 when _count > 2 => _value3,
-        3 when _count > 3 => _value4,
-        _ => throw new ArgumentOutOfRangeException(nameof(part), part, $"The key has {_count} values."),
+        3 when _count == MostWithoutArray => _value4,
+        _ => ValueInArray(part),
     };
+
+    // The key with one value in the place of its set, for a search that goes from value to value. Past the third place of
+    // a key with an array it writes that array, which has to be the search's own, as a bound key's is (IndexCriteria).
+    internal IndexKey WithValueAt(int place, in IndexValue value)
+    {
+        if (_count > MostWithoutArray && place >= MostWithoutArray - 1)
+        {
+            _value4.Several![place - (MostWithoutArray - 1)] = value;
+
+            return new IndexKey(_count, _value1, _value2, _value3, _value4, From, To);
+        }
+
+        return new IndexKey(
+            _count,
+            place == 0 ? value : _value1,
+            place == 1 ? value : _value2,
+            place == 2 ? value : _value3,
+            place == 3 ? value : _value4,
+            From,
+            To);
+    }
+
+    // The key with the value of one field more.
+    private IndexKey Then(in IndexValue value, bool hasSet)
+    {
+        switch (_count)
+        {
+            case 0:
+                return new IndexKey(1, value, default, default, default, null, null, hasSet);
+            case 1:
+                return new IndexKey(2, _value1, value, default, default, null, null, hasSet);
+            case 2:
+                return new IndexKey(3, _value1, _value2, value, default, null, null, hasSet);
+            case 3:
+                return new IndexKey(4, _value1, _value2, _value3, value, null, null, hasSet);
+        }
+
+        var further = new IndexValue[_count - MostWithoutArray + 2];
+
+        for (var place = MostWithoutArray - 1; place < _count; place++)
+        {
+            further[place - (MostWithoutArray - 1)] = ValueAt(place);
+        }
+
+        further[^1] = value;
+
+        return new IndexKey(_count + 1, _value1, _value2, _value3, IndexValue.OfSeveral(further), null, null, hasSet);
+    }
+
+    // The fourth value or one after it, of a key that holds them in an array.
+    private IndexValue ValueInArray(int part)
+    {
+        if (part < 0 || part >= _count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(part), part, $"The key has {_count} values.");
+        }
+
+        return _value4.Several![part - (MostWithoutArray - 1)];
+    }
 
     private void ThrowIfDefault()
     {

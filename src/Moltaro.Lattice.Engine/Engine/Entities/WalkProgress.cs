@@ -5,31 +5,10 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Entities;
 
-// What a search through an index remembers between two steps once it returns more than the entities of
-// one step: the primary keys of the entities it has returned or passed over by Offset (ReturnedKeys, the
-// set an enumeration has), so that it returns none twice, also one deleted and created again while it
-// runs or one whose key moves ahead of it in the index (docs/decisions/queries.md, Q07.3.5); the entry it
-// stands after, in detached form, which owns its text (Storage.Ordered.IndexLayout.Detach), with the room
-// where a step detaches the entry it is about to return; and, for Find with options, the bytes its answer holds
-// until it returns. A search that finds one entity or none and passes over no match by Offset never makes
-// one: it is made at the first step that returns an entity without seeing the end of the search, or that
-// has to remember a key or stand at an entry (IndexSearch), and from then on everything the answer holds
-// counts, the first entity included. A lazy search by a full key of an integer or Guid key makes it at its
-// second step instead, which begins the set with the key its first step kept (FirstKey).
-//
-// Managed memory of the search alone: the engine holds no reference to it, and it holds nothing of the
-// engine, so a search that is abandoned leaves nothing behind. What it holds counts against the memory
-// limit of a read (ReadLimits): the bytes of its returned keys by their rule, the bytes of the arrays of its
-// two entries, and the bytes of the answer. Room is made outside the protection of reads, as for the
-// returned keys: a step asks whether it has room, and when it has none it leaves the protection, the room
-// is counted and made, and the step reads its entry anew.
-//
-// Staged, then committed: a step detaches the entry of the entity it returns into the room for it, stages
-// its key and, for Find with options under a memory limit, everything stored for it (RootReader.EntityBytes), and
-// the search commits them once the entity is built (Commit), so that an entity whose build fails is read
-// again by the next step, which stages anew over what was staged for it. Commit swaps the two buffers.
-// Ordinary positions use two flat arrays. A position too large for one array is backed by segments,
-// grown on the staging side only, so that the previous position remains readable until publication.
+// What a search remembers between two steps when more than one entity can match: the keys it has returned or passed over by
+// Offset, the entry it stands after, which owns its text, and the bytes its answer holds. A step stages, and the search
+// commits once the entity is built. Managed memory of the one search, counted against the memory limit of a read
+// (docs/design/ordered-index.md, "How a range is walked").
 internal sealed class WalkProgress
 {
     // The capacity of the first arrays of the entries: enough for an entry of fixed parts of most indexes.
@@ -180,6 +159,18 @@ internal sealed class WalkProgress
 
         Held += _stagedHeld;
         _stagedHeld = 0;
+    }
+
+    // Stands before the first entry again, for the next value of a set (IndexSearch.StartOver), and keeps the keys and what
+    // the answer holds.
+    public void StartOver()
+    {
+        _lastLength = 0;
+
+        if (_last is not byte[])
+        {
+            _last = Array.Empty<byte>();
+        }
     }
 
     private void CommitPosition()

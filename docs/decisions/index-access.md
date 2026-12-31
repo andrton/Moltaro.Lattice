@@ -84,7 +84,9 @@ Limit and Offset, duplicates and nulls are the contract of
 that meet a condition, is not planned (the owner, 5 December 2026).
 
 **Their contract, approved by the owner on 30 December 2026.** It is written out in
-[S25Q](../work/epic-1/sprints/s25q.md#the-contract); none of it is implemented yet.
+[S25Q](../work/epic-1/sprints/s25q.md#the-contract). The search by a set of values and the key
+as wide as its index are built ([how they work](../design/ordered-index.md#a-set-of-values));
+the conditions on several indexes and the read by the full key of a unique index are not yet.
 
 - The results of a search over several indexes come in the order of the index the search is
   called on, and Offset and Limit count in that order.

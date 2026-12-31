@@ -9,37 +9,10 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Engine.Entities;
 
-// Where one search of an entity table through one of its secondary indexes stands between two steps: the
-// read path of an index, a step at a time (docs/design/ordered-index.md, "The search by a full key" and
-// "How a range is walked"). Plain state that the step reads and moves (EntityTable.TrySearch): the
-// identity after the last entity returned of a search by a full key, the sequence at which a step saw the
-// end of the search, if one did, the read limits and what the search has spent of them (ReadLimits), its
-// direction, the matches it still skips by Offset, and whether it holds its answer, as Find with options does
-// until it returns; no node, no address and no slot of the protection. What only a walk of more than one
-// entity needs it holds in one object, made at the first step that returns an entity without seeing the
-// end of the search or passes over a match by Offset (WalkProgress): the keys it returned or passed over,
-// the entry it stands after, and the bytes of its answer. A lazy search by a full key of an integer or Guid
-// key makes it at its second step, and its first step keeps only the key of the entity it returned
-// (FirstKey), in the same reference. So a search that finds one entity or none and passes over no match
-// holds 56 bytes and nothing else: the identity and the end, 8 bytes each, the read limits, 24, the
-// reference, 8, and the Offset, the direction, whether it holds its answer, whether its key is full and
-// whether it ends at the entity it returns, 8.
-//
-// A search by the full key of a unique index with no null part ends at the entity a step returns, whatever
-// the fence of its leaf shows (EndsAtItsEntity, Commit): its value has at most one owner
-// (docs/decisions/unique-indexes.md, "Non-null full-key equality has at most one matching root"), and a
-// step after it could only meet a root that took the value between two steps, a second owner of one
-// search.
-//
-// Its owner holds it with the key, bound to the fields of the index (Access.Sets.IndexCriteria), for the
-// whole search: the one object of a lazy search (Sets.IndexMatches), or the stack of a search that runs to
-// its end at once (Sets.SetIndex.Find). A step gives the place past the entity it returns, which the
-// owner takes with what the step staged once it has built the entity (Commit), so that an entity whose build
-// fails is read again by the next step, while the time spent and a failure the step recorded stay
-// (Sets.SetOperations.Next). A read limit that fails the search, and a step after the close or after the
-// database faulted, make it let go of its WalkProgress (CheckRound, CheckMemory, EntityTable.TrySearch), and
-// a lazy search lets go of it at its end and on Dispose. An entity whose build fails keeps it: the next step
-// reads that entity again.
+// Where one search through a secondary index stands between two steps, with its read limits and its direction: plain state
+// of its one caller, which holds the bound key beside it, and which the step reads and moves (EntityTable.TrySearch). What a
+// walk of more than one entity needs lies behind one reference (WalkProgress, FirstKey). How a search goes on, ends and
+// fails: docs/design/ordered-index.md, "The search by a full key" and "How a range is walked".
 internal struct IndexSearch
 {
     // The read limits of the options and what the search has spent of them, which the step checks and
@@ -69,11 +42,10 @@ internal struct IndexSearch
     // run (From), any other after the entry of the entity it returned last (WalkProgress.Last).
     public bool FullKey { get; }
 
-    // Whether a step that returns an entity ends the search, decided once for the search: a search by the
-    // full key of a unique index with no null part (see the struct), for every form that steps, the lazy
-    // search, Find with options with its Offset and its Limit, through a class and by name. A key with a null part,
-    // a key of leading parts and a range end as any search does.
-    public bool EndsAtItsEntity { get; }
+    // Whether a step that returns an entity ends the search: by the full key of a unique index with no null part, whose
+    // value has one owner at most (docs/design/ordered-index.md, "The search by a full key"). Decided once for a search, and
+    // anew for each value of a set (StartOver).
+    public bool EndsAtItsEntity { get; private set; }
 
     // For a search by a full key: in the index order, the identity the next step starts at, after the last
     // entity returned; in its reverse, the identity the next step stays before, that of the last entity
@@ -133,6 +105,16 @@ internal struct IndexSearch
 
             throw failure;
         }
+    }
+
+    // For a search by a set of values (Sets.SearchByValues), which is a search for each of them: stands at the start of
+    // the next key. What counts for all of them stays: the limits, the Offset left and the keys returned.
+    public void StartOver(SecondaryIndex index, in IndexKey key)
+    {
+        From = default;
+        EndsAt = 0;
+        EndsAtItsEntity = FullKey && index.IsUnique && !HasNull(key);
+        Progress!.StartOver();
     }
 
     // The refusal of a step of the search after the close, a fault or the end of the load it began in

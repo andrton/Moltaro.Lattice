@@ -1,4 +1,7 @@
-namespace Moltaro.Lattice.Tests.Indexes.WideKeys;
+using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Schema;
+
+namespace Moltaro.Lattice.TestSupport.Indexes;
 
 // The entity type Wide, bound to the class Wide: Id, the key, and six nullable fields, A and E an Int32, C an Int64,
 // B, D and F a String. ByFour covers A to D, ByFive A to E, BySix A to F. Rows holds every combination of two

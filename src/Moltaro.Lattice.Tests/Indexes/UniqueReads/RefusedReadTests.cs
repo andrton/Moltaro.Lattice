@@ -52,7 +52,7 @@ public sealed class RefusedReadTests
     }
 
     // Refused for the set itself, also when it has one value or none, or values equal to each other.
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [InlineData("a set of two values", "ByLogin")]
     [InlineData("a set of one value", "ByLogin")]
     [InlineData("a set of equal values", "ByLogin")]
