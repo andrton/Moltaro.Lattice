@@ -8,8 +8,8 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Indexes;
 
 // A search by a set of 1, 10 and 100 values beside a search for each value, over IndexedItems of distinct Int64 keys and
 // of distinct texts of 8 bytes, alone and through the class. Both take the same values, drawn in no order, each of which
-// matches one item, and check what they found. The windows are those of index-search, and count the items found. A run
-// takes about a minute.
+// matches one item, and check what they found; the sets of 100 come once more with their values in the order of the index.
+// The windows are those of index-search, and count the items found. A run takes about a minute.
 internal static class IndexSearchSetsScenario
 {
     public const string Name = "index-search-sets";
@@ -23,6 +23,9 @@ internal static class IndexSearchSetsScenario
 
     // The set that is searched with options as well.
     private const int SizeWithOptions = 10;
+
+    // The set whose values are given in the order of the index as well.
+    private const int SizeInOrder = 100;
 
     private static readonly int[] Sizes = [1, 10, 100];
 
@@ -40,7 +43,7 @@ internal static class IndexSearchSetsScenario
         using (var items = IndexedItems.Ascending(1, Count))
         {
             lines.Add($"Int64, distinct keys: {items.Loaded}");
-            lines.AddRange(Lines("Int64, distinct keys", items.ByClass.Index(IndexedItems.KeyIndex(1)), [.. places.Select(place => place + 1L)]));
+            lines.AddRange(Lines("Int64, distinct keys", items.ByClass.Index(IndexedItems.KeyIndex(1)), [.. places.Select(place => place + 1L)], Comparer<long>.Default));
             lines.Add("");
         }
 
@@ -51,16 +54,17 @@ internal static class IndexSearchSetsScenario
             var title = $"text of {TextBytes} bytes, Plain, Ordinal, distinct keys";
 
             lines.Add($"{title}: {items.Loaded}");
-            lines.AddRange(Lines(title, items.ByClass.Index(IndexedItems.TitleIndex), [.. places.Select(place => titles[place])]));
+            lines.AddRange(Lines(title, items.ByClass.Index(IndexedItems.TitleIndex), [.. places.Select(place => titles[place])], StringComparer.Ordinal));
         }
 
         return lines;
     }
 
     // The series of one type of values: a search for each, then the sets, on each count of readers.
-    private static IEnumerable<string> Lines<TKey>(string title, ILatticeIndex<IndexedItems.Item> index, TKey[] values)
+    private static IEnumerable<string> Lines<TKey>(string title, ILatticeIndex<IndexedItems.Item> index, TKey[] values, IComparer<TKey> order)
     {
         var inTurn = Enumerable.Range(0, values.Length).ToArray();
+        var inOrder = SetsInOrder(values, order);
 
         foreach (var readers in IndexSearchScenario.Readers)
         {
@@ -73,8 +77,23 @@ internal static class IndexSearchSetsScenario
                 yield return $"{title}, a set of {size}, {suffix}: {IndexSearchScenario.Series(readers, start => new SetSearch<TKey>(index, values, start, size, options: null), writer: null)}";
             }
 
+            yield return $"{title}, a set of {SizeInOrder} given in order, {suffix}: {IndexSearchScenario.Series(readers, start => new SetSearch<TKey>(index, inOrder, start, SizeInOrder, options: null), writer: null)}";
+
             yield return $"{title}, a set of {SizeWithOptions} with options, {suffix}: {IndexSearchScenario.Series(readers, start => new SetSearch<TKey>(index, values, start, SizeWithOptions, new LatticeFindOptions()), writer: null)}";
         }
+    }
+
+    // The same sets of SizeInOrder values, each in the order of the index.
+    private static TKey[] SetsInOrder<TKey>(TKey[] values, IComparer<TKey> order)
+    {
+        TKey[] sets = [.. values];
+
+        for (var start = 0; start < sets.Length; start += SizeInOrder)
+        {
+            Array.Sort(sets, start, SizeInOrder, order);
+        }
+
+        return sets;
     }
 
     // The places of all items in an order drawn anew for each round, one round after the other: as many as the readers of
