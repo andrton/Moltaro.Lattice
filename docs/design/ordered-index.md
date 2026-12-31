@@ -865,6 +865,17 @@ The roots behind the second were taken after that moment. Those behind the first
 before it, so they are taken again, and from there the argument is that of one leaf: a root
 whose stamp is still at or below P is the one the look has seen, and it is not the owner's.
 
+The range of a leaf can change while its node stays, in two ways, and neither loses an entry.
+It grows when the leaf to its right is left empty and goes. The second descent then ends in
+the first leaf itself, which holds every entry of the wider range. It shrinks only when a leaf
+is added behind the last one of the tree, which leaves the full leaf as it is ("Writes"). An
+entry of the value can then stand in the new leaf before the place the second descent goes to,
+and the look does not meet it. But just before that leaf was added, the first was the last of
+the tree and held every entry the value had. If the value had an owner then, its root was
+stored after the look had taken it, so its stamp is above P when it is taken again. If not,
+nobody had the value at that moment, which lies within the read. A split that left a leaf in
+place under a narrower range in any other way would need an argument of its own here.
+
 The same node alone would not be enough. The entry of a coming owner enters the tree before
 its root is stored. The look can pass that entry and take the root in its old state. Then the
 publication ends and takes the old entry out of the second leaf, and the look finds that leaf
@@ -887,13 +898,14 @@ of the protection.
 **It ends.** A take waits until the position has reached the stamp it returns, so the next
 look begins at a P no stamp seen is above. After that two things ask for a further look:
 another publication that moves the same value, and, where the walk reads two leaves, a write
-into the first of them between its two readings. Any write into that leaf counts, whichever
-value it is of. A write into another leaf or of another entity type does not. So a value
-nobody has costs one descent in one leaf under any load, and three descents over two leaves
-while anything else is written.
+that replaces the first of them between its two readings. Any write into that leaf does,
+whichever value it is of, and so does a remove from a leaf beside it that merges the two. No
+other write does; one of another entity type never does. So a value nobody has costs one
+descent in one leaf under any load, and three descents over two leaves while the writes leave
+the first one in place.
 
-Under writes into that one first leaf there is no fixed number of looks: the read ends with the
-first look that none of them falls into.
+Under writes that replace that one leaf there is no fixed number of looks: the read ends with
+the first look that none of them falls into.
 
 A child and a recovery publish by the same methods in the same order, so the rule is the same
 on every node. `OwnerThatMovesDuringAReadTests` puts a batch at each of these places, and
