@@ -2946,7 +2946,8 @@ So the provider lets no caller wait for the driver where it can. The driver gets
 command; the provider returns when the token of the call fires, cancels the driver on another thread, and ends
 the connection behind the caller. Two things still wait for the driver. A batch may carry what the engine lent,
 so a commit, a save and a move return only with it; a commit the engine gives up meanwhile. And an open and a
-close wait until their own connection has ended, so that the store is free once they return. A close that cut the
+close wait until their own connection has ended, so that the store is free once they return, or a moment later
+when only the end of the connection frees it. A close that cut the
 check of the leadership, a lookup or a removal waits for that connection as well, no longer than its own deadline.
 It does not wait for a commit that was given up and has not returned, so there the store may not be free yet:
 PostgreSQL frees it when it notices that the connection has ended. An open meanwhile says that another master owns
@@ -2976,7 +2977,7 @@ so that a test can move one and leave the other.
 | The attempt of one call to the store: a send, a lookup or a removal of receipts, a confirmation of the leadership | `PersistenceAttemptTimeout`; operation clock | with the call | at each progress of that call, which only a large send reports before its end |
 | The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt that failed, whether its call has returned or not; with the check of the leadership when the attempt of a lookup ended just before it | after each window in which the store answered and did not confirm, for a group whose callers were told |
 | The return of a call whose attempt has ended | none for a send, which is given up at once; for any other `PersistenceAttemptTimeout` once more, which our provider does not need; operation clock | at the end of the attempt | never |
-| All of these for a store that is not reached, up to `Faulted` | at most `PersistenceRecoveryTimeout` and twice `PersistenceAttemptTimeout`, 40 s by default; with our provider 35 s, unless a group was sent again just before the recovery ended. For a master that nobody writes to, one `LeadershipCheckInterval` more, with our provider 40 s in all | with the last progress | never |
+| All of these for a store that is not reached, up to `Faulted` | at most `PersistenceRecoveryTimeout` and twice `PersistenceAttemptTimeout`, 40 s by default; with our provider 35 s, unless a group was sent again just before the recovery ended. For a master that nobody writes to, one `LeadershipCheckInterval` more, with our provider 40 s in all, and one attempt more when a provider that does not return at its token held a lookup just before the check | with the last progress | never |
 | The loan of a commit that was given up | none of the engine; until the provider returns | at the end of the attempt | never |
 
 - The recovery and a call bound each other: the end of the recovery also ends the attempt of a confirmation,

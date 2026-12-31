@@ -402,7 +402,8 @@ public interface ILatticePersistenceSession
     /// a commit given up still uses: the engine does not call the session again. Do not wait for such a
     /// commit: let go of what it uses when it ends. Any other call has returned at its token and let
     /// its connection go behind it. Wait for the end of that connection, no longer than the token of the
-    /// close allows, so that the store is free for the next open.
+    /// close allows, so that the store is free for the next open a moment later, when the server has
+    /// noticed that end.
     /// </remarks>
     /// <exception cref="OperationCanceledException">Graceful release was cancelled.</exception>
     /// <exception cref="LatticeException">
