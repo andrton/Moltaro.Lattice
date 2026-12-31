@@ -1,9 +1,9 @@
 using System.Globalization;
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Schema;
+using Moltaro.Lattice.TestSupport.Indexes.EveryType;
 using Moltaro.Lattice.TestSupport.Lanes;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 

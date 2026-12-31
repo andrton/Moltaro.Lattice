@@ -1,6 +1,6 @@
 using Moltaro.Lattice.Access;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 
 // A search of the model: values for the first fields of the index, a set for the one after them, or no set, then values
 // again and a range. The matches come from a plain filter over the rows, and the key is made of other spellings of the values.

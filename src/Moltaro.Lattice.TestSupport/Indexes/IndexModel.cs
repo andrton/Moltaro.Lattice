@@ -1,7 +1,8 @@
 using System.Runtime.CompilerServices;
 using Moltaro.Lattice.TestSupport.Text;
+using Xunit;
 
-namespace Moltaro.Lattice.Tests.Indexes.Model;
+namespace Moltaro.Lattice.TestSupport.Indexes;
 
 // The model of a search of an index: the stored entities in a plain list, ordered and matched by the rules
 // of the order alone, never by the engine (docs/design/ordered-index.md, "Entries and their order" and "How

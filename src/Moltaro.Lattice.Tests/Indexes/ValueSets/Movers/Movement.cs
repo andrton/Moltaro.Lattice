@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.Tests.Indexes.ValueSets.Movers;
 
-// The movers of SetsUnderWritersProbes and their one writer. The state of a mover follows from its key and its version, but
+// The movers of SetsUnderWritersTests and their one writer. The state of a mover follows from its key and its version, but
 // for the slots, which are written down before each exchange. A mark says what a position promises.
-internal sealed class Movement(EngineDatabase master)
+internal sealed class Movement(ILatticeDatabase master)
 {
     // The keys 1 to Count: the last Slots of them have a slot each, which the later half of them exchange, and of the others
     // the even ones move.

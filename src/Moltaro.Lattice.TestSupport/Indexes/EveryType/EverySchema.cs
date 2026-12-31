@@ -1,6 +1,6 @@
 using Moltaro.Lattice.Schema;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 
 // The schema of EveryEntity with the indexes given, in the string encoding given.
 internal static class EverySchema

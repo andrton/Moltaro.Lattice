@@ -1,4 +1,5 @@
 using System.Numerics;
+using Moltaro.Lattice.TestSupport.Indexes;
 
 namespace Moltaro.Lattice.Tests.Indexes.Model.Scalars;
 

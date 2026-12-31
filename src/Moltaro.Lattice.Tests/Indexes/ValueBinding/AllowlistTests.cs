@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport.Indexes;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
 
 namespace Moltaro.Lattice.Tests.Indexes.ValueBinding;

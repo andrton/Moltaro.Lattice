@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Tests.Indexes.Model;
+namespace Moltaro.Lattice.TestSupport.Indexes;
 
 // One search of an index as the model answers it (IndexModel): the values of its leading parts, none for
 // the whole index; a range on the part after them, either end open; and the direction.

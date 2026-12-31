@@ -1,6 +1,6 @@
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.Tests.Indexes.ValueSets.Movers;
 
-// One state of a Mover, as the model of a probe holds it.
+// One state of a Mover, as the model of the movers holds it.
 internal sealed record MoverState(long Id, int? Group, string? Tag, long? Number, int? Slot, long Version)
 {
     public static MoverState Of(Mover mover) => new(mover.Id, mover.Group, mover.Tag, mover.Number, mover.Slot, mover.Version);

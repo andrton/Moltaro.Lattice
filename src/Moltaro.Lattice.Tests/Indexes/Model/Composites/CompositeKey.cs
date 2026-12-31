@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Indexes;
+
 namespace Moltaro.Lattice.Tests.Indexes.Model.Composites;
 
 // A composite key of the model tests (CompositeKeys) and how a cell of it runs: Count entities, each part

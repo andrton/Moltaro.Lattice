@@ -1,7 +1,4 @@
-using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Schema;
-
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.Tests.Indexes.ValueSets.Movers;
 
 // The indexes of Mover: its group alone and with the fields after it, a unique slot alone and after a tag, and six fields of
 // which the first three are the same in every entity (Constants).

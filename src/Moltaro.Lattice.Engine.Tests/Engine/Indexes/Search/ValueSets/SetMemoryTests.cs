@@ -1,11 +1,11 @@
 using Moltaro.Lattice.Access;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets;
 
 // What a search by a set counts against ReadMemoryLimit at its boundary: the limit it needs lets it through and one byte
 // less refuses it, wherever in the set the refusal falls, and every step after that is refused the same way
 // (LatticeDatabaseOptions.ReadMemoryLimit).
-public sealed class SetMemoryProbes
+public sealed class SetMemoryTests
 {
     // The array of the values and each of them, equal ones and those without a match as well.
     private const long SetBytes = 24 + (6 * 32);

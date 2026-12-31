@@ -2,15 +2,16 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
+using Moltaro.Lattice.TestSupport.Indexes.EveryType;
 using Moltaro.Lattice.TestSupport.Lanes;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets;
 
 // Sets and wide keys over every stored type find on a child, at the position of its master, and on a master that recovered
 // what a plain filter over the known entities finds; and a search by a set never goes on over the data of another load.
 // LATTICE_SET_SEEDS and LATTICE_SET_FIRST_SEED size a long run.
-public sealed class SetsOverNodesProbes
+public sealed class SetsOverNodesTests
 {
     private const int Rows = 120;
 

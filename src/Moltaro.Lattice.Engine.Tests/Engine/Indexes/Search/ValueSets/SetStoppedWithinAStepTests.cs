@@ -3,13 +3,13 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Storage;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets;
 
 // One step of a search by a set goes over a value whose only entity has just left it, and meanwhile the database closes or
 // faults or the time of the read is spent. The step looks at both anew at the next value, so it fails: neither the entity
 // there, nor an end, a short page or an answer about more comes in its place. All of it happens at a root the step takes
 // (EngineDatabase.ArmReadSwitch), and the time is that of a clock the test moves (EngineTestInputs.ReadTimestamps).
-public sealed class SetStoppedWithinAStepProbes
+public sealed class SetStoppedWithinAStepTests
 {
     private static IndexKey Key => IndexKey.In<long>([3, 1, 2]);
 

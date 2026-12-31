@@ -1,5 +1,5 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+using Moltaro.Lattice.TestSupport.Indexes.EveryType;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.SearchAllocation;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.EveryType;

@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 
 // An entity with a nullable field of every type an index can hold, two that are never null, and an owned value that can be
 // absent. EveryField names its fields.

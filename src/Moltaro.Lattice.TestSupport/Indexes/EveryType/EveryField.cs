@@ -1,6 +1,6 @@
 using Moltaro.Lattice.TestSupport.Text;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 
 // A field of EveryEntity as the model knows it: how an index declares it, whether an entity can have no value there, the
 // values to choose from, the ends of the type among them, their order, and another spelling of a value that the comparison
