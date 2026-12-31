@@ -82,7 +82,7 @@ internal static class IndexSearchScenario
     // holds, its 100 keys, its list and its 100 items, some 20 KiB, so that it admits every range.
     private const long RangeMemoryLimit = 1024 * 1024;
 
-    private static readonly int[] Readers = [1, 8];
+    internal static readonly int[] Readers = [1, 8];
 
     private static readonly int[] TextLengths = [8, 100];
 

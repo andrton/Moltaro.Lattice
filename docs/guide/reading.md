@@ -123,6 +123,14 @@ Console.WriteLine($"{page.Items.Count} settings, more follow: {page.HasMore}");
 
 See the [index sample](../../src/Moltaro.Lattice.Samples/Indexes/IndexSample.cs).
 
+When a page filters by more than one value, the filter decides what to use:
+
+| You filter by | Use |
+| --- | --- |
+| One field, any of several values | A [set of values](#any-of-several-values): `IndexKey.In` |
+| Two fields, each with its own index | `Find` on the index whose order you need, and a [condition](#several-conditions-at-once) on the other |
+| Two fields that each match many entities but together few | One index over both fields |
+
 ### One entity by a unique value
 
 Someone signs in, and all you have is the login. If the accounts have an index `ByLogin` that is
@@ -192,8 +200,8 @@ foreach (var order in byStatus.Find(IndexKey.In(ticked)))
   give does not matter, nor does giving one twice.
 - With nothing ticked, the set is empty and finds nothing. If that should mean "any status",
   search without it: `ticked.Length == 0 ? IndexKey.All : IndexKey.In(ticked)`.
-- A set saves calls, and with more than a few values memory, but not time: what it gives you is one
-  order and one page over all the values.
+- Compared with a search for each value, a set gives you one order and one page over all the values,
+  in one call. It is not faster: in our measurement it took up to about a fifth longer.
 
 On an index over several fields, one field can have a set, and a value or a range can follow
 it. With an index on (Region, Status, Created), this key finds the new and the paid orders of
@@ -203,6 +211,9 @@ one region since 2 March. They come status by status, and by date only within on
 var openInEurope = IndexKey.Equal("EU").ThenIn(["new", "paid"]);
 var sinceThatDay = openInEurope.Range(IndexBound.Inclusive(new DateOnly(2026, 3, 2)), null);
 ```
+
+Only one field of a key can have a set. If the user also ticks two regions, give one of the two sets as
+a [condition](#several-conditions-at-once).
 
 ### Several conditions at once
 
@@ -229,20 +240,25 @@ answer `HasMore`: on the last page it looks at every order that is left. So its 
 many matches the key of `Find` has:
 
 - Call `Find` on the index with the fewest matches, or on the one whose order you need.
-- Do not add an index only to use it as a condition. It makes no search faster.
+- Do not add an index only to use it as a condition. It does not reduce the number of orders the
+  search looks at. It saves copying those that do not match, and every write has to keep it up to date.
 - If a region has very many orders and only a few of them are new or paid, the search has to look at
   many to fill a page. Declare one index over both fields instead, as in the
-  [example above](#any-of-several-values).
+  [example above](#any-of-several-values). Its orders come status by status. For the latest across
+  several statuses, search it once for each status, with `Reverse` and the same `Limit`, and take the
+  latest of the results.
 
 **Conditions.**
 
 - A condition takes any key `Find` takes. Give as many conditions as you need, several on one index
   too.
+- With nothing ticked, a condition with an empty set makes the whole search find nothing. If that
+  should mean "any status", leave the condition out.
 - You can keep a condition and use it for many searches. It belongs to the entity type and the
   database whose index made it: a search of another type or database refuses it with
   `ArgumentException`.
 - Like any search, this one is not a snapshot. Every order you get matched everything in the state
-  you got it in. An order that is changed while the search runs may be missing.
+  you got it in. An order whose region, date or status changes while the search runs may be missing.
 
 See the [sample of several conditions](../../src/Moltaro.Lattice.Samples/Indexes/SeveralConditionsSample.cs).
 

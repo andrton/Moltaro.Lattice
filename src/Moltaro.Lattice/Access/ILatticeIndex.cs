@@ -159,9 +159,9 @@ public interface ILatticeIndex<TEntity>
     /// search. An entity that a write moves from one value of a set to another meanwhile may be missed.
     /// </para>
     /// <para>
-    /// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/> applies as to a search without conditions. The
-    /// values of the sets in the conditions count as those in the key do. A match of the
-    /// key that a condition rejects takes no memory.
+    /// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/> applies from the first step on, so an answer of
+    /// one entity counts too. The values of the sets in the conditions count as those in the key do. A match
+    /// of the key that a condition rejects takes no memory.
     /// </para>
     /// </remarks>
     /// <param name="key">What to look for in this index.</param>

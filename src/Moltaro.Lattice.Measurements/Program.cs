@@ -181,10 +181,14 @@ IReadOnlyList<string>? results = scenario switch
     DictionaryMemoryScenario.Name => DictionaryMemoryScenario.Run(),
     DictionaryChildScenario.Name => DictionaryChildScenario.Run(),
     IndexSearchScenario.Name => IndexSearchScenario.Run(),
+    IndexSearchPartsScenario.Name => IndexSearchPartsScenario.Run(),
+    IndexSearchSetsScenario.Name => IndexSearchSetsScenario.Run(),
+    IndexSearchConditionsScenario.Name => IndexSearchConditionsScenario.Run(),
     NestedIndexReadScenario.Name => NestedIndexReadScenario.Run(associative: false),
     NestedIndexReadScenario.CollectionName => NestedIndexReadScenario.Run(associative: true),
     MapLookupScenario.Name => MapLookupScenario.Run(),
     IndexWritesScenario.Name => IndexWritesScenario.Run(),
+    ReadByUniqueKeyScenario.Name => ReadByUniqueKeyScenario.Run(),
     IndexReadByKeyScenario.Name => IndexReadByKeyScenario.Run(),
     IndexBuildScenario.Name => IndexBuildScenario.Run(),
     IndexLongTextScenario.Name => IndexLongTextScenario.Run(),
@@ -206,7 +210,7 @@ IReadOnlyList<string>? results = scenario switch
 
 if (results is null)
 {
-    return Refuse($"There is no scenario {scenario}. Scenarios: {RootBytesScenario.Name}, {ReadByKeyScenario.Name}, {ViewByKeyScenario.Name}, {ReadByTextKeyScenario.Name}, {ReadByKeyThreadsScenario.Name}, {PrimaryIndexScenario.Name}, {EnumerateScenario.Name}, {WriteCallersScenario.Name}, {LargeWritesScenario.Name}, {ChildLoadScenario.Name}, {ChildUnderWritesScenario.Name}, {ChildReturnScenario.Name}, {ChildReloadScenario.Name}, {ChildReloadPressureScenario.Name}, {FollowingChildrenScenario.Name}, {FollowingChildrenScenario.DefaultLimitName}, {LargeWriteChildScenario.Name}, {ReadersBesideChildScenario.Name}, {ClockWaitersScenario.Name}, {ForwardingScenario.Name}, {ForwardingCostsScenario.Name}, {ForwardingHeldScenario.Name}, {QueuedBurstScenario.Name}, {DictionaryReadsScenario.Name}, {DictionaryWritesScenario.Name}, {DictionaryMemoryScenario.Name}, {DictionaryChildScenario.Name}, {IndexSearchScenario.Name}, {IndexWritesScenario.Name}, {IndexReadByKeyScenario.Name}, {IndexBuildScenario.Name}, {IndexLongTextScenario.Name}, {IndexLeavesScenario.Name}, {UniqueWritesScenario.Name}, {BatchWritesScenario.Name}, {ReadsBesideBatchesScenario.Name}, {ReadsUnderLeadershipsScenario.Name}, {FullFormUsersScenario.Name}, {DurableReopenScenario.Name}, {DurableReopenGraphsScenario.Name}, {DurableWriteScenario.Name}, {NestedIndexReadScenario.Name}, {NestedIndexReadScenario.CollectionName}, {MapLookupScenario.Name}, {ChurnScenario.Name}, {ChurnScenario.OffName}, {IdentityReadsScenario.Name}, {BudgetChurnScenario.Plan}, {BudgetChurnScenario.Preflight}, {BudgetChurnScenario.Control}, {BudgetChurnScenario.Tight}.");
+    return Refuse($"There is no scenario {scenario}. Scenarios: {RootBytesScenario.Name}, {ReadByKeyScenario.Name}, {ViewByKeyScenario.Name}, {ReadByTextKeyScenario.Name}, {ReadByKeyThreadsScenario.Name}, {PrimaryIndexScenario.Name}, {EnumerateScenario.Name}, {WriteCallersScenario.Name}, {LargeWritesScenario.Name}, {ChildLoadScenario.Name}, {ChildUnderWritesScenario.Name}, {ChildReturnScenario.Name}, {ChildReloadScenario.Name}, {ChildReloadPressureScenario.Name}, {FollowingChildrenScenario.Name}, {FollowingChildrenScenario.DefaultLimitName}, {LargeWriteChildScenario.Name}, {ReadersBesideChildScenario.Name}, {ClockWaitersScenario.Name}, {ForwardingScenario.Name}, {ForwardingCostsScenario.Name}, {ForwardingHeldScenario.Name}, {QueuedBurstScenario.Name}, {DictionaryReadsScenario.Name}, {DictionaryWritesScenario.Name}, {DictionaryMemoryScenario.Name}, {DictionaryChildScenario.Name}, {IndexSearchScenario.Name}, {IndexSearchPartsScenario.Name}, {IndexSearchSetsScenario.Name}, {IndexSearchConditionsScenario.Name}, {IndexWritesScenario.Name}, {ReadByUniqueKeyScenario.Name}, {IndexReadByKeyScenario.Name}, {IndexBuildScenario.Name}, {IndexLongTextScenario.Name}, {IndexLeavesScenario.Name}, {UniqueWritesScenario.Name}, {BatchWritesScenario.Name}, {ReadsBesideBatchesScenario.Name}, {ReadsUnderLeadershipsScenario.Name}, {FullFormUsersScenario.Name}, {DurableReopenScenario.Name}, {DurableReopenGraphsScenario.Name}, {DurableWriteScenario.Name}, {NestedIndexReadScenario.Name}, {NestedIndexReadScenario.CollectionName}, {MapLookupScenario.Name}, {ChurnScenario.Name}, {ChurnScenario.OffName}, {IdentityReadsScenario.Name}, {BudgetChurnScenario.Plan}, {BudgetChurnScenario.Preflight}, {BudgetChurnScenario.Control}, {BudgetChurnScenario.Tight}.");
 }
 
 var finished = DateTimeOffset.UtcNow;

@@ -267,7 +267,8 @@ A figure of this manifest is compared only with figures of the same manifest.
 
 Each over 1,000,000 calls after 100,000 of warm-up; the bytes over 100,000 more calls on the calling
 thread. `FindByNameAsync` was a search by `Find` then; it is a read by `Get` now, which makes no
-object for a search and has not been measured here.
+object for a search. Beside the code before it, on 31 December 2026 in six rounds, it took 8.5 µs a
+call on average in place of 9.6, and 1,064 bytes.
 
 - **A filter over `Users`**, `Users.Where(user => user.Email == email).ToList()`, which matches one user
   and reads all of them: 504 to 538 ms over 15 calls, a median of 513 ms, and 108,416,174 managed bytes

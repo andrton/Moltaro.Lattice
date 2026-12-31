@@ -61,7 +61,7 @@ internal static class SeveralConditionsSample
     }
 
     // The orders with any of the statuses ticked, in the order of the index, whatever the order of the values. With
-    // nothing ticked the set is empty and finds nothing; if that means "any status", leave the condition out.
+    // nothing ticked the set is empty and finds nothing; if that means "any status", search with IndexKey.All.
     private static void FindByStatuses(ILatticeDatabase database)
     {
         var byStatus = database.Set("Order").Index("ByStatus");

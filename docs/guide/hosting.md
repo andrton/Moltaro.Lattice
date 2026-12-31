@@ -74,9 +74,12 @@ certificate authority the machine does not trust, name that authority's certific
 `Root Certificate=<file>`.
 
 One fault of encrypted connections is known: if the connection stalls while the master sends a
-large change, the call to the store may never end. Writes then no longer return, although the
-master can still report `Ready`, and closing it does not end either: end the process and start it
-again. Keep the encryption on all the same. Without it anyone on the way can read your data, and
+large change, the call to the store may never end. You notice it by writes that do not return for
+minutes, while `GetLocalStatus()` can still say `Ready` without a reason. Closing the master does
+not end either. End its process before you start a master again, here or elsewhere: until then it can
+go on answering reads with old data. If the open says that another master owns the store, try again.
+Then look up by operation ID the writes that had not returned
+([when the reply is lost](writes-and-outcomes.md#when-the-reply-is-lost)). Keep the encryption on all the same. Without it anyone on the way can read your data, and
 nothing proves that the server is yours.
 
 **One master per store.** Leadership is a lock held by the master's PostgreSQL session. If
@@ -481,7 +484,7 @@ ended. Your code finds the same in `InnerException`. It is usually a `SocketExce
 
 | `InnerException` | Cause | What to do |
 | --- | --- | --- |
-| `ConnectionRefused` | Nothing listens at that address and port, or a firewall rejects the connection. | Check the port in `MasterUri`, at which address the master listens, as described below, and the firewall. |
+| `ConnectionRefused` | Nothing listens at that address and port, or a firewall rejects the connection. | Check that the master is open, the port in `MasterUri`, the address at which the master listens, as described below, and the firewall. |
 | `HostNotFound` or `TryAgain` | The child's machine could not resolve the name. | Correct the name, or check the machine's name server. |
 | `HostUnreachable` or `NetworkUnreachable` | The network knows no way from the child's machine to that address. | Check the address, and the network between the two machines. |
 | `TimedOut`, or no `InnerException` | No answer came: from the master's machine, or from the name server that was asked for its address. | Check the firewall between the two machines and the name server of the child's machine. An IP address needs no lookup. |
