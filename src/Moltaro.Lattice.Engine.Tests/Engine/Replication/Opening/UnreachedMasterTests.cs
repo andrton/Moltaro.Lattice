@@ -1,4 +1,6 @@
 using System.Net.Sockets;
+using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -82,6 +84,48 @@ public sealed class UnreachedMasterTests
         Assert.StartsWith(NotReached(port.Address), failure.Message, StringComparison.Ordinal);
         Assert.Contains("No attempt had failed", failure.Message, StringComparison.Ordinal);
         Assert.Null(failure.InnerException);
+    }
+
+    // The lookup is a part of the connect. The time passes before it begins, so nobody is asked for the name.
+    [Fact]
+    public async Task An_open_whose_time_passes_while_the_name_of_its_master_is_looked_up_names_the_lookup()
+    {
+        ControlledTime? time = null;
+        time = new ControlledTime(() =>
+        {
+            time!.Advance(OpenTimeout);
+            time.DeliverDueTimers();
+        });
+
+        var failure = await UnavailableAsync(OpenAsync(new Uri("lattice://orders-master.invalid:7400"), time));
+
+        Assert.Contains("No attempt had failed", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("lookup of the name", failure.Message, StringComparison.Ordinal);
+        Assert.Null(failure.InnerException);
+    }
+
+    // The text of a child that got no turn stays, with what to change, and the failure comes after it.
+    [Fact]
+    public async Task An_open_whose_master_let_it_wait_for_a_turn_and_was_then_gone_carries_the_last_failure_and_names_it_too()
+    {
+        using var front = Listen();
+        var address = AddressOf(front);
+        var time = new ControlledTime();
+        var opening = OpenAsync(address, time);
+
+        // The master says once that the child waits in its line and is gone: every later connect is refused.
+        using var accepted = await front.AcceptSocketAsync().WaitAsync(Bound);
+        front.Stop();
+        await accepted.SendAsync(WireFrame.Make(FrameKindEnum.Waiting, flags: 0, correlationId: 0, streamSequence: 1, []).Bytes).WaitAsync(Bound);
+        accepted.Shutdown(SocketShutdown.Send);
+        await time.AdvanceOnceArmedAsync(Pause, Pause);
+        await time.AdvanceOnceArmedAsync(2 * Pause, OpenTimeout);
+        var failure = await UnavailableAsync(opening);
+
+        Assert.StartsWith($"The master at {address} gave this child no turn to load within the open timeout of {OpenTimeout} ", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(LatticeDatabaseOptions.ConcurrentChildLoadLimit), failure.Message, StringComparison.Ordinal);
+        Assert.Equal(SocketError.ConnectionRefused, Assert.IsAssignableFrom<SocketException>(failure.InnerException).SocketErrorCode);
+        Assert.Contains(nameof(SocketError.ConnectionRefused), failure.Message, StringComparison.Ordinal);
     }
 
     // This master was reached: the text is not the one of a master that was not.
