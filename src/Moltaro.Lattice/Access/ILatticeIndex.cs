@@ -229,8 +229,10 @@ public interface ILatticeIndex<TEntity>
     /// <see cref="LatticeDatabaseOptions.ReadTimeLimit"/> applies.
     /// </para>
     /// <para>
-    /// When nothing is found, there was a moment during the call at which no entity had the value. So a
-    /// value that one entity has before a batch and another after it is found while the batch runs.
+    /// <see langword="null"/> means that at some moment during the call no entity on this node had the
+    /// value. So while a batch moves the value from one entity to another, the read returns one of the
+    /// two, never <see langword="null"/>. A child may not have applied a recent write yet: wait for its
+    /// position first (<see cref="ILatticeDatabase.WaitForPositionAsync"/>).
     /// </para>
     /// </remarks>
     /// <param name="key">A value for every field of the index.</param>
@@ -238,8 +240,8 @@ public interface ILatticeIndex<TEntity>
     /// An owned copy of the entity; <see langword="null"/> when no entity has this value.
     /// </returns>
     /// <exception cref="ArgumentException">
-    /// The index cannot serve the key, or more than one entity could match it: the index is not unique, a
-    /// field has no value, a value is <see langword="null"/>, or the key has a set of values or a range.
+    /// The index cannot serve the key, or more than one entity could match it: the index is not unique, or
+    /// the key leaves out a field or has a <see langword="null"/>, a set of values or a range.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The database was closed.</exception>
     /// <exception cref="LatticeException">

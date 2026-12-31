@@ -266,9 +266,9 @@ and a range can follow on the next field. One field can have several values, any
 `IndexKey.In(["ui", "mail"])` finds the settings of both sections. Searches page in either
 direction and return each entity at most once.
 
-If an index is unique, for example one on a login, `Get(IndexKey.Equal("ada"))` on it reads the one
-account with that login, or null
-([one entity by a unique value](docs/guide/reading.md#one-entity-by-a-unique-value)).
+Use `Find` when several entities can match. When an index is unique, for example one on a login,
+`Get(IndexKey.Equal("ada"))` on it reads the one account with that login; it returns null when nobody
+has the login ([one entity by a unique value](docs/guide/reading.md#one-entity-by-a-unique-value)).
 
 ### Several writes together
 

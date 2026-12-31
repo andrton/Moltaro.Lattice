@@ -139,11 +139,27 @@ if (account is null)
 }
 ```
 
-- `TryGet` also returns the entity's revision, and `TryView` [reads it in place](#reading-in-place).
-- Give a value to every field of the index. With a field left out, a null, several values or a
-  range, more than one entity could match, and the call throws `ArgumentException`.
-- The account is found also while a batch gives its login to another account: you get the one or
-  the other. "Nobody" means that at some moment during the call nobody had the login.
+- Null means that no account on this node had the login at some moment during the call. On a
+  child, a new account may not have arrived yet:
+  [wait for its write](#reading-your-own-writes) first.
+- While a batch moves the login to another account, you get the old owner or the new one, never
+  null.
+- The call throws `ArgumentException` when more than one entity could match: the index is not
+  unique, or the key leaves out a field or has a null, several values or a range. Check what a
+  user typed for null before you make the key.
+- Text is compared as its field declares. To find `ada` when someone types `Ada`, declare the login
+  with `OrdinalIgnoreCase` ([schema](schema.md#the-descriptor)).
+- `TryGet` also returns the entity's revision.
+
+`TryView` [reads the account in place](#reading-in-place). Name the type of the view in the callback:
+`LatticeRecordView` by name, the generated view with a class.
+
+```csharp
+if (byLogin.TryView(IndexKey.Equal("ada"), static (LatticeRecordView view) => view["Id"].Get<long>(), out var id))
+{
+    Console.WriteLine(id);
+}
+```
 
 Take `Find` when several entities can match:
 
@@ -151,8 +167,9 @@ Take `Find` when several entities can match:
 - you know only the first fields of the index, for example the tenant without the login;
 - you look for the entities that have no value.
 
-Do not read one login with `Find` and `Single`: a search can miss an account whose login a batch
-moves while it runs.
+Do not read one login with `Find`. If a batch moves the login to another account meanwhile, the
+search can miss both: `Single` then throws, and `SingleOrDefault` returns null although somebody has
+the login.
 
 See the [unique index sample](../../src/Moltaro.Lattice.Samples/Indexes/UniqueIndexSample.cs).
 
@@ -203,9 +220,9 @@ await child.WaitForPositionAsync(written.Position);
 User? read = child.Set<User>().Get(ada.Id);
 ```
 
-- No read takes a position. Once the wait has succeeded, the reads that follow on that node,
-  `Get`, `TryGet`, `TryView`, `Enumerate` and those of an index, see that position or a
-  later one.
+- No read takes a position. Once the wait has succeeded, the reads that follow on that node see
+  that position or a later one: `Get`, `TryGet`, `TryView` and `Enumerate` of a set, and `Get`,
+  `TryGet`, `TryView` and `Find` of an index.
 - The wait fails with `SynchronizationTimeout` rather than let you read older data as
   current. It is bounded by the timeout you pass, otherwise by the database's
   `SynchronizationTimeout`, 10 seconds by default. Do not read anyway: answer with an error
