@@ -298,6 +298,14 @@ internal sealed class SetOperations : IUpdateExecutor
     public bool HasMore(ref IndexSearch search, SecondaryIndex index, in IndexKey key, CancellationToken cancellationToken) =>
         Table.SearchHasMore(index, key, ref search, cancellationToken);
 
+    // The capacity to which Find with options grows its full list, as List<T> grows it, to 4 and then by doubling. The
+    // search grows the list, so that the growth counts against the memory limit before it is made (Hold;
+    // docs/decisions/queries.md, Q07.1.1, "check before growing workspace"); Add then never grows it. Inlined into the
+    // search, over whose inline budget it would be a call.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int GrownCapacity(int capacity) =>
+        capacity == 0 ? 4 : (int)Math.Min(2L * capacity, Array.MaxLength);
+
     // For Find with options, which holds its answer until it returns: what its result holds grows by the bytes given,
     // which counts, once the search has a WalkProgress, against the memory limit of a read with what the
     // search remembers; before that, an answer of one entity whose step saw the end and that passed over no

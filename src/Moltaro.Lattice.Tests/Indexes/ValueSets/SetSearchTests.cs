@@ -12,7 +12,7 @@ public sealed class SetSearchTests
         from reverse in new[] { false, true }
         select new TheoryDataRow<int, bool>(place, reverse);
 
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [MemberData(nameof(PlacesAndDirections))]
     public async Task Set_on_any_field_followed_by_values_and_by_a_range_finds_the_union_in_the_order_of_the_index(int place, bool reverse)
     {
@@ -24,7 +24,7 @@ public sealed class SetSearchTests
         }
     }
 
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Empty_set_finds_nothing_and_a_set_of_one_value_finds_its_entities(bool reverse)
@@ -43,7 +43,7 @@ public sealed class SetSearchTests
     }
 
     // The matches of a set of two values change from one value to the other in the middle of the answer.
-    [Theory(Skip = SkipReason.NewSearches)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Offset_and_Limit_count_across_the_border_of_two_values(bool reverse)
@@ -77,7 +77,41 @@ public sealed class SetSearchTests
         }
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    // 32 bytes for each value given and 24 for their array (LatticeDatabaseOptions.ReadMemoryLimit), whether they match
+    // or not.
+    [Fact]
+    public async Task Values_of_a_set_count_against_the_memory_limit_from_the_first_step_and_the_refusal_names_it()
+    {
+        await using var database = await WalkSchema.OpenAsync("Utf8", readMemoryLimit: 24 + (100 * 32));
+        await database.Set<Row>().InsertAsync(WalkRows.Of(1, a: 1));
+        var byA = database.Set<Row>().Index("ByA");
+        var fitting = SetOf(100);
+        var tooMany = SetOf(101);
+
+        Assert.Empty(byA.Find(fitting));
+        Assert.Empty(byA.Find(fitting, new LatticeFindOptions()).Items);
+        Assert.Equal(1L, Assert.Single(byA.Find(IndexKey.In<int?>([1]))).Id);
+
+        // The lazy search is refused at its first step, as at every further one, and not when it is made.
+        using var steps = byA.Find(tooMany).GetEnumerator();
+
+        ExpectReadMemory(() => steps.MoveNext());
+        ExpectReadMemory(() => steps.MoveNext());
+        ExpectReadMemory(() => byA.Find(tooMany, new LatticeFindOptions()));
+
+        // None of them the value of the row.
+        static IndexKey SetOf(int count) => IndexKey.In<int?>([.. Enumerable.Range(10, count)]);
+
+        static void ExpectReadMemory(Action search)
+        {
+            var refusal = Assert.Throws<LatticeException>(search);
+
+            Assert.Equal(LatticeErrorEnum.ReadLimitExceeded, refusal.Error);
+            Assert.Equal(LatticeLimitEnum.ReadMemory, refusal.Limit);
+        }
+    }
+
+    [Fact]
     public async Task Array_changed_after_the_key_was_made_changes_nothing_and_the_key_serves_again()
     {
         await using var database = await WalkSchema.OpenWithAsync("Utf8", GridRows.All);
@@ -95,7 +129,7 @@ public sealed class SetSearchTests
         }
     }
 
-    [Fact(Skip = SkipReason.NewSearches)]
+    [Fact]
     public async Task Child_at_the_position_of_the_last_write_finds_the_union()
     {
         Row[] rows = [.. GridRows.All.Where(row => row.D is null)];
@@ -147,6 +181,11 @@ public sealed class SetSearchTests
             yield return new SetSearch(4, before, set, [after[0]]);
             yield return new SetSearch(4, before, set, after);
             yield return new SetSearch(4, before, set, [null]);
+
+            if (place > 0)
+            {
+                yield return new SetSearch(4, [.. before.SkipLast(1), null], set, []);
+            }
 
             foreach (var (from, to) in ranges[place])
             {

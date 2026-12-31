@@ -692,14 +692,9 @@ and the word each round that made room reads again. A growth restarts the walk f
 of the new table, which costs words, never steps, and doubles the table, so a pass meets at
 most 26 growths. A replace changes no entry of the index at all.
 
-The set of returned keys owns a composite key in primary-key order.
-It remembers fixed fields and the length and UTF-16 code units of
-each text. The hash identifies candidates. Compare every part to
-resolve a collision, including the field's own text rule. A single
-key can span arrays. Count the total in 64 bits, split only between
-parts and include the directory in the read budget. A new stage
-can overwrite an uncommitted key. No slot in this set retains a pointer
-to an arena block.
+What a pass remembers of the keys it has returned, why it is the key, and what of it counts
+against the read limits is in [the ordered index](ordered-index.md#the-keys-a-read-has-returned):
+a search remembers the same.
 
 ### The comparison of a key
 

@@ -255,7 +255,7 @@ Why this order:
 | [S29R](sprints/s29r.md) | Journal format in one place, short heads, provider connect | Refactoring | Done on 15 December 2026. [Record](sprints/s29r.md#record) |
 | [S33](sprints/s33.md) | Bounded delivery and slow children | Full | Done on 17 December 2026. [Record](sprints/s33.md#record), [measurements](sprints/s33.md#step-4) |
 | [S34A](sprints/s34a.md) | Advisory locks | Full | Done on 17 December 2026. [Record](sprints/s34a.md#record), [TCP measurements](sprints/s34a.md#tcp-measurements-17-december-2026) |
-| [S33R](sprints/s33r.md) | Lock budgets required, one timer rounding, the restart prototype built | Refactoring | Done on 18 December 2026. [Record](sprints/s33r.md#record); [Architect's review after S33 and S34A](../refactoring.md#after-s33-and-s34a) |
+| [S33R](sprints/s33r.md) | Lock budgets required, one timer rounding, the restart prototype built | Refactoring | Done on 18 December 2026. [Record](sprints/s33r.md#record); [Architect's review after S33 and S34A](../refactoring-archive.md#after-s33-and-s34a) |
 | [S33D](sprints/s33d.md) | A failing probe and the documents after the review | Light | Done on 18 December 2026. [Record](sprints/s33d.md#record) |
 | [S33F](sprints/s33f.md) | Review fixes, receipt cleanup and a simpler public contract | Full | Done on 19 December 2026. [Record](sprints/s33f.md#record) |
 | [S33G](sprints/s33g.md) | A durable write refused for memory when its group is encoded: the journal buffer reserved when a write is prepared, deleted IDs past the list read back from the journal ([Q93](../open-questions-answered.md)) | Full | Done on 19 December 2026. [Record](sprints/s33g.md#record) |

@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Tests.Indexes.WideKeys;
+namespace Moltaro.Lattice.TestSupport.Indexes;
 
 // Bound to the entity type "Wide" of WideSchema.
 internal sealed class Wide

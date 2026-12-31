@@ -172,8 +172,9 @@ invalidates its handles. A new child must acquire afresh.
 | Declared secondary index | A B+tree of the engine's own whose published nodes never change: a write copies the node it changes and publishes the copy by one store, a reader takes no lock ([index structures](../decisions/index-structures.md), [how it works](ordered-index.md)); single or composite keys; built and kept on every node; walked in index order or its exact reverse, one step at a time with no read protection held between steps |
 | Application-defined traversal | Explicit, budgeted .NET enumeration |
 
-The caller names the index. `IndexKey.Equal` matches up to four leading fields,
-with an optional range on the next field. Master and child support Limit and
+The caller names the index. A key gives a value to each of as many leading fields as
+the index has, one of them can have a set of values, any of which matches, and a range can
+follow on the next field. Master and child support Limit and
 Offset in either direction. A walk returns each entity at most once and remembers
 what it returned within the read limits. A
 named-index lookup never silently becomes a full scan. A value of a key or a bound is

@@ -111,9 +111,9 @@ Console.WriteLine($"{page.Items.Count} settings, more follow: {page.HasMore}");
 
 - `Index(name)` looks the name up and makes a new object on every call. Keep the object it
   returns, as `bySectionAndName` above, and search through it as often as you need.
-- `IndexKey.Equal` matches one to four leading fields in index order; on a wider index it
-  matches a prefix. Add `Range` on the next field, or use `IndexKey.All.Range` for a range on
-  the first field.
+- `IndexKey.Equal` matches one to four leading fields in index order, and each `ThenEqual` after
+  it one field more, as many as the index has. A key of fewer fields matches a prefix. Add
+  `Range` on the next field, or use `IndexKey.All.Range` for a range on the first field.
 - Results follow index order, with missing values last, or its exact reverse. Each matching
   entity comes at most once, even across deletion and re-creation.
 - An unpaged search includes every entity that matches and keeps its indexed values
@@ -122,6 +122,35 @@ Console.WriteLine($"{page.Items.Count} settings, more follow: {page.HasMore}");
   field. A conversion that would round is refused: an integer field rejects `42.0`.
 
 See the [index sample](../../src/Moltaro.Lattice.Samples/Indexes/IndexSample.cs).
+
+### Any of several values
+
+A user ticks two statuses in a filter and expects the orders that have either. With an index
+`ByStatus` on the orders, give it the values as a set:
+
+```csharp
+var byStatus = database.Set("Order").Index("ByStatus");
+string[] ticked = ["new", "paid"];
+
+foreach (var order in byStatus.Find(IndexKey.In(ticked)))
+{
+    Console.WriteLine(order["Id"]);
+}
+```
+
+- The orders come in index order, or its reverse, each once. The order of the values you
+  give does not matter, nor does giving one twice.
+- With nothing ticked, the set is empty and finds nothing. If that should mean "any status",
+  search without it: `ticked.Length == 0 ? IndexKey.All : IndexKey.In(ticked)`.
+
+On an index over several fields, one field can have a set, and a value or a range can follow
+it. With an index on (Region, Status, Created), this key finds the new and the paid orders of
+one region since 2 March. They come status by status, and by date only within one status:
+
+```csharp
+var openInEurope = IndexKey.Equal("EU").ThenIn(["new", "paid"]);
+var sinceThatDay = openInEurope.Range(IndexBound.Inclusive(new DateOnly(2026, 3, 2)), null);
+```
 
 ## Reading your own writes
 

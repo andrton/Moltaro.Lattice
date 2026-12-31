@@ -261,8 +261,10 @@ foreach (var row in bySectionAndName.Find(IndexKey.Equal("ui", "theme")))
 }
 ```
 
-`IndexKey.Equal` matches up to four leading fields of the index, and a range can follow on the
-next field. Searches page in either direction and return each entity at most once.
+`IndexKey.Equal` matches up to four leading fields of the index, `ThenEqual` each field after them,
+and a range can follow on the next field. One field can have several values, any of which matches:
+`IndexKey.In(["ui", "mail"])` finds the settings of both sections. Searches page in either
+direction and return each entity at most once.
 
 ### Several writes together
 
