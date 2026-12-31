@@ -31,10 +31,9 @@ write that is reported as successful only once the synchronous standby has it, w
 master that stays Ready while that standby is away ([S34D](sprints/s34d.md#record)), and searches by a set of values and by
 conditions on several indexes, with reads by the full key of a unique index ([S25Q](sprints/s25q.md#record)).
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
-[architecture](../../design/architecture.md) say what exists. Next, in the order the owner approved
-after [the review of 21 December 2026](decisions.md#the-review-of-21-december-2026):
-[S34E](sprints/s34e.md), a fault found on 31 December 2026, then [S34C](sprints/s34c.md),
-which the owner added on 30 December 2026.
+[architecture](../../design/architecture.md) say what exists. Next is
+[S34E](sprints/s34e.md), which the planner placed first for a fault found on 31 December 2026, then
+[S34C](sprints/s34c.md), which the owner added on 30 December 2026.
 
 ## Goal
 

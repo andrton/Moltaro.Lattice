@@ -29,7 +29,7 @@ path says otherwise.
   Whoever touches this walk also measures three searches again, which came out slower in S25Q without a cause found: on three
   fixed fields the first value and a range on the second (0.988 and 0.991 of the rate before), on five fixed fields four values and a
   range of one value on the fifth (0.961 and 0.973), each with 1 thread in `index-search-parts`, and a page of 100 at Offset 10,000
-  over distinct Int64 keys in `index-search` (0.994).
+  over distinct Int64 keys in `index-search` (0.994, and 0.993 with 8 threads).
 
 ## Found in S34T, 30 December 2026
 
