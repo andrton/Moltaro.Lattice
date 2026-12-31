@@ -120,10 +120,14 @@
     suite. So the `windows` job runs the two classes once more after the suite, with nothing beside
     them; there a skip is a failure, and so is a run that finds no test. With `LATTICE_PORTS_ALONE=1` a
     case tries for 150 s, not 10 s, because the suite can leave ports the system still remembers. A
-    failure of the step that begins with `FAIL_SKIP` says that the case could not be forced and names
-    who has the ports of the end and the beginning: nothing is known of the engine then, and what holds
-    the port has to be found. Any other failure points to a refused call that was not made once more, or
-    not by a new socket: a fault of the engine, the provider or `SystemPort`.
+    failure of the step that begins with `FAIL_SKIP` says that the case could not be forced, and says
+    nothing of the engine. Its message gives the addresses that have the ports of the end and the
+    beginning, though not the process. If it gives none, look for another range of ports in a new image
+    of the runner (`netsh int ipv4 show dynamicport tcp`) or for ports the system keeps back
+    (`netsh int ipv4 show excludedportrange tcp`). The pull request waits until the cause is known and
+    `EndOfPorts` can force the case again. A test that fails with error 10055 or 10048, or with "The
+    attempt did not reach the listener", shows a refused call that was not made once more, or not by a
+    new socket: a fault of the engine, the provider or `SystemPort`.
   - *A forwarded write the child did not apply in ten seconds.* `CancellationTests.Write_the_sender_has_not_taken_is_withdrawn_by_its_cancellation_and_never_executed`
     failed once in five repeats in Release on 19 November 2026, on the engine of `main`
     (the test and the engine unchanged by the change above), while another agent was

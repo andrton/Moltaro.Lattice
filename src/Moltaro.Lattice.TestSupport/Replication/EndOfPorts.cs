@@ -19,7 +19,7 @@ internal sealed class EndOfPorts : IDisposable
     private const int Beginning = 16;
 
     // How long a test makes rounds, and waits for another socket to give up a port. Where these tests run alone it is longer
-    // than the two minutes for which no bind gets a port the system remembers: what ran before leaves such ports.
+    // than the two minutes for which no bind to port 0 gets a port the system remembers: what ran before leaves such ports.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(Environment.GetEnvironmentVariable("LATTICE_PORTS_ALONE") == "1" ? 150 : 10);
 
     private readonly TcpListener _last;
@@ -27,10 +27,10 @@ internal sealed class EndOfPorts : IDisposable
     private EndOfPorts(TcpListener last) => _last = last;
 
     // Skips the test where the end cannot be held.
-    public static EndOfPorts Hold()
+    public static async Task<EndOfPorts> HoldAsync()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows refuses a call that meets the end of its ports.");
-        return new EndOfPorts(Take(Last));
+        return new EndOfPorts(await TakeAsync(Last));
     }
 
     public Task PassAsync(Func<Task<int>> attempt) => PassAsync(Last - 1, attempt);
@@ -48,7 +48,7 @@ internal sealed class EndOfPorts : IDisposable
     private static async Task PassRememberedAsync(EndingListener listener, Func<Task<Exception>> attempt)
     {
         await using var other = new EndingListener(LoopbackAddresses.Next());
-        using var beforeLast = Take(Last - 1);
+        using var beforeLast = await TakeAsync(Last - 1);
         await PassAsync(Last - 3, () => ReachAsync(listener, attempt), async () =>
         {
             await RememberAsync(other, Last - 2);
@@ -67,7 +67,8 @@ internal sealed class EndOfPorts : IDisposable
 
     // Plain binds lead to the port given, then comes the one attempt, which gives the port it got. A port of the
     // beginning shows that the attempt passed the end, and that is enough; otherwise others asked meanwhile, and it is made
-    // again. What stays possible: another caller between the two takes the refusal, and the attempt passes without one.
+    // again. What stays possible: another caller between the two takes the refusal, or the system forgets a connection there,
+    // and the attempt passes without one.
     private static async Task PassAsync(int before, Func<Task<int>> attempt, Func<Task>? remember = null)
     {
         // An attempt that got a first port that was remembered met no refusal: the system had forgotten it meanwhile.
@@ -110,39 +111,43 @@ internal sealed class EndOfPorts : IDisposable
         return false;
     }
 
-    // Skips the test where another socket has the port.
-    private static TcpListener Take(int port)
+    private static async Task<TcpListener> TakeAsync(int port)
     {
         var listener = new TcpListener(LoopbackAddresses.Next(), port) { ExclusiveAddressUse = true };
         try
         {
-            listener.Start();
+            await WaitForPortAsync(port, () =>
+            {
+                listener.Start();
+                return Task.CompletedTask;
+            });
+            return listener;
         }
-        catch (SocketException taken)
+        catch
         {
             listener.Dispose();
-            Assert.Skip($"The test cannot have port {port}, one of the last Windows gives out: {taken.Message} {Holders()}");
+            throw;
         }
-
-        return listener;
     }
 
+    private static Task RememberAsync(EndingListener listener, int port) => WaitForPortAsync(port, () => listener.RememberAsync(port));
+
     // Skips the test where another socket keeps the port.
-    private static async Task RememberAsync(EndingListener listener, int port)
+    private static async Task WaitForPortAsync(int port, Func<Task> use)
     {
         var began = Stopwatch.GetTimestamp();
         while (true)
         {
             try
             {
-                await listener.RememberAsync(port);
+                await use();
                 return;
             }
             catch (SocketException taken)
             {
                 if (Stopwatch.GetElapsedTime(began) > Patience)
                 {
-                    Assert.Skip($"The test cannot have port {port}, which the system has to remember: {taken.Message} {Holders()}");
+                    Assert.Skip($"The test cannot have port {port}: {taken.Message} {Holders()}");
                 }
 
                 await Task.Delay(TimeSpan.FromMilliseconds(50));
@@ -150,7 +155,8 @@ internal sealed class EndOfPorts : IDisposable
         }
     }
 
-    // Who has a port of the end or the beginning on this machine, or had it and is remembered, this test included.
+    // The addresses that have a port of the end or the beginning on this machine, or had it and are remembered, this test
+    // included. Not shown: the process, a port that is bound and nothing more, and one the system keeps back.
     private static string Holders()
     {
         var tcp = IPGlobalProperties.GetIPGlobalProperties();

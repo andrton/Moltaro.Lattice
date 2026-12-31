@@ -14,7 +14,7 @@ public sealed class RefusedPortTests
     [InlineData(true)]
     public async Task An_open_reaches_the_server_also_when_the_system_refuses_a_port_once(bool remembered)
     {
-        using var end = EndOfPorts.Hold();
+        using var end = await EndOfPorts.HoldAsync();
         await using var listener = new EndingListener(LoopbackAddresses.Next());
 
         await end.PassAsync(listener, () => OpenAsync(new NpgsqlConnectionStringBuilder { Host = $"{listener.EndPoint}" }), remembered);
@@ -27,7 +27,7 @@ public sealed class RefusedPortTests
     [InlineData(true)]
     public async Task An_open_reaches_the_first_of_two_servers_also_when_the_system_refuses_a_port_once(bool remembered)
     {
-        using var end = EndOfPorts.Hold();
+        using var end = await EndOfPorts.HoldAsync();
         await using var first = new EndingListener(LoopbackAddresses.Next());
         await using var second = new EndingListener(LoopbackAddresses.Next());
         var attempts = 0;
