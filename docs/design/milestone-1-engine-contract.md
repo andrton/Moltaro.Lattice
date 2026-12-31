@@ -1851,11 +1851,12 @@ deadline and does not poll the receive clock. Call completion and
 cancellation of I/O run outside the lock. The first loss reason survives
 teardown. Local fault and close keep their lifecycle precedence.
 
-On Windows .NET reports a cancellation that meets the begin of a socket
-operation as an abort by the system. Both nodes count it as a cancellation,
-for every receive and send of a connection (Replication.FrameConnection.Begun).
-A reset, and an abort that no token asked for, are failures and end the
-connection.
+.NET reports a cancellation that meets the begin of a socket operation as an
+abort by the system, on Windows above all. Both nodes count it as a
+cancellation (Replication.SocketAbort), for every receive and send of a
+connection and for the connect of a child: an open does not name the end of
+its own time as the failure of an attempt. A reset, and an abort that no token
+asked for, are failures and end the connection.
 
 The sender handles
 forwarded writes and acknowledgments. Ending either loop interrupts

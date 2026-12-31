@@ -162,7 +162,7 @@ internal sealed class MasterConnector(LatticeDatabaseOptions options, MemoryBudg
 
         try
         {
-            await socket.ConnectAsync(endPoint, cancellationToken).ConfigureAwait(false);
+            await SocketAbort.AsCancellation(socket.ConnectAsync(endPoint, cancellationToken), cancellationToken).ConfigureAwait(false);
 
             return socket;
         }
