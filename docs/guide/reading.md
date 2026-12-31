@@ -192,6 +192,9 @@ foreach (var order in byStatus.Find(IndexKey.In(ticked)))
   give does not matter, nor does giving one twice.
 - With nothing ticked, the set is empty and finds nothing. If that should mean "any status",
   search without it: `ticked.Length == 0 ? IndexKey.All : IndexKey.In(ticked)`.
+- A set saves calls, and with more than a few values memory, but not time: what it gives you is one
+  order and one page over all the values. For a single value write `IndexKey.Equal`, since a set of
+  one costs clearly more.
 
 On an index over several fields, one field can have a set, and a value or a range can follow
 it. With an index on (Region, Status, Created), this key finds the new and the paid orders of
