@@ -423,7 +423,9 @@ for the actual schema before entering the epoch. Both sets run the synchronous
 viewer inside the epoch and read every field from that root. A hit samples the root, its member revision and the answer's
 sequence together; a version field of the view answers from that revision, since no
 version is stored. A raced delete answers at its tombstone's stamp. A miss answers
-after one lookup. The callback can
+after one lookup. `TryView` of a unique index
+[finds its root through the tree](ordered-index.md#the-read-by-the-full-key-of-a-unique-index)
+instead, and may look more than once before it answers a miss. The callback can
 borrow only read-only parts of the stored bytes. A scalar split across chunks is gathered by value from its parts.
 `GetString` decodes the parts in the schema encoding into an owned string.
 

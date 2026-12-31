@@ -103,8 +103,7 @@ internal sealed class LatticeUserStore<TUser, TRole>
         ThrowIfEnded(cancellationToken);
         ArgumentNullException.ThrowIfNull(normalizedUserName);
 
-        var matches = Database.Set<TUser>().Index(IdentityRecords.ByNormalizedUserName).Find(IndexKey.Equal(normalizedUserName));
-        return Task.FromResult(matches.SingleOrDefault());
+        return Task.FromResult(Database.Set<TUser>().Index(IdentityRecords.ByNormalizedUserName).Get(IndexKey.Equal(normalizedUserName)));
     }
 
     // An address of several users is an InvalidOperationException: the caller may be about to reset a
@@ -190,8 +189,7 @@ internal sealed class LatticeUserStore<TUser, TRole>
     protected override Task<TRole?> FindRoleAsync(string normalizedRoleName, CancellationToken cancellationToken)
     {
         ThrowIfEnded(cancellationToken);
-        var matches = Database.Set<TRole>().Index(IdentityRecords.ByNormalizedName).Find(IndexKey.Equal(normalizedRoleName));
-        return Task.FromResult(matches.SingleOrDefault());
+        return Task.FromResult(Database.Set<TRole>().Index(IdentityRecords.ByNormalizedName).Get(IndexKey.Equal(normalizedRoleName)));
     }
 
     // The base never calls it, and it is not given the user object whose changes it would have to see.

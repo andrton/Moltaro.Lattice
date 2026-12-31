@@ -176,7 +176,9 @@ The caller names the index. A key gives a value to each of as many leading field
 the index has, one of them can have a set of values, any of which matches, and a range can
 follow on the next field. Master and child support Limit and
 Offset in either direction. A walk returns each entity at most once and remembers
-what it returned within the read limits. A
+what it returned within the read limits. The entity that has a value in a unique index is
+read by it [as by its primary key](ordered-index.md#the-read-by-the-full-key-of-a-unique-index),
+as a copy or in a view, and is found also while a batch moves the value. A
 named-index lookup never silently becomes a full scan. A value of a key or a bound is
 bound once to the type of its field by the allowlist of
 [Q07.3.6](../decisions/queries.md): the same number given in another type is accepted,

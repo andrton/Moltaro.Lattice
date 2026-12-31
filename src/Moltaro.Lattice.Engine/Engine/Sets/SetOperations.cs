@@ -97,10 +97,23 @@ internal sealed class SetOperations : IUpdateExecutor
             : Read<EntityKey, TCopy, TResult>(table, KeyArgument.Of(table, key), copy, out revision);
     }
 
+    // The same by the full key of the unique index at the place among the declared ones, bound to its fields
+    // (Access.Sets.IndexCriteria.PrepareUnique).
+    [SkipLocalsInit]
+    public TResult? TryReadOwner<TCopy, TResult>(int place, in IndexKey key, TCopy copy, out LatticeRevision revision)
+        where TCopy : struct, IRootCopy<TResult>
+        where TResult : class
+    {
+        var table = Table;
+        Span<byte> scratch = stackalloc byte[SearchKey.ScratchBytes];
+
+        return Read<UniqueKey, TCopy, TResult>(table, new UniqueKey(place, new SearchKey(table.Indexes[place].Layout, key, default, scratch)), copy, out revision);
+    }
+
     // Copy inside protection and build outside it only when the entity exists.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private TResult? Read<TLookup, TCopy, TResult>(EntityTable table, in TLookup key, TCopy copy, out LatticeRevision revision)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
@@ -126,7 +139,7 @@ internal sealed class SetOperations : IUpdateExecutor
     // of the instance. Kept out of the read, of which it takes no part in ordinary use.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private TResult? ReadNextLoad<TLookup, TCopy, TResult>(in TLookup key, TCopy copy, out LatticeRevision revision)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
@@ -149,10 +162,16 @@ internal sealed class SetOperations : IUpdateExecutor
         }
     }
 
+    // The view by name takes its fields by their names as it reads them and has none to bind.
     public LatticeField[] BindView<TView, TEntity>()
         where TView : ILatticeEntityView<TView, TEntity>, allows ref struct
         where TEntity : class
     {
+        if (typeof(TView) == typeof(LatticeRecordView))
+        {
+            return [];
+        }
+
         var table = Table;
 
         return ViewBinding<TView, TEntity>.For(table.EntityType, table, static table => table.CheckViewAvailability());
@@ -174,9 +193,20 @@ internal sealed class SetOperations : IUpdateExecutor
             : View(table, KeyArgument.Of(table, key), prepare(this, input), viewer, out result);
     }
 
+    // The same by the full key of a unique index, as TryReadOwner takes it.
+    [SkipLocalsInit]
+    public bool TryViewOwner<TState, TResult>(int place, in IndexKey key, TState state, LatticeViewFunc<LatticeRecordView, TState, TResult> viewer,
+        [MaybeNullWhen(false)] out TResult result)
+    {
+        var table = Table;
+        Span<byte> scratch = stackalloc byte[SearchKey.ScratchBytes];
+
+        return View(table, new UniqueKey(place, new SearchKey(table.Indexes[place].Layout, key, default, scratch)), state, viewer, out result);
+    }
+
     private bool View<TLookup, TState, TResult>(EntityTable table, in TLookup key, TState state,
         LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
     {
         var outcome = table.TryView(key, state, viewer, out result!);
 
@@ -187,7 +217,7 @@ internal sealed class SetOperations : IUpdateExecutor
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool ViewNextLoad<TLookup, TState, TResult>(in TLookup key, TState state,
         LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, [MaybeNullWhen(false)] out TResult result)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
     {
         while (true)
         {

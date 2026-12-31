@@ -11,6 +11,8 @@ day); the milestone contract states its rules under
 `Engine/Indexes/IndexWalk.cs` with `Engine/Entities/IndexSearch.cs` and
 `EntityTable.TrySearch` the search: by the full key, by the leading fields and a range on
 the next, by a set of values on one field, in the index order or its reverse, and in pages.
+`Engine/Indexes/OwnerWalk.cs` with `EntityTable.TryTakeOwner` reads the one entity that has a
+value of a unique index.
 The [README](../../README.md) says what works.
 
 [Index access](../decisions/index-access.md) · [Index lifecycle](../decisions/index-lifecycle.md) · [How reads are protected](epoch-protection.md) · [How a write is executed](write-path.md)
@@ -245,8 +247,10 @@ boundary.
   some moment of its descent.
 
 There is no state a reader can see half written, so it checks no version and never
-retries. The reads of the root entries that a search makes afterwards follow the stamp of
-the root entry, as a read by key does.
+retries. What looks again is the read of one value of a unique index, and for the value,
+not for a node ("The read by the full key of a unique index", below). The reads of the
+root entries that a search makes afterwards follow the stamp of the root entry, as a
+read by key does.
 
 ## Writes
 
@@ -800,6 +804,124 @@ descent to one entity of the run is as long as to any other, and a write of one 
 copies one leaf of the run. A search returns the run one entity a step, each step one
 descent and at most one more at a fence. What a hot key costs is the key repeated in
 every entry and in every separator inside the run: there are no posting lists.
+
+## The read by the full key of a unique index
+
+`Get`, `TryGet` and `TryView` of an index read the one entity that has a value, as a read by
+primary key reads it (`EntityTable.TryRead`, `TryView`): under the same protection, with the
+same answer to a close, a fault and a reload, under no read limit, and with no object but
+the entity returned; a view allocates none. A key that several entities could match is
+refused: one of fewer fields, with a null, a set or a range. Only the way to the root is
+another one (`EntityTable.TryTakeOwner`, `Engine/Indexes/OwnerWalk.cs`).
+
+**Why one look is not enough.** The entries of a publication are not one step: all its new
+entries enter the trees, then the roots are stored, then the position, and the old entries
+leave after it ("Writes", above). A reader meets an entry at one moment and takes the root
+behind it at a later one. Between the two a batch can give the value to another entity. The
+reader then finds that the old owner has lost the value, and has not met the entry of the
+new one. It would say "absent" of a value that had an owner all the time.
+
+**The look.** The read enters the protection once and looks, again if it must, until a look
+answers:
+
+1. It reads the position P of the node, descends to the first entry of the key and walks its
+   entries: to the end of the leaf, and by one more descent at the fence when the fence is of
+   the key.
+2. It takes the root of each entry by its stamp, as every read does. A root that is live and
+   has the key is the owner, and the read has found it.
+3. No owner met is **absent** only if the stamp of every root taken is at or below P, and one
+   of these holds:
+   - (a) the walk read one leaf;
+   - (b) the position is still P after the last descent;
+   - (c) the walk read exactly two leaves, the first is still the same node when it is read
+     again, and the roots behind its entries, taken again, still have no stamp above P.
+
+   Otherwise the look says nothing, and the next one begins again at 1.
+
+**Why one leaf needs no more than the stamps.** A leaf is the state of its range at one moment
+of the descent, which came after P was read. An entity that had the value at that moment had
+its entry in the leaf: the entry is there before the position that gives the value and stays
+until after the position that takes it away. So the look took its root. If the root no longer
+had the value, a later publication changed it, and its stamp is above P. When every stamp is
+at or below P, no entity had the value at that moment.
+
+**Why two leaves need more.** A walk begins below every entry of the key, and a separator is a
+copy of an entry. So where a leaf began with an entry of the key when it was split off, the
+walk begins in the leaf before it and reads the two at two moments. A whole publication can
+fall between them: it puts the entry of the new owner into the leaf already read, and takes
+the entry of the old one out of the leaf not read yet. The walk meets no entry, and no stamp
+tells of it.
+
+(b) excludes that publication. An old entry leaves only after the position, so when the
+position is still P after the last descent, the entry of the owner at P was in the tree the
+whole time and the walk met it, over any number of leaves. Where nobody writes, (b) answers
+and saves a further descent.
+
+(c) finds one moment for both leaves: that of the descent to the second. A published node
+never changes, one that was replaced never comes back, and its block is given to no other
+node while the read is inside. So a first leaf that is the same node when it is read again was
+in the tree at that moment, and the two leaves together held every entry the value had then.
+The roots behind the second were taken after that moment. Those behind the first were taken
+before it, so they are taken again, and from there the argument is that of one leaf: a root
+whose stamp is still at or below P is the one the look has seen, and it is not the owner's.
+
+The range of a leaf can change while its node stays, in two ways, and neither loses an entry.
+It grows when the leaf to its right is left empty and goes. The second descent then ends in
+the first leaf itself, which holds every entry of the wider range. It shrinks only when a leaf
+is added behind the last one of the tree, which leaves the full leaf as it is ("Writes"). An
+entry of the value can then stand in the new leaf before the place the second descent goes to,
+and the look does not meet it. But just before that leaf was added, the first was the last of
+the tree and held every entry the value had. If the value had an owner then, its root was
+stored after the look had taken it, so its stamp is above P when it is taken again. If not,
+nobody had the value at that moment, which lies within the read. A split that left a leaf in
+place under a narrower range in any other way would need an argument of its own here.
+
+The same node alone would not be enough. The entry of a coming owner enters the tree before
+its root is stored. The look can pass that entry and take the root in its old state. Then the
+publication ends and takes the old entry out of the second leaf, and the look finds that leaf
+empty of the value. The first leaf was the same node all the time, and the value had an owner
+all the time. Taken again, the root of the new owner has a stamp above P.
+
+(c) says exactly two, because a leaf between two others is not read again: a coming owner
+could stand there in the same way, with the entry of the old one in the leaf after it. As
+leaves split today no publication builds that state, but (c) does not lean on it. A leaf
+between two others holds entries of this value alone, and a leaf left empty goes out of the
+tree. So for a value nobody has there is none once the publication that took the value away is
+over. A walk can still read more than two leaves then: a leaf added behind the first one while
+the walk stands after it sends the walk through the first again, when the separator of the new
+leaf is a later entry of the value. Such a look finds an owner or says nothing: the position
+has moved, and (c) asks for exactly two leaves.
+
+**A deleted entity** needs no rule of its own. Its root entry keeps the stamp of the delete,
+and is given to no other entity until every read that was inside has left. So a stale entry
+gives the look that stamp: above P it looks again; at or below P the value was free, or had
+its next owner, before the look began. This is why a look and its takes stand in one period
+of the protection.
+
+**It ends.** A take waits until the position has reached the stamp it returns, so the next
+look begins at a P no stamp seen is above. After that two things ask for a further look:
+another publication that moves the same value, and, where the walk reads two leaves, a write
+that replaces the first of them between its two readings. Any write into that leaf does,
+whichever value it is of, and so does a remove from a leaf beside it that merges the two. No
+other write does; one of another entity type never does. So a value nobody has costs one
+descent in one leaf under any load, and three descents over two leaves while the writes leave
+the first one in place.
+
+Under writes that replace that one leaf there is no fixed number of looks: the read ends with
+the first look that none of them falls into.
+
+A child and a recovery publish by the same methods in the same order, so the rule is the same
+on every node. `OwnerThatMovesDuringAReadTests` puts a batch at each of these places,
+`AbsentValueAcrossTwoLeavesTests` counts the looks for a value nobody has, and
+`LeavesThatChangeBetweenTwoReadsTests` splits, merges, adds and empties the leaves under such a
+walk. `Find` promises less: it is no snapshot, and may miss an entity whose value moves while
+it runs.
+
+The key is written into its scratch once, before the protection, for all looks and for the
+next load of a child. It allocates nothing, with one exception: a key of more than four
+values keeps them from the fourth on in an array, and one of those given in another type than
+its field's, as an `int` for an `Int64`, brings a new array. In ordinary use a read is one
+descent, or two where the walk crosses to the next leaf, and one root.
 
 ## How a range is walked
 

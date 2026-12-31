@@ -287,10 +287,10 @@ internal sealed class EntityTable
         }
     }
 
-    // Only the two checked shapes reach the protected lookup. Specializing the same
+    // Only the two checked shapes of a primary key reach the protected lookup. Specializing the same
     // algorithm keeps a scalar lookup small and a composite key in the caller's storage.
     private uint LookupHash<TLookup>(in TLookup key)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
     {
         if (typeof(TLookup) == typeof(PrimaryKey))
         {
@@ -306,15 +306,16 @@ internal sealed class EntityTable
     }
 
     // Reads the entity with the key into the copy, when it exists, with the revision of the
-    // state copied. One lookup is enough: an insert publishes its entry before
+    // state copied. One lookup of a primary key is enough: an insert publishes its entry before
     // the position (arena-protocol.md, "What a read sees"), so a read that begins once its node has
     // reached a position finds every entity inserted up to it. ObjectDisposedException after the close.
     public ReadOutcomeEnum TryRead<TLookup, TCopy, TResult>(in TLookup key, ref TCopy copy, out LatticeRevision revision)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
-        var hash = LookupHash(key);
+        // The full key of a unique index has no hash: the tree of its index finds it.
+        var hash = typeof(TLookup) == typeof(UniqueKey) ? 0 : LookupHash(key);
         var protection = _epochs.TryEnter();
 
         if (protection == ReadEpochs.Refused)
@@ -326,6 +327,11 @@ internal sealed class EntityTable
 
         try
         {
+            if (typeof(TLookup) == typeof(UniqueKey))
+            {
+                return TryCopyOwner<TCopy, TResult>(Unsafe.As<TLookup, UniqueKey>(ref Unsafe.AsRef(in key)), ref copy, out revision) ? ReadOutcomeEnum.Found : ReadOutcomeEnum.NotFound;
+            }
+
             if (!TryFindSlot(key, hash, out var slot))
             {
                 revision = default;
@@ -360,11 +366,11 @@ internal sealed class EntityTable
 
     // Takes one stamped root under its own epoch and holds that epoch while the viewer runs. The result is that of the
     // viewer when the entity was found.
-    public ReadOutcomeEnum TryView<TLookup, TState, TResult>(in TLookup key, TState state,
+    public ReadOutcomeEnum TryView<TLookup, TState, TResult>(in TLookup key, TState input,
         LatticeViewFunc<LatticeRecordView, TState, TResult> viewer, out TResult? result)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
     {
-        var hash = LookupHash(key);
+        var hash = typeof(TLookup) == typeof(UniqueKey) ? 0 : LookupHash(key);
         var protection = _epochs.TryEnterView();
         Exception failure;
 
@@ -377,28 +383,44 @@ internal sealed class EntityTable
 
         try
         {
-            // One lookup, as a read by key: a miss is the answer (arena-protocol.md, "What a read sees"). The
-            // switch of the tests comes after the lookup that missed.
-            if (!TryFindSlot(key, hash, out var slot))
+            ArenaAddress root;
+            RevisionParts state;
+
+            if (typeof(TLookup) == typeof(UniqueKey))
             {
-                _epochs.OfferReadSwitch(default);
-                result = default;
-                return ReadOutcomeEnum.NotFound;
+                if (!TryTakeOwner(Unsafe.As<TLookup, UniqueKey>(ref Unsafe.AsRef(in key)), out root, out state))
+                {
+                    result = default;
+                    return ReadOutcomeEnum.NotFound;
+                }
+            }
+            else
+            {
+                // One lookup, as a read by key: a miss is the answer (arena-protocol.md, "What a read sees"). The
+                // switch of the tests comes after the lookup that missed.
+                if (!TryFindSlot(key, hash, out var slot))
+                {
+                    _epochs.OfferReadSwitch(default);
+                    result = default;
+                    return ReadOutcomeEnum.NotFound;
+                }
+
+                ref var entry = ref _roots.EntryOfSlot(slot);
+                _epochs.OfferReadSwitch(new RootHandle(entry.Generation, slot));
+                var stamp = TakeEntry(ref entry, _epochs, _clock, CancellationToken.None, out var rootState, out root, out var memberMark, out _);
+                if (rootState != RootStateEnum.Live)
+                {
+                    result = default;
+                    return ReadOutcomeEnum.NotFound;
+                }
+
+                state = new RevisionParts(_clock.History, stamp, memberMark);
             }
 
-            ref var entry = ref _roots.EntryOfSlot(slot);
-            _epochs.OfferReadSwitch(new RootHandle(entry.Generation, slot));
-            var stamp = TakeEntry(ref entry, _epochs, _clock, CancellationToken.None, out var rootState, out var root, out var memberMark, out _);
-            if (rootState != RootStateEnum.Live)
-            {
-                result = default;
-                return ReadOutcomeEnum.NotFound;
-            }
-
-            var view = _views.Root(Layout, root, new RevisionParts(_clock.History, stamp, memberMark));
+            var view = _views.Root(Layout, root, state);
             try
             {
-                result = viewer(view, state);
+                result = viewer(view, input);
                 return ReadOutcomeEnum.Found;
             }
             catch (Exception exception)
@@ -930,9 +952,101 @@ internal sealed class EntityTable
         return default;
     }
 
+    // Inside the protection: copies the entity that has the value. A call of its own, so that the read by primary key, compiled
+    // from the same method, keeps the room to inline its lookup.
+    private bool TryCopyOwner<TCopy, TResult>(in UniqueKey key, ref TCopy copy, out LatticeRevision revision)
+        where TCopy : struct, IRootCopy<TResult>
+        where TResult : class
+    {
+        if (!TryTakeOwner(key, out var root, out var state))
+        {
+            revision = default;
+
+            return false;
+        }
+
+        copy.Copy(new RootReader(_arena, Layout, root), state);
+        revision = state.Revision;
+
+        return true;
+    }
+
+    // For a read by the full key of a unique index, inside the protection: the root of the entity that has the value, with its
+    // state; false when at some moment of the read no entity had the value. When a look has to be made again:
+    // docs/design/ordered-index.md, "The read by the full key of a unique index".
+    private bool TryTakeOwner(in UniqueKey lookup, out ArenaAddress root, out RevisionParts state)
+    {
+        var index = _indexes[lookup.Place];
+        ref readonly var key = ref lookup.Key;
+
+        while (true)
+        {
+            // Read before the descent: a publication between the two would otherwise go unseen.
+            var position = _clock.Sequence;
+            var walk = new OwnerWalk(index, key);
+            var changedSince = false;
+
+            while (walk.TryNext(out var identity))
+            {
+                // The switch of the tests, at each root the look takes, before it reads it.
+                _epochs.OfferReadSwitch(identity);
+
+                // Not released while the read is inside, as in a step of a search.
+                ref var entry = ref _roots.EntryOfSlot(identity.Slot);
+                var stamp = TakeEntry(ref entry, _epochs, _clock, CancellationToken.None, out var rootState, out root, out var memberMark, out _);
+
+                if (rootState == RootStateEnum.Live && index.HasKey(new RootReader(_arena, Layout, root), key))
+                {
+                    state = new RevisionParts(_clock.History, stamp, memberMark);
+
+                    return true;
+                }
+
+                changedSince |= stamp > position;
+            }
+
+            if (changedSince)
+            {
+                continue;
+            }
+
+            // The switch of the tests, before a look that met no owner says what that means.
+            _epochs.OfferReadSwitch(default);
+
+            if (!walk.HasCrossed || _clock.Sequence == position || IsFirstLeafAsItWas(ref walk, position))
+            {
+                root = default;
+                state = default;
+
+                return false;
+            }
+        }
+    }
+
+    // After a look that read two leaves and met no owner while the position moved: whether the first is still the same node,
+    // and no root behind its entries has been stored since the position given. The node alone does not tell: the entry of a
+    // coming owner enters it before the root is stored.
+    private bool IsFirstLeafAsItWas(scoped ref OwnerWalk walk, ulong position)
+    {
+        if (!walk.TryGoBack())
+        {
+            return false;
+        }
+
+        while (walk.TryNext(out var identity))
+        {
+            if (TakeEntry(ref _roots.EntryOfSlot(identity.Slot), _epochs, _clock, CancellationToken.None, out _, out _, out _, out _) > position)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // The slot of the root entry of the key: the first entry of its hash whose root stores the key.
     private bool TryFindSlot<TLookup>(in TLookup key, uint hash, out uint slot)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
     {
         var probe = _index.Find(hash);
 
@@ -954,7 +1068,7 @@ internal sealed class EntityTable
     // into a read by key at every tier: as a member of the keys of its own, tiered compilation leaves it out
     // of line, behind the read of the root it inlines first.
     private bool KeyEquals<TLookup>(uint slot, in TLookup lookup)
-        where TLookup : struct
+        where TLookup : struct, allows ref struct
     {
         var stored = new RootReader(_arena, Layout, _roots.EntryOfSlot(slot).AcquireRoot());
         if (typeof(TLookup) == typeof(PrimaryKey))

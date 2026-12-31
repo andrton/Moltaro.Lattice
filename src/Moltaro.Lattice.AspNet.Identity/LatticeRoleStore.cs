@@ -87,8 +87,7 @@ internal sealed class LatticeRoleStore<TRole>
         ThrowIfEnded(cancellationToken);
         ArgumentNullException.ThrowIfNull(normalizedName);
 
-        var matches = Database.Set<TRole>().Index(IdentityRecords.ByNormalizedName).Find(IndexKey.Equal(normalizedName));
-        return Task.FromResult(matches.SingleOrDefault());
+        return Task.FromResult(Database.Set<TRole>().Index(IdentityRecords.ByNormalizedName).Get(IndexKey.Equal(normalizedName)));
     }
 
     // Read from the database alone, without the changes that are not saved.

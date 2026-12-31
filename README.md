@@ -33,8 +33,8 @@ Works today:
 
 - Entity classes and records by name, with all key types, scalar and enum fields, owned
   values, Lists, Maps, Sets and references.
-- Reads of owned copies by primary key, reading in place, and searches through declared
-  indexes, with paging in either direction.
+- Reads of owned copies by primary key or by a value of a unique index, reading in place, and
+  searches through declared indexes, with paging in either direction.
 - Whole-entity writes, field assignments and collection edits, alone or in atomic batches;
   unique indexes; a version on the entity that refuses saving a stale copy; an ID for every
   write to look up its outcome or repeat it safely.
@@ -265,6 +265,10 @@ foreach (var row in bySectionAndName.Find(IndexKey.Equal("ui", "theme")))
 and a range can follow on the next field. One field can have several values, any of which matches:
 `IndexKey.In(["ui", "mail"])` finds the settings of both sections. Searches page in either
 direction and return each entity at most once.
+
+Use `Find` when several entities can match. When an index is unique, for example one on a login,
+`Get(IndexKey.Equal("ada"))` on it reads the one account with that login; it returns null when nobody
+has the login ([one entity by a unique value](docs/guide/reading.md#one-entity-by-a-unique-value)).
 
 ### Several writes together
 

@@ -13,7 +13,11 @@ internal sealed class EntryReads
     private const string ByName = " by name";
 
     // One step of the engine each.
-    private static readonly string[] Single = ["get", "get with its revision", "view", "view with a state"];
+    private static readonly string[] Single =
+    [
+        "get", "get with its revision", "view", "view with a state",
+        "get by a unique key", "get by a unique key with its revision", "view by a unique key", "view by a unique key with a state",
+    ];
 
     private const string BySet = "find by a set of values";
 
@@ -173,6 +177,8 @@ internal sealed class EntryReads
         Assert.True(failure.Error == LatticeErrorEnum.Unavailable, $"The read '{kind}' ended with {failure.Error}: {failure.Message}");
     }
 
+    private static IndexKey FirstLogin => IndexKey.Equal(LoginOf(1));
+
     private static IndexKey AnyRound => IndexKey.Equal(Area).Range(IndexBound.Inclusive(0L), null);
 
     private static IndexKey EveryLogin => IndexKey.In<string>([.. Enumerable.Range(1, Entries).Select(id => LoginOf(id))]);
@@ -203,6 +209,28 @@ internal sealed class EntryReads
             case "view with a state" + ByName:
                 Assert.True(_records.TryView(1L, 1L, static (view, one) => ViewedRound(view) * one, out var withStateByName), "The entry was not found.");
                 return withStateByName;
+            case "get by a unique key" + ByClass:
+                return RoundOf(Found(_byLogin.Get(FirstLogin)));
+            case "get by a unique key" + ByName:
+                return RoundOf(Found(_recordsByLogin.Get(FirstLogin)));
+            case "get by a unique key with its revision" + ByClass:
+                Assert.True(_byLogin.TryGet(FirstLogin, out var owner, out _), "The entry was not found.");
+                return RoundOf(owner);
+            case "get by a unique key with its revision" + ByName:
+                Assert.True(_recordsByLogin.TryGet(FirstLogin, out var ownerByName, out _), "The entry was not found.");
+                return RoundOf(ownerByName);
+            case "view by a unique key" + ByClass:
+                Assert.True(_byLogin.TryView(FirstLogin, static (EntryView view) => ViewedRound(view), out var viewedOwner), "The entry was not found.");
+                return viewedOwner;
+            case "view by a unique key" + ByName:
+                Assert.True(_recordsByLogin.TryView(FirstLogin, static (LatticeRecordView view) => ViewedRound(view), out var viewedOwnerByName), "The entry was not found.");
+                return viewedOwnerByName;
+            case "view by a unique key with a state" + ByClass:
+                Assert.True(_byLogin.TryView(FirstLogin, 1L, static (EntryView view, long one) => ViewedRound(view) * one, out var ownerWithState), "The entry was not found.");
+                return ownerWithState;
+            case "view by a unique key with a state" + ByName:
+                Assert.True(_recordsByLogin.TryView(FirstLogin, 1L, static (LatticeRecordView view, long one) => ViewedRound(view) * one, out var ownerWithStateByName), "The entry was not found.");
+                return ownerWithStateByName;
             default:
                 throw NoSuch(kind);
         }

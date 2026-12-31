@@ -92,9 +92,7 @@ internal sealed class ReadEpochs
     // Every slot has been taken for good.
     private bool _hasEnded;
 
-    // An action at the next read cut under protection (EngineDatabase.ArmReadSwitch): before reading a
-    // root found by key or search, in a view after its lookup missed, and where a round of an
-    // enumeration found none at the end of its table.
+    // An action at the next read cut under protection (EngineDatabase.ArmReadSwitch, which says where).
     // A read only loads a null field when the switch is unarmed.
     private Action<RootHandle>? _readSwitch;
 

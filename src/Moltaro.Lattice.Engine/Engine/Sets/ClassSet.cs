@@ -65,7 +65,7 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
     {
         ArgumentNullException.ThrowIfNull(viewer);
 
-        return _operations.TryView(key, viewer, CallViewer<TView, TResult>,
+        return _operations.TryView(key, viewer, ViewerCall<TEntity>.Run<TView, TResult>,
             static (operations, callback) => (operations.BindView<TView, TEntity>(), callback), out result);
     }
 
@@ -76,18 +76,9 @@ internal sealed class ClassSet<TEntity> : ILatticeSet<TEntity>
     {
         ArgumentNullException.ThrowIfNull(viewer);
 
-        return _operations.TryView(key, (state, viewer), CallViewer<TView, TState, TResult>,
+        return _operations.TryView(key, (state, viewer), ViewerCall<TEntity>.RunWithState<TView, TState, TResult>,
             static (operations, input) => (operations.BindView<TView, TEntity>(), input.state, input.viewer), out result);
     }
-
-    private static TResult CallViewer<TView, TResult>(scoped LatticeRecordView record, (LatticeField[] Fields, LatticeViewFunc<TView, TResult> Viewer) call)
-        where TView : ILatticeEntityView<TView, TEntity>, allows ref struct =>
-        call.Viewer(TView.Create(record, call.Fields));
-
-    private static TResult CallViewer<TView, TState, TResult>(scoped LatticeRecordView record,
-        (LatticeField[] Fields, TState State, LatticeViewFunc<TView, TState, TResult> Viewer) call)
-        where TView : ILatticeEntityView<TView, TEntity>, allows ref struct =>
-        call.Viewer(TView.Create(record, call.Fields), call.State);
 
     public IEnumerable<TEntity> Enumerate() =>
         _operations.Enumerate<ClassCopy<TEntity>, TEntity>(new ClassCopy<TEntity>(_copier));

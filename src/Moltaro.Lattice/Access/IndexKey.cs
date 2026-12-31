@@ -141,6 +141,9 @@ public readonly struct IndexKey
     // Whether the value of one field is a set of values, any of which matches (IndexValue.Several).
     internal bool HasSet => _hasSet;
 
+    // The fourth value; in a key of more, the array of the fourth and all after it.
+    internal IndexValue FourthOrFurther => _value4;
+
     // The place of the set, in a key that has one.
     internal int SetPlace
     {
