@@ -1,5 +1,5 @@
-using Moltaro.Lattice.Tests.Indexes.Model;
 using Moltaro.Lattice.Tests.Indexes.Walk;
+using Moltaro.Lattice.TestSupport.Indexes;
 
 namespace Moltaro.Lattice.Tests.Indexes.ValueSets;
 

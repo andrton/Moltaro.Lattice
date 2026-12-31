@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+using Moltaro.Lattice.TestSupport.Indexes;
+using Moltaro.Lattice.TestSupport.Indexes.EveryType;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.SearchAllocation;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.EveryType;
@@ -119,7 +120,7 @@ public sealed class OwnerReadsOfEveryKeyAllocationTests
             var ofAbsent = Measure(() => read(absent) ? 1 : 0, found: 0);
 
             Assert.True((found, 0) == (ofPresent, ofAbsent),
-                $"{form} by {index}, {(respelled ? "respelled" : "as declared")}, of ({string.Join(" | ", presentValues.Select(EverySearch.Show))}) allocated {ofPresent} bytes for an entity and {ofAbsent} for none, not {found} and 0.");
+                $"{form} by {index}, {(respelled ? "respelled" : "as declared")}, of ({string.Join(" | ", presentValues.Select(ModelEntry.Show))}) allocated {ofPresent} bytes for an entity and {ofAbsent} for none, not {found} and 0.");
         }
     }
 }

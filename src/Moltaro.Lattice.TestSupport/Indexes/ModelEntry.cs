@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Moltaro.Lattice.Tests.Indexes.Model;
+namespace Moltaro.Lattice.TestSupport.Indexes;
 
 // One entity as the model of a search holds it (IndexModel): its id and the values of the fields of the
 // index in the order of the index, null for none, each in the .NET type a record holds for its field.

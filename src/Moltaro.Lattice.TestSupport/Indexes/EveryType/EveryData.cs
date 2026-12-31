@@ -1,6 +1,6 @@
 using Moltaro.Lattice.Schema;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 
 // What one seed gives: indexes of one to fourteen fields that cover nearly every field of EveryEntity, one of them unique, a
 // schema with them, and rows of which many differ in one or two fields of one index, so that a set has matches.
@@ -133,8 +133,8 @@ internal sealed class EveryData<TKey>
     }
 
     // The upper end is there always, the lower one half of the time.
-    private (object, bool)? End(EveryField field, bool isNeeded) =>
-        isNeeded || _random.Next(2) == 0 ? (field.Pool[_random.Next(field.Pool.Length)], _random.Next(2) == 0) : null;
+    private RangeEnd? End(EveryField field, bool isNeeded) =>
+        isNeeded || _random.Next(2) == 0 ? new RangeEnd(field.Pool[_random.Next(field.Pool.Length)], Inclusive: _random.Next(2) == 0) : null;
 
     private EveryIndex[] MakeIndexes()
     {

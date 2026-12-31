@@ -85,8 +85,8 @@ only, beside S17R and S18). The owner asked on 23 November 2026 whether the sear
 is tested close to completely for correctness across the types of a part. An audit of the
 tests found equality close to complete for every type, and order and range held against a
 model only for Int32, Int64 and String. This work adds one differential test of a search
-against a sorted list in memory, in `Moltaro.Lattice.Tests/Indexes/Model`, with the shared
-model there and the tests in `Scalars`, `Composites` and `Unstored`. It was coordinated by
+against a sorted list in memory: the shared model in `Moltaro.Lattice.TestSupport/Indexes`,
+the tests in `Moltaro.Lattice.Tests/Indexes/Model`, `Scalars`, `Composites` and `Unstored`. It was coordinated by
 the eighth coordinator of the epic; the implementer ran at Opus 5.5 high, its one reviewer
 at xhigh, no breaker.
 

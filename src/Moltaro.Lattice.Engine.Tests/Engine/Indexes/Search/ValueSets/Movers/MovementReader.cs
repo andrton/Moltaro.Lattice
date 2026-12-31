@@ -1,8 +1,9 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.TestSupport.Indexes;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
-// One reader of SetsUnderWritersProbes: searches one node by sets, a form after the other, and holds each step only against
+// One reader of SetsUnderWritersTests: searches one node by sets, a form after the other, and holds each step only against
 // what the node had promised before that step began.
 internal sealed class MovementReader(Movement movement, EngineDatabase node, bool isChild, int reader)
 {

@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 
 // An entity as the model holds it: its key and the values of its fields by their names, a null for none.
 internal sealed record EveryRow(object Id, IReadOnlyDictionary<string, object?> Values)

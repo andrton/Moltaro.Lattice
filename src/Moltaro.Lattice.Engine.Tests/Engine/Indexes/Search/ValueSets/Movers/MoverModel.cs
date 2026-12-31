@@ -1,4 +1,6 @@
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+using Moltaro.Lattice.TestSupport.Indexes;
+
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
 // The movers of a database and what is known of them: every write goes through here, on the thread of its caller, and is
 // taken into the model once it completed. A search under way is told of each entity that did not keep its indexed values.

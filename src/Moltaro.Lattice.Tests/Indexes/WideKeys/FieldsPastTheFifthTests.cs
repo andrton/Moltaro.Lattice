@@ -1,9 +1,12 @@
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+using Moltaro.Lattice.TestSupport.Indexes;
+using Moltaro.Lattice.TestSupport.Indexes.EveryType;
+
+namespace Moltaro.Lattice.Tests.Indexes.WideKeys;
 
 // A key as wide as its index tells every type apart in every place, also past the four fields Equal takes. Here the type is
 // in the sixth of seven: entities that differ in that field alone, one group for each value of its pool and one for a null,
 // are told apart by a value, by a set there or before it, and by a range there or after it.
-public sealed class FieldsPastTheFifthProbes
+public sealed class FieldsPastTheFifthTests
 {
     private const int Sixth = 5;
 
@@ -15,7 +18,7 @@ public sealed class FieldsPastTheFifthProbes
         var random = new Random(Sixth);
         EveryIndex[] indexes = [.. EveryField.All.Select(IndexWithSixth)];
         EveryRow[] rows = [.. indexes.SelectMany(ValuesOfRows).Select((values, place) => EveryRow.Of((long)place, values))];
-        await using var database = await EngineMaster.OpenAsync(EverySchema.Compile<long>("Int64", encoding, indexes));
+        await using var database = await TestDatabases.OpenMasterAsync(EverySchema.Compile<long>("Int64", encoding, indexes));
 
         foreach (var row in rows)
         {
@@ -81,9 +84,9 @@ public sealed class FieldsPastTheFifthProbes
         }
 
         // A range there, open at either end, and one after it, behind a value and behind a set.
-        yield return new EverySearch(index, before, null, [], (values[0]!, true), null);
-        yield return new EverySearch(index, before, null, [], null, (values[1]!, false));
-        yield return new EverySearch(index, [.. before, values[1]], null, [], null, (last[0], true));
-        yield return new EverySearch(index, before, values, [], (last[0], false), null);
+        yield return new EverySearch(index, before, null, [], RangeEnd.Including(values[0]!), null);
+        yield return new EverySearch(index, before, null, [], null, RangeEnd.Excluding(values[1]!));
+        yield return new EverySearch(index, [.. before, values[1]], null, [], null, RangeEnd.Including(last[0]));
+        yield return new EverySearch(index, before, values, [], RangeEnd.Excluding(last[0]), null);
     }
 }

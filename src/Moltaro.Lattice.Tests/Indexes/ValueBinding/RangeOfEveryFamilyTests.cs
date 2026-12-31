@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Indexes;
+
 namespace Moltaro.Lattice.Tests.Indexes.ValueBinding;
 
 // A range over a part of every scalar family finds what the oracle finds, in both directions, through the

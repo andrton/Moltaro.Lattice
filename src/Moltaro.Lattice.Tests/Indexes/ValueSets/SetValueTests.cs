@@ -1,6 +1,6 @@
-using Moltaro.Lattice.Tests.Indexes.Model;
 using Moltaro.Lattice.Tests.Indexes.Unique;
 using Moltaro.Lattice.Tests.Indexes.ValueBinding;
+using Moltaro.Lattice.TestSupport.Indexes;
 
 namespace Moltaro.Lattice.Tests.Indexes.ValueSets;
 

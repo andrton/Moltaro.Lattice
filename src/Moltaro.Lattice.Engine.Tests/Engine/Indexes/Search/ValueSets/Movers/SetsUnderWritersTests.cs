@@ -1,14 +1,15 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.TestSupport.Indexes;
 using Moltaro.Lattice.TestSupport.Lanes;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
 // Searches by a set in every form, on a master and on its child, while one writer moves entities between the values of the
 // set and out of it and exchanges unique slots by batches. No entity comes twice, each as some write left it, no older than
 // what the node had promised before the step that returned it began, and those that never move come every time.
 // LATTICE_SET_WRITES gives the writes of a long run.
-public sealed class SetsUnderWritersProbes(ITestOutputHelper output)
+public sealed class SetsUnderWritersTests(ITestOutputHelper output)
 {
     private static readonly int Writes = LongRun.Number("LATTICE_SET_WRITES", 3_000);
 

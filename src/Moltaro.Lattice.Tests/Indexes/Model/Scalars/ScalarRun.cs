@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Indexes;
+
 namespace Moltaro.Lattice.Tests.Indexes.Model.Scalars;
 
 // How a cell of one scalar type runs (ScalarCell, ModelRun): Count entities of Sample, each with a value of

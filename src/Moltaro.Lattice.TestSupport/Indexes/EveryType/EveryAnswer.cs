@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
+using Xunit;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 
 // Holds the answers of a node to one search of the model against a plain filter over the rows, in every form of Find, and a
 // set against the searches by each of its values, one after the other. Rows of equal values must come in one order
@@ -119,5 +120,5 @@ internal static class EveryAnswer
     }
 
     private static string Show(EverySearch search, Dictionary<object, EveryRow> rows, List<object> ids) =>
-        ids.Count == 0 ? "none" : string.Join("; ", ids.Take(4).Select(id => $"{id} ({string.Join(" | ", search.Index.Fields.Select(field => EverySearch.Show(rows[id][field])))})"));
+        ids.Count == 0 ? "none" : string.Join("; ", ids.Take(4).Select(id => $"{id} ({string.Join(" | ", search.Index.Fields.Select(field => ModelEntry.Show(rows[id][field])))})"));
 }

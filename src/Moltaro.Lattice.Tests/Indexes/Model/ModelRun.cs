@@ -1,3 +1,5 @@
+using Moltaro.Lattice.TestSupport.Indexes;
+
 namespace Moltaro.Lattice.Tests.Indexes.Model;
 
 // One run of a model test: the entities are written to a master, the first half before a child opens, so

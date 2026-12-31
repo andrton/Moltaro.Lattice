@@ -1,11 +1,20 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.TestSupport.Indexes;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Movers;
 
 // A search of movers by one value of each part but the one of the set, all of the leading parts of an index, and by a range
 // of numbers or none.
 internal sealed record MoverSearch(string Index, MoverPartEnum[] Parts, object?[][] Values, int SetPlace, (long From, long To)? Numbers)
 {
+    private IndexModel Model { get; } = new([.. Parts.Select(part => part == MoverPartEnum.Tag ? IndexModel.WithoutCase : IndexModel.ByValue)]);
+
+    private ModelSearch Asked { get; } = new(
+        [.. Values.Select(values => new ModelSet(values))],
+        Numbers is { From: var from } ? RangeEnd.Including(from) : null,
+        Numbers is { To: var to } ? RangeEnd.Including(to) : null,
+        Reverse: false);
+
     public IndexKey Key()
     {
         var key = Index == "ByWide" ? MoverSchema.Constants : IndexKey.All;
@@ -28,30 +37,21 @@ internal sealed record MoverSearch(string Index, MoverPartEnum[] Parts, object?[
         return Numbers is { } numbers ? key.Range(IndexBound.Inclusive(numbers.From), IndexBound.Inclusive(numbers.To)) : key;
     }
 
-    public bool Matches(MoverState state) =>
-        Values.Index().All(part => part.Item.Any(value => Compare(state[Parts[part.Index]], Upper(value)) == 0))
-        && (Numbers is not { } numbers || (state.Number >= numbers.From && state.Number <= numbers.To));
+    public bool Matches(MoverState state) => Model.Matches(Asked, KeyOf(state));
 
-    // The order of the index over all its parts, a null last.
-    public int Compare(MoverState left, MoverState right) =>
-        Parts.Select(part => Compare(left[part], right[part])).FirstOrDefault(order => order != 0);
+    // The order of the index over all its parts.
+    public int Compare(MoverState left, MoverState right) => Model.CompareKeys(KeyOf(left), KeyOf(right));
 
     // Whether the search comes to the value of the set the one state has only after that of the other.
-    public bool IsLater(MoverState state, MoverState than, bool reverse) =>
-        (reverse ? Compare(than[Parts[SetPlace]], state[Parts[SetPlace]]) : Compare(state[Parts[SetPlace]], than[Parts[SetPlace]])) > 0;
+    public bool IsLater(MoverState state, MoverState than, bool reverse)
+    {
+        var order = Model.ComparePart(SetPlace, state[Parts[SetPlace]], than[Parts[SetPlace]]);
+
+        return reverse ? order < 0 : order > 0;
+    }
 
     public override string ToString() =>
         $"{Index} by {string.Join(" | ", Values.Select(values => $"[{string.Join(", ", values.Select(value => value ?? "null"))}]"))}{(Numbers is null ? "" : $" with numbers {Numbers}")}";
 
-    private static object? Upper(object? value) => value is string text ? text.ToUpperInvariant() : value;
-
-    private static int Compare(object? left, object? right)
-    {
-        if (left is null || right is null)
-        {
-            return (left is null).CompareTo(right is null);
-        }
-
-        return left is string text ? string.CompareOrdinal(text, (string)right) : Convert.ToInt64(left, null).CompareTo(Convert.ToInt64(right, null));
-    }
+    private object?[] KeyOf(MoverState state) => [.. Parts.Select(part => state[part])];
 }
