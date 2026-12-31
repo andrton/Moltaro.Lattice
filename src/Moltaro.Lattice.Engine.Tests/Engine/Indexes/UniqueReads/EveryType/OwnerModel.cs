@@ -1,7 +1,7 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 using Moltaro.Lattice.Schema;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.EveryType;
 
 // The entities one seed gives, as plain rows, of which no two have one complete set of values in any of the indexes, all of
 // them unique. Either each index holds one field, and there is one for every field that can be null, or they hold two to

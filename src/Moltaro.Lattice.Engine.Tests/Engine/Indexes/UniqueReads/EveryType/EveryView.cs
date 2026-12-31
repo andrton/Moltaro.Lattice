@@ -2,7 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 using Moltaro.Lattice.Schema;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.EveryType;
 
 // The view of EveryEntity through its class for any type of key, written by hand since the generator makes one for a closed
 // class only.

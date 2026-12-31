@@ -1,7 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.EveryType;
 
 // The reads of one key in every form, through the class and by name, against the row that has its values: the same entity as the
 // read by its primary key returns, with the same revision, or nothing where no row has them.

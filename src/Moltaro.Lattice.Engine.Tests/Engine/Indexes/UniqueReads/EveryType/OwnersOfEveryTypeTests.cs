@@ -7,12 +7,12 @@ using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Lanes;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.EveryType;
 
 // Random writes and reads by the full keys of unique indexes over every type an index holds, of one field and of up to
 // twenty-eight, held against a plain list of the entities: on a master, on its child and on a master that recovered.
 // LATTICE_OWNER_SEEDS and LATTICE_OWNER_FIRST_SEED size a long run.
-public sealed class OwnersOfEveryTypeProbes(ITestOutputHelper output)
+public sealed class OwnersOfEveryTypeTests(ITestOutputHelper output)
 {
     private const int Writes = 120;
 

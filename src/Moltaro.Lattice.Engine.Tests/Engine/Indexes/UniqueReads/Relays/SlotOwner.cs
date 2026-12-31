@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 
 // The relay that has a slot and its turn (RelaySchema.TurnOf); the default for a slot nobody has.
 internal readonly record struct SlotOwner(long Id, long Turn)

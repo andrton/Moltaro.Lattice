@@ -1,7 +1,7 @@
 using Moltaro.Lattice.Access;
-using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker.RelaySchema;
+using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays.RelaySchema;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 
 // The one writer of a course. It hands the slots of the readers from relay to relay without a pause, one of them for a stretch
 // of writes, and writes down who has each before it submits the write. The early relays are never deleted, so that their

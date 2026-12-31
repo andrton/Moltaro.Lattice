@@ -1,12 +1,12 @@
 using Moltaro.Lattice.TestSupport.Lanes;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 
 // While one writer hands values of unique indexes from entity to entity without a pause, every read by such a value on the
 // master and on a child that applies answers what was so at a position from the one its node had when it began to the one it
 // had when it ended. The values are the first of a leaf, whose owners lie on both sides of a separator that stays, and one in
 // the middle of a leaf. LATTICE_RELAY_WRITES, LATTICE_RELAY_SEEDS and LATTICE_RELAY_FIRST_SEED size a long run.
-public sealed class OwnersAtEveryPositionProbes(ITestOutputHelper output)
+public sealed class OwnersAtEveryPositionTests(ITestOutputHelper output)
 {
     private const int ReadersOfANode = 2;
 
@@ -52,7 +52,6 @@ public sealed class OwnersAtEveryPositionProbes(ITestOutputHelper output)
         HashSet<(string, long)> borders = [.. bySlot.Select(slot => (RelayCourse.BySlot, slot)), .. byLabel.Select(slot => (RelayCourse.ByLabel, slot))];
         var readers = course.Nodes
             .SelectMany(node => Enumerable.Range(0, ReadersOfANode).Select(number => new RelayReader(course, node, writer, borders, (seed * 100) + number)))
-            .Append(new RelayReader(course, course.Master, writer, borders, seed, search: true))
             .ToList();
 
         await ReadersAndWriter.RunAsync(readers.Count, number => readers[number].Read, async () =>
@@ -65,7 +64,7 @@ public sealed class OwnersAtEveryPositionProbes(ITestOutputHelper output)
         {
             output.WriteLine($"Seed {seed}, {moves}, labels of {labelLength}, {reader.Name}: {reader.Reads} reads beside {writer.Writes} writes; {reader.Raced} met a change of the owner, "
                 + $"{reader.RacedAcross} from one side of a separator to the other; {reader.FoundBefore} found it before a separator, {reader.FoundAfter} after one, {reader.Absent} nobody; "
-                + $"{reader.Missed} missed an owner there was; the node passed {reader.Longest} positions in the longest.");
+                + $"the node passed {reader.Longest} positions in the longest.");
         }
 
         await writer.LeaveAllAsync();

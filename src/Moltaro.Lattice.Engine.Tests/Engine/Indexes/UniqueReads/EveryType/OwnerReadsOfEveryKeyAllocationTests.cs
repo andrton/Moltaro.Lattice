@@ -2,13 +2,13 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets.Breaker;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.SearchAllocation;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.EveryType;
 
 // By a key of every type a unique index holds, and of up to twenty-eight fields, a view allocates nothing, an owned read what
 // the read of the same entity by its primary key does, and a read that finds nothing allocates nothing. A key of up to four
 // values may give them in another type than that of the field.
 [Collection<ManagedAllocationCollection>]
-public sealed class OwnerReadsOfEveryKeyAllocationProbes
+public sealed class OwnerReadsOfEveryKeyAllocationTests
 {
     [Theory]
     [InlineData("Utf8")]

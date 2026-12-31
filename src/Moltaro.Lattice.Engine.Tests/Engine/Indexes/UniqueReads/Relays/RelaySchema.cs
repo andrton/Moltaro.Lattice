@@ -1,7 +1,7 @@
 using System.Globalization;
 using Moltaro.Lattice.Schema;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 
 // Relay has a slot and the label of that slot, which is compared without case, each in a unique index of its own, and the
 // sequence of the write that left it so. Noise is in no index: a write of it moves the position and nothing else.

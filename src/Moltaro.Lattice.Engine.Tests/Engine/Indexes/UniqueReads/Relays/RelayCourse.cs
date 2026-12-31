@@ -1,10 +1,10 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Storage;
-using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker.RelaySchema;
+using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays.RelaySchema;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 
 // A thousand relays that stand, each with a slot, and before and after them, by their root entries, those that run for one. The
 // slots of the ones that stand were added in ascending order, so the first entry of a leaf is also its separator: where such a

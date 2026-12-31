@@ -1,13 +1,13 @@
 using System.Diagnostics;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.TestSupport.Lanes;
-using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker.RelaySchema;
+using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays.RelaySchema;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 
 // Reads of a value nobody has, whose separator still stands, so that each look reads two leaves, beside a writer that never
 // pauses (docs/design/ordered-index.md, "The read by the full key of a unique index"). LATTICE_ENDS_WRITES sizes a long run.
-public sealed class ReadThatEndsProbes(ITestOutputHelper output)
+public sealed class ReadsBesideAWriterThatNeverPausesTests(ITestOutputHelper output)
 {
     // The offers of the switch in one look: between the two leaves, at its end and before the first leaf is read again.
     private const int OffersOfALook = 3;

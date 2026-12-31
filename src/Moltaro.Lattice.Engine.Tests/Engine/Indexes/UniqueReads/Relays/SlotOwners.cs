@@ -1,4 +1,4 @@
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 
 // Who has each of the slots at every sequence from the first one on. The one writer writes it down before it submits the write
 // of that sequence, so a read is judged by the positions its node was at before and after it, and by nothing else.

@@ -1,7 +1,7 @@
 using Moltaro.Lattice.Access;
-using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker.RelaySchema;
+using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays.RelaySchema;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Relays;
 
 // One thread that reads the owners of the slots on one node by every form of the read, and holds each answer against the owners
 // at the positions from the one the node had before the read to the one it had after it.
@@ -24,13 +24,11 @@ internal sealed class RelayReader
     // The slots that begin a leaf, each with its index: a read by it meets a late owner in the second leaf it reads.
     private readonly HashSet<(string Index, long Slot)> _borders;
 
-    private readonly bool _search;
-
     private readonly Random _random;
 
     private readonly (string Index, ILatticeIndex<Relay> Typed, ILatticeIndex<LatticeRecord> Named, IndexKey[] Keys, IndexKey[] Others)[] _indexes;
 
-    public RelayReader(RelayCourse course, EngineDatabase node, RelayWriter writer, HashSet<(string Index, long Slot)> borders, int seed, bool search = false)
+    public RelayReader(RelayCourse course, EngineDatabase node, RelayWriter writer, HashSet<(string Index, long Slot)> borders, int seed)
     {
         _course = course;
         _node = node;
@@ -38,7 +36,6 @@ internal sealed class RelayReader
         _owners = writer.Owners;
         _borders = borders;
         _random = new Random(seed);
-        _search = search;
         _indexes = [Of(RelayCourse.BySlot), Of(RelayCourse.ByLabel)];
 
         (string, ILatticeIndex<Relay>, ILatticeIndex<LatticeRecord>, IndexKey[], IndexKey[]) Of(string index) => (
@@ -66,32 +63,23 @@ internal sealed class RelayReader
 
     public long Absent { get; private set; }
 
-    // Only of a reader that searches: how often it was told that a slot had no owner which always had one.
-    public long Missed { get; private set; }
-
-    public string Name => $"{_course.NameOf(_node)}, {(_search ? "search" : "reads")}";
+    public string Name => _course.NameOf(_node);
 
     public void Read()
     {
         var slot = _random.Next(4) == 0 ? _random.Next(_owners.Slots.Count) : _writer.Focus;
         var (index, typed, named, keys, others) = _indexes[_random.Next(2)];
         var key = _random.Next(2) == 0 ? keys[slot] : others[slot];
-        var form = _search ? "Find" : Forms[_random.Next(Forms.Length)];
+        var form = Forms[_random.Next(Forms.Length)];
 
         var before = (long)_node.Position.Sequence;
-        var answer = _search ? Search(typed, key) : Read(form, typed, named, key, slot);
+        var answer = Read(form, typed, named, key, slot);
         var after = (long)_node.Position.Sequence;
 
         Count(slot, _borders.Contains((index, _owners.Slots[slot])), answer, before, after);
 
         if (_owners.Had(slot, answer, before, after))
         {
-            return;
-        }
-
-        if (_search && answer.Id == 0)
-        {
-            Missed++;
             return;
         }
 
@@ -112,9 +100,6 @@ internal sealed class RelayReader
     }
 
     private static bool IsBefore(long id) => id <= RelayCourse.Early[^1];
-
-    private static SlotOwner Search(ILatticeIndex<Relay> index, IndexKey key) =>
-        index.Find(key).FirstOrDefault() is { } relay ? new SlotOwner(relay.Id, relay.Turn) : default;
 
     private SlotOwner Read(string form, ILatticeIndex<Relay> typed, ILatticeIndex<LatticeRecord> named, IndexKey key, int slot)
     {

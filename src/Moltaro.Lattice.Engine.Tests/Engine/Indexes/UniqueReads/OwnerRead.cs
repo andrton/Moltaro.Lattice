@@ -1,3 +1,4 @@
+using System.Globalization;
 using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads;
@@ -27,5 +28,22 @@ internal static class OwnerRead
         Assert.True(owner is null || owner.Value.Number == number, $"The read of {number} found entity {owner?.Id}, whose number is {owner?.Number}.");
 
         return owner?.Id;
+    }
+
+    // The entity found, "absent", or how the read failed.
+    public static string Told(Func<long?> read)
+    {
+        try
+        {
+            return read()?.ToString(CultureInfo.InvariantCulture) ?? "absent";
+        }
+        catch (LatticeException failure)
+        {
+            return failure.Error.ToString();
+        }
+        catch (Exception failure) when (failure is ArgumentException or ObjectDisposedException or InvalidTimeZoneException)
+        {
+            return failure.GetType().Name;
+        }
     }
 }
