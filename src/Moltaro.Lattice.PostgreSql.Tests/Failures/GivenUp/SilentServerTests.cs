@@ -1,0 +1,101 @@
+using System.Buffers;
+using Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
+using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Persistence;
+
+namespace Moltaro.Lattice.PostgreSql.Tests.Failures.GivenUp;
+
+// The duties of the provider once the token of a call has fired, over a server that takes connections and answers nothing, also
+// not the cancel request with which the driver says goodbye, for which it waits ten minutes here (ILatticePersistenceSession).
+// They need no PostgreSQL, so they run on every system: TLS is not the same code on Windows and Linux.
+public sealed class SilentServerTests
+{
+    // More than the systems of both sides take while the server does not read.
+    private const int LargeBytes = 4 * Transfer.LargeGroupBytes;
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    // "taking back" is the confirmation over a new connection, whose lock nobody answers.
+    [Theory(Skip = StalledCalls.NotGivenUpYet)]
+    [InlineData("lookup", false)]
+    [InlineData("lookup", true)]
+    [InlineData("removal", false)]
+    [InlineData("removal", true)]
+    [InlineData("confirmation", false)]
+    [InlineData("confirmation", true)]
+    [InlineData("taking back", false)]
+    [InlineData("taking back", true)]
+    public async Task A_call_to_which_nothing_is_lent_returns_when_its_token_fires_and_its_connection_is_used_by_no_other(string call, bool encrypted)
+    {
+        await using var server = new SilentServer(encrypted);
+        var (session, connection) = await SessionAsync(server);
+        if (call == "taking back")
+        {
+            await connection.DisposeAsync();
+            server.FallSilentAt("pg_try_advisory_lock");
+        }
+        else
+        {
+            server.FallSilentAt("SELECT");
+        }
+
+        using var attempt = new CancellationTokenSource();
+        var called = CallAsync(session, call, attempt.Token);
+        await server.Silent.WaitAsync(TestWait.Bound, Token);
+        Assert.False(called.IsCompleted, "The call ended before its token fired.");
+
+        // The driver sends its cancel request on the thread that fires the token, and holds it.
+        var firing = OwnThread.Run(attempt.Cancel);
+        Assert.NotNull(await Eventually.EndsAsync(called));
+
+        // It answers at once: no statement goes over the connection of the call given up.
+        var lookup = OwnThread.Run(() => session.FindReceiptAsync(ProviderWrites.Admission(1).OperationId, Token));
+        Assert.Equal(LatticeErrorEnum.LeadershipLost, Assert.IsType<LatticeException>(await Eventually.EndsAsync(lookup)).Error);
+        var closing = OwnThread.Run(() => session.CloseAsync(Token));
+        await Eventually.EndsAsync(closing);
+        await server.DisposeAsync();
+        await Eventually.EndsAsync(firing);
+    }
+
+    // The driver is still sending the commit. Over TLS it does not return before the system gives the connection up.
+    [Theory(Skip = StalledCalls.NotGivenUpYet)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_close_of_a_session_does_not_wait_for_a_commit_that_was_given_up(bool encrypted)
+    {
+        await using var server = new SilentServer(encrypted);
+        var (session, _) = await SessionAsync(server);
+        server.FallSilentAt("BEGIN");
+        using var attempt = new CancellationTokenSource();
+        var decision = new LatticePersistenceDecision(ProviderWrites.Admission(1), new byte[] { 1 }, new ReadOnlySequence<byte>(new byte[LargeBytes]));
+        var commit = Task.Run(() => session.CommitAsync(0, 1, new byte[] { 1 }, new[] { decision }, ProgressReports.Ignored, attempt.Token).AsTask(), Token);
+        await server.Silent.WaitAsync(TestWait.Bound, Token);
+        var firing = OwnThread.Run(attempt.Cancel);
+        await Eventually.HoldsAsync(() => attempt.IsCancellationRequested, "The token did not fire.");
+
+        // On a thread of its own: the driver holds whoever ends its connection until the cancel request has its answer.
+        var closing = OwnThread.Run(() => session.CloseAsync(Token));
+        Assert.Null(await Eventually.EndsAsync(closing));
+        Assert.False(commit.IsCompletedSuccessfully);
+        await server.DisposeAsync();
+        await Eventually.EndsAsync(firing);
+
+        // It may have reached the server for all that the session knows.
+        Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, Assert.IsType<LatticeException>(await Eventually.EndsAsync(commit)).Error);
+    }
+
+    // A session that leads, as an open would give it.
+    private static async Task<(ILatticePersistenceSession Session, StoreConnection Connection)> SessionAsync(SilentServer server)
+    {
+        var connection = await StoreConnection.ConnectAsync(server.ConnectionString, "", Token);
+        var head = new LatticePersistenceHead(0, 0, default, default);
+        return (new PostgreSqlSession(connection, server.ConnectionString, "store", [1], 1, head, 1, 0, [0]), connection);
+    }
+
+    private static Task CallAsync(ILatticePersistenceSession session, string call, CancellationToken token) => call switch
+    {
+        "lookup" => session.FindReceiptAsync(ProviderWrites.Admission(1).OperationId, token).AsTask(),
+        "removal" => session.RemoveReceiptsAsync(1, 1, token).AsTask(),
+        _ => session.ConfirmLeadershipAsync(token).AsTask(),
+    };
+}

@@ -278,7 +278,7 @@ public sealed class StoreTurnTests
         }
     }
 
-    // The holder is the commit of a write that the store keeps, whatever its token says. Both clocks move by TurnBound, so
+    // The holder is the lookup of a repeat that the store keeps, whatever its token says. Both clocks move by TurnBound, so
     // that the wait of the check ends on whichever it counts.
     [Fact]
     public async Task A_check_of_the_leadership_that_does_not_get_the_turn_leaves_the_master_Ready_and_checks_again_at_its_next_interval()
@@ -290,12 +290,12 @@ public sealed class StoreTurnTests
         await using var master = await OpenAsync(provider, time, attempt: Attempt, leadership: leadership, recovery: Recovery,
             interval: Interval, waitingForTurn: waits.Begin);
         var pieces = master.Set<PieceSchema.Piece>();
-        await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
+        var original = await pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask().WaitAsync(Bound);
 
         using var held = new HeldEngineCallback();
-        provider.Committing = _ => held.HoldAsync();
-        var write = pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask();
-        await held.ReachedAsync(write);
+        provider.LookingUp = _ => held.HoldAsync();
+        var repeat = pieces.InsertAsync(PieceSchema.Of(1, 4), original.OperationId).AsTask();
+        await held.ReachedAsync(repeat);
         var confirmations = provider.Confirmations;
         try
         {
@@ -320,7 +320,7 @@ public sealed class StoreTurnTests
             held.Release();
         }
 
-        Assert.True((await write.WaitAsync(Bound)).Changed);
+        await Eventually.EndsAsync(repeat);
         leadership.Advance(Interval);
         leadership.DeliverDueTimers();
         await Eventually.HoldsAsync(() => provider.Confirmations > confirmations, "The check of the leadership did not check again at its next interval.");

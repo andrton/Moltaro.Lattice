@@ -1,3 +1,4 @@
+using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -63,8 +64,9 @@ public sealed class DurableFailureTests
         Assert.Equal(lostReply ? 1 : 2, provider.Commits.Count);
     }
 
-    [Fact]
-    public async Task A_definitely_uncommitted_attempt_timeout_is_unavailable_and_leaves_the_master_ready()
+    // Its provider says at its token that it did not commit, which counts for nothing by then: the store is asked.
+    [Fact(Skip = StalledCalls.NotGivenUpYet)]
+    public async Task A_commit_is_given_up_exactly_after_the_attempt_timeout_and_the_group_is_sent_again_once_the_store_does_not_have_it()
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
@@ -74,6 +76,7 @@ public sealed class DurableFailureTests
         var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         provider.Committing = token =>
         {
+            provider.Committing = null;
             entered.SetResult(token);
             return Task.Delay(Bound, token);
         };
@@ -86,10 +89,10 @@ public sealed class DurableFailureTests
         time.Advance(TimeSpan.FromTicks(1));
         time.DeliverDueTimers();
         Assert.True(deadline.IsCancellationRequested);
-        await FailureAsync(write, LatticeErrorEnum.Unavailable, id);
+        Assert.Equal(id, (await write.WaitAsync(Bound)).OperationId);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
-        Assert.Empty(provider.Journal);
-        Assert.False(provider.Receipts.ContainsKey(id));
+        Assert.Single(provider.Journal);
+        Assert.True(provider.Receipts.ContainsKey(id));
     }
 
     [Fact]

@@ -299,6 +299,29 @@ internal sealed class NetworkProxy : IAsyncDisposable
         }
     }
 
+    // From now on neither side of the connection opened last that the server has answered hears anything of the other, not even
+    // its end, and the proxy takes nothing more from its client, whose system is full after a while. The others pass on.
+    public void SilenceLast()
+    {
+        lock (_gate)
+        {
+            _pairs.Last(pair => pair.Answered).Silent = true;
+        }
+    }
+
+    // Ends the silent connections, as the system of a client does that has waited long enough.
+    public void CutSilent()
+    {
+        List<Pair> pairs;
+        lock (_gate)
+        {
+            pairs = [.. _pairs.Where(pair => pair.Silent)];
+            pairs.ForEach(pair => pair.Silent = false);
+        }
+
+        End(pairs);
+    }
+
     // Holds what the client of the connection opened next sends, until ReleaseAsync or ReleaseNextAsync. The others pass on.
     public void HoldNext()
     {
@@ -655,7 +678,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
             long allowed;
             lock (_gate)
             {
-                allowed = !_receiving
+                allowed = !_receiving || pair.Silent
                     ? 0
                     : _bytesPerSecond is { } rate
                         ? (long)(rate * Stopwatch.GetElapsedTime(pair.Since).TotalSeconds) - pair.Taken
@@ -712,7 +735,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
                         pair.Replies = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     }
 
-                    dropping = _droppingReplies || pair.Unheard;
+                    dropping = _droppingReplies || pair.Unheard || pair.Silent;
                     released = pair.Replies?.Task;
                     pair.ReplyHeld = released is not null;
                 }
@@ -736,6 +759,14 @@ internal sealed class NetworkProxy : IAsyncDisposable
         catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
         {
             // The server ended the connection.
+        }
+
+        lock (_gate)
+        {
+            if (pair.Silent)
+            {
+                return;
+            }
         }
 
         try
@@ -808,6 +839,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
         public bool Answered { get; set; }
         public bool Unheard { get; set; }
+        public bool Silent { get; set; }
         public bool ClientGone { get; set; }
 
         // Once both sides have ended.

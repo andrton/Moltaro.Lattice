@@ -288,11 +288,14 @@ internal static class ProviderWrites
         await CloseAsync(session);
     }
 
-    // With a time of its own, since that of the action can be up.
+    // With a time of its own, since that of the action can be up, and on a thread of its own: after a failure a driver can hold
+    // the one that ends its connection, and the test would tell nothing.
     private static async Task CloseAsync(ILatticePersistenceSession session)
     {
-        using var closing = new CancellationTokenSource(TestWait.Bound);
-        await session.CloseAsync(closing.Token);
+        using var limit = new CancellationTokenSource(TestWait.Bound);
+        var closing = OwnThread.Run(() => session.CloseAsync(limit.Token));
+        await Eventually.EndsAsync(closing);
+        await closing;
     }
 
     private static void AssertHead(ILatticePersistenceSession session, ulong sequence, long lastRoot, byte[] state)

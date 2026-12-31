@@ -1,0 +1,30 @@
+namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp;
+
+// A call to the store that does not return, whatever its token says, until the test ends it: a hook of ControlledProvider
+// waits in it. With ignoresToken false it ends by its token, as the provider owes it for a call to which nothing is lent.
+// StalledMaster makes it, and ends it before it closes the master.
+internal sealed class StuckCall(string name, bool ignoresToken)
+{
+    private readonly TaskCompletionSource<CancellationToken> _begun = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public bool HasBegun => _begun.Task.IsCompleted;
+
+    public async Task HoldAsync(CancellationToken cancellationToken)
+    {
+        _begun.TrySetResult(cancellationToken);
+        await _ended.Task.WaitAsync(ignoresToken ? CancellationToken.None : cancellationToken);
+    }
+
+    // The token of the call, once it has begun.
+    public async Task<CancellationToken> BegunAsync()
+    {
+        await Eventually.HoldsAsync(() => HasBegun, $"The engine did not make the call: {name}.");
+        return await _begun.Task;
+    }
+
+    // The provider goes on with the call and answers as the store does then.
+    public void Return() => _ended.TrySetResult();
+
+    public void Fail(Exception failure) => _ended.TrySetException(failure);
+}

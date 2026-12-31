@@ -44,6 +44,68 @@ public sealed class ControlledProviderTests
             });
     }
 
+    // The tests of a call given up rely on these rules: the engine is caught when it makes a call beside one it still waits for,
+    // and may make one beside a call whose token has fired.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_call_beside_one_that_has_not_returned_is_refused_until_the_token_of_that_one_has_fired(bool fired)
+    {
+        var provider = new ControlledProvider();
+        await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 0, CancellationToken.None);
+        var held = new TaskCompletionSource();
+        provider.LookingUp = _ => held.Task;
+        using var token = new CancellationTokenSource();
+        var lookup = provider.FindReceiptAsync(ProviderWrites.Admission(1).OperationId, token.Token).AsTask();
+        if (fired)
+        {
+            await token.CancelAsync();
+        }
+
+        var beside = await Record.ExceptionAsync(() => provider.ConfirmLeadershipAsync(CancellationToken.None).AsTask());
+        Assert.Equal(!fired, beside is not null);
+        Assert.Equal(!fired, provider.CalledBesideAnother);
+        Assert.Equal(1, provider.CallsOut);
+        held.SetResult();
+        await lookup;
+        Assert.Equal(0, provider.CallsOut);
+    }
+
+    // As a store does, which gives the leadership only once the connection of every earlier commit has ended.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_commit_given_up_that_had_not_arrived_when_the_store_gave_the_leadership_again_never_does(bool toAnotherOpen)
+    {
+        var provider = new ControlledProvider();
+        await provider.OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 0, CancellationToken.None);
+        var held = new TaskCompletionSource();
+        provider.Committing = _ => held.Task;
+        using var token = new CancellationTokenSource();
+        var commit = CommitAsync(provider, 1, token.Token);
+        await token.CancelAsync();
+        provider.Committing = null;
+        if (toAnotherOpen)
+        {
+            await provider.CloseAsync(CancellationToken.None);
+            await provider.OpenAsync(null, AnyCatalog.Accepted, 1, CancellationToken.None);
+        }
+        else
+        {
+            Assert.True(await provider.ConfirmLeadershipAsync(CancellationToken.None));
+        }
+
+        held.SetResult();
+        await Assert.ThrowsAsync<IOException>(() => commit);
+        Assert.Empty(provider.Journal);
+        Assert.Empty(provider.Receipts);
+        await CommitAsync(provider, 2, CancellationToken.None);
+        Assert.Single(provider.Journal);
+    }
+
+    private static Task CommitAsync(ControlledProvider provider, byte id, CancellationToken token) => provider.CommitAsync(
+        0, 1, new byte[] { 1 }, new[] { ProviderWrites.Success(ProviderWrites.Admission(id)) }, ProgressReports.Ignored, token).AsTask();
+
     // Its session has no connection to lose, so the test gives it one: once a change is refused, the calls of the
     // leadership's connection fail until it is confirmed.
     [Theory]
