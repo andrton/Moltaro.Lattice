@@ -174,7 +174,9 @@ invalidates its handles. A new child must acquire afresh.
 
 The caller names the index. A key gives a value to each of as many leading fields as
 the index has, one of them can have a set of values, any of which matches, and a range can
-follow on the next field. Master and child support Limit and
+follow on the next field. A search can carry conditions on further indexes; it walks the index it
+is called on and [checks the conditions](ordered-index.md#conditions-on-several-indexes) on the state
+it returns, before it copies the entity. Master and child support Limit and
 Offset in either direction. A walk returns each entity at most once and remembers
 what it returned within the read limits. The entity that has a value in a unique index is
 read by it [as by its primary key](ordered-index.md#the-read-by-the-full-key-of-a-unique-index),

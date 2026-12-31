@@ -218,11 +218,6 @@ to cooperating callers on the master and its children. A child waits for the
 grant position locally. Ownership ends with the original connection.
 Ordinary reads and writes do not consult the lock table.
 
-**In the contract, not implemented.** Of the new searches of [S25Q](sprints/s25q.md#the-contract),
-the conditions on several indexes: `Condition` and the two forms of `Find` that take conditions.
-Each checks its arguments and then throws `NotSupportedException`. The tests that need the engine
-are skipped with one shared reason, and the sample stops at its first search with a condition.
-
 **Planned work**
 
 | Feature | Sprint |
