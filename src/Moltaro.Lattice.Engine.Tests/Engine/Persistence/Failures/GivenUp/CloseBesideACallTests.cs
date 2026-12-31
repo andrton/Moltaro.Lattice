@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp.StalledMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -12,7 +11,7 @@ public sealed class CloseBesideACallTests
 {
     public static TheoryData<StoreCallKindEnum> Kinds() => new(Enum.GetValues<StoreCallKindEnum>());
 
-    [Theory(Skip = StalledCalls.NotGivenUpYet)]
+    [Theory]
     [MemberData(nameof(Kinds))]
     public async Task A_close_of_a_Ready_master_beside_a_call_that_never_returns_ends_within_two_attempts(StoreCallKindEnum kind)
     {
@@ -33,7 +32,7 @@ public sealed class CloseBesideACallTests
     }
 
     // The master has ended by itself: its session is released without waiting for the close, and nothing more has to pass.
-    [Theory(Skip = StalledCalls.NotGivenUpYet)]
+    [Theory]
     [InlineData(StoreCallKindEnum.Commit)]
     [InlineData(StoreCallKindEnum.ArrivedCommit)]
     [InlineData(StoreCallKindEnum.Check)]
@@ -58,7 +57,7 @@ public sealed class CloseBesideACallTests
     }
 
     // Two instances of one process have nothing in common: the call that is out belongs to the first one alone.
-    [Fact(Skip = StalledCalls.NotGivenUpYet)]
+    [Fact]
     public async Task The_store_can_be_opened_again_in_the_same_process_while_a_call_of_the_closed_master_is_still_out()
     {
         await using var stalled = await OpenAsync();

@@ -5,14 +5,19 @@ using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql;
 
-// One connection of a store. Every command goes to PostgreSQL through it, so that one place decides what the end of a call
-// is worth (EndAsync). The caller makes the command without a connection and disposes it.
+// One connection of a store, which one call uses at a time. Every command goes to PostgreSQL through it, so that one place
+// decides what the end of a call is worth (EndAsync). The caller makes the command without a connection. A batch may carry
+// what the engine lent and returns with the driver. A command returns when its token fires, whatever the driver does: so the
+// caller does not dispose it, after which Npgsql would not cancel it any more.
 internal sealed class StoreConnection : IAsyncDisposable
 {
     private readonly NpgsqlConnection _driver;
 
     // PostgreSQL warned that it gave up waiting for a synchronous standby. Never reset: the connection goes with the call.
     private bool _standbyMissed;
+
+    // Set once the connection is let go; completes when the driver has ended it.
+    private Task? _end;
 
     // The source file is what tells that warning: its text is translated, and its code stands for other warnings too. Some
     // builds for Windows name the file with its folders.
@@ -27,7 +32,7 @@ internal sealed class StoreConnection : IAsyncDisposable
     public (int Id, DateTime? Started) Process { get; private set; }
 
     // Whether it can take a call: a connection that ended is known as such once a call has met its end.
-    public bool IsOpen => _driver.FullState == ConnectionState.Open;
+    public bool IsOpen => _end is null && _driver.FullState == ConnectionState.Open;
 
     // A connection whose first command holds the statements of setup, each ended, and SessionSettings, in one round trip;
     // a pinned setting that the connection string contradicts is refused with InvalidConfiguration. Npgsql can wait
@@ -47,17 +52,17 @@ internal sealed class StoreConnection : IAsyncDisposable
             throw;
         }
 
+        var opened = new StoreConnection(driver);
         try
         {
-            var opened = new StoreConnection(driver);
-            await using var command = new NpgsqlCommand($"""
+            var command = new NpgsqlCommand($"""
                 SELECT pg_catalog.pg_is_in_recovery(), pid, backend_start
                 FROM pg_catalog.pg_stat_get_activity(pg_catalog.pg_backend_pid());
                 {setup} {SessionSettings.Apply}
                 """);
-            opened.Process = await opened.ReadAnswerAsync(command, async reader =>
+            opened.Process = await opened.ReadAnswerAsync(command, static async (reader, driving) =>
             {
-                await reader.ReadAsync(token).ConfigureAwait(false);
+                await reader.ReadAsync(driving).ConfigureAwait(false);
                 if (reader.GetBoolean(0))
                 {
                     // It answers reads and gives the lock of a store, and may not show everything it has received.
@@ -66,8 +71,8 @@ internal sealed class StoreConnection : IAsyncDisposable
                 }
 
                 (int, DateTime?) process = (reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetDateTime(2));
-                await reader.NextResultAsync(token).ConfigureAwait(false);
-                return await reader.ReadAsync(token).ConfigureAwait(false)
+                await reader.NextResultAsync(driving).ConfigureAwait(false);
+                return await reader.ReadAsync(driving).ConfigureAwait(false)
                     ? throw SessionSettings.Refusal(reader.GetString(0), reader.GetString(1), reader.GetString(2))
                     : process;
             }, token).ConfigureAwait(false);
@@ -75,16 +80,16 @@ internal sealed class StoreConnection : IAsyncDisposable
         }
         catch
         {
-            await driver.DisposeAsync().ConfigureAwait(false);
+            opened.LetGo();
             throw;
         }
     }
 
     // A command whose answer has no rows to read.
-    public ValueTask ExecuteAsync(NpgsqlCommand command, CancellationToken token)
+    public Task ExecuteAsync(NpgsqlCommand command, CancellationToken token)
     {
         command.Connection = _driver;
-        return EndAsync(command.ExecuteNonQueryAsync(token), token);
+        return AnswerAsync(command.ExecuteNonQueryAsync, token);
     }
 
     // Sends a batch, whose statements return no row, in one round trip, and with reportProgress reports each statement that
@@ -95,18 +100,17 @@ internal sealed class StoreConnection : IAsyncDisposable
         return EndAsync(ReadEachAsync(batch, reportProgress, token), token);
     }
 
-    // Reads the whole answer of a statement (ReadAsync).
-    public async Task<T> ReadAnswerAsync<T>(NpgsqlCommand command, Func<NpgsqlDataReader, Task<T>> read, CancellationToken token)
+    // Reads the whole answer of a statement (ReadAsync), with the token that read is given.
+    public Task<T> ReadAnswerAsync<T>(NpgsqlCommand command, Func<NpgsqlDataReader, CancellationToken, Task<T>> read, CancellationToken token)
     {
         command.Connection = _driver;
-        var answer = ReadAsync(command, read, token);
-        await EndAsync(answer, token).ConfigureAwait(false);
-        return await answer.ConfigureAwait(false);
+        return AnswerAsync(driving => ReadAsync(command, read, driving), token);
     }
 
     // The first value of the first row; null without a row.
     public Task<object?> ReadScalarAsync(NpgsqlCommand command, CancellationToken token) =>
-        ReadAnswerAsync(command, async reader => await reader.ReadAsync(token).ConfigureAwait(false) ? reader.GetValue(0) : null, token);
+        ReadAnswerAsync(command, static async (reader, driving) =>
+            await reader.ReadAsync(driving).ConfigureAwait(false) ? reader.GetValue(0) : null, token);
 
     // A statement or a COMMIT that changes the store and stands alone: the first value it returns, null without a row. An
     // ERROR, by which PostgreSQL rolled the change back, reaches the caller. After every other end the change may have
@@ -156,31 +160,40 @@ internal sealed class StoreConnection : IAsyncDisposable
         var error = first as PostgresException;
         if (error is not { InvariantSeverity: "ERROR", BatchCommand: { } failed })
         {
-            await DisposeAsync().ConfigureAwait(false);
+            LetGo();
             return null;
         }
 
         try
         {
-            await using var rollback = new NpgsqlCommand("ROLLBACK");
-            await ExecuteAsync(rollback, token).ConfigureAwait(false);
-            return error;
+            // One that is let go already, since the token fired, takes no command.
+            if (IsOpen)
+            {
+                var rollback = new NpgsqlCommand("ROLLBACK");
+                await ExecuteAsync(rollback, token).ConfigureAwait(false);
+                return error;
+            }
         }
         catch (Exception)
         {
-            await DisposeAsync().ConfigureAwait(false);
-            return ReferenceEquals(failed, batch.BatchCommands[^1]) ? null : error;
+            LetGo();
         }
+
+        return ReferenceEquals(failed, batch.BatchCommands[^1]) ? null : error;
     }
 
     // Frees the store at once. A dropped connection frees it only when its server process ends, a moment later.
     public async ValueTask UnlockAsync(CancellationToken token)
     {
-        await using var release = new NpgsqlCommand("SELECT pg_catalog.pg_advisory_unlock_all()");
+        var release = new NpgsqlCommand("SELECT pg_catalog.pg_advisory_unlock_all()");
         await ExecuteAsync(release, token).ConfigureAwait(false);
     }
 
-    public ValueTask DisposeAsync() => _driver.DisposeAsync();
+    // Ends the connection behind the caller.
+    public void LetGo() => _ = EndAfterAsync(Task.CompletedTask);
+
+    // Ends the connection and waits for that, also when it was let go before.
+    public ValueTask DisposeAsync() => new(EndAfterAsync(Task.CompletedTask));
 
     // The outcome of a commit that is not confirmed and that PostgreSQL did not roll back either; the cause itself when it
     // says so already.
@@ -198,9 +211,29 @@ internal sealed class StoreConnection : IAsyncDisposable
         }
         catch (Exception error) when (error is not PostgresException { InvariantSeverity: "ERROR" })
         {
-            await DisposeAsync().ConfigureAwait(false);
+            LetGo();
             throw Unconfirmed(error);
         }
+    }
+
+    // The answer of a command. The driver has a token of its own: it sends its cancel request on the thread that fires a token,
+    // and holds that thread until the request has its answer. After the token of the caller the driver goes on with the
+    // command behind it, and the connection ends once it is done.
+    private async Task<T> AnswerAsync<T>(Func<CancellationToken, Task<T>> send, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var driving = new CancellationTokenSource();
+        var answer = send(driving.Token);
+        await ((Task)answer.WaitAsync(token)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (!answer.IsCompleted)
+        {
+            _ = EndAfterAsync(answer);
+            _ = driving.CancelAsync();
+            throw new OperationCanceledException(token);
+        }
+
+        await EndAsync(answer, token).ConfigureAwait(false);
+        return await answer.ConfigureAwait(false);
     }
 
     // The end of every call. An answer counts only when the token has not fired and PostgreSQL did not give up waiting for a
@@ -220,7 +253,7 @@ internal sealed class StoreConnection : IAsyncDisposable
 
         if (_standbyMissed || token.IsCancellationRequested)
         {
-            await DisposeAsync().ConfigureAwait(false);
+            LetGo();
             failure = _standbyMissed ? Unconfirmed(failure) : failure ?? new OperationCanceledException(token);
         }
 
@@ -251,12 +284,13 @@ internal sealed class StoreConnection : IAsyncDisposable
 
     // The last message of an answer says that the server is done, which for a statement alone is its commit. Npgsql would read
     // it when the reader is disposed, without the token, and would keep a failure there to itself.
-    private static async Task<T> ReadAsync<T>(NpgsqlCommand command, Func<NpgsqlDataReader, Task<T>> read, CancellationToken token)
+    private static async Task<T> ReadAsync<T>(NpgsqlCommand command, Func<NpgsqlDataReader, CancellationToken, Task<T>> read,
+        CancellationToken token)
     {
         // For a read that fails before the end: the disposal of the reader then reads what is left.
         await using var ending = token.Register(command.Cancel);
         await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
-        var answer = await read(reader).ConfigureAwait(false);
+        var answer = await read(reader, token).ConfigureAwait(false);
         await reader.NextResultAsync(token).ConfigureAwait(false);
         return answer;
     }
@@ -318,6 +352,19 @@ internal sealed class StoreConnection : IAsyncDisposable
         if (negotiation.IsCompletedSuccessfully)
         {
             await negotiation.Result.DisposeAsync().AsTask().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    // The end of the connection, which the first caller begins: once the driver is done with a call, whose failure is told to
+    // nobody. On a thread of the pool: Npgsql holds whoever ends a connection until a cancel request it has sent is answered.
+    private Task EndAfterAsync(Task call)
+    {
+        return _end ??= EndDriverAsync();
+
+        async Task EndDriverAsync()
+        {
+            await call.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ForceYielding);
+            await _driver.DisposeAsync().AsTask().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 }

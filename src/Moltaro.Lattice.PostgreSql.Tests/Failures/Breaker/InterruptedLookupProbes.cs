@@ -81,6 +81,10 @@ public sealed class InterruptedLookupProbes(PostgreSqlDatabase database, ITestOu
                 await ending;
                 proxy.Restore();
                 await session.CloseAsync(bound.Token);
+
+                // A lookup returns at its token, and its connection goes behind it: the close does not wait for that.
+                await Eventually.HoldsAsync(async _ => !await database.StoreLockHeldAsync("interrupted_lookup"),
+                    "The connection of the interrupted lookup still holds the store.");
                 session = await provider.OpenAsync(null, AnyCatalog.Accepted, 0, bound.Token);
             }
             catch (LatticeException error) when (error.Error == LatticeErrorEnum.Unavailable)

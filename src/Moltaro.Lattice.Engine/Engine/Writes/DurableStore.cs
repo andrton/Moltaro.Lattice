@@ -13,7 +13,7 @@ namespace Moltaro.Lattice.Engine.Writes;
 // senders. Lock order: the turn first, then the write lock (parts.Writes), never the reverse.
 internal sealed partial class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
-    CancellationToken closing, UnsavedChanges unsaved, Action? waitingForTurn)
+    CancellationToken closing, UnsavedChanges unsaved, Action? waitingForTurn, Action? beforeCall)
 {
     // Two clocks, one outside tests: time also paces the rotation and the retirement of the generations,
     // leadershipTime the check of the leadership. What each bound counts on, and how they combine, is in the engine
@@ -171,8 +171,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
             ThrowIfEnded();
             try
             {
-                var removed = await AttemptAsync(token => session.RemoveReceiptsAsync(retired, limit, token), recovery.Deadline)
-                    .ConfigureAwait(false);
+                var removed = await CallAsync(new RemovalCall(session, retired, limit), recovery, recovery.Deadline).ConfigureAwait(false);
                 if (removed < limit)
                 {
                     _removedThrough = retired;
@@ -213,7 +212,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
             {
                 case StoreStepEnum.Send:
                     // The deadline of the recovery bounds the start of a send and not the send, which a large group
-                    // may need longer for. Nothing of the group is in the store here (see Settle).
+                    // may need longer for. No earlier send of the group can still take effect here (see Settle).
                     if (recovery.Deadline.IsCancellationRequested)
                     {
                         throw new LatticeException(LatticeErrorEnum.Unavailable,
@@ -222,10 +221,8 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
                     try
                     {
-                        using var attempt = new AttemptDeadline(timeout, _turn.Progress, CancellationToken.None);
-                        var committed = await session.CommitAsync(expected, lastRoot, encoded, decisions?.Memory ?? default, attempt.Report,
-                            attempt.Token).ConfigureAwait(false);
-                        attempt.Report();
+                        var call = new CommitCall(session, expected, lastRoot, encoded, decisions);
+                        var committed = await CallAsync(call, recovery, CancellationToken.None).ConfigureAwait(false);
                         _state = state;
                         return committed;
                     }
@@ -278,7 +275,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     // is absent now can no longer commit. Only the presence of the receipt counts, however old the ID is.
     private async ValueTask<bool> HoldsAsync(LatticeOperationId first, StoreRecovery recovery)
     {
-        var receipts = await LookUpAsync(new[] { first }, recovery.Deadline).ConfigureAwait(false);
+        var receipts = await LookUpAsync(new[] { first }, recovery).ConfigureAwait(false);
         return receipts[0] is not null;
     }
 
@@ -318,16 +315,11 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
         }
     }
 
-    // One call to the session, with a deadline of its own, PersistenceAttemptTimeout from its last progress, inside the
-    // bound given. No caller's token reaches it: a token that fires during a call ends the connection that holds the
-    // store.
-    private async ValueTask<T> AttemptAsync<T>(Func<CancellationToken, ValueTask<T>> call, CancellationToken bound)
-    {
-        using var attempt = new AttemptDeadline(timeout, _turn.Progress, bound);
-        var result = await call(attempt.Token).ConfigureAwait(false);
-        attempt.Report();
-        return result;
-    }
+    // Every call of the turn to the session starts here, with an attempt of its own, PersistenceAttemptTimeout from its last
+    // progress, inside the bound given. No caller's token reaches it: a token that fires during a call ends the connection
+    // that holds the store.
+    private Task<T> CallAsync<T>(SessionCall<T> call, StoreRecovery recovery, CancellationToken bound) =>
+        call.StartAsync(timeout, _turn.Progress, recovery, bound, beforeCall);
 
     private void ThrowIfEnded()
     {
@@ -341,10 +333,10 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     internal static bool Definite(Exception error) =>
         error is OperationCanceledException or LatticeException { Error: LatticeErrorEnum.Unavailable };
 
-    // Under the turn: one attempt to read the receipts of the operations.
-    private async ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> LookUpAsync(ReadOnlyMemory<LatticeOperationId> ids, CancellationToken deadline)
+    // Under the turn: one attempt to read the receipts of the operations, inside the window.
+    private async ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> LookUpAsync(ReadOnlyMemory<LatticeOperationId> ids, StoreRecovery recovery)
     {
-        var receipts = await AttemptAsync(token => session.FindReceiptsAsync(ids, token), deadline).ConfigureAwait(false);
+        var receipts = await CallAsync(new LookupCall(session, ids), recovery, recovery.Deadline).ConfigureAwait(false);
         return receipts.Count == ids.Length ? receipts : throw InvalidReceipt();
     }
 
@@ -359,7 +351,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
             ThrowIfEnded();
             try
             {
-                return await LookUpAsync(ids, recovery.Deadline).ConfigureAwait(false);
+                return await LookUpAsync(ids, recovery).ConfigureAwait(false);
             }
             catch (Exception error) when (recovers && !Definite(error))
             {

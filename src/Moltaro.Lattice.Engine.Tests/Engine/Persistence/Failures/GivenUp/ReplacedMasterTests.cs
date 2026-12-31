@@ -1,4 +1,3 @@
-using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp.StalledMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -9,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp;
 // its store, and never after that.
 public sealed class ReplacedMasterTests
 {
-    [Theory(Skip = StalledCalls.NotGivenUpYet)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_replaced_master_answers_no_old_value_once_an_attempt_and_a_recovery_wait_have_passed_and_an_interval_more_when_idle(bool idle)

@@ -276,6 +276,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         Action reportProgress,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var call = Enter(cancellationToken);
         try
         {
@@ -377,6 +378,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public async ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> FindReceiptsAsync(
         ReadOnlyMemory<LatticeOperationId> operationIds, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var call = Enter(cancellationToken);
         try
         {
@@ -573,6 +575,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public async ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        cancellationToken.ThrowIfCancellationRequested();
         var call = Enter(cancellationToken);
         try
         {
@@ -602,6 +605,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
 
     public async ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var call = Enter(cancellationToken);
         try
         {

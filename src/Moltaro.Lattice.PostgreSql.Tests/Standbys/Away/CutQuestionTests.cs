@@ -11,7 +11,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Standbys.Away;
 [Collection<SharedPairCollection>]
 public sealed class CutQuestionTests(SharedPair shared)
 {
-    [PostgreSqlFact(Skip = StalledCalls.NotGivenUpYet)]
+    [PostgreSqlFact]
     public async Task A_question_cut_by_its_token_while_the_standby_is_away_is_in_doubt_before_the_server_answers_the_cancel()
     {
         const string Store = "cut_question";

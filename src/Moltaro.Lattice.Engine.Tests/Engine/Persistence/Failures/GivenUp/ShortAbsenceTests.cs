@@ -1,4 +1,3 @@
-using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp.StalledMaster;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp;
@@ -10,7 +9,7 @@ public sealed class ShortAbsenceTests
 {
     private const int Absences = 3;
 
-    [Theory(Skip = StalledCalls.NotGivenUpYet)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_store_that_is_back_just_before_the_window_ends_again_and_again_costs_no_write_and_leaves_the_master_Ready(bool arrived)
@@ -41,7 +40,7 @@ public sealed class ShortAbsenceTests
     }
 
     // Nobody writes, and the stalled call is the check of the leadership.
-    [Fact(Skip = StalledCalls.NotGivenUpYet)]
+    [Fact]
     public async Task An_idle_master_whose_store_is_back_just_before_the_window_ends_again_and_again_stays_Ready()
     {
         await using var stalled = await OpenAsync(checks: true);

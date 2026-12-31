@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.GivenUp;
 [Collection<EncryptedServerCollection>]
 public sealed class GivenUpQuestionTests(EncryptedServer encrypted)
 {
-    [PostgreSqlTheory(Skip = StalledCalls.NotGivenUpYet)]
+    [PostgreSqlTheory]
     [InlineData("lookup", false)]
     [InlineData("lookup", true)]
     [InlineData("removal", false)]
@@ -49,7 +49,7 @@ public sealed class GivenUpQuestionTests(EncryptedServer encrypted)
     }
 
     // The server has given the lock to the new connection of the question, and the answer comes late, or never.
-    [PostgreSqlTheory(Skip = StalledCalls.NotGivenUpYet)]
+    [PostgreSqlTheory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_confirmation_given_up_that_gets_the_lock_late_leaves_the_store_to_the_next_question(bool answered)

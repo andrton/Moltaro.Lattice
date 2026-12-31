@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp.StalledMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -13,7 +12,7 @@ public sealed class ReturnAtTheEndTests
     private static readonly TimeSpan Late = TimeSpan.FromMilliseconds(1);
 
     // The attempt ends. Before it the answer counts; from then on the receipt settles the group. The caller cannot tell.
-    [Theory(Skip = StalledCalls.NotGivenUpYet)]
+    [Theory]
     [InlineData(MomentEnum.Before, true)]
     [InlineData(MomentEnum.Before, false)]
     [InlineData(MomentEnum.At, true)]
@@ -39,7 +38,7 @@ public sealed class ReturnAtTheEndTests
     }
 
     // The window ends, and with it the master. The commit counts for nothing by then, however it ends.
-    [Theory(Skip = StalledCalls.NotGivenUpYet)]
+    [Theory]
     [InlineData(MomentEnum.Before, true)]
     [InlineData(MomentEnum.Before, false)]
     [InlineData(MomentEnum.At, true)]
@@ -78,7 +77,7 @@ public sealed class ReturnAtTheEndTests
 
     // The question succeeds as the window ends: the master leads and the write is published, or it has ended and the write
     // is in doubt. Never one of each.
-    [Theory(Skip = StalledCalls.NotGivenUpYet)]
+    [Theory]
     [InlineData(MomentEnum.Before)]
     [InlineData(MomentEnum.At)]
     [InlineData(MomentEnum.After)]

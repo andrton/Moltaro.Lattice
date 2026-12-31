@@ -16,7 +16,7 @@ public sealed class SilentServerTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     // "taking back" is the confirmation over a new connection, whose lock nobody answers.
-    [Theory(Skip = StalledCalls.NotGivenUpYet)]
+    [Theory]
     [InlineData("lookup", false)]
     [InlineData("lookup", true)]
     [InlineData("removal", false)]
@@ -58,7 +58,7 @@ public sealed class SilentServerTests
     }
 
     // The driver is still sending the commit. Over TLS it does not return before the system gives the connection up.
-    [Theory(Skip = StalledCalls.NotGivenUpYet)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_close_of_a_session_does_not_wait_for_a_commit_that_was_given_up(bool encrypted)

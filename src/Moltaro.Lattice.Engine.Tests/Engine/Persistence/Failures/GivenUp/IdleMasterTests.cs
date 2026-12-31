@@ -1,4 +1,3 @@
-using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp.StalledMaster;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp;
@@ -10,7 +9,7 @@ public sealed class IdleMasterTests
 {
     // 40 seconds by default. A provider that also ignores the token of the last question of the window makes it 45: the engine
     // waits one more attempt for a call whose token has fired before it goes on (UnreachableStoreTests).
-    [Theory(Skip = StalledCalls.NotGivenUpYet)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task An_idle_master_whose_store_falls_silent_is_Faulted_one_interval_an_attempt_and_a_recovery_wait_after_it_last_had_the_store(
@@ -48,7 +47,7 @@ public sealed class IdleMasterTests
     }
 
     // What the check costs a write: the turn is held for the question and for nothing longer.
-    [Fact(Skip = StalledCalls.NotGivenUpYet)]
+    [Fact]
     public async Task A_check_of_the_leadership_that_never_returns_is_given_up_and_the_write_that_waited_behind_it_commits()
     {
         await using var stalled = await OpenAsync(checks: true);

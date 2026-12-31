@@ -1,6 +1,5 @@
 using Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 using Moltaro.Lattice.TestSupport.Concurrency;
-using Moltaro.Lattice.TestSupport.Persistence;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.GivenUp;
 
@@ -15,7 +14,7 @@ public sealed class HangingWriteTests(EncryptedServer encrypted)
 
     private static readonly TimeSpan Attempt = TimeSpan.FromSeconds(2);
 
-    [PostgreSqlTheory(Skip = StalledCalls.NotGivenUpYet)]
+    [PostgreSqlTheory]
     [InlineData(Small, false)]
     [InlineData(Small, true)]
     [InlineData(Large, false)]
@@ -51,7 +50,7 @@ public sealed class HangingWriteTests(EncryptedServer encrypted)
         Assert.Equal(2L, await server.AskAsync<long>($"SELECT count(*) FROM {store}.receipts"));
     }
 
-    [PostgreSqlTheory(Skip = StalledCalls.NotGivenUpYet)]
+    [PostgreSqlTheory]
     [InlineData(Small, false)]
     [InlineData(Small, true)]
     [InlineData(Large, false)]

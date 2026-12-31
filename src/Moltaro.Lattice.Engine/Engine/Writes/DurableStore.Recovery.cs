@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Writes.Calls;
 using Moltaro.Lattice.Storage;
 
 namespace Moltaro.Lattice.Engine.Writes;
@@ -35,11 +36,11 @@ internal sealed partial class DurableStore
         }
     }
 
-    private async ValueTask<bool> ConfirmAsync(CancellationToken window)
+    private async ValueTask<bool> ConfirmAsync(StoreRecovery recovery, CancellationToken bound)
     {
         try
         {
-            var leads = await AttemptAsync(session.ConfirmLeadershipAsync, window).ConfigureAwait(false);
+            var leads = await CallAsync(new LeadershipCall(session), recovery, bound).ConfigureAwait(false);
             var wasAway = _unconfirmed is not null;
             _unconfirmed = null;
 

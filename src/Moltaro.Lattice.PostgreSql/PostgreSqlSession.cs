@@ -3,11 +3,11 @@ using NpgsqlTypes;
 
 namespace Moltaro.Lattice.PostgreSql;
 
-// One dedicated connection owns the store's advisory lock, and the leadership number binds the session to
-// this acquisition. The engine serializes use and closes once. A group is one transaction sent with its
-// COMMIT in one round trip (docs/design/operation-retry-protocol.md#one-durable-transition), and a failure
-// is sorted into the kinds of ILatticePersistenceSession as docs/design/milestone-1-engine-contract.md, "How
-// a failure of the store ends", says.
+// One dedicated connection owns the store's advisory lock, and the leadership number binds the session to this acquisition.
+// The engine makes one call at a time and closes once, but one it gave up can still be out beside the next: _gate protects
+// what both could change (PostgreSqlSession.Calls.cs). A group is one transaction sent with its COMMIT in one round trip
+// (docs/design/operation-retry-protocol.md#one-durable-transition); docs/design/milestone-1-engine-contract.md, "How a
+// failure of the store ends", says how a failure is told.
 internal sealed partial class PostgreSqlSession(
     StoreConnection connection, string connectionString, string schema, byte[] catalog, long leadershipNumber,
     LatticePersistenceHead head, long commits, long baseTransactions, HashSet<ulong> partitions) : ILatticePersistenceSession
@@ -27,16 +27,6 @@ internal sealed partial class PostgreSqlSession(
     // with one Sync.
     private const int LargeBytes = GroupBytes;
 
-    // Set by the first commit, with which the engine ends its open; read by a read of the journal (ReadJournalAsync).
-    private volatile bool _committedOnce;
-
-    // The server processes of this session that may hold its lock: that of the connection it leads with, and those of later
-    // ones that were given the lock, or did not hear the answer, and were not gone on with. A server that does not know one of
-    // them says nothing about it, since another server can be asked in between, as an old primary beside the promoted standby.
-    // No limit: until the store confirms again each attempt adds one entry of 24 bytes at most, which with the default
-    // timeouts and a standby that stays away is one about every 6 seconds, 14,400 or 350 KB a day.
-    private readonly List<(int Id, DateTime? Started)> _processes = [connection.Process];
-
     public ReadOnlyMemory<byte> Catalog { get; } = catalog;
     public LatticePersistenceHead HeadAtOpen { get; } = head;
 
@@ -47,16 +37,12 @@ internal sealed partial class PostgreSqlSession(
         Action reportProgress,
         CancellationToken cancellationToken)
     {
-        var successes = Validate(decisions.Span);
+        // Before anything it was lent: what a call given up before it began was lent has gone back already.
         cancellationToken.ThrowIfCancellationRequested();
+        var successes = Validate(decisions.Span);
         if (ulong.MaxValue - expectedSequence < (uint)successes)
         {
             throw Unavailable("The journal sequence is exhausted.");
-        }
-
-        if (!connection.IsOpen)
-        {
-            throw LeadershipLost();
         }
 
         await using var batch = new NpgsqlBatch();
@@ -75,7 +61,6 @@ internal sealed partial class PostgreSqlSession(
         control.Parameters.AddWithValue(lastRootId);
         control.Parameters.AddWithValue(admissionState);
         control.Parameters.AddWithValue((decimal)expectedSequence);
-        control.Parameters.AddWithValue(_stored.Commits);
         batch.BatchCommands.Add(control);
 
         var remaining = successes;
@@ -99,12 +84,25 @@ internal sealed partial class PostgreSqlSession(
 
         batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
         var committed = expectedSequence + (uint)successes;
-        var target = (committed, lastRootId, _stored.Commits + 1);
-        await ExecuteAsync(batch, control, target, largeProgress, cancellationToken).ConfigureAwait(false);
-        Confirmed(target);
-        _committedOnce = true;
-        AfterCommit(committed);
-        return committed;
+        var (taken, stored, sent) = TakeForCommit(committed, lastRootId, cancellationToken);
+        control.Parameters.AddWithValue(stored.Commits);
+        try
+        {
+            await SendAsync(taken, batch, largeProgress, cancellationToken).ConfigureAwait(false);
+            Committed(taken, sent, cancellationToken);
+            return committed;
+        }
+        catch (Exception failure)
+        {
+            if (await taken.RolledBackAsync(batch, failure, cancellationToken).ConfigureAwait(false) is not { } error)
+            {
+                throw StoreConnection.Unconfirmed(failure);
+            }
+
+            var leads = !FailedCheck(error, control) || await StillLeadsAsync(taken, stored, cancellationToken).ConfigureAwait(false);
+            RolledBack(taken, cancellationToken);
+            throw leads ? Unavailable("PostgreSQL rolled back the group.", error) : LeadershipLost(error);
+        }
     }
 
     private static int Validate(ReadOnlySpan<LatticePersistenceDecision> decisions)
@@ -287,32 +285,6 @@ internal sealed partial class PostgreSqlSession(
             ELSE ('{table} changed ' || count(*) || ' rows instead of {expected}')::integer = 0 END
         """);
 
-    // Sends a group, reporting its progress when it is large (SendAsync); target is what the control row holds once it
-    // committed.
-    private async ValueTask ExecuteAsync(NpgsqlBatch batch, NpgsqlBatchCommand control,
-        (ulong Sequence, long LastRootId, long Commits) target, Action? reportProgress, CancellationToken token)
-    {
-        try
-        {
-            await SendAsync(connection, batch, reportProgress, token).ConfigureAwait(false);
-        }
-        catch (Exception failure)
-        {
-            if (await connection.RolledBackAsync(batch, failure, token).ConfigureAwait(false) is not { } error)
-            {
-                _sent = target;
-                throw StoreConnection.Unconfirmed(failure);
-            }
-
-            if (FailedCheck(error, control) && !await StillLeadsAsync(token).ConfigureAwait(false))
-            {
-                throw LeadershipLost(error);
-            }
-
-            throw Unavailable("PostgreSQL rolled back the group.", error);
-        }
-    }
-
     // Whether the error is the failed cast by which a statement says that its check failed (Checked, Leader). Any other error
     // of the statement, as of a full disk, says nothing of what it checks.
     private static bool FailedCheck(PostgresException error, NpgsqlBatchCommand check) =>
@@ -380,13 +352,7 @@ internal sealed partial class PostgreSqlSession(
     public async ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!connection.IsOpen)
-        {
-            throw LeadershipLost();
-        }
-
-        await using var remove = new NpgsqlCommand($"""
+        var remove = new NpgsqlCommand($"""
             WITH leader AS (SELECT FROM ONLY {schema}.leadership WHERE number = $1 FOR SHARE),
             removed AS (
                 DELETE FROM ONLY {schema}.receipts
@@ -398,10 +364,11 @@ internal sealed partial class PostgreSqlSession(
         remove.Parameters.AddWithValue(leadershipNumber);
         remove.Parameters.AddWithValue(throughGeneration);
         remove.Parameters.AddWithValue((long)limit);
+        var taken = Take(cancellationToken) ?? throw LeadershipLost();
         try
         {
             // In doubt, it is made again and removes the same receipts or none.
-            return await connection.ChangeAsync(remove, cancellationToken).ConfigureAwait(false) is long removed
+            return await taken.ChangeAsync(remove, cancellationToken).ConfigureAwait(false) is long removed
                 ? (int)removed
                 : throw LeadershipLost();
         }
@@ -409,19 +376,26 @@ internal sealed partial class PostgreSqlSession(
         {
             throw Unavailable("PostgreSQL refused the removal of receipts.", error);
         }
+        finally
+        {
+            GiveBack(taken, cancellationToken);
+        }
     }
 
-    // Under the engine's use of the session, as a commit. A connection that answers holds the advisory lock, which lasts as
-    // long as its backend. A new one becomes the session's own only once the store is taken back over it: over an open
-    // connection no commit sent before is in doubt, and a synchronous standby holds every receipt read.
+    // A connection that answers holds the advisory lock, which lasts as long as its backend. A new one becomes the session's
+    // own only once the store is taken back over it: over the connection of the session no commit sent before is in doubt, and
+    // a synchronous standby holds every receipt read.
     public async ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (connection.IsOpen)
+        if (Take(cancellationToken) is { } taken)
         {
             try
             {
-                return Holds(await ReadHeldAsync(connection, cancellationToken).ConfigureAwait(false));
+                var held = await ReadHeldAsync(taken, cancellationToken).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    return Holds(held);
+                }
             }
             catch (PostgresException error) when (error.InvariantSeverity == "ERROR")
             {
@@ -429,7 +403,12 @@ internal sealed partial class PostgreSqlSession(
             }
             catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
-                // The connection has ended; a new one follows.
+                // A new one follows.
+                taken.LetGo();
+            }
+            finally
+            {
+                GiveBack(taken, cancellationToken);
             }
         }
 
@@ -448,19 +427,18 @@ internal sealed partial class PostgreSqlSession(
         {
             if (await TakeBackAsync(fresh, cancellationToken).ConfigureAwait(false))
             {
-                await connection.DisposeAsync().ConfigureAwait(false);
-                connection = fresh;
                 return true;
             }
 
             // The next open finds the store free, as after a close.
             await fresh.UnlockAsync(cancellationToken).ConfigureAwait(false);
-            await fresh.DisposeAsync().ConfigureAwait(false);
+            fresh.LetGo();
             return false;
         }
         catch (Exception error)
         {
-            await fresh.DisposeAsync().ConfigureAwait(false);
+            // Also one that got the lock and was given up meanwhile. Its process is noted, so that the next question can end it.
+            fresh.LetGo();
             if (error is LatticeException)
             {
                 throw;
@@ -520,31 +498,31 @@ internal sealed partial class PostgreSqlSession(
         }
 
         // Only now does it count what the server holds.
-        if (!Holds(held))
-        {
-            return false;
-        }
-
-        Confirmed(held.Counters);
-        _processes.Clear();
-        _processes.Add(fresh.Process);
-        return true;
+        return GoOnOver(fresh, held, token);
     }
 
     // Whether the connection has the lock of the store now. Its process is noted before the question goes: the server can give
     // the lock while the answer is lost.
     private async ValueTask<bool> TryLockAsync(StoreConnection fresh, CancellationToken token)
     {
-        await using var acquire = new NpgsqlCommand(
+        var acquire = new NpgsqlCommand(
             $"SELECT pg_try_advisory_lock({LockNamespace}, to_regnamespace($1)::oid::integer)");
         acquire.Parameters.AddWithValue(schema);
-        _processes.Add(fresh.Process);
+        lock (_gate)
+        {
+            _processes.Add(fresh.Process);
+        }
+
         if (await fresh.ReadScalarAsync(acquire, token).ConfigureAwait(false) is true)
         {
             return true;
         }
 
-        _processes.Remove(fresh.Process);
+        lock (_gate)
+        {
+            _processes.Remove(fresh.Process);
+        }
+
         return false;
     }
 
@@ -559,15 +537,23 @@ internal sealed partial class PostgreSqlSession(
     // track_activities off none shows as idle, and the keepalives end it. True when there was one, ended or not.
     private async ValueTask<bool> EndOwnProcessesAsync(StoreConnection fresh, CancellationToken token)
     {
-        await using var end = new NpgsqlCommand("""
+        (int Id, DateTime? Started)[] own;
+        bool inDoubt;
+        lock (_gate)
+        {
+            own = [.. _processes];
+            inDoubt = _sent is not null;
+        }
+
+        var end = new NpgsqlCommand("""
             SELECT bool_or(CASE WHEN $3 AND a.state <> 'idle' AND a.wait_event IS DISTINCT FROM 'SyncRep' THEN true
                 ELSE pg_terminate_backend(a.pid) END)
             FROM pg_stat_activity a
             JOIN unnest($1::integer[], $2::timestamptz[]) AS own(id, started) ON a.pid = own.id AND a.backend_start = own.started
             """);
-        end.Parameters.AddWithValue(_processes.Select(process => process.Id).ToArray());
-        end.Parameters.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.TimestampTz, _processes.Select(process => process.Started).ToArray());
-        end.Parameters.AddWithValue(_sent is not null);
+        end.Parameters.AddWithValue(own.Select(process => process.Id).ToArray());
+        end.Parameters.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.TimestampTz, own.Select(process => process.Started).ToArray());
+        end.Parameters.AddWithValue(inDoubt);
         try
         {
             return await fresh.ReadScalarAsync(end, token).ConfigureAwait(false) is true;
@@ -585,7 +571,7 @@ internal sealed partial class PostgreSqlSession(
     // master has advanced the number since it was read.
     private async ValueTask<bool> CommitNothingAsync(StoreConnection fresh, long number, CancellationToken token)
     {
-        await using var nothing = new NpgsqlCommand($"""
+        var nothing = new NpgsqlCommand($"""
             UPDATE ONLY {schema}.control SET commits = commits
             WHERE (SELECT number FROM ONLY {schema}.leadership FOR SHARE) = $1 RETURNING commits
             """);
@@ -603,16 +589,22 @@ internal sealed partial class PostgreSqlSession(
 
     public async ValueTask CloseAsync(CancellationToken cancellationToken)
     {
+        // None when a call that was given up still has it, for which the close does not wait.
+        StoreConnection? leading;
+        lock (_gate)
+        {
+            leading = _connection;
+            _connection = null;
+        }
+
         try
         {
             // On a normal close confirm release before a replacement can try to open.
             cancellationToken.ThrowIfCancellationRequested();
-            if (!connection.IsOpen)
+            if (leading is { IsOpen: true })
             {
-                return;
+                await leading.UnlockAsync(cancellationToken).ConfigureAwait(false);
             }
-
-            await connection.UnlockAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -623,7 +615,11 @@ internal sealed partial class PostgreSqlSession(
         finally
         {
             await _closing.CancelAsync().ConfigureAwait(false);
-            await connection.DisposeAsync().ConfigureAwait(false);
+            if (leading is not null)
+            {
+                await leading.DisposeAsync().ConfigureAwait(false);
+            }
+
             await _extending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             await DropMaintenanceAsync().ConfigureAwait(false);
             _closing.Dispose();

@@ -36,11 +36,11 @@ internal sealed class StalledMaster : IAsyncDisposable
     public int Asked => Volatile.Read(ref _asked);
 
     // Without the check of its leadership, unless the test is about it.
-    public static async Task<StalledMaster> OpenAsync(bool checks = false, ControlledProvider? provider = null)
+    public static async Task<StalledMaster> OpenAsync(bool checks = false, ControlledProvider? provider = null, Action? beforeStoreCall = null)
     {
         var stalled = new StalledMaster(provider ?? new ControlledProvider());
         stalled._master = await DurableMaster.OpenAsync(stalled.Provider, stalled.Clock, stalled.Ids.Add, attempt: Attempt,
-            leadership: stalled.Clock, recovery: Recovery, interval: checks ? Interval : TimeSpan.FromDays(1));
+            leadership: stalled.Clock, recovery: Recovery, interval: checks ? Interval : TimeSpan.FromDays(1), beforeStoreCall: beforeStoreCall);
         await stalled.WaitsAsync();
         return stalled;
     }

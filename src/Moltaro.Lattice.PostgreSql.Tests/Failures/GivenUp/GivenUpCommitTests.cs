@@ -17,7 +17,7 @@ public sealed class GivenUpCommitTests(EncryptedServer encrypted)
     private const string TakenForLost = "The session took the store that holds its own commit for one it has lost.";
 
     // The answer is lost, and the driver waits for that to its cancel request, which the proxy holds.
-    [PostgreSqlTheory(Skip = StalledCalls.NotGivenUpYet)]
+    [PostgreSqlTheory]
     [InlineData(Small, false)]
     [InlineData(Small, true)]
     [InlineData(Large, false)]
@@ -60,7 +60,7 @@ public sealed class GivenUpCommitTests(EncryptedServer encrypted)
     }
 
     // The path of the connection goes silent in the middle of the commit. The server notices that its client is gone.
-    [PostgreSqlTheory(Skip = StalledCalls.NotGivenUpYet)]
+    [PostgreSqlTheory]
     [InlineData(Small, false)]
     [InlineData(Small, true)]
     [InlineData(Large, false)]
@@ -100,7 +100,7 @@ public sealed class GivenUpCommitTests(EncryptedServer encrypted)
 
     // The first commit is given up and returns while the outcome of a second one is unknown: what the session noted of the second
     // one stays, or the store that holds it would look like one that is not the session's.
-    [PostgreSqlFact(Skip = StalledCalls.NotGivenUpYet)]
+    [PostgreSqlFact]
     public async Task The_late_return_of_a_commit_given_up_does_not_take_back_that_a_later_one_is_in_doubt()
     {
         const string Store = "later_doubt";
