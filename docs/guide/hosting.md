@@ -73,6 +73,12 @@ driver's reason is in its `InnerException`. When the server's certificate comes 
 certificate authority the machine does not trust, name that authority's certificate with
 `Root Certificate=<file>`.
 
+One fault of encrypted connections is known: if the connection stalls while the master sends a
+large change, the call to the store may never end. Writes then no longer return, although the
+master can still report `Ready`, and closing it does not end either: end the process and start it
+again. Keep the encryption on all the same. Without it anyone on the way can read your data, and
+nothing proves that the server is yours.
+
 **One master per store.** Leadership is a lock held by the master's PostgreSQL session. If
 that session ends while the master lives, the master takes the lock again on a new session
 unless another master took the store meanwhile. Stop the old master before starting its
