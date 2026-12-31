@@ -63,7 +63,8 @@ public sealed class HangingCommitTests
         await stalled.GoesOnAsync(2, position: 2);
     }
 
-    // Each commit given up follows a confirmation of the store, so several can be out at once.
+    // Each commit given up follows a confirmation of the store, so several can be out at once. The questions between them are
+    // those of one window, whose first alone has no pause before it.
     [Fact]
     public async Task A_group_whose_commits_do_not_return_one_after_another_is_sent_again_until_one_does_and_is_published_once()
     {
@@ -76,10 +77,14 @@ public sealed class HangingCommitTests
         await second.BegunAsync();
         var third = stalled.HoldNextCommit(arrived: true);
         stalled.Move(Attempt);
+        await stalled.PausesAsync();
+        stalled.Move(Step);
         await third.BegunAsync();
         Assert.Equal(3, stalled.Provider.CallsOut);
 
         stalled.Move(Attempt);
+        await stalled.PausesAsync();
+        stalled.Move(Step);
         Assert.Equal(1UL, (await stalled.ResultAsync(write)).Position.Sequence);
         Assert.Equal(3, stalled.Provider.Commits.Count);
         first.Return();
@@ -95,15 +100,9 @@ public sealed class HangingCommitTests
     public async Task A_commit_that_ends_by_its_token_is_an_unknown_outcome_whatever_the_provider_says_then()
     {
         await using var stalled = await OpenAsync();
-        stalled.Provider.Committing = cancellationToken =>
-        {
-            stalled.Provider.Committing = null;
-            return Task.Delay(Timeout.Infinite, cancellationToken);
-        };
+        var call = stalled.HoldNextCommit(arrived: false, ignoresToken: false);
         var write = stalled.Insert(1);
-        await Eventually.HoldsAsync(() => stalled.Provider.CallsOut == 1, "The commit was not sent.");
-
-        stalled.Move(Attempt);
+        await stalled.GiveUpAsync(call);
         Assert.Equal(1UL, (await stalled.ResultAsync(write)).Position.Sequence);
         Assert.Equal(1, stalled.Provider.Confirmations);
         Assert.Equal([stalled.Ids[0]], stalled.Provider.Lookups);

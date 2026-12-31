@@ -4,6 +4,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Engine.Writes.Calls;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -12,8 +13,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.NotConfirming
 
 // A Durable master with a child, and a second child whose link breaks, on a store whose standby comes and goes as a seed
 // says. Only the driver moves the clocks, one step each time the master has armed a timer since the last one, so that a
-// step is at least one attempt of the master. The store is never away in silence for a whole window, which would end the
-// master.
+// step is at least one attempt of the master, which no step cuts short (PassAsync). The store is never away in silence for a
+// whole window, which would end the master.
 internal sealed class AbsenceRun : IAsyncDisposable
 {
     private const int Keys = 10;
@@ -65,7 +66,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
         _seed = seed;
         _chaos = new Random(seed);
 
-        // An attempt that ends while a told group keeps the store busy, or never; IDs that stay fresh, or expire.
+        // A wait for the store that ends while a told group keeps it busy, or never; IDs that stay fresh, or expire.
         _attempt = seed % 2 == 0 ? TimeSpan.FromSeconds(5) : TimeSpan.FromHours(1);
         _generationStep = seed % 4 < 2 ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(20);
         var (confirming, looking, committing) = (_store.Provider.Confirming!, _store.Provider.LookingUp!, _store.Provider.Committing!);
@@ -219,8 +220,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
         }
 
         await settled;
-        _store.Time.Advance(WriteCoordinator.GenerationDuration);
-        _store.Time.DeliverDueTimers();
+        await PassAsync(WriteCoordinator.GenerationDuration);
         for (var moved = TimeSpan.Zero; moved < StoreWithStandby.Recovery; moved += StoreWithStandby.Step)
         {
             await StepAsync(generations: false);
@@ -318,10 +318,20 @@ internal sealed class AbsenceRun : IAsyncDisposable
         _store.Leadership.DeliverDueTimers();
         if (generations)
         {
-            _store.Time.Advance(_generationStep);
-            _store.Time.DeliverDueTimers();
+            await PassAsync(_generationStep);
         }
     }
+
+    // The clock of the attempts, by more than one of them. The store answers every call at once, so the clock waits until none
+    // is out, also none that still waits for its thread: given up for that, a window of them would pass as one of silence.
+    private async Task PassAsync(TimeSpan time)
+    {
+        await Eventually.HoldsAsync(() => _store.Time.TryAdvance(time, IsCall), () => $"A call to the store did not end. {Describe()}");
+        _store.Time.DeliverDueTimers();
+    }
+
+    // Whether the timer is that of the attempt of a call: the call is its state.
+    private static bool IsCall(object? state) => state is CommitCall or LeadershipCall or LookupCall or RemovalCall;
 
     private void Change()
     {

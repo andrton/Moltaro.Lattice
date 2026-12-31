@@ -120,6 +120,31 @@ internal sealed class ControlledTime : TimeProvider
         }
     }
 
+    // Whether a wait is armed for no longer than the time given: tells a pause from the attempts and the windows around it.
+    public bool HasWaitUpTo(TimeSpan longest)
+    {
+        lock (_gate)
+        {
+            return _timers.Any(timer => timer.Armed && timer.ArmedFor <= longest);
+        }
+    }
+
+    // Moves the clock, unless a timer is armed whose state the condition holds for: that wait has to end by itself. No such
+    // timer can be armed between the look and the move.
+    public bool TryAdvance(TimeSpan elapsed, Func<object?, bool> unlessArmedFor)
+    {
+        lock (_gate)
+        {
+            if (_timers.Any(timer => timer.Armed && unlessArmedFor(timer.State)))
+            {
+                return false;
+            }
+
+            Advance(elapsed);
+            return true;
+        }
+    }
+
     // How the clock stands. The timers that have ended count too: a test that fails closes its instances first.
     public string Describe()
     {
@@ -191,6 +216,8 @@ internal sealed class ControlledTime : TimeProvider
         public long DueAt => _dueAt;
 
         public TimeSpan ArmedFor { get; private set; }
+
+        public object? State => state;
 
         public void Notification() => Deliver(queued: true);
 

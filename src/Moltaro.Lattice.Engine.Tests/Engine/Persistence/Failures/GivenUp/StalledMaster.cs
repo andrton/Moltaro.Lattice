@@ -19,8 +19,6 @@ internal sealed class StalledMaster : IAsyncDisposable
     private readonly List<StuckCall> _calls = [];
     private EngineDatabase? _master;
     private int _asked;
-    private int _failed;
-    private int _armsAtFailure;
 
     private StalledMaster(ControlledProvider provider) => Provider = provider;
 
@@ -76,9 +74,9 @@ internal sealed class StalledMaster : IAsyncDisposable
 
     // The next commit of writes does not return. Arrived: the store has it, and only the answer is missing. The commits that
     // the master makes for itself go through, and so does each later one.
-    public StuckCall HoldNextCommit(bool arrived, BlockedThreadEnum blocks = BlockedThreadEnum.None)
+    public StuckCall HoldNextCommit(bool arrived, BlockedThreadEnum blocks = BlockedThreadEnum.None, bool ignoresToken = true)
     {
-        var call = Stuck(arrived ? "a commit whose answer does not come" : "a commit that does not arrive", blocks: blocks);
+        var call = Stuck(arrived ? "a commit whose answer does not come" : "a commit that does not arrive", ignoresToken, blocks);
         if (arrived)
         {
             Provider.Answering = HoldAsync;
@@ -173,11 +171,11 @@ internal sealed class StalledMaster : IAsyncDisposable
         Eventually.HoldsAsync(() => Asked > count || Master.State != LatticeDatabaseStateEnum.Ready,
             () => $"The master did not ask its store {when}. {Describe()}");
 
-    // Until the last question has failed and the master pauses before the next, so that the clock can go on. For a store that
-    // answers or fails at once.
+    // Until the master pauses before its next question, so that the clock can go on. The pause itself is looked for, and not
+    // that something was armed since the last failure: the pause may be over by then and the next question on its way to its
+    // thread, and a clock that goes on by an attempt gives it up. No other wait of the master is as short as a pause.
     public Task PausesAsync() =>
-        Eventually.HoldsAsync(() => Volatile.Read(ref _failed) == Asked && Asked != 0 && Clock.ArmCount > Volatile.Read(ref _armsAtFailure),
-            () => $"The master did not pause before its next question. {Describe()}");
+        Eventually.HoldsAsync(() => Clock.HasWaitUpTo(Step), () => $"The master did not pause before its next question. {Describe()}");
 
     // Moves the clock and shows that the window is still open then: inside it, and only there, the master asks again.
     public async Task MoveInsideWindowAsync(TimeSpan time)
@@ -281,12 +279,7 @@ internal sealed class StalledMaster : IAsyncDisposable
     private string Describe() =>
         $"It is {Master.State}, was asked {Asked} times and {Provider.CallsOut} calls to the store are out. The clock: {Clock.Describe()}.";
 
-    private LatticeException Failed(bool answers)
-    {
-        Volatile.Write(ref _armsAtFailure, Clock.ArmCount);
-        Interlocked.Increment(ref _failed);
-        return answers
-            ? new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The store did not confirm.")
-            : new LatticeException(LatticeErrorEnum.Unavailable, "The store cannot be reached.");
-    }
+    private static LatticeException Failed(bool answers) => answers
+        ? new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The store did not confirm.")
+        : new LatticeException(LatticeErrorEnum.Unavailable, "The store cannot be reached.");
 }
