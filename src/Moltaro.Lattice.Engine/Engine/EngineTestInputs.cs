@@ -159,8 +159,9 @@ internal sealed class EngineTestInputs
     // withhold completion after the peer already received the bytes.
     public Func<Socket, ReadOnlyMemory<byte>, CancellationToken, ValueTask<int>>? ChildSocketSend { get; init; }
 
-    // Outside all locks, in place of every socket receive of the connections of a master, or of a child to its master,
-    // from the Hello on. A test can let one wait without the socket and end it as the system can.
+    // Outside all locks, in place of each receive that a connection of a master, or of a child to its master, waits for, from
+    // the Hello on. Not in place of the one that looks whether the peer has ended, which never waits (PeerHasEnded).
+    // A test can let one wait without the socket and end it as the system can.
     public Func<Socket, Memory<byte>, CancellationToken, ValueTask<int>>? SocketReceive { get; init; }
 
     // After validation and before deciding on a reply or Closed (id zero),
