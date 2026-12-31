@@ -42,8 +42,8 @@ internal struct IndexKeys
     [UnscopedRef]
     public readonly ref readonly IndexKey Key => ref _key;
 
-    // What the values given, equal ones too, count against the memory limit of a read; 0 for one key.
-    public readonly long Bytes => _values is null ? 0 : ArrayHeadBytes + ((long)ValueBytes * _values.Length);
+    // What the values given, equal ones too, count against the memory limit of a read; 0 for one key and for none.
+    public readonly long Bytes => _values is null or [] ? 0 : ArrayHeadBytes + ((long)ValueBytes * _values.Length);
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md).
     public readonly Array? Values => _values;

@@ -93,7 +93,7 @@ public sealed class SetsOverNodesTests
         IEnumerator<ReloadSchema.Entry>[] begun =
         [
             byLogin.Find(logins).GetEnumerator(), byLogin.Find(logins).GetEnumerator(), byLogin.Find(IndexKey.In<string>([])).GetEnumerator(),
-            entries.Index("ByArea").Find(IndexKey.In([ReloadSchema.Area]).Range(IndexBound.Inclusive(0L), null)).GetEnumerator(),
+            entries.Index("ByArea").Find(IndexKey.In([ReloadSchema.Area, "none"]).Range(IndexBound.Inclusive(0L), null)).GetEnumerator(),
         ];
 
         Assert.True(begun[0].MoveNext());

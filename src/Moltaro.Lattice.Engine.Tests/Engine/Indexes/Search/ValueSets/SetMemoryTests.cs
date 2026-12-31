@@ -114,6 +114,13 @@ public sealed class SetMemoryTests
         }
     }
 
+    [Fact]
+    public async Task Set_without_a_value_needs_no_memory()
+    {
+        Assert.Equal(0, await LazyAsync(Twelve, 1, refused: false, byNumber => byNumber.Find(IndexKey.In<long>([]))));
+        Assert.Equal(0, await LazyAsync(Twelve, 1, refused: false, byNumber => byNumber.Find(IndexKey.Equal(5L), byNumber.Condition(IndexKey.In<long>([])))));
+    }
+
     // The entities a lazy search returned, by the set or as given, and that it was refused then for good, or ended.
     private static async Task<int> LazyAsync(long[] numbers, long limit, bool refused,
         Func<ILatticeIndex<IndexSchema.Counted>, IEnumerable<IndexSchema.Counted>>? find = null)
