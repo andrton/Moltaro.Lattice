@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access.Values;
+using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage.Ordered;
 using Moltaro.Lattice.Storage.Values;
 
@@ -25,6 +26,12 @@ internal sealed class ValueOrder : IComparer<IndexValue>
     public static int SortDistinct(IndexLayout layout, int field, IndexValue[] values)
     {
         var order = new ValueOrder(layout, field);
+
+        if (order.IsAscending(values))
+        {
+            return values.Length;
+        }
+
         Array.Sort(values, order);
 
         var distinct = 0;
@@ -45,6 +52,12 @@ internal sealed class ValueOrder : IComparer<IndexValue>
         if (left.IsNull || right.IsNull)
         {
             return IndexOrder.NullOrder(left.IsNull, right.IsNull);
+        }
+
+        // The values are bound to one field, so both are of its type.
+        if (FieldTypes.IsInteger(left.Type))
+        {
+            return left.Integer.CompareTo(right.Integer);
         }
 
         Span<byte> leftBytes = stackalloc byte[EntryPart.WidestFixed];
@@ -68,5 +81,19 @@ internal sealed class ValueOrder : IComparer<IndexValue>
         }
 
         return 0;
+    }
+
+    // Whether each value comes after the one before it, so that no two of them are equal either.
+    private bool IsAscending(IndexValue[] values)
+    {
+        for (var place = 1; place < values.Length; place++)
+        {
+            if (Compare(values[place - 1], values[place]) >= 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
