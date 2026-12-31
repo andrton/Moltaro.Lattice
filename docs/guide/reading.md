@@ -123,6 +123,39 @@ Console.WriteLine($"{page.Items.Count} settings, more follow: {page.HasMore}");
 
 See the [index sample](../../src/Moltaro.Lattice.Samples/Indexes/IndexSample.cs).
 
+### One entity by a unique value
+
+Someone signs in, and all you have is the login. If the accounts have an index `ByLogin` that is
+declared [unique](schema.md#unique-indexes), a login belongs to one account at most, so read that
+account as you would by its primary key:
+
+```csharp
+var byLogin = database.Set("Account").Index("ByLogin");
+var account = byLogin.Get(IndexKey.Equal("ada"));
+
+if (account is null)
+{
+    Console.WriteLine("Nobody has this login.");
+}
+```
+
+- `TryGet` also returns the entity's revision, and `TryView` [reads it in place](#reading-in-place).
+- Give a value to every field of the index. With a field left out, a null, several values or a
+  range, more than one entity could match, and the call throws `ArgumentException`.
+- The account is found also while a batch gives its login to another account: you get the one or
+  the other. "Nobody" means that at some moment during the call nobody had the login.
+
+Take `Find` when several entities can match:
+
+- the index is not unique, for example one on a mail address that several people may share;
+- you know only the first fields of the index, for example the tenant without the login;
+- you look for the entities that have no value.
+
+Do not read one login with `Find` and `Single`: a search can miss an account whose login a batch
+moves while it runs.
+
+See the [unique index sample](../../src/Moltaro.Lattice.Samples/Indexes/UniqueIndexSample.cs).
+
 ### Any of several values
 
 A user ticks two statuses in a filter and expects the orders that have either. With an index
@@ -171,7 +204,7 @@ User? read = child.Set<User>().Get(ada.Id);
 ```
 
 - No read takes a position. Once the wait has succeeded, the reads that follow on that node,
-  `Get`, `TryGet`, `TryView`, `Enumerate` and an index's `Find`, see that position or a
+  `Get`, `TryGet`, `TryView`, `Enumerate` and those of an index, see that position or a
   later one.
 - The wait fails with `SynchronizationTimeout` rather than let you read older data as
   current. It is bounded by the timeout you pass, otherwise by the database's

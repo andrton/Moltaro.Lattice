@@ -11,6 +11,8 @@ day); the milestone contract states its rules under
 `Engine/Indexes/IndexWalk.cs` with `Engine/Entities/IndexSearch.cs` and
 `EntityTable.TrySearch` the search: by the full key, by the leading fields and a range on
 the next, by a set of values on one field, in the index order or its reverse, and in pages.
+`Engine/Indexes/OwnerWalk.cs` with `EntityTable.TryTakeOwner` reads the one entity that has a
+value of a unique index.
 The [README](../../README.md) says what works.
 
 [Index access](../decisions/index-access.md) · [Index lifecycle](../decisions/index-lifecycle.md) · [How reads are protected](epoch-protection.md) · [How a write is executed](write-path.md)
@@ -245,8 +247,10 @@ boundary.
   some moment of its descent.
 
 There is no state a reader can see half written, so it checks no version and never
-retries. The reads of the root entries that a search makes afterwards follow the stamp of
-the root entry, as a read by key does.
+retries. What looks again is the read of one value of a unique index, and for the value,
+not for a node ("The read by the full key of a unique index", below). The reads of the
+root entries that a search makes afterwards follow the stamp of the root entry, as a
+read by key does.
 
 ## Writes
 
@@ -800,6 +804,73 @@ descent to one entity of the run is as long as to any other, and a write of one 
 copies one leaf of the run. A search returns the run one entity a step, each step one
 descent and at most one more at a fence. What a hot key costs is the key repeated in
 every entry and in every separator inside the run: there are no posting lists.
+
+## The read by the full key of a unique index
+
+`Get`, `TryGet` and `TryView` of an index read the one entity that has a value, as a read by
+primary key reads it (`EntityTable.TryRead`, `TryView`): under the same protection, with the
+same answer to a close, a fault and a reload, under no read limit, and with no object but
+the entity returned; a view allocates none. A key that several entities could match is
+refused: one of fewer fields, with a null, a set or a range. Only the way to the root is
+another one (`EntityTable.TryTakeOwner`, `Engine/Indexes/OwnerWalk.cs`).
+
+**Why one look is not enough.** The entries of a publication are not one step: all its new
+entries enter the trees, then the roots are stored, then the position, and the old entries
+leave after it ("Writes", above). A reader meets an entry at one moment and takes the root
+behind it at a later one. Between the two a batch can give the value to another entity. The
+reader then finds that the old owner has lost the value, and has not met the entry of the
+new one. It would say "absent" of a value that had an owner all the time.
+
+**The look.** The read enters the protection once and looks, again if it must, until a look
+answers:
+
+1. It reads the position P of the node, descends to the first entry of the key and walks its
+   entries: to the end of the leaf, and by one more descent at the fence when the fence is of
+   the key.
+2. It takes the root of each entry by its stamp, as every read does. A root that is live and
+   has the key is the owner, and the read has found it.
+3. No owner met is **absent** only if (a) the stamp of every root taken is at or below P, and
+   (b) the walk read one leaf, or the position is still P after its last descent. Otherwise
+   the look says nothing, and the next one begins again at 1.
+
+**Why (a) is enough in one leaf.** A leaf is the state of its range at one moment of the
+descent, which came after P was read. An entity that had the value at that moment had its
+entry in the leaf: the entry is there before the position that gives the value and stays
+until after the position that takes it away. So the look took its root. If the root no longer
+had the value, a later publication changed it, and its stamp is above P. When every stamp is
+at or below P, no entity had the value at that moment.
+
+**Why two leaves need (b).** A walk begins below every entry of the key, and a separator is a
+copy of an entry. So where a leaf began with an entry of the key when it was split off, the
+walk begins in the leaf before it and reads the two at two moments. A whole publication can
+fall between them: it puts the entry of the new owner into the leaf already read, and takes
+the entry of the old one out of the leaf not read yet. The walk meets no entry, and (a) holds
+of nothing. An old entry leaves only after the position, so when the position is still P after
+the last descent, the entry of the owner at P was in the tree the whole time, the walk met it,
+and (a) decides as in one leaf.
+
+**A deleted entity** needs no rule of its own. Its root entry keeps the stamp of the delete,
+and is given to no other entity until every read that was inside has left. So a stale entry
+gives the look that stamp: above P it looks again; at or below P the value was free, or had
+its next owner, before the look began. This is why a look and its takes stand in one period
+of the protection.
+
+**It ends.** A take waits until the position has reached the stamp it returns, so the next
+look begins at a P no stamp seen is above. After that only another publication that moves the
+same value asks for a further look. In one leaf writes of other values never do, so a value
+nobody has costs one descent under any load. A walk that reads two leaves without meeting an
+owner looks again after any publication whose position falls between its two descents, which
+follow one another at once.
+
+A child and a recovery publish by the same methods in the same order, so the rule is the same
+on every node. `OwnerThatMovesDuringAReadTests` puts a batch at each of these places. `Find`
+promises less: it is no snapshot, and may miss an entity whose value moves while it runs.
+
+The key is written into its scratch once, before the protection, for all looks and for the
+next load of a child. It allocates nothing, with one exception: a key of more than four
+values keeps them from the fourth on in an array, and one of those given in another type than
+its field's, as an `int` for an `Int64`, brings a new array. In ordinary use a read is one
+descent, or two where the walk crosses to the next leaf, and one root.
 
 ## How a range is walked
 

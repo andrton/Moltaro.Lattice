@@ -200,5 +200,7 @@ disclose the current owner's key.
 - Of concurrent writes of one value, at most one succeeds.
 - A batch is checked on the state it leaves, so it may exchange two values, or delete an
   entity and give its value to another.
+- `Get` on the index reads the entity that has a value
+  ([reading](reading.md#one-entity-by-a-unique-value)).
 
 See the [unique index sample](../../src/Moltaro.Lattice.Samples/Indexes/UniqueIndexSample.cs).

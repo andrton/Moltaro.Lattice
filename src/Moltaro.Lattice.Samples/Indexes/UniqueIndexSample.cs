@@ -108,12 +108,14 @@ internal static class UniqueIndexSample
         await InsertOrReportAsync(accounts, Account(accounts, 3, "acme", login: null));
         await InsertOrReportAsync(accounts, Account(accounts, 4, "acme", login: null));
 
-        // The full key finds the one owner; the tenant alone finds all its accounts, those
-        // without a login last and among themselves in no specified order.
+        // A value for every field belongs to one account at most, so Get reads it as by a primary
+        // key: the account, or null when nobody has the login.
         var byTenantAndLogin = accounts.Index("ByTenantAndLogin");
-        var owner = byTenantAndLogin.Find(IndexKey.Equal("acme", "ada")).Single();
-        Console.WriteLine($"Login ada of acme: account {owner["Id"]}");
+        var owner = byTenantAndLogin.Get(IndexKey.Equal("acme", "ada"));
+        Console.WriteLine($"Login ada of acme: account {owner?["Id"]}");
 
+        // The tenant alone can match several, so Find returns all its accounts, those without a
+        // login last and among themselves in no specified order.
         var ofAcme = byTenantAndLogin.Find(IndexKey.Equal("acme")).Select(account => account["Id"]);
         Console.WriteLine($"Accounts of acme: {string.Join(", ", ofAcme)}");
     }
