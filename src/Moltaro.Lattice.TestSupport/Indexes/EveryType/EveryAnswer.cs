@@ -3,32 +3,35 @@ using Xunit;
 
 namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 
-// Holds the answers of a node to one search of the model against a plain filter over the rows, in every form of Find, and a
-// set against the searches by each of its values, one after the other. Rows of equal values must come in one order
-// in all of them: the contract states none, but the entries have one (docs/design/ordered-index.md, "Entries and their
-// order" and "A set of values").
+// Holds the answers of a node to one search of the model, with the conditions given or none, against a plain filter over the
+// rows, in every form of Find, and a set against the searches by each of its values, one after the other. Rows of equal
+// values must come in one order in all of them: the contract states none, but the entries have one
+// (docs/design/ordered-index.md, "Entries and their order" and "A set of values").
 internal static class EveryAnswer
 {
     // How many different values of the set have matches.
-    public static int Expect<TKey>(ILatticeDatabase node, string where, IReadOnlyList<EveryRow> known, EverySearch search, Random random)
+    public static int Expect<TKey>(ILatticeDatabase node, string where, IReadOnlyList<EveryRow> known, EverySearch search, Random random,
+        params IReadOnlyList<EverySearch> conditions)
         where TKey : notnull
     {
         var byClass = node.Set<EveryEntity<TKey>>().Index(search.Index.Name);
         var byName = node.Set("Every").Index(search.Index.Name);
+        LatticeIndexCondition<EveryEntity<TKey>>[] others = [.. conditions.Select(other => node.Set<EveryEntity<TKey>>().Index(other.Index.Name).Condition(other.Key(random)))];
+        LatticeIndexCondition<LatticeRecord>[] othersByName = [.. conditions.Select(other => node.Set("Every").Index(other.Index.Name).Condition(other.Key(random)))];
         var rows = known.ToDictionary(row => row.Id);
-        var expected = known.Where(search.Matches).Select(row => row.Id).ToHashSet();
-        var what = $"{where}: {search}";
+        var expected = known.Where(row => search.Matches(row) && conditions.All(other => other.Matches(row))).Select(row => row.Id).ToHashSet();
+        var what = $"{where}: {search}{string.Concat(conditions.Select(other => $" and {other}"))}";
 
-        List<object> found = [.. byClass.Find(search.Key(random)).Select(entity => (object)entity.Id)];
+        List<object> found = [.. Find(byClass, search.Key(random), others).Select(entity => (object)entity.Id)];
 
         ExpectMatches(what, search, rows, expected, found);
-        ExpectSame($"{what} by name", found, byName.Find(search.Key(random)).Select(record => record["Id"]!));
+        ExpectSame($"{what} by name", found, Find(byName, search.Key(random), othersByName).Select(record => record["Id"]!));
 
         var values = 0;
 
         if (search.Set is not null)
         {
-            var singles = search.Distinct().Select(value => byClass.Find(search.For(value).Key(random)).Select(entity => (object)entity.Id).ToList()).ToList();
+            var singles = search.Distinct().Select(value => Find(byClass, search.For(value).Key(random), others).Select(entity => (object)entity.Id).ToList()).ToList();
 
             values = singles.Count(single => single.Count > 0);
             ExpectSame($"{what} against the searches by each value", singles.SelectMany(single => single), found);
@@ -44,8 +47,8 @@ internal static class EveryAnswer
                 var page = all.Skip(offset).Take(limit ?? all.Count).ToList();
                 var hasMore = limit is { } most && offset + most < all.Count;
                 var form = $"{what}{(reverse ? " in reverse" : "")}, Offset {offset}, Limit {limit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none"}";
-                var ofClass = byClass.Find(search.Key(random), options);
-                var ofName = byName.Find(search.Key(random), options);
+                var ofClass = Find(byClass, search.Key(random), options, others);
+                var ofName = Find(byName, search.Key(random), options, othersByName);
 
                 ExpectSame(form, page, ofClass.Items.Select(entity => (object)entity.Id));
                 ExpectSame($"{form} by name", page, ofName.Items.Select(record => record["Id"]!));
@@ -55,6 +58,13 @@ internal static class EveryAnswer
 
         return values;
     }
+
+    // Without conditions by the forms that take none.
+    private static IEnumerable<TEntity> Find<TEntity>(ILatticeIndex<TEntity> index, IndexKey key, LatticeIndexCondition<TEntity>[] conditions)
+        where TEntity : class => conditions.Length == 0 ? index.Find(key) : index.Find(key, conditions);
+
+    private static LatticeFindResult<TEntity> Find<TEntity>(ILatticeIndex<TEntity> index, IndexKey key, LatticeFindOptions options, LatticeIndexCondition<TEntity>[] conditions)
+        where TEntity : class => conditions.Length == 0 ? index.Find(key, options) : index.Find(key, options, conditions);
 
     // The whole answer, its ends, and the borders of two values with one place before and after them.
     private static IEnumerable<(int Offset, int? Limit)> Pages(Random random, EverySearch search, Dictionary<object, EveryRow> rows, List<object> all)
@@ -71,6 +81,7 @@ internal static class EveryAnswer
         yield return (0, all.Count);
         yield return (all.Count - 1, 1);
         yield return (all.Count, 1);
+        yield return (all.Count / 2, 1);
 
         if (search.Set is null)
         {

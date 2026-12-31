@@ -9,8 +9,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 
 // A lazy search lets go of what it remembers, a search by a set of its bound values too, once it is over: at its end, on
 // Dispose, or at a step refused for good (docs/design/ordered-index.md, "How a range is walked" and "A set of values"). An
-// application that keeps the finished search then keeps its object and the key it was given, with the values of a set,
-// which a second enumeration needs. The test holds the search and weak references to what it remembered.
+// application that keeps the finished search then keeps its object and the key and the conditions it was given, with the values
+// of their sets, which a second enumeration needs. The test holds the search and weak references to what it remembered.
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class LazySearchLetGoTests
 {
@@ -25,24 +25,30 @@ public sealed class LazySearchLetGoTests
     // What the values of the set count, 32 bytes each and the head of their array (LatticeDatabaseOptions.ReadMemoryLimit).
     private const long SetBytes = 24 + (2 * 32);
 
-    public static TheoryData<string, bool> Ends => new MatrixTheoryData<string, bool>(
+    public static TheoryData<string, string> Ends => new MatrixTheoryData<string, string>(
         ["walked to its end", "disposed before its end", "failed with ReadTime", "failed with ReadMemory", "failed after the close", "failed after a fault"],
-        [false, true]);
+        ["a value", "a set", "a value and conditions"]);
 
     [Theory]
     [MemberData(nameof(Ends))]
-    public async Task Lazy_search_lets_go_of_what_it_remembered_once_it_is_over(string end, bool bySet)
+    public async Task Lazy_search_lets_go_of_what_it_remembered_once_it_is_over(string end, string by)
     {
         await using var database = await OpenWithRowsAsync(
             end == "failed with ReadTime" ? ReadTimes.Limit : null,
-            end == "failed with ReadMemory" ? MemoryLimit + (bySet ? SetBytes : 0) : null);
-        var matches = database.Set<IndexSchema.Counted>().Index("ByNumber").Find(bySet ? IndexKey.In<long>(Set) : IndexKey.Equal(7L));
+            end == "failed with ReadMemory" ? MemoryLimit + (by == "a value" ? 0 : SetBytes) : null);
+        var byNumber = database.Set<IndexSchema.Counted>().Index("ByNumber");
+        var matches = by switch
+        {
+            "a value" => byNumber.Find(IndexKey.Equal(7L)),
+            "a set" => byNumber.Find(IndexKey.In<long>(Set)),
+            _ => byNumber.Find(IndexKey.Equal(7L), byNumber.Condition(IndexKey.In<long>(Set)), byNumber.Condition(IndexKey.All)),
+        };
         using var walk = matches.GetEnumerator();
 
         Assert.True(walk.MoveNext());
         Assert.True(walk.MoveNext());
 
-        var remembered = RememberedBy(walk);
+        var remembered = RememberedBy(walk, by);
 
         switch (end)
         {
@@ -94,13 +100,15 @@ public sealed class LazySearchLetGoTests
     }
 
     // In a frame of its own, so that nothing of the test's frame references it: what the search remembers, and the values
-    // of a set.
+    // of the set of its key.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference[] RememberedBy(IEnumerator<IndexSchema.Counted> walk)
+    private static WeakReference[] RememberedBy(IEnumerator<IndexSchema.Counted> walk, string by)
     {
         if (walk is MatchesByValues<ClassCopy<IndexSchema.Counted>, IndexSchema.Counted> byValues)
         {
-            return [new WeakReference(Assert.IsType<WalkProgress>(byValues.Held.Progress)), new WeakReference(Assert.IsType<Array>(byValues.Held.Values, exactMatch: false))];
+            var progress = new WeakReference(Assert.IsType<WalkProgress>(byValues.Held.Progress));
+
+            return by == "a set" ? [progress, new WeakReference(Assert.IsType<Array>(byValues.Held.Values, exactMatch: false))] : [progress];
         }
 
         var search = Assert.IsType<IndexMatches<ClassCopy<IndexSchema.Counted>, IndexSchema.Counted>>(walk);

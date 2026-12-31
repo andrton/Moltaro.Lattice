@@ -18,7 +18,7 @@ internal sealed class MoverModel(EngineDatabase database, Random random)
 
     public int Writes { get; private set; }
 
-    // The search under way, and the entities that matched when it began and have kept the values of its index since.
+    // The search under way, and the entities that matched when it began and since, and have kept the values of its index.
     public (MoverSearch Search, HashSet<long> Kept)? Watched { get; private set; }
 
     public HashSet<long> Watch(MoverSearch search)
@@ -108,6 +108,37 @@ internal sealed class MoverModel(EngineDatabase database, Random random)
         return new MoverSearch(index, parts, values, set, ranged ? (random.Next(0, 2), random.Next(1, 4)) : null);
     }
 
+    // The same, by one value of each part or by the whole index now and then, with one or two conditions that many entities
+    // match, so that many match them all.
+    public MoverSearch NextWithConditions()
+    {
+        var search = NextSearch();
+
+        search = random.Next(4) switch
+        {
+            0 => new MoverSearch(search.Index, search.Parts, [], null, null),
+            1 => new MoverSearch(search.Index, search.Parts, [.. search.Values.Select(values => new[] { values[0] })], null, search.Numbers),
+            _ => search,
+        };
+
+        return search with { Conditions = [.. Enumerable.Range(0, random.Next(1, 3)).Select(_ => NextCondition())] };
+    }
+
+    private MoverSearch NextCondition()
+    {
+        MoverPartEnum[] three = [MoverPartEnum.Group, MoverPartEnum.Tag, MoverPartEnum.Number];
+
+        return random.Next(6) switch
+        {
+            0 => new("ByGroup", three[..1], [[.. Set(MoverPartEnum.Group), .. Set(MoverPartEnum.Group)]], 0, null),
+            1 => new("ByTagSlot", [MoverPartEnum.Tag, MoverPartEnum.Slot], [Set(MoverPartEnum.Tag)], 0, null),
+            2 => new("BySlot", [MoverPartEnum.Slot], [[null]], null, null),
+            3 => new("BySlot", [MoverPartEnum.Slot], [], null, null),
+            4 => new("ByWide", three, [[Group()]], null, null),
+            _ => new("ByGroupTagNumber", three, [[.. Set(MoverPartEnum.Group), .. Set(MoverPartEnum.Group)], [Value(MoverPartEnum.Tag)]], 0, (random.Next(0, 2), 3)),
+        };
+    }
+
     private object?[] Set(MoverPartEnum part) => [.. Enumerable.Range(0, random.Next(1, part == MoverPartEnum.Slot ? 9 : 5)).Select(_ => Value(part))];
 
     private object? Value(MoverPartEnum part) => part switch
@@ -183,7 +214,7 @@ internal sealed class MoverModel(EngineDatabase database, Random random)
         _states[after.Id] = after;
         Writes++;
 
-        if (Watched is { } watched && (before is null || watched.Search.Compare(before, after) != 0))
+        if (Watched is { } watched && (before is null || watched.Search.Compare(before, after) != 0 || !watched.Search.Matches(after)))
         {
             watched.Kept.Remove(after.Id);
         }

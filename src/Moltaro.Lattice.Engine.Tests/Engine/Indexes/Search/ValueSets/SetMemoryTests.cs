@@ -2,9 +2,9 @@ using Moltaro.Lattice.Access;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets;
 
-// What a search by a set counts against ReadMemoryLimit at its boundary: the limit it needs lets it through and one byte
-// less refuses it, wherever in the set the refusal falls, and every step after that is refused the same way
-// (LatticeDatabaseOptions.ReadMemoryLimit).
+// What the values of a set count against ReadMemoryLimit at its boundary, in the key of a search and in its conditions: the
+// limit the search needs lets it through and one byte less refuses it, wherever in the set the refusal falls, and every step
+// after that is refused the same way (LatticeDatabaseOptions.ReadMemoryLimit).
 public sealed class SetMemoryTests
 {
     // The array of the values and each of them, equal ones and those without a match as well.
@@ -32,6 +32,39 @@ public sealed class SetMemoryTests
         Assert.Equal(13, await LazyAsync(thirteen, SetBytes + AnswerMemoryTests.KeysBytes + MoreKeys, refused: false));
     }
 
+    // Two sets of conditions and that of the key, or none in the key. A condition without a set counts nothing, and neither does
+    // an entity that a condition rejects.
+    [Fact]
+    public async Task Search_with_conditions_needs_the_values_of_every_set_and_what_it_returned_and_nothing_for_what_they_reject()
+    {
+        const long sets = SetBytes + 24 + (2 * 32);
+
+        Assert.Equal(6, await LazyAsync(Twelve, sets + AnswerMemoryTests.KeysBytes, refused: false, FindFives));
+        Assert.Equal(0, await LazyAsync(Twelve, sets + AnswerMemoryTests.KeysBytes - 1, refused: true, FindFives));
+        Assert.Equal(6, await LazyAsync(Twelve, SetBytes + sets + AnswerMemoryTests.KeysBytes, refused: false, FindFivesBySet));
+        Assert.Equal(0, await LazyAsync(Twelve, SetBytes + sets + AnswerMemoryTests.KeysBytes - 1, refused: true, FindFivesBySet));
+
+        // More than a round of a step, all rejected.
+        long[] sevens = [.. Enumerable.Repeat(7L, 300)];
+
+        Assert.Equal(0, await LazyAsync(sevens, sets, refused: false, byNumber => byNumber.Find(IndexKey.Equal(7L), Conditions(byNumber))));
+        Assert.Equal(0, await LazyAsync(sevens, sets - 1, refused: true, byNumber => byNumber.Find(IndexKey.Equal(7L), Conditions(byNumber))));
+
+        // The six fives of the twelve in a list of 8.
+        const long answer = sets + AnswerMemoryTests.KeysBytes + (8 * 8) + (6 * (long)IndexSchema.CountedFixedSize);
+
+        Assert.Equal(6, await PageAsync(answer, byNumber => byNumber.Find(IndexKey.Equal(5L), new LatticeFindOptions(), Conditions(byNumber))));
+        Assert.Null(await PageAsync(answer - 1, byNumber => byNumber.Find(IndexKey.Equal(5L), new LatticeFindOptions(), Conditions(byNumber))));
+
+        static IEnumerable<IndexSchema.Counted> FindFives(ILatticeIndex<IndexSchema.Counted> byNumber) => byNumber.Find(IndexKey.Equal(5L), Conditions(byNumber));
+
+        static IEnumerable<IndexSchema.Counted> FindFivesBySet(ILatticeIndex<IndexSchema.Counted> byNumber) =>
+            byNumber.Find(Key, [.. Conditions(byNumber), byNumber.Condition(IndexKey.Equal(5L))]);
+
+        static LatticeIndexCondition<IndexSchema.Counted>[] Conditions(ILatticeIndex<IndexSchema.Counted> byNumber) =>
+            [byNumber.Condition(Key), byNumber.Condition(IndexKey.All), byNumber.Condition(IndexKey.In<long>([9, 5]))];
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -40,14 +73,14 @@ public sealed class SetMemoryTests
         // A list of 16 references for the twelve.
         const long answer = SetBytes + AnswerMemoryTests.KeysBytes + (16 * 8) + (12 * (long)IndexSchema.CountedFixedSize);
 
-        Assert.Equal(12, await PageAsync(answer, new LatticeFindOptions { Reverse = reverse }));
-        Assert.Null(await PageAsync(answer - 1, new LatticeFindOptions { Reverse = reverse }));
+        Assert.Equal(12, await PageAsync(answer, byNumber => byNumber.Find(Key, new LatticeFindOptions { Reverse = reverse })));
+        Assert.Null(await PageAsync(answer - 1, byNumber => byNumber.Find(Key, new LatticeFindOptions { Reverse = reverse })));
 
         // Seven of them with a list of 8, and the look for more over the border of a value needs nothing.
         const long seven = SetBytes + AnswerMemoryTests.KeysBytes + (8 * 8) + (7 * (long)IndexSchema.CountedFixedSize);
 
-        Assert.Equal(7, await PageAsync(seven, new LatticeFindOptions { Reverse = reverse, Offset = 1, Limit = 7 }));
-        Assert.Null(await PageAsync(seven - 1, new LatticeFindOptions { Reverse = reverse, Offset = 1, Limit = 7 }));
+        Assert.Equal(7, await PageAsync(seven, byNumber => byNumber.Find(Key, new LatticeFindOptions { Reverse = reverse, Offset = 1, Limit = 7 })));
+        Assert.Null(await PageAsync(seven - 1, byNumber => byNumber.Find(Key, new LatticeFindOptions { Reverse = reverse, Offset = 1, Limit = 7 })));
     }
 
     // A search that stands at entries counts them too, which a set changes by its values alone.
@@ -61,11 +94,13 @@ public sealed class SetMemoryTests
         Assert.Equal(byValue + 24 + 32, bySet);
     }
 
-    // The entities a lazy search returned, and that it was refused then for good, or ended.
-    private static async Task<int> LazyAsync(long[] numbers, long limit, bool refused)
+    // The entities a lazy search returned, by the set or as given, and that it was refused then for good, or ended.
+    private static async Task<int> LazyAsync(long[] numbers, long limit, bool refused,
+        Func<ILatticeIndex<IndexSchema.Counted>, IEnumerable<IndexSchema.Counted>>? find = null)
     {
         await using var database = await OpenAsync(numbers, limit);
-        using var steps = database.Set<IndexSchema.Counted>().Index("ByNumber").Find(Key).GetEnumerator();
+        var byNumber = database.Set<IndexSchema.Counted>().Index("ByNumber");
+        using var steps = (find is null ? byNumber.Find(Key) : find(byNumber)).GetEnumerator();
         var returned = 0;
 
         try
@@ -92,13 +127,13 @@ public sealed class SetMemoryTests
     }
 
     // The entities of a page, or null when it is refused.
-    private static async Task<int?> PageAsync(long limit, LatticeFindOptions options)
+    private static async Task<int?> PageAsync(long limit, Func<ILatticeIndex<IndexSchema.Counted>, LatticeFindResult<IndexSchema.Counted>> find)
     {
         await using var database = await OpenAsync(Twelve, limit);
 
         try
         {
-            return database.Set<IndexSchema.Counted>().Index("ByNumber").Find(Key, options).Items.Count;
+            return find(database.Set<IndexSchema.Counted>().Index("ByNumber")).Items.Count;
         }
         catch (LatticeException refusal)
         {

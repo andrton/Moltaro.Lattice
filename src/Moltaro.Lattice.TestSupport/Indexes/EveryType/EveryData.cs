@@ -84,14 +84,50 @@ internal sealed class EveryData<TKey>
     // A search that begins with the values of a row, so that most have matches, with a set of up to seven values.
     public EverySearch NextSearch()
     {
-        var index = Indexes[_random.Next(Indexes.Count)];
+        var index = AnyIndex();
         var row = _rows[_random.Next(_rows.Count)];
         var width = index.Fields.Count;
-        var count = _random.Next(2) == 0 ? width : _random.Next(1, width + 1);
+
+        return SearchOf(index, row, _random.Next(2) == 0 ? width : _random.Next(1, width + 1));
+    }
+
+    // A search and one to three conditions for it, most of them with the values of one row and over few fields, so that many
+    // have matches in common. One index can come twice, and a search or a condition can hold for every row, or for none.
+    public (EverySearch Search, IReadOnlyList<EverySearch> Conditions) NextWithConditions()
+    {
+        var row = _rows[_random.Next(_rows.Count)];
+        var search = _random.Next(3) == 0 ? WholeOf(AnyIndex()) : NextOf(row);
+
+        return (search, [.. Enumerable.Range(0, _random.Next(1, 4)).Select(_ => NextCondition(row))]);
+    }
+
+    private EverySearch NextCondition(EveryRow row) => _random.Next(10) switch
+    {
+        0 => WholeOf(AnyIndex()),
+        1 => new EverySearch(AnyIndex(), [], [], [], null, null),
+        2 => NextOf(_rows[_random.Next(_rows.Count)]),
+        _ => NextOf(row),
+    };
+
+    private EverySearch NextOf(EveryRow row)
+    {
+        var index = AnyIndex();
+        var width = index.Fields.Count;
+
+        return SearchOf(index, row, _random.Next(3) == 0 ? width : _random.Next(1, Math.Min(width, 2) + 1));
+    }
+
+    private static EverySearch WholeOf(EveryIndex index) => new(index, [], null, [], null, null);
+
+    private EveryIndex AnyIndex() => Indexes[_random.Next(Indexes.Count)];
+
+    // By the values of the row in the first fields of the index, one of them in a set of others most of the time.
+    private EverySearch SearchOf(EveryIndex index, EveryRow row, int count)
+    {
         object?[] values = [.. index.Fields.Take(count).Select(field => row[field])];
         var hasSet = _random.Next(5) != 0;
         var place = hasSet ? _random.Next(count) : count;
-        var ranged = count < width && _random.Next(5) < 2;
+        var ranged = count < index.Fields.Count && _random.Next(5) < 2;
 
         return new EverySearch(
             index,

@@ -1,24 +1,24 @@
 using System.Diagnostics;
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Storage;
 
-namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.ValueSets;
+namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 
-// One step of a search by a set goes over a value whose only entity has just left it, and meanwhile the database closes or
-// faults or the time of the read is spent. The step looks at both anew at the next value, so it fails: neither the entity
+// One step of a search goes over entities it does not return, by a set over a value whose only entity has just left it, with a
+// condition over more than one round of entities the condition rejects, and meanwhile the database closes or faults or the
+// time of the read is spent. The step looks at both anew at the next value and the next round, so it fails: neither the entity
 // there, nor an end, a short page or an answer about more comes in its place. All of it happens at a root the step takes
 // (EngineDatabase.ArmReadSwitch), and the time is that of a clock the test moves (EngineTestInputs.ReadTimestamps).
-public sealed class SetStoppedWithinAStepTests
+public sealed class StoppedWithinAStepTests
 {
-    private static IndexKey Key => IndexKey.In<long>([3, 1, 2]);
-
-    public static TheoryData<string, string> Cases => new MatrixTheoryData<string, string>(
-        ["close", "fault", "time"], ["lazy", "with options", "in reverse", "look for more"]);
+    public static TheoryData<string, string, bool> Cases => new MatrixTheoryData<string, string, bool>(
+        ["close", "fault", "time"], ["lazy", "with options", "in reverse", "look for more"], [false, true]);
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public async Task Step_that_goes_on_to_the_next_value_fails_when_the_database_or_its_time_ended_meanwhile(string end, string form)
+    public async Task Step_that_goes_on_to_the_next_value_or_round_fails_when_the_database_or_its_time_ended_meanwhile(string end, string form, bool withCondition)
     {
         // In ticks of Stopwatch.
         var now = 0L;
@@ -39,8 +39,17 @@ public sealed class SetStoppedWithinAStepTests
             await counted.InsertAsync(new IndexSchema.Counted { Id = id, Number = id });
         }
 
+        // Beyond the numbers 1 to 3, and rejected as the entity that leaves is: the condition holds for the first entity alone,
+        // which only the look for more returns before it is stopped.
+        for (var id = 1; withCondition && id <= 2 * EntityTable.EntriesPerRound; id++)
+        {
+            await counted.InsertAsync(new IndexSchema.Counted { Id = 100 + id, Number = 100 });
+        }
+
         var byNumber = counted.Index("ByNumber");
-        var steps = byNumber.Find(Key).GetEnumerator();
+        var key = withCondition ? IndexKey.All : IndexKey.In<long>([3, 1, 2]);
+        LatticeIndexCondition<IndexSchema.Counted>[] conditions = withCondition ? [byNumber.Condition(IndexKey.Equal(1L))] : [];
+        var steps = byNumber.Find(key, conditions).GetEnumerator();
         Task? closing = null;
         var stopped = 0;
 
@@ -93,9 +102,9 @@ public sealed class SetStoppedWithinAStepTests
         void Search() => _ = form switch
         {
             "lazy" => steps.MoveNext(),
-            "with options" => byNumber.Find(Key, new LatticeFindOptions()).HasMore,
-            "in reverse" => byNumber.Find(Key, new LatticeFindOptions { Reverse = true }).HasMore,
-            _ => byNumber.Find(Key, new LatticeFindOptions { Limit = 1 }).HasMore,
+            "with options" => byNumber.Find(key, new LatticeFindOptions(), conditions).HasMore,
+            "in reverse" => byNumber.Find(key, new LatticeFindOptions { Reverse = true }, conditions).HasMore,
+            _ => byNumber.Find(key, new LatticeFindOptions { Limit = 1 }, conditions).HasMore,
         };
 
         // On the thread of the search, inside the protection of reads.
