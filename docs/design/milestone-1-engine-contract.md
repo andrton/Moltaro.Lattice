@@ -2593,7 +2593,8 @@ default. A master that nobody writes to learns only by this check that another m
 store, also when that one held the lock for a while before it advanced the number: up to one
 interval later. A master that cannot reach its store becomes Faulted once the recovery that this check
 begins has passed, and until then its reads can be old
-([one store has one master](../decisions/replication-and-hosting.md)).
+([one store has one master](../decisions/replication-and-hosting.md)). When a lookup just before the check
+got no answer within its attempt, the recovery begins with the check and not an attempt later.
 
 **How a failure of the store ends.** A provider reports each failed change of the store
 as one of three kinds (`ILatticePersistenceSession`): a definite rejection, an unknown
@@ -2605,7 +2606,8 @@ write.
   published, every reservation and claim it held is given back, no receipt is stored,
   and the master stays Ready, so the next write runs as usual. When the connection ended
   after the rejection, the next call reports the loss of the leadership, and the master
-  takes it back as below.
+  takes it back as below. A rejection that comes after the engine has given the commit up
+  counts too, as long as nothing else has decided (A call that does not return, below).
 - An unknown outcome, or the loss of the leadership: the master takes the leadership
   back as above and then settles the group by its identity. When the store holds the
   receipt of its first operation, the group committed and is published; when it does
@@ -2683,6 +2685,16 @@ call or for the end of its attempt, whichever comes first.
 - What a call that was given up says later counts for nothing: it publishes nothing, gives no caller a second
   outcome and changes nothing of the provider's session. A call that ended by itself keeps its result, also
   when it ends in the same moment as its attempt.
+- One answer still counts: that the store rolled the commit back. The master looks for it once its store has
+  confirmed the leadership, before the lookup and again before it sends the group once more. The writes then
+  end with `Unavailable`, nothing more is sent, and the master stays Ready. The recovery ends no later for it
+  and no earlier. The rejection has to be that of the last send that was made: after a further send the first
+  one settles nothing. The provider takes back its note of the refused commit, by the connection it went over,
+  since the same group sent again has the same counters.
+- When the recovery ends first, the master looks once more, at the moment in which it ends the recovery for the
+  callers. A rejection it has heard by then is their outcome, `Unavailable`, also one that came when the time of
+  the recovery was up and the last question was still waited for. One that comes later counts for nothing: the
+  callers have `IndeterminateOutcome`. How the master itself ends does not depend on it.
 - A call that was given up before it began is never made. Which of the two came first is decided once, under
   the lock of the call.
 - The decisions of a commit, its admission state and the memory charged for its entries are lent to it until the
@@ -2893,7 +2905,8 @@ provider cancels the batch itself when the token fires: a refused call that make
 ends as any other does. An ordinary group or save has one synchronization at its end. It reports no
 progress, and the driver gives the provider its refusal only at that end. So on a path that does
 not carry one of up to 2 MiB within `PersistenceAttemptTimeout` its outcome is unknown, refused
-or not. The group can still commit late, when the system had taken all of it from the driver. Otherwise
+or not, unless the driver still reads the refusal while its cancel request is out (below). The group can
+still commit late, when the system had taken all of it from the driver. Otherwise
 it is sent again, and the master is Faulted when the recovery ends.
 
 The end of an answer is a message of its own, a few bytes, and the driver reads it without the token
@@ -2933,7 +2946,11 @@ So the provider lets no caller wait for the driver where it can. The driver gets
 command; the provider returns when the token of the call fires, cancels the driver on another thread, and ends
 the connection behind the caller. Two things still wait for the driver. A batch may carry what the engine lent,
 so a commit, a save and a move return only with it; a commit the engine gives up meanwhile. And an open and a
-close wait until their own connection has ended, so that the store is free once they return. An open, a close and
+close wait until their own connection has ended, so that the store is free once they return. A close that cut the
+check of the leadership, a lookup or a removal waits for that connection as well, no longer than its own deadline.
+It does not wait for a commit that was given up and has not returned, so there the store may not be free yet:
+PostgreSQL frees it when it notices that the connection has ended. An open meanwhile says that another master owns
+the store and can be repeated. An open, a close and
 the maintenance of the base therefore end up to the time of the cancel request after their own deadlines, and
 over TLS possibly never
 ([Q108](../work/open-questions.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)).
@@ -2957,7 +2974,7 @@ so that a test can move one and leave the other.
 | Room among the admitted writes | `OperationAdmissionTimeout`, for a forwarded write what is left of its deadline when that is less; operation clock | with the call | never |
 | The turn of the store | `PersistenceRecoveryTimeout` and twice `PersistenceAttemptTimeout`; operation clock | when the group, or the lookup before it, comes to wait | at each handover of the turn and each progress of its holder |
 | The attempt of one call to the store: a send, a lookup or a removal of receipts, a confirmation of the leadership | `PersistenceAttemptTimeout`; operation clock | with the call | at each progress of that call, which only a large send reports before its end |
-| The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt that failed, whether its call has returned or not | after each window in which the store answered and did not confirm, for a group whose callers were told |
+| The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt that failed, whether its call has returned or not; with the check of the leadership when the attempt of a lookup ended just before it | after each window in which the store answered and did not confirm, for a group whose callers were told |
 | The return of a call whose attempt has ended | none for a send, which is given up at once; for any other `PersistenceAttemptTimeout` once more, which our provider does not need; operation clock | at the end of the attempt | never |
 | All of these for a store that is not reached, up to `Faulted` | at most `PersistenceRecoveryTimeout` and twice `PersistenceAttemptTimeout`, 40 s by default; with our provider 35 s, unless a group was sent again just before the recovery ended. For a master that nobody writes to, one `LeadershipCheckInterval` more, with our provider 40 s in all | with the last progress | never |
 | The loan of a commit that was given up | none of the engine; until the provider returns | at the end of the attempt | never |

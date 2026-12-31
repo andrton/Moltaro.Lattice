@@ -156,7 +156,9 @@ Read `State` before you do anything. Only a Faulted master has to be closed. If 
 and does not confirm, writes end with the same two errors and the master stays `Ready`: leave it
 open and see [when the standby is away](#when-the-standby-is-away).
 
-Close a Faulted master and reopen the same store once the server is back. Look the operation ID of
+Close a Faulted master and reopen the same store once the server is back. If the open says that another
+master owns the store, PostgreSQL may not have noticed yet that the connection of the last write is gone:
+try again. Look the operation ID of
 an `IndeterminateOutcome` up after reopening instead of submitting a new write, which could
 apply the change twice ([writes and outcomes](writes-and-outcomes.md#when-the-reply-is-lost)).
 Do it within `OperationRetention`, 15 minutes after the write by default: later the lookup answers
