@@ -1013,7 +1013,7 @@ internal sealed class EntityTable
             // The switch of the tests, before a look that met no owner says what that means.
             _epochs.OfferReadSwitch(default);
 
-            if (!walk.HasCrossed || _clock.Sequence == position)
+            if (!walk.HasCrossed || _clock.Sequence == position || IsFirstLeafAsItWas(ref walk, position))
             {
                 root = default;
                 state = default;
@@ -1021,6 +1021,27 @@ internal sealed class EntityTable
                 return false;
             }
         }
+    }
+
+    // After a look that read two leaves and met no owner while the position moved: whether the first is still the same node,
+    // and no root behind its entries has been stored since the position given. The node alone does not tell: the entry of a
+    // coming owner enters it before the root is stored.
+    private bool IsFirstLeafAsItWas(scoped ref OwnerWalk walk, ulong position)
+    {
+        if (!walk.TryGoBack())
+        {
+            return false;
+        }
+
+        while (walk.TryNext(out var identity))
+        {
+            if (TakeEntry(ref _roots.EntryOfSlot(identity.Slot), _epochs, _clock, CancellationToken.None, out _, out _, out _, out _) > position)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // The slot of the root entry of the key: the first entry of its hash whose root stores the key.

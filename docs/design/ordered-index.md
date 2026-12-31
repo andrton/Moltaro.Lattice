@@ -829,25 +829,54 @@ answers:
    the key.
 2. It takes the root of each entry by its stamp, as every read does. A root that is live and
    has the key is the owner, and the read has found it.
-3. No owner met is **absent** only if (a) the stamp of every root taken is at or below P, and
-   (b) the walk read one leaf, or the position is still P after its last descent. Otherwise
-   the look says nothing, and the next one begins again at 1.
+3. No owner met is **absent** only if the stamp of every root taken is at or below P, and one
+   of these holds:
+   - (a) the walk read one leaf;
+   - (b) the position is still P after the last descent;
+   - (c) the walk read exactly two leaves, the first is still the same node when it is read
+     again, and the roots behind its entries, taken again, still have no stamp above P.
 
-**Why (a) is enough in one leaf.** A leaf is the state of its range at one moment of the
-descent, which came after P was read. An entity that had the value at that moment had its
-entry in the leaf: the entry is there before the position that gives the value and stays
+   Otherwise the look says nothing, and the next one begins again at 1.
+
+**Why one leaf needs no more than the stamps.** A leaf is the state of its range at one moment
+of the descent, which came after P was read. An entity that had the value at that moment had
+its entry in the leaf: the entry is there before the position that gives the value and stays
 until after the position that takes it away. So the look took its root. If the root no longer
 had the value, a later publication changed it, and its stamp is above P. When every stamp is
 at or below P, no entity had the value at that moment.
 
-**Why two leaves need (b).** A walk begins below every entry of the key, and a separator is a
+**Why two leaves need more.** A walk begins below every entry of the key, and a separator is a
 copy of an entry. So where a leaf began with an entry of the key when it was split off, the
 walk begins in the leaf before it and reads the two at two moments. A whole publication can
 fall between them: it puts the entry of the new owner into the leaf already read, and takes
-the entry of the old one out of the leaf not read yet. The walk meets no entry, and (a) holds
-of nothing. An old entry leaves only after the position, so when the position is still P after
-the last descent, the entry of the owner at P was in the tree the whole time, the walk met it,
-and (a) decides as in one leaf.
+the entry of the old one out of the leaf not read yet. The walk meets no entry, and no stamp
+tells of it.
+
+(b) excludes that publication. An old entry leaves only after the position, so when the
+position is still P after the last descent, the entry of the owner at P was in the tree the
+whole time and the walk met it, over any number of leaves. Where nobody writes, (b) answers
+and saves a further descent.
+
+(c) finds one moment for both leaves: that of the descent to the second. A published node
+never changes, one that was replaced never comes back, and its block is given to no other
+node while the read is inside. So a first leaf that is the same node when it is read again was
+in the tree at that moment, and the two leaves together held every entry the value had then.
+The roots behind the second were taken after that moment. Those behind the first were taken
+before it, so they are taken again, and from there the argument is that of one leaf: a root
+whose stamp is still at or below P is the one the look has seen, and it is not the owner's.
+
+The same node alone would not be enough. The entry of a coming owner enters the tree before
+its root is stored. The look can pass that entry and take the root in its old state. Then the
+publication ends and takes the old entry out of the second leaf, and the look finds that leaf
+empty of the value. The first leaf was the same node all the time, and the value had an owner
+all the time. Taken again, the root of the new owner has a stamp above P.
+
+(c) says exactly two, because a leaf between two others is not read again: a coming owner
+could stand there in the same way, with the entry of the old one in the leaf after it. As
+leaves split today no publication builds that state, but (c) does not lean on it. A leaf
+between two others holds entries of this value alone, and a leaf left empty goes out of the
+tree. So for a value nobody has there is none once the publication that took the value away is
+over.
 
 **A deleted entity** needs no rule of its own. Its root entry keeps the stamp of the delete,
 and is given to no other entity until every read that was inside has left. So a stale entry
@@ -856,15 +885,15 @@ its next owner, before the look began. This is why a look and its takes stand in
 of the protection.
 
 **It ends.** A take waits until the position has reached the stamp it returns, so the next
-look begins at a P no stamp seen is above. After that only another publication that moves the
-same value asks for a further look. In one leaf writes of other values never do, so a value
-nobody has costs one descent under any load.
+look begins at a P no stamp seen is above. After that two things ask for a further look:
+another publication that moves the same value, and, where the walk reads two leaves, a write
+into the first of them between its two readings. Any write into that leaf counts, whichever
+value it is of. A write into another leaf or of another entity type does not. So a value
+nobody has costs one descent in one leaf under any load, and three descents over two leaves
+while anything else is written.
 
-A look that reads two leaves and meets no owner is made again after any publication of the
-database, one of another entity type too, whose position falls between the read of P and the
-last check of it. So under a writer that never pauses the number of such looks has no fixed
-bound: the first that no position falls into ends the read, and each is only two descents
-long. None of this holds in one leaf.
+Under writes into that one first leaf there is no fixed number of looks: the read ends with the
+first look that none of them falls into.
 
 A child and a recovery publish by the same methods in the same order, so the rule is the same
 on every node. `OwnerThatMovesDuringAReadTests` puts a batch at each of these places, and
