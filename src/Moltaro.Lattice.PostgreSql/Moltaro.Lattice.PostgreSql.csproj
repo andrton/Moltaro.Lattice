@@ -8,4 +8,9 @@
     <PackageReference Include="Npgsql" />
     <ProjectReference Include="..\Moltaro.Lattice\Moltaro.Lattice.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The tests send a batch over a connection of the provider that no call of it sends; see exception X3 in
+         docs/work/exceptions.md. -->
+    <InternalsVisibleTo Include="Moltaro.Lattice.PostgreSql.Tests" />
+  </ItemGroup>
 </Project>

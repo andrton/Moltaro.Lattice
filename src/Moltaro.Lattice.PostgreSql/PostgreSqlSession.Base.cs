@@ -170,7 +170,7 @@ internal sealed partial class PostgreSqlSession
 
     // One statement of a save. A later root of a key replaces an earlier one, in this statement as in a later one or a
     // later save. The stored key is the raw key with the byte 0 before it, or the byte 1 and the SHA-256 of a longer key.
-    // It returns a row, so that a large save reports its progress (SendAsync).
+    // It returns a column and no row, so that a large save reports its progress (StoreConnection.ReadEachAsync).
     private NpgsqlBatchCommand Save(ReadOnlySpan<LatticeSavedRoot> roots, Action? reportProgress)
     {
         var source = roots.Length == 1
@@ -186,9 +186,8 @@ internal sealed partial class PostgreSqlSession
                     FROM {source} AS u(type_id, key, root_id, data, place)
                 ) AS r
                 ORDER BY r.type_id, r.stored, r.place DESC
-                ON CONFLICT (type_id, key) DO UPDATE SET root_id = EXCLUDED.root_id, data = EXCLUDED.data
-                RETURNING 1)
-            SELECT count(*) FROM saved
+                ON CONFLICT (type_id, key) DO UPDATE SET root_id = EXCLUDED.root_id, data = EXCLUDED.data)
+            SELECT 0 WHERE false
             """);
         if (roots.Length == 1)
         {

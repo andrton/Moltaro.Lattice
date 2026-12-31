@@ -203,7 +203,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// the whole database and only then becomes readable. The call fails with
     /// <see cref="LatticeErrorEnum.Unavailable"/> and closes the instance if the master cannot be
     /// reached, nothing arrives for <see cref="LatticeDatabaseOptions.OpenTimeout"/>, or the
-    /// initial state exceeds the child's memory budget or addressable root slots.
+    /// initial state exceeds the child's memory budget or addressable root slots. If the child could
+    /// not reach its master, the inner exception is the last failure of an attempt, when there was one.
     /// Once ready, a child under capacity pressure keeps its local reads and applied position.
     /// While its connection remains usable, it resumes applying in order when it can hold
     /// the first blocked change. A child that loses its master comes back by itself, and loads the
