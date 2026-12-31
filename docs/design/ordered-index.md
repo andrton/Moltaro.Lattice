@@ -887,7 +887,10 @@ could stand there in the same way, with the entry of the old one in the leaf aft
 leaves split today no publication builds that state, but (c) does not lean on it. A leaf
 between two others holds entries of this value alone, and a leaf left empty goes out of the
 tree. So for a value nobody has there is none once the publication that took the value away is
-over.
+over. A walk can still read more than two leaves then: a leaf added behind the first one while
+the walk stands after it sends the walk through the first again, when the separator of the new
+leaf is a later entry of the value. Such a look finds an owner or says nothing: the position
+has moved, and (c) asks for exactly two leaves.
 
 **A deleted entity** needs no rule of its own. Its root entry keeps the stamp of the delete,
 and is given to no other entity until every read that was inside has left. So a stale entry
@@ -908,9 +911,11 @@ Under writes that replace that one leaf there is no fixed number of looks: the r
 the first look that none of them falls into.
 
 A child and a recovery publish by the same methods in the same order, so the rule is the same
-on every node. `OwnerThatMovesDuringAReadTests` puts a batch at each of these places, and
-`AbsentValueAcrossTwoLeavesTests` counts the looks for a value nobody has. `Find` promises
-less: it is no snapshot, and may miss an entity whose value moves while it runs.
+on every node. `OwnerThatMovesDuringAReadTests` puts a batch at each of these places,
+`AbsentValueAcrossTwoLeavesTests` counts the looks for a value nobody has, and
+`LeavesThatChangeBetweenTwoReadsTests` splits, merges, adds and empties the leaves under such a
+walk. `Find` promises less: it is no snapshot, and may miss an entity whose value moves while
+it runs.
 
 The key is written into its scratch once, before the protection, for all looks and for the
 next load of a child. It allocates nothing, with one exception: a key of more than four
