@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Moltaro.Lattice.Engine.Writes.Calls;
 
 // One run of the writes through the store (WriteCoordinator.RunDurableAsync), whose calls start on its own threads. A provider
@@ -32,7 +34,7 @@ internal sealed class StoreRun : IThreadPoolWorkItem
 
         try
         {
-            part();
+            Run(part);
         }
         finally
         {
@@ -63,6 +65,11 @@ internal sealed class StoreRun : IThreadPoolWorkItem
 
         ThreadPool.UnsafeQueueUserWorkItem(call, preferLocal: false);
     }
+
+    // Never inlined. The optimizer would make one method of GoOn and the start of the run, whose state reaches the whole
+    // database, and that state would stay on the stack below the call for as long as the provider blocks the thread.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Run(Action part) => part();
 
     private void BeginRun()
     {
