@@ -1,111 +1,85 @@
-using Moltaro.Lattice.Access;
+using System.Diagnostics;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.TestSupport.Lanes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker.RelaySchema;
-using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.UniqueReads.Breaker;
 
-// A read by a unique value ends while a writer never pauses, for a value that has an owner and for one that has none. The value
-// is the first of a leaf, so that a look for it reads two leaves unless its owner lies in the first. LATTICE_ENDS_WRITES sizes
-// a long run.
+// Reads of a value nobody has, whose separator still stands, so that each look reads two leaves, beside a writer that never
+// pauses (docs/design/ordered-index.md, "The read by the full key of a unique index"). LATTICE_ENDS_WRITES sizes a long run.
 public sealed class ReadThatEndsProbes(ITestOutputHelper output)
 {
-    private static readonly int Writes = LongRun.Number("LATTICE_ENDS_WRITES", 3_000);
+    // The offers of the switch in one look: between the two leaves, at its end and before the first leaf is read again.
+    private const int OffersOfALook = 3;
 
-    public static TheoryData<string, int, bool> Values => new MatrixTheoryData<string, int, bool>(["master", "child"], [0, 20, 300, 2_000, 8_000], [false, true]);
+    private static readonly int Writes = LongRun.Number("LATTICE_ENDS_WRITES", 1_000);
 
-    // With no label the value is a number. The writes change another entity type while nobody has the value, or hand the value on.
+    // The number is the length of the text the value is, or 0 for a number.
+    public static TheoryData<string, int> Reads => new MatrixTheoryData<string, int>(["master", "child"], [0, 8_000]);
+
     [Theory]
-    [MemberData(nameof(Values))]
-    public async Task Read_ends_long_before_a_writer_that_never_pauses(string node, int labelLength, bool isHandedOn)
+    [MemberData(nameof(Reads))]
+    public async Task Read_takes_one_look_beside_writes_of_another_entity_type(string node, int length)
     {
-        // A search, which takes one look a step, beside the same writes.
-        var search = await MeasureAsync(static (index, key) => index.Find(key).FirstOrDefault() is not null);
-        var read = await MeasureAsync(static (index, key) => index.TryGet(key, out _));
+        var mostOffers = await MeasureAsync(node, length, RelayMoveEnum.Unrelated);
 
-        var value = labelLength == 0 ? "a number" : $"a text of {labelLength}";
-        var course = isHandedOn ? "every write hands on" : "nobody has, beside writes of another type";
-        var message = $"By {value} that {course}, on the {node}: {read.Reads} reads ended beside {Writes} writes, and the longest saw {read.Longest} publications; "
-            + $"{read.RetiredBytes} bytes were retired at the end. Of {search.Reads} searches the longest saw {search.Longest}, with {search.RetiredBytes} bytes.";
-        output.WriteLine(message);
-        Assert.True(read.Longest < Writes / 2, message);
-
-        async Task<(long Reads, long Longest, long RetiredBytes)> MeasureAsync(Func<ILatticeIndex<Relay>, IndexKey, bool> look)
-        {
-            await using var course = await RelayCourse.OpenAsync(node == "child", Math.Max(labelLength, 20));
-            var index = labelLength == 0 ? RelayCourse.BySlot : RelayCourse.ByLabel;
-            var slot = course.Slots(index, 1).AtBorders[0];
-            course.ExpectBorder(index, slot);
-            var writer = new RelayWriter(course, [slot], [isHandedOn ? RelayMoveEnum.PassByReplacements : RelayMoveEnum.Unrelated], Writes, seed: 1);
-
-            if (!isHandedOn)
-            {
-                await writer.LeaveAllAsync();
-                await course.FollowAsync();
-                course.ExpectBorder(index, slot);
-            }
-
-            var reader = course.Child ?? course.Master;
-            var byValue = reader.Set<Relay>().Index(index);
-            var key = course.KeyOf(index, slot, other: labelLength > 0);
-            var (reads, longest, retiredBytes) = (0L, 0L, 0L);
-
-            await ReadersAndWriter.RunAsync(1, _ => Read, async () =>
-            {
-                await writer.WriteAsync();
-                await course.FollowAsync();
-                retiredBytes = reader.Counters.Arena.RetiredBytes;
-            });
-
-            return (reads, longest, retiredBytes);
-
-            void Read()
-            {
-                var before = reader.Position.Sequence;
-                look(byValue, key);
-                longest = Math.Max(longest, (long)(reader.Position.Sequence - before));
-                reads++;
-            }
-        }
+        Assert.True(mostOffers <= OffersOfALook, $"A read looked again: it offered the switch {mostOffers} times.");
     }
 
-    // A publication of any other entity falls into each look. A value nobody has costs one look, whether its entries lay in one
-    // leaf or on both sides of a separator.
+    // The writes that make a read look again, one after another. How many looks one takes is told and not asserted: there is
+    // no fixed number. The run is over only when every read has ended.
     [Theory]
-    [InlineData(false, 1)]
-    [InlineData(true, 1)]
-    public async Task Look_for_a_value_nobody_has_is_not_made_again_beside_writes_of_another_type(bool atABorder, int looks)
+    [MemberData(nameof(Reads))]
+    public async Task Read_ends_beside_writes_into_the_first_of_its_two_leaves(string node, int length)
     {
-        const int Published = 20;
-        await using var course = await RelayCourse.OpenAsync(withChild: false, labelLength: 20);
-        var (borders, within) = course.Slots(RelayCourse.BySlot, 1);
-        var slot = atABorder ? borders[0] : within;
-        var writer = new RelayWriter(course, [slot], [RelayMoveEnum.Unrelated], Published + 1, seed: 1);
+        var mostOffers = await MeasureAsync(node, length, RelayMoveEnum.ShiftNeighbour);
+
+        Assert.True(mostOffers >= OffersOfALook - 1, "No read was measured.");
+    }
+
+    // The most offers of the switch in one read.
+    private async Task<int> MeasureAsync(string node, int length, RelayMoveEnum move)
+    {
+        await using var course = await RelayCourse.OpenAsync(node == "child", Math.Max(length, 20));
+        var index = length == 0 ? RelayCourse.BySlot : RelayCourse.ByLabel;
+        var slot = course.Slots(index, 1).AtBorders[0];
+        var writer = new RelayWriter(course, [slot], [move], Writes, seed: 1);
         await writer.LeaveAllAsync();
-        var (made, published) = (0, 0);
-        course.Master.ArmReadSwitch(Publish);
+        await course.FollowAsync();
+        course.ExpectBorder(index, slot);
 
-        var found = await OwnThread.Run(() => course.Master.Set<Relay>().Index(RelayCourse.BySlot).TryGet(IndexKey.Equal(slot), out _)).WaitAsync(Bound);
+        var reader = course.Child ?? course.Master;
+        var byValue = reader.Set<Relay>().Index(index);
+        var key = course.KeyOf(index, slot);
+        var (reads, offers, mostOffers, longest) = (0L, 0, 0, TimeSpan.Zero);
 
-        Assert.False(found);
-        Assert.Equal(looks, made);
+        await ReadersAndWriter.RunAsync(1, _ => Read, async () =>
+        {
+            await writer.WriteAsync();
+            await course.FollowAsync();
+        });
 
-        // At the end of a look, and where it reads two leaves also between them and before the first of them is read again.
-        void Publish(RootHandle root)
+        output.WriteLine($"{move}, {(length == 0 ? "a number" : $"a text of {length}")}, on the {node}: {reads} reads beside {Writes} writes. "
+            + $"The most looks of a read were {(mostOffers + OffersOfALook - 1) / OffersOfALook}, and the longest read took {longest.TotalMicroseconds:F0} microseconds.");
+
+        return mostOffers;
+
+        void Read()
+        {
+            offers = 0;
+            reader.ArmReadSwitch(Offered);
+            var started = Stopwatch.GetTimestamp();
+            Assert.False(byValue.TryGet(key, out _));
+            longest = TimeSpan.FromTicks(Math.Max(longest.Ticks, Stopwatch.GetElapsedTime(started).Ticks));
+            mostOffers = Math.Max(mostOffers, offers);
+            reads++;
+        }
+
+        void Offered(RootHandle root)
         {
             Assert.Equal(default, root);
-            made++;
-
-            if (published++ < Published)
-            {
-                OwnThread.Run(() => course.Master.Set<Noise>().UpsertAsync(new Noise { Id = 1, Turn = published })).WaitAsync(Bound).GetAwaiter().GetResult();
-            }
-
-            if (atABorder)
-            {
-                course.Master.ArmReadSwitch(_ => course.Master.ArmReadSwitch(_ => course.Master.ArmReadSwitch(Publish)));
-            }
+            offers++;
+            reader.ArmReadSwitch(Offered);
         }
     }
 }

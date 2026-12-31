@@ -26,4 +26,7 @@ internal enum RelayMoveEnum
 
     // A relay beside the slot comes or goes, so that leaves split about it.
     Crowd = 8,
+
+    // The relay that stands before the slot goes to a slot beside its own, or back: a write into the leaf before the separator.
+    ShiftNeighbour = 9,
 }

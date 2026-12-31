@@ -119,6 +119,12 @@ internal sealed class RelayWriter
                 Crowd(slot);
                 break;
 
+            case RelayMoveEnum.ShiftNeighbour:
+                // Farther from the slot than any relay that crowds it.
+                var neighbour = Owners.Slots[slot] - 10;
+                _members.Add((RelayCourse.StandingAt(neighbour), neighbour - (Sequence % 2 == 0 ? 0 : 5), false));
+                break;
+
             case RelayMoveEnum.Unrelated:
                 break;
 
