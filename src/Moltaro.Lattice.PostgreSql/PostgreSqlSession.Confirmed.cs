@@ -83,9 +83,9 @@ internal sealed partial class PostgreSqlSession
     {
         var leader = new NpgsqlBatchCommand($"""
             WITH held AS (SELECT number FROM ONLY {schema}.leadership WHERE number = $1 FOR SHARE)
-            SELECT CASE WHEN count(*) = 1 AND (SELECT commits FROM ONLY {schema}.control) >= $2 THEN 0
-                ELSE ('another master leads this store, or it lost a commit: ' || count(*))::integer END
-            FROM held
+            SELECT 0 FROM held
+            HAVING CASE WHEN count(*) = 1 AND (SELECT commits FROM ONLY {schema}.control) >= $2 THEN false
+                ELSE ('another master leads this store, or it lost a commit: ' || count(*))::integer = 0 END
             """);
         leader.Parameters.AddWithValue(leadershipNumber);
         leader.Parameters.AddWithValue(Volatile.Read(ref _stored.Commits));
