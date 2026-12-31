@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Sockets;
+using System.Reflection;
 using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -7,13 +8,15 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
 
 // A cancellation that meets the begin of an operation of the socket comes out of .NET on Windows as the abort of the system
-// (docs/design/milestone-1-engine-contract.md, "Waiting"): for the connection it is a cancellation like any other. A reset,
-// and an abort that no token asked for, stay what they are.
+// (docs/design/milestone-1-engine-contract.md, "Waiting"): for the connection it is a cancellation like any other. A reset
+// stays what it is, and an abort that no token asked for is another matter (AbortedOperationTests).
 public sealed class CancelledOperationTests
 {
     private const string OnlyWindows = "Only Windows ends an operation of a socket by an abort.";
 
     private static readonly TimeSpan Silence = TimeSpan.FromSeconds(30);
+
+    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     [Theory]
     [InlineData(ConnectionOperationEnum.ReceiveAhead)]
@@ -26,7 +29,7 @@ public sealed class CancelledOperationTests
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
 
-        var (peer, end) = await CancelledAsItBeginsAsync((peer, token) => Begin(peer, operation, token));
+        var (peer, end) = await CancelledAsItBeginsAsync((peer, token) => peer.Begin(operation, token));
         using var connected = peer;
 
         Assert.IsAssignableFrom<OperationCanceledException>(end);
@@ -37,7 +40,7 @@ public sealed class CancelledOperationTests
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
 
-        var (peer, end) = await CancelledAsItBeginsAsync((peer, token) => Begin(peer, ConnectionOperationEnum.ReceiveAhead, token));
+        var (peer, end) = await CancelledAsItBeginsAsync((peer, token) => peer.Begin(ConnectionOperationEnum.ReceiveAhead, token));
         using var connected = peer;
         Assert.IsAssignableFrom<OperationCanceledException>(end);
 
@@ -72,6 +75,44 @@ public sealed class CancelledOperationTests
         Assert.IsType<TimeoutException>(end);
     }
 
+    // The timer of an earlier wait has decided and cancels only after the bytes of that wait have come, just as the next
+    // receive begins.
+    [Fact]
+    public async Task A_late_timer_that_meets_the_begin_of_a_later_receive_lets_the_reader_read_on()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+
+        ControlledTime time = null!;
+        ReadProgress reading = null!;
+        var readsHere = 0;
+        var (peer, receiving) = await AtItsBeginAsync((peer, moment) =>
+        {
+            var thread = Environment.CurrentManagedThreadId;
+            readsHere = 0;
+            time = new ControlledTime();
+            reading = new ReadProgress(time, Silence, CancellationToken.None, beforeRead: () => readsHere += Environment.CurrentManagedThreadId == thread ? 1 : 0);
+            var timer = (CancellationTokenSource)typeof(ReadProgress).GetField("_receive", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(reading)!;
+            moment.Register(timer.Cancel);
+
+            return peer.Connection.ReceiveAsync(reading, CancellationToken.None).AsTask();
+        }, hasMetIt: receiving => receiving.IsCompleted || readsHere == 2);
+        using var connected = peer;
+        await using var ended = reading;
+
+        Assert.False(receiving.IsCompleted, $"The receive ended with {receiving.Exception?.InnerException}, though the time of its wait was not up.");
+        await peer.SendAsync(WireFrame.Make(FrameKindEnum.Heartbeat, 0, 0, 1, []).Bytes);
+        await receiving.WaitAsync(Bound);
+
+        // The time of the next wait counts as ever.
+        var next = peer.Connection.ReceiveAsync(reading, CancellationToken.None).AsTask();
+        time.Advance(Silence - Tick);
+        Assert.Equal(0, time.DeliverDueTimers());
+        Assert.False(next.IsCompleted);
+        time.Advance(Tick);
+        Assert.Equal(1, time.DeliverDueTimers());
+        Assert.IsType<TimeoutException>(await Eventually.EndsAsync(next));
+    }
+
     [Theory]
     [InlineData(ConnectionOperationEnum.ReceiveAhead)]
     [InlineData(ConnectionOperationEnum.WaitForPeer)]
@@ -83,7 +124,7 @@ public sealed class CancelledOperationTests
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
 
-        var (peer, end) = await CancelledAsItBeginsAsync((peer, token) => Begin(peer, operation, token), before: async peer =>
+        var (peer, end) = await CancelledAsItBeginsAsync((peer, token) => peer.Begin(operation, token), before: async peer =>
         {
             await peer.ActAsync(PeerActEnum.Reset);
             await Eventually.HoldsAsync(() => peer.Socket.Poll(0, SelectMode.SelectRead), "The reset of the peer did not arrive.");
@@ -94,31 +135,18 @@ public sealed class CancelledOperationTests
         Assert.True(failure.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted, $"The operation failed with {failure.SocketErrorCode}.");
     }
 
-    [Theory]
-    [InlineData(ConnectionOperationEnum.ReceiveAhead)]
-    [InlineData(ConnectionOperationEnum.WaitForPeer)]
-    [InlineData(ConnectionOperationEnum.Receive)]
-    [InlineData(ConnectionOperationEnum.ReceiveWithReading)]
-    [InlineData(ConnectionOperationEnum.Send)]
-    [InlineData(ConnectionOperationEnum.SendPart)]
-    public async Task An_abort_that_no_token_asked_for_fails_the_operation(ConnectionOperationEnum operation)
+    private static async Task<(ConnectedPeer Peer, Exception? End)> CancelledAsItBeginsAsync(Func<ConnectedPeer, CancellationToken, Task> begin,
+        Func<ConnectedPeer, Task>? before = null)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+        var (peer, operation) = await AtItsBeginAsync(begin, hasMetIt: static operation => operation.IsCompleted, before);
 
-        using var peer = await ConnectedPeer.ConnectAsync();
-        using var never = new CancellationTokenSource();
-        var waiting = Begin(peer, operation, never.Token);
-
-        Assert.True(SystemAbort.Of(peer.Socket), "The operation did not wait on the socket.");
-
-        var failure = Assert.IsType<SocketException>(await Eventually.EndsAsync(waiting));
-        Assert.Equal(SocketError.OperationAborted, failure.SocketErrorCode);
+        return (peer, await Eventually.EndsAsync(operation));
     }
 
     // Begins the operation on this thread, on a connection of its own, and cancels it as it begins. An end that comes in too
     // late for that is no case of these tests: the next connection then has its turn.
-    private static async Task<(ConnectedPeer Peer, Exception? End)> CancelledAsItBeginsAsync(Func<ConnectedPeer, CancellationToken, Task> begin,
-        Func<ConnectedPeer, Task>? before = null)
+    private static async Task<(ConnectedPeer Peer, Task Operation)> AtItsBeginAsync(Func<ConnectedPeer, CancellationToken, Task> begin,
+        Func<Task, bool> hasMetIt, Func<ConnectedPeer, Task>? before = null)
     {
         var waited = Stopwatch.StartNew();
 
@@ -129,68 +157,23 @@ public sealed class CancelledOperationTests
 
             using var source = new CancellationTokenSource();
             Task operation;
-            bool endedAtOnce;
+            bool metItsBegin;
             using (new CancelledBegin(source))
             {
                 operation = begin(peer, source.Token);
-                endedAtOnce = operation.IsCompleted;
+                metItsBegin = hasMetIt(operation);
             }
 
-            var end = await Eventually.EndsAsync(operation);
-            if (endedAtOnce)
+            Assert.True(source.IsCancellationRequested, "The operation began without the event of .NET that cancels it as it begins.");
+            if (metItsBegin)
             {
-                Assert.True(source.IsCancellationRequested, "The operation ended without the event of .NET that cancels it as it begins.");
-
-                return (peer, end);
+                return (peer, operation);
             }
 
             peer.Dispose();
+            await Eventually.EndsAsync(operation);
         }
 
-        throw new TimeoutException($"No operation ended as it began within {Bound}.");
-    }
-
-    // A send waits: the peer reads nothing, and the system holds more for it than it takes.
-    private static Task Begin(ConnectedPeer peer, ConnectionOperationEnum operation, CancellationToken token)
-    {
-        var connection = peer.Connection;
-        if (operation is ConnectionOperationEnum.Send or ConnectionOperationEnum.SendPart)
-        {
-            FillTheWay(peer.Socket);
-            connection.Add(FrameKindEnum.Heartbeat, 0, []);
-        }
-
-        return operation switch
-        {
-            ConnectionOperationEnum.ReceiveAhead => connection.ReceiveAheadAsync(token),
-            ConnectionOperationEnum.WaitForPeer => connection.WaitForPeerAsync(token),
-            ConnectionOperationEnum.Receive => connection.ReceiveAsync(reading: null, token).AsTask(),
-            ConnectionOperationEnum.ReceiveWithReading => ReceiveWithReadingAsync(connection, token),
-            ConnectionOperationEnum.Send => connection.SendAsync(token).AsTask(),
-            _ => connection.SendPartAsync(connection.TakeOutgoing(), send: null, token).AsTask(),
-        };
-    }
-
-    private static async Task ReceiveWithReadingAsync(FrameConnection connection, CancellationToken token)
-    {
-        await using var reading = new ReadProgress(new StillTime(), Silence, token);
-        await connection.ReceiveAsync(reading, token);
-    }
-
-    // Windows takes a send whole while it holds less than its send buffer: a part far larger than the buffers of both sides
-    // leaves no room behind it.
-    private static void FillTheWay(Socket socket)
-    {
-        var part = new byte[1024 * 1024];
-        socket.Blocking = false;
-
-        SocketError error;
-        do
-        {
-            socket.Send(part, 0, part.Length, SocketFlags.None, out error);
-        }
-        while (error == SocketError.Success);
-
-        socket.Blocking = true;
+        throw new TimeoutException($"No operation met its cancellation as it began within {Bound}.");
     }
 }

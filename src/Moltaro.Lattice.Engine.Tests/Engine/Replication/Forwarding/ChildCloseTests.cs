@@ -1,4 +1,8 @@
+using System.Net.Sockets;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
+using Moltaro.Lattice.Engine.Tests.Replication;
+using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -72,6 +76,49 @@ public sealed class ChildCloseTests
         finally
         {
             storage.ReleaseAll();
+        }
+    }
+
+    // The close cancels the send, which does not call back what the system has taken: here the request leaves whole.
+    [Fact]
+    public async Task Write_whose_last_send_waits_ends_in_IndeterminateOutcome_when_the_child_closes_and_the_master_may_have_stored_it()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows takes a send whole that has to wait.");
+
+        EngineDatabase child = null!;
+        Task? closing = null;
+        using var way = new HeldWay();
+        await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
+        await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync, way.CopyAsync);
+        child = await ReplicationNodes.OpenChildAsync(link.Address, new EngineTestInputs { Time = new StillTime(), ChildSocketSend = SendAsync });
+        await using var _ = child;
+
+        var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
+        Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, Assert.IsType<LatticeException>(await Eventually.EndsAsync(writing)).Error);
+        Assert.NotNull(closing);
+        await closing.WaitAsync(Bound);
+
+        way.Release();
+        await Eventually.HoldsAsync(() => ConnectionProbe.Count(master) == 0, "The master still runs the connection of the child.");
+        Assert.NotNull(master.Set<PieceSchema.Piece>().Get(1L));
+
+        // On the thread of the sender: the child closes once the send of the request waits.
+        ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
+        {
+            var closes = closing is null && WireFrame.TakeAll(bytes.Span).Exists(frame => frame.Kind == FrameKindEnum.WriteRequest);
+            if (closes)
+            {
+                way.Fill(socket);
+            }
+
+            var sending = socket.SendAsync(bytes, SocketFlags.None, cancellationToken);
+            if (closes)
+            {
+                Assert.False(sending.IsCompleted, "The send of the request did not wait.");
+                closing = child.CloseAsync().AsTask();
+            }
+
+            return sending;
         }
     }
 

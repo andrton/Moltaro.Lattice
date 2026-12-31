@@ -7,8 +7,18 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
 // can ask Windows for it.
 internal static class SystemAbort
 {
-    // False when nothing waited on the socket.
-    public static bool Of(Socket socket) => CancelIoEx(socket.SafeHandle, IntPtr.Zero);
+    // False when nothing waited on the socket, or it is closed.
+    public static bool Of(Socket socket)
+    {
+        try
+        {
+            return CancelIoEx(socket.SafeHandle, IntPtr.Zero);
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
