@@ -208,8 +208,8 @@ public sealed class LatticeDatabaseOptions
     /// The wait begins when the first attempt that failed ends: when the connection fails, or
     /// <see cref="PersistenceAttemptTimeout"/> after the last progress of a call that does not return. So a
     /// write has its outcome within about 35 seconds by default, or 40 when the master sent it again just
-    /// before the wait ended. A master that cannot reach its store answers reads until then, also when
-    /// another master has taken the store meanwhile, and its answers can be old.
+    /// before the wait ended. A master whose store gives no answer for this long answers reads until
+    /// then, also when another master has taken the store meanwhile, and its answers can be old.
     /// </para>
     /// <para>
     /// One deadline bounds one wait, and a failed attempt does not extend it: once it has passed the
@@ -235,6 +235,7 @@ public sealed class LatticeDatabaseOptions
     /// that it waits for is away. The master stays <see cref="LatticeDatabaseStateEnum.Ready"/> with the
     /// reason <see cref="LatticeStatusReasonEnum.StoreNotConfirming"/> and serves reads. It goes on
     /// asking, and a new write waits for at most this and one <see cref="PersistenceAttemptTimeout"/>.
+    /// It becomes Faulted when the store then gives no answer for this long.
     /// Once the store confirms, the master publishes each write in doubt that the store holds, drops the
     /// others and goes on by itself. It never sends a write again whose caller got an answer. Until then
     /// the status of a write in doubt is <see cref="LatticeOperationStateEnum.Unknown"/>.
@@ -272,8 +273,8 @@ public sealed class LatticeDatabaseOptions
     /// the store answers and does not confirm, the master asks it again at each interval. A
     /// master that another master replaced becomes <see cref="LatticeDatabaseStateEnum.Faulted"/>
     /// and stops answering, even while nobody writes to it: at the next check if it reaches the store,
-    /// and by default within 40 seconds if it does not. No master ever commits a write after
-    /// another master took its store, whatever this interval.
+    /// and by default within 40 seconds of the last answer of the store if it does not. No master
+    /// ever commits a write after another master took its store, whatever this interval.
     /// </para>
     /// <para>
     /// Lower it to notice sooner, at the cost of one small query to the store per interval.

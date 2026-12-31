@@ -96,8 +96,9 @@ store: try again.
 
 If only the network path of the old master dropped and it still runs, it does not know that another
 master has taken the store. It goes on answering reads for a while, and its answers can then be old. By
-default it becomes Faulted and stops answering after about 35 seconds, or 40 if nobody writes to it or if it
-sent a write again just before. If your application must not serve such reads, stop the old master first.
+default it becomes Faulted and stops answering after about 35 seconds, or 40 if nobody writes to it, counted
+from the last answer of PostgreSQL or the last progress of a write. If your application must not serve such
+reads, stop the old master first.
 
 **The connection needs no tuning.** Leave `Command Timeout` and PostgreSQL's own timeouts, such
 as `statement_timeout`, out of the connection string. The provider sets what it needs on its
@@ -148,6 +149,10 @@ longer, while PostgreSQL keeps taking it. A longer wait rides out longer outages
 longer before they learn of one. A write repeated with its operation ID (`repeatOf`), or forwarded by
 a child, waits for the server in the same way before it checks its operation ID.
 
+If the network comes back only briefly, the master may not notice it. By default that is a return of less than
+about six seconds: `PersistenceAttemptTimeout` and a pause of a second. Two outages with less than that between
+them can count as one.
+
 If the server is still unreachable when that wait ends, a write that may have committed gets
 `IndeterminateOutcome`, every other waiting write gets `Unavailable`, and the master becomes
 Faulted: it has stopped, answers nothing more and has to be opened again.
@@ -182,6 +187,12 @@ that store.
 A failed background checkpoint does not affect writes. It is tried again after a pause
 that doubles from 100 ms up to `CheckpointAge`, and `CheckpointFailures` in the
 [local status](replication.md#checking-local-status) counts the failures in a row.
+
+**Do not lock the tables of the store while a master runs.** `VACUUM FULL`, or anything else that locks them
+for longer than `PersistenceRecoveryTimeout`, 30 seconds by default, stops a master that writes meanwhile,
+although PostgreSQL is healthy. The write ends with `IndeterminateOutcome`, the master becomes Faulted, and you
+have to open the store again. Close the master before such a command and open it afterwards. A plain `VACUUM` is
+fine.
 
 **A standby that may be promoted is replicated synchronously.** By default PostgreSQL confirms
 a commit before a standby has it. If the server then fails and the standby takes over, the last
