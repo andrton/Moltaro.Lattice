@@ -36,6 +36,9 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
 
     protected virtual bool ChangesStore => false;
 
+    // Whether the store has said something with the failure: it refused the call, and nothing of it took effect.
+    protected virtual bool IsAnswer(Exception failure) => failure is LatticeException { Error: LatticeErrorEnum.Unavailable };
+
     // Arms the attempt, which ends once the timeout passes without a progress or the bound fires, and hands the call to the
     // pool. The window begins with the end of the attempt. before runs on the thread of the pool, for the tests of the engine.
     public Task<T> StartAsync(TimeSpan timeout, AttemptProgress progress, StoreRecovery? window, CancellationToken bound, Action? before)
@@ -135,6 +138,15 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
                 return;
             }
 
+            if (failure is null || IsAnswer(failure))
+            {
+                _window?.Hear();
+            }
+            else
+            {
+                _window?.Miss();
+            }
+
             StopWaiting();
             if (failure is null)
             {
@@ -171,7 +183,6 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
                 return;
             }
 
-            _progress.HasStalled = true;
             givenUp = EndWait();
         }
 
@@ -201,7 +212,7 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
         if (!_over)
         {
             _over = true;
-            _window?.Begin();
+            _window?.Miss();
             if (_begun && !OutlastsToken)
             {
                 _since = _progress.Time.GetTimestamp();

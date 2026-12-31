@@ -61,9 +61,7 @@ internal sealed partial class DurableStore
         }
         catch (LatticeException answer) when (answer.Error == LatticeErrorEnum.IndeterminateOutcome)
         {
-            // The store was reached.
             _unconfirmed = answer;
-            _turn.Progress.HasStalled = false;
             throw;
         }
     }
@@ -73,7 +71,7 @@ internal sealed partial class DurableStore
     // when the window ended and the store still does not confirm. Throws once the store has ended.
     public async ValueTask<bool?> SettleAsync(UnsettledGroupException unsettled)
     {
-        using var recovery = new StoreRecovery(recoveryWait, leadershipTime, goesOn: true);
+        using var recovery = new StoreRecovery(recoveryWait, leadershipTime, _turn.Progress, goesOn: true);
         while (await RecoverAsync(recovery, uncertain: true).ConfigureAwait(false))
         {
             try
@@ -109,13 +107,7 @@ internal sealed partial class DurableStore
                 return;
             }
 
-            using var recovery = new StoreRecovery(recoveryWait, leadershipTime);
-            if (_turn.Progress.HasStalled)
-            {
-                // The time of a lookup passed before this question, and the window that began then went with the lookup.
-                recovery.Begin();
-            }
-
+            using var recovery = new StoreRecovery(recoveryWait, leadershipTime, _turn.Progress);
             await RecoverAsync(recovery, uncertain: false, isCheck: true).ConfigureAwait(false);
         }
         finally

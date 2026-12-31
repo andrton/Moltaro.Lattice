@@ -5,23 +5,15 @@ namespace Moltaro.Lattice.Engine.Writes;
 internal sealed class AttemptProgress(TimeProvider time)
 {
     private long _last;
-    private volatile bool _hasStalled;
 
     public TimeProvider Time => time;
 
     // 0 before the first progress.
     public long Last => Volatile.Read(ref _last);
 
-    // Whether the time of an attempt passed without progress and the store has not been reached since.
-    public bool HasStalled
-    {
-        get => _hasStalled;
-        set => _hasStalled = value;
-    }
+    // Under the turn, on the clock of the leadership: since when the store has been silent, the end of the first attempt
+    // without a word of it (StoreRecovery); null while it is not. A report is no word: what it reports may be in a buffer.
+    public long? SilentSince { get; set; }
 
-    public void Report()
-    {
-        Volatile.Write(ref _last, time.GetTimestamp());
-        _hasStalled = false;
-    }
+    public void Report() => Volatile.Write(ref _last, time.GetTimestamp());
 }

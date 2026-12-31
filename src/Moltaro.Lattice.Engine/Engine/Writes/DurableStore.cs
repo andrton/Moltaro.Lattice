@@ -165,7 +165,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
             return 0;
         }
 
-        using var recovery = new StoreRecovery(recoveryWait, leadershipTime);
+        using var recovery = new StoreRecovery(recoveryWait, leadershipTime, _turn.Progress);
         while (true)
         {
             ThrowIfEnded();
@@ -202,7 +202,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
         ThrowIfEnded();
         var expected = parts.Clock.Sequence;
         var encoded = state.Encode();
-        using var recovery = new StoreRecovery(recoveryWait, leadershipTime);
+        using var recovery = new StoreRecovery(recoveryWait, leadershipTime, _turn.Progress);
         var step = StoreStepEnum.Send;
 
         // True while the transaction may have committed, by its last send that was made.
@@ -358,7 +358,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     // is, and the master goes on.
     private async ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> FindAsync(ReadOnlyMemory<LatticeOperationId> ids, bool recovers)
     {
-        using var recovery = new StoreRecovery(recoveryWait, leadershipTime);
+        using var recovery = new StoreRecovery(recoveryWait, leadershipTime, _turn.Progress);
         while (true)
         {
             ThrowIfEnded();
