@@ -7,8 +7,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
 
 // The abort of an operation that waits on the socket, asked for by no token (docs/design/milestone-1-engine-contract.md,
-// "Waiting"). Windows can give it to a receive of a healthy connection, which is asked for once more; a second one in a row
-// ends the connection. A send is never repeated: a part of it may have left.
+// "Waiting"). Windows can give it to a receive of a healthy connection, which is asked for once more; a second abort of the
+// same receive ends the connection. A send is never repeated: a part of it may have left.
 public sealed class AbortedOperationTests
 {
     private const string OnlyWindows = "Only Windows ends an operation of a socket by an abort.";
@@ -63,7 +63,6 @@ public sealed class AbortedOperationTests
         await ExpectTheRestAsync(peer, operation, frames);
     }
 
-    // What the connection holds unread is the same at each abort, nothing: the frame between them is what counts.
     [Fact]
     public async Task Each_of_the_receives_of_a_connection_may_be_aborted_once()
     {
@@ -80,6 +79,35 @@ public sealed class AbortedOperationTests
             Assert.Null(await Eventually.EndsAsync(receiving));
             Assert.Equal(sequence, (await receiving).Header.StreamSequence);
         }
+    }
+
+    // As a master reads on after a wait: nothing came between the two aborts, but they are those of two receives.
+    [Theory]
+    [InlineData(ConnectionOperationEnum.ReceiveAhead)]
+    [InlineData(ConnectionOperationEnum.WaitForPeer)]
+    [InlineData(ConnectionOperationEnum.Receive)]
+    [InlineData(ConnectionOperationEnum.ReceiveWithReading)]
+    public async Task A_receive_after_one_that_was_aborted_and_then_cancelled_may_be_aborted_once_too(ConnectionOperationEnum operation)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+
+        using var peer = await ConnectedPeer.ConnectAsync();
+        using var stop = new CancellationTokenSource();
+        var asked = 0;
+        await using var reading = new ReadProgress(new StillTime(), Silence, stop.Token, beforeRead: () => Interlocked.Increment(ref asked));
+        var cancelled = peer.Connection.ReceiveAsync(reading, stop.Token).AsTask();
+        await AbortAsync(peer, cancelled);
+        await Eventually.HoldsAsync(() => cancelled.IsCompleted || Volatile.Read(ref asked) == 2, "The receive was not asked for once more.");
+        await stop.CancelAsync();
+        Assert.IsAssignableFrom<OperationCanceledException>(await Eventually.EndsAsync(cancelled));
+
+        var frames = FramesBeyondTheRoom(peer);
+        var receiving = peer.Begin(operation, CancellationToken.None);
+        await AbortAsync(peer, receiving);
+        await peer.SendAsync(frames);
+
+        Assert.Null(await Eventually.EndsAsync(receiving));
+        await ExpectTheRestAsync(peer, operation, frames);
     }
 
     [Theory]
@@ -117,6 +145,52 @@ public sealed class AbortedOperationTests
         Assert.Equal(2, asked);
     }
 
+    [Theory]
+    [InlineData(ConnectionOperationEnum.ReceiveAhead)]
+    [InlineData(ConnectionOperationEnum.WaitForPeer)]
+    [InlineData(ConnectionOperationEnum.Receive)]
+    [InlineData(ConnectionOperationEnum.ReceiveWithReading)]
+    public async Task A_receive_whose_token_ends_it_right_after_an_abort_is_cancelled(ConnectionOperationEnum operation)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+
+        using var peer = await ConnectedPeer.ConnectAsync();
+        using var stop = new CancellationTokenSource();
+        using var ends = new AtTheAbort(stop.Cancel);
+        var receiving = peer.Begin(operation, stop.Token);
+
+        await AbortAsync(peer, receiving);
+
+        Assert.IsAssignableFrom<OperationCanceledException>(await Eventually.EndsAsync(receiving));
+    }
+
+    // The timer of the reading ends a receive by a token of its own.
+    [Fact]
+    public async Task A_receive_whose_time_is_up_right_after_an_abort_says_that_the_peer_was_silent()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), OnlyWindows);
+
+        using var peer = await ConnectedPeer.ConnectAsync();
+        var time = new ControlledTime();
+        await using var reading = new ReadProgress(time, Silence, CancellationToken.None);
+        using var passes = new AtTheAbort(() =>
+        {
+            time.Advance(Silence);
+            time.DeliverDueTimers();
+        });
+        var receiving = peer.Connection.ReceiveAsync(reading, CancellationToken.None).AsTask();
+
+        await AbortAsync(peer, receiving);
+        await Eventually.HoldsAsync(() =>
+        {
+            time.DeliverDueTimers();
+
+            return receiving.IsCompleted;
+        }, "The receive waits on, though its time is up.");
+
+        Assert.IsType<TimeoutException>(await Eventually.EndsAsync(receiving));
+    }
+
     // The time of a message to be whole counts beside the silence, and neither starts again.
     [Theory]
     [InlineData(false)]
@@ -144,13 +218,13 @@ public sealed class AbortedOperationTests
         Assert.IsType<TimeoutException>(await Eventually.EndsAsync(receiving));
     }
 
-    // On every system the close of a socket aborts the receive that waits on it.
+    // On every system the close of a socket aborts the receive that waits on it. Asked for once more, it finds the socket closed.
     [Theory]
     [InlineData(ConnectionOperationEnum.ReceiveAhead)]
     [InlineData(ConnectionOperationEnum.WaitForPeer)]
     [InlineData(ConnectionOperationEnum.Receive)]
     [InlineData(ConnectionOperationEnum.ReceiveWithReading)]
-    public async Task A_receive_that_waits_while_its_own_side_closes_the_connection_ends_with_the_abort(ConnectionOperationEnum operation)
+    public async Task A_receive_that_waits_while_its_own_side_closes_the_connection_ends_as_aborted_or_as_closed(ConnectionOperationEnum operation)
     {
         using var reset = await ConnectedPeer.ConnectAsync();
         using var ended = await ConnectedPeer.ConnectAsync();
@@ -160,8 +234,11 @@ public sealed class AbortedOperationTests
         reset.Connection.Reset();
         ended.Connection.Dispose();
 
-        ExpectTheAbort(await Eventually.EndsAsync(receivingAtTheReset));
-        ExpectTheAbort(await Eventually.EndsAsync(receivingAtTheEnd));
+        ExpectTheClose(await Eventually.EndsAsync(receivingAtTheReset));
+        ExpectTheClose(await Eventually.EndsAsync(receivingAtTheEnd));
+
+        static void ExpectTheClose(Exception? end) =>
+            Assert.True(end is SocketException { SocketErrorCode: SocketError.OperationAborted } or ObjectDisposedException, $"The receive ended with {end}");
     }
 
     [Theory]

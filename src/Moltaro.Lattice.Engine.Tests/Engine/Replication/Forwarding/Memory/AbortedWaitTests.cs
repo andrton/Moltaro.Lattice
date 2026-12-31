@@ -8,8 +8,8 @@ using Moltaro.Lattice.Engine.Tests.Replication.Connections;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory;
 
 // While a request waits for memory the master watches the connection (docs/design/milestone-1-engine-contract.md, "A pause of
-// the reading"). An abort of that receive which the master did not ask for says nothing about the child, but a second one in
-// a row, with nothing received between them, says that the connection is lost.
+// the reading"). An abort of that receive which the master did not ask for says nothing about the child, but a second abort
+// of the same receive, with no byte received between the two, ends the connection.
 public sealed class AbortedWaitTests
 {
     private const string OnlyWindows = "Only Windows ends an operation of a socket by an abort.";
