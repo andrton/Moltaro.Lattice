@@ -115,6 +115,15 @@
     remembered, those two refuse a connect to any server. It is a limit of the system, and a second
     ask does not help. The next connects tell the two cases apart: here they fail as well, and in
     the case above the next one by a new socket succeeds.
+  - *The step that forces the two refusals.* `RefusedPortTests` of the engine and of the provider lead
+    the system to the end of its ports and skip when others ask for ports meanwhile, as they do in the
+    suite. So the `windows` job runs the two classes once more after the suite, with nothing beside
+    them; there a skip is a failure, and so is a run that finds no test. With `LATTICE_PORTS_ALONE=1` a
+    case tries for 150 s, not 10 s, because the suite can leave ports the system still remembers. A
+    failure of the step that begins with `FAIL_SKIP` says that the case could not be forced and names
+    who has the ports of the end and the beginning: nothing is known of the engine then, and what holds
+    the port has to be found. Any other failure points to a refused call that was not made once more, or
+    not by a new socket: a fault of the engine, the provider or `SystemPort`.
   - *A forwarded write the child did not apply in ten seconds.* `CancellationTests.Write_the_sender_has_not_taken_is_withdrawn_by_its_cancellation_and_never_executed`
     failed once in five repeats in Release on 19 November 2026, on the engine of `main`
     (the test and the engine unchanged by the change above), while another agent was
