@@ -186,4 +186,28 @@ in the meantime.
 | **Until when** | Before the close of Epic 1. |
 | **Decides** | The planner of Epic 1. |
 
+### Q108. What does a master do when a call to its store never returns?
+
+| | |
+| --- | --- |
+| **Found** | 31 December 2026, in CI: a close of a master whose store was cut did not end. The cause in Npgsql is known, and the provider avoids it ([engine contract](../design/milestone-1-engine-contract.md), "How a failure of the store ends"). |
+| **Question** | The engine ends a call to its store by the token of the call, and waits for as long as the provider does not return. A driver or a provider that never returns, for whatever cause, therefore stops the master without a word. One such case is known and not mended: a send that stalls over TLS. The gravest part is that it then goes on answering reads while a second master writes. Should the engine end the wait itself? |
+| **Measured** | A commit of 8 MiB was made to hang in Npgsql, on Linux x64 and ARM64, with a check of the leadership every second. At 21 s of the run the master was `Ready`, without a reason and with no failed checkpoint; the commit and a write behind it had not ended, and a write behind it whose caller cancelled had. A second master, started then, opened the store within 0.1 s and changed an entity. At 30 s, and each time it was asked up to 120 s, the first master was still `Ready` and gave the old value of that entity, the second the new one. The first was closed at 120 s, and its close had not ended at 180 s. In a run of its own, a close whose save hung had not ended after 121 s. |
+| **Over TLS** | Shown on Windows, for the call alone, against a scripted server that took the first 64 KiB of a batch and then read no more; the token of the call fired 0.5 s later. Over TLS a batch of 32 MiB and one of 1 MiB had not ended after 8 s, and in a run that waited longer one of 32 MiB had not after 20 s. One of 100 KiB had ended after 0.5 s, and so had one of 32 MiB over a plain connection. Those that hung ended once the server reset the connection. By reading: Npgsql says goodbye over TLS before it closes the socket, and that message waits behind the stalled one. The master then stands as in the run of the hanging commit above. |
+| **Read, not run** | A save that hangs in the background of a running master: no failure is counted and no later checkpoint starts, so the journal grows, and a close waits for it. The save holds the connection that creates the partitions of the journal as well, so a commit fails once those that exist are used up, after about 131,072 commits or more. Until then the master writes and leads as before. |
+| **Until answered** | Nothing changes in the engine. A master whose call hangs has to be ended with its process; a new master opens the store. The guide on hosting and the provider's documentation say so for TLS. |
+| **Answers** | To look at first: a master whose call to the store has not returned by its bound faults itself. It then answers no read beside a second master, the writes behind the call get their end, and no memory has to be given up that the driver may still read. |
+| **Until when** | Before the first release. |
+| **Decides** | The planner. |
+
+### Q109. Should a child say why it has no master?
+
+| | |
+| --- | --- |
+| **Found** | 31 December 2026, during [S25Q](epic-1/sprints/s25q.md). |
+| **Question** | A child that lost its master refuses a write and an advisory lock with `Unavailable`, and does not say why it could not connect again. While the child still serves its data, `FollowingLoop.Failed` drops the failure of an attempt. The refusals are made in `Forwarder.NoMaster` and in `AdvisoryLocks`, which do not see the loop. Should they carry the last failure? |
+| **Until answered** | Nothing changes. The local status gives a reason, such as `ConnectionLost`, and not the failure of the last attempt. |
+| **Answers** | A field that keeps the last failure until the child is back, given as the inner exception of both refusals. |
+| **Decides** | The planner. |
+
 Answered entries are kept in the [answered questions](open-questions-answered.md).

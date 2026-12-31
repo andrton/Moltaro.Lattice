@@ -2851,6 +2851,18 @@ exactly before it would hold the call for ever, and one that ends there would pa
 the provider reads every answer to its end under the token of the call. The rows may have arrived by
 then: a call whose token fires fails all the same, and a lookup reports no receipt as absent.
 
+No statement of a batch returns a row. Npgsql 10 sends a batch and reads its answers at the same
+time. When the connection ends, the thread that sends marks it broken and closes the reader from
+inside its own send. A row that is read in that moment overwrites the mark, and the closing then waits
+for the send that it is itself in: the call never returns, and no token ends it. A batch above 2 MiB
+is open to this in every send, because its statements are answered while the rest is sent. In a loop
+of 3,588 cuts of such a batch, sent by Npgsql alone, two never ended. So a statement that reports its
+end or makes a check returns a column and no row: the driver stops at it as well, and a failed check
+is an error. The provider reads every batch in one place and refuses a row there each time: that fails the
+call and not the transaction, which the server may have committed, so its outcome is unknown to the
+caller. A command that the driver has sent whole before the server can answer does not meet this, so a
+read returns rows.
+
 The end of a call is silent while the store takes what the system still holds of it, up to 4 MiB
 in the send buffer on Linux. In a commit the answers of the statements break that silence, so it
 lasts for one statement at most; a save can end with one large value. The connection of the base
@@ -2863,7 +2875,10 @@ the token's callback and so on the thread that cancels the token, before it brea
 On a network gone silent that request waits for the connect `Timeout`, twice with GSS encryption at
 Prefer, after the lookup of the host name. An attempt that makes no progress therefore ends within
 `PersistenceAttemptTimeout` of its last progress plus that time, and an open, a close and the
-maintenance of the base end that much after their own deadlines. The engine never cancels the token
+maintenance of the base end that much after their own deadlines. Over TLS this does not hold yet for a
+call whose connection stalls while the driver still sends: it may never end
+([Q108](../work/open-questions.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)).
+The engine never cancels the token
 of a call to the session on a thread whose blocking stops other work: a timer ends an attempt, and a
 token that the application, the close or the bound of an attempt cancels reaches the call from a
 thread of the pool (`Writes.SessionCancellation`).
@@ -2885,7 +2900,7 @@ so that a test can move one and leave the other.
 | The turn of the store | `PersistenceRecoveryTimeout` and twice `PersistenceAttemptTimeout`; operation clock | when the group, or the lookup before it, comes to wait | at each handover of the turn and each progress of its holder |
 | One call to the store: a send, a lookup, a confirmation of the leadership | `PersistenceAttemptTimeout`; operation clock | with the call | at each progress of that call, which only a large send reports before its end |
 | The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the first failure of the transaction | after each window in which the store answered and did not confirm, for a group whose callers were told |
-| The end of a call whose token has fired | the provider's own; for PostgreSQL twice the connect `Timeout` and a lookup of the host name | when the token fires | never |
+| The end of a call whose token has fired | the provider's own; for PostgreSQL twice the connect `Timeout` and a lookup of the host name, over TLS not yet ([Q108](../work/open-questions.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)) | when the token fires | never |
 
 - The recovery and a call bound each other: the end of the recovery also ends a confirmation
   or a lookup in progress. It does not end a send, which has only the bound of a call.
