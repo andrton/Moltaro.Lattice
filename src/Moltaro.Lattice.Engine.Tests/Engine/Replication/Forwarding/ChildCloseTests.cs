@@ -86,7 +86,7 @@ public sealed class ChildCloseTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows takes a send whole that has to wait.");
 
         EngineDatabase child = null!;
-        Task? closing = null;
+        var closing = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var way = new HeldWay();
         await using var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Time = new StillTime() });
         await using var link = new LoopbackLink(master.ListenUri!, LoopbackLink.CopyAsync, way.CopyAsync);
@@ -95,8 +95,9 @@ public sealed class ChildCloseTests
 
         var writing = child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, name: 8)).AsTask();
         Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, Assert.IsType<LatticeException>(await Eventually.EndsAsync(writing)).Error);
-        Assert.NotNull(closing);
-        await closing.WaitAsync(Bound);
+
+        // The write ends inside the call that closes the child, before that call has returned.
+        await (await closing.Task.WaitAsync(Bound)).WaitAsync(Bound);
 
         way.Release();
         await Eventually.HoldsAsync(() => ConnectionProbe.Count(master) == 0, "The master still runs the connection of the child.");
@@ -105,7 +106,7 @@ public sealed class ChildCloseTests
         // On the thread of the sender: the child closes once the send of the request waits.
         ValueTask<int> SendAsync(Socket socket, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
         {
-            var closes = closing is null && WireFrame.TakeAll(bytes.Span).Exists(frame => frame.Kind == FrameKindEnum.WriteRequest);
+            var closes = !closing.Task.IsCompleted && WireFrame.TakeAll(bytes.Span).Exists(frame => frame.Kind == FrameKindEnum.WriteRequest);
             if (closes)
             {
                 way.Fill(socket);
@@ -115,7 +116,7 @@ public sealed class ChildCloseTests
             if (closes)
             {
                 Assert.False(sending.IsCompleted, "The send of the request did not wait.");
-                closing = child.CloseAsync().AsTask();
+                closing.SetResult(child.CloseAsync().AsTask());
             }
 
             return sending;
