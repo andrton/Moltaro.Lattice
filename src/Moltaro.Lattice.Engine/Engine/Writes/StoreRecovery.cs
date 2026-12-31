@@ -47,7 +47,7 @@ internal sealed class StoreRecovery(TimeSpan wait, TimeProvider time, AttemptPro
         progress.SilentSince ??= time.GetTimestamp();
     }
 
-    // At a word of the store: the answer to a call that was still waited for.
+    // At a word of the store: the answer to a call that was still waited for, or a report of progress in its attempt.
     public void Hear()
     {
         progress.SilentSince = null;

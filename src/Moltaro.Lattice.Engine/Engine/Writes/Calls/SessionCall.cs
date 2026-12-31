@@ -78,13 +78,15 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
     {
     }
 
-    // The store has taken more of the call; for the provider, on any thread. A report after the end of the attempt is none.
+    // The store has taken more of the call; for the provider, on any thread. A report after the end of the attempt is none: it
+    // prolongs no attempt and ends no silence.
     protected void Report()
     {
         lock (_gate)
         {
             if (!_over && !_told)
             {
+                _window?.Hear();
                 _progress.Report();
             }
         }

@@ -11,8 +11,9 @@ internal sealed class AttemptProgress(TimeProvider time)
     // 0 before the first progress.
     public long Last => Volatile.Read(ref _last);
 
-    // Under the turn, on the clock of the leadership: since when the store has been silent, the end of the first attempt
-    // without a word of it (StoreRecovery); null while it is not. A report is no word: what it reports may be in a buffer.
+    // On the clock of the leadership: since when the store has been silent, the end of the first attempt without a word of it
+    // (StoreRecovery); null while it is not. Under the turn, and while a call is waited for under the lock of that call
+    // (SessionCall), since a report comes on any thread of the provider.
     public long? SilentSince { get; set; }
 
     public void Report() => Volatile.Write(ref _last, time.GetTimestamp());
