@@ -90,16 +90,20 @@ internal sealed class SilentPath : IAsyncDisposable
         return (int)(await leader.ExecuteScalarAsync())!;
     }
 
-    // The server ends a process whose client has not answered for some 10 seconds, which one behind the proxy still does.
+    // Returns once the server has ended the process of a silent client, which frees the store. On a real path the server does it
+    // by itself, after some 10 seconds, on Windows after some 25; the proxy still answers for the client, so there it is told.
     public async Task NoticeAsync(int process)
     {
+        await using var connection = new NpgsqlConnection(Beside);
+        await SystemPort.AskAsync(() => connection.OpenAsync());
         if (_proxy is null)
         {
+            await using var ended = new NpgsqlCommand("SELECT NOT EXISTS (SELECT FROM pg_stat_activity WHERE pid = $1)", connection);
+            ended.Parameters.AddWithValue(process);
+            await Eventually.HoldsAsync(async token => (bool)(await ended.ExecuteScalarAsync(token))!, "The server keeps the process of a silent client.");
             return;
         }
 
-        await using var connection = new NpgsqlConnection(Beside);
-        await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var end = new NpgsqlCommand("SELECT pg_terminate_backend($1, 10000)", connection);
         end.Parameters.AddWithValue(process);
         await end.ExecuteScalarAsync();
