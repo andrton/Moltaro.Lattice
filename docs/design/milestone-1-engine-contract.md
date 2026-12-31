@@ -2848,6 +2848,16 @@ exactly before it would hold the call for ever, and one that ends there would pa
 the provider reads every answer to its end under the token of the call. The rows may have arrived by
 then: a call whose token fires fails all the same, and a lookup reports no receipt as absent.
 
+No statement of a batch returns a row. Npgsql 10 sends a batch and reads its answers at the same
+time. When the connection ends, the thread that sends marks it broken and closes the reader from
+inside its own send. A row that is read in that moment overwrites the mark, and the closing then waits
+for the send that it is itself in: the call never returns, and no token ends it. A batch above 2 MiB
+is open to this in every send, because its statements are answered while the rest is sent. In a loop
+of 3,588 cuts of such a batch, sent by Npgsql alone, two never ended. So a statement that reports its
+end or makes a check returns a column and no row: the driver stops at it as well, and a failed check
+is an error. The provider reads every batch in one place and refuses a row there each time. A command
+that the driver has sent whole before the server can answer does not meet this, so a read returns rows.
+
 The end of a call is silent while the store takes what the system still holds of it, up to 4 MiB
 in the send buffer on Linux. In a commit the answers of the statements break that silence, so it
 lasts for one statement at most; a save can end with one large value. The connection of the base
