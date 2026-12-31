@@ -75,8 +75,9 @@ internal sealed class EndingListener : IAsyncDisposable
                 Volatile.Write(ref _port, ((IPEndPoint)connection.RemoteEndPoint!).Port);
                 ConnectionEnds.Reset(connection);
             }
-            catch (OperationCanceledException)
+            catch (Exception) when (_closing.IsCancellationRequested)
             {
+                // On Windows a cancellation that meets the begin of an operation of a socket ends it as aborted, not as cancelled.
                 return;
             }
         }
