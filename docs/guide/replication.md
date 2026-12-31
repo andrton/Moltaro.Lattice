@@ -74,9 +74,11 @@ its machine instead, with the same port
 
 A child keeps trying to reach its master for `OpenTimeout`, 30 seconds by default, so it may
 be started first. If it reaches nothing or receives nothing in that time, opening fails with
-`Unavailable`. A load that keeps arriving is not ended by the timeout, however slowly it
-arrives: the timeout counts only while the child waits for the next byte, and every byte
-starts it again. Your application can go on writing all the while, however long the load takes.
+`Unavailable`, and
+[the exception says why it did not reach the master](hosting.md#when-a-child-cannot-reach-its-master).
+A load that keeps arriving is not ended by the timeout, however slowly it arrives: the timeout
+counts only while the child waits for the next byte, and every byte starts it again. Your
+application can go on writing all the while, however long the load takes.
 
 If the child cannot hold the initial state, or your application writes more during the load than
 the master keeps for the child, opening fails with `Unavailable`; try again after the
