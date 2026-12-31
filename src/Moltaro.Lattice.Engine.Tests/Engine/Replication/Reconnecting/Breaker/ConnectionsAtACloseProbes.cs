@@ -97,18 +97,19 @@ public sealed class ConnectionsAtACloseProbes(ITestOutputHelper output)
     // can lose a connection between its handshake and a listener that closes, and tells the peer only when it speaks.
     private static async Task<bool?> TellAsync(IPEndPoint address, int spin)
     {
-        using var peer = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         Thread.SpinWait(spin);
+        Socket connected;
         try
         {
             using var closed = new CancellationTokenSource(Refused);
-            await SystemPort.AskAsync(() => peer.ConnectAsync(address, closed.Token).AsTask());
+            connected = await SystemPort.ConnectAsync(address, token: closed.Token);
         }
         catch (Exception exception) when (exception is SocketException or OperationCanceledException)
         {
             return null;
         }
 
+        using var peer = connected;
         try
         {
             using var patience = new CancellationTokenSource(Heard);

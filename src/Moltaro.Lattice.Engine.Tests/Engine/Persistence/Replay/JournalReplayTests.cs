@@ -203,10 +203,9 @@ public sealed class JournalReplayTests
 
         async Task ExpectClosedPortAsync()
         {
-            using var connection = new TcpClient();
             using var deadline = new CancellationTokenSource(TestWait.Bound);
             var refusal = await Assert.ThrowsAsync<SocketException>(() =>
-                SystemPort.AskAsync(() => connection.ConnectAsync(IPAddress.Parse(address.Host), address.Port, deadline.Token).AsTask()));
+                SystemPort.ConnectAsync(new IPEndPoint(IPAddress.Parse(address.Host), address.Port), token: deadline.Token));
             Assert.Equal(SocketError.ConnectionRefused, refusal.SocketErrorCode);
         }
     }

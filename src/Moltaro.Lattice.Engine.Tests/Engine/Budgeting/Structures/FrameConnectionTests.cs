@@ -45,8 +45,7 @@ public sealed class FrameConnectionTests
     {
         using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
         SystemPort.Ask(() => listener.Start(1));
-        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await SystemPort.AskAsync(() => socket.ConnectAsync((IPEndPoint)listener.LocalEndpoint)).WaitAsync(Bound);
+        using var socket = await SystemPort.ConnectAsync(listener.LocalEndpoint).WaitAsync(Bound);
         using var peerSocket = await listener.AcceptSocketAsync().WaitAsync(Bound);
 
         var budget = new MemoryBudget();

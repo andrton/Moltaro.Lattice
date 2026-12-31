@@ -161,11 +161,10 @@ internal sealed class FailingLink : IAsyncDisposable
 
     private async Task RunAsync(Socket child, Failure? failure, CancellationToken cut)
     {
-        var master = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        Socket? master = null;
         lock (_lock)
         {
             _sockets.Add(child);
-            _sockets.Add(master);
         }
 
         try
@@ -176,7 +175,11 @@ internal sealed class FailingLink : IAsyncDisposable
             }
 
             var address = Volatile.Read(ref _master);
-            await SystemPort.AskAsync(() => master.ConnectAsync(new IPEndPoint(IPAddress.Parse(address.Host), address.Port), cut).AsTask());
+            master = await SystemPort.ConnectAsync(new IPEndPoint(IPAddress.Parse(address.Host), address.Port), token: cut);
+            lock (_lock)
+            {
+                _sockets.Add(master);
+            }
 
             // The direction whose bytes are counted ends first; the other goes on until the connection is over.
             using var over = CancellationTokenSource.CreateLinkedTokenSource(cut);
@@ -218,13 +221,20 @@ internal sealed class FailingLink : IAsyncDisposable
         }
         finally
         {
-            Reset(child);
-            Reset(master);
-            lock (_lock)
+            End(child);
+            if (master is not null)
             {
-                _sockets.Remove(child);
-                _sockets.Remove(master);
+                End(master);
             }
+        }
+    }
+
+    private void End(Socket socket)
+    {
+        Reset(socket);
+        lock (_lock)
+        {
+            _sockets.Remove(socket);
         }
     }
 

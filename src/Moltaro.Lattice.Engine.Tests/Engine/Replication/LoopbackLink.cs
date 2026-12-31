@@ -180,10 +180,8 @@ internal sealed class LoopbackLink : IAsyncDisposable
                 Track(child);
                 _refusing = RefuseLaterAsync();
 
-                master = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ReceiveBufferSize = ReceiveBuffer };
-
+                master = await SystemPort.ConnectAsync(_master, ReceiveBuffer, _ended.Token);
                 Track(master);
-                await SystemPort.AskAsync(() => master.ConnectAsync(_master, _ended.Token).AsTask());
             }
             // A test that ends the link during the setup still ends it: DisposeAsync cancels _ended before
             // it stops the listener and cuts the sockets, so their failures come after the cancellation.

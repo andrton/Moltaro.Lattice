@@ -28,14 +28,9 @@ internal sealed class Peer : IDisposable
 
     private ulong _sent;
 
-    private Peer(int? receiveBuffer)
+    private Peer(Socket socket, int? receiveBuffer)
     {
-        _socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        if (receiveBuffer is { } bytes)
-        {
-            _socket.ReceiveBufferSize = bytes;
-        }
-
+        _socket = socket;
         ReceiveBufferSet = receiveBuffer;
     }
 
@@ -49,13 +44,8 @@ internal sealed class Peer : IDisposable
     // What has arrived and was not received yet.
     public int Unread => _socket.Available;
 
-    public static async Task<Peer> ConnectAsync(Uri masterUri, int? receiveBuffer = LoopbackLink.ReceiveBuffer)
-    {
-        var peer = new Peer(receiveBuffer);
-
-        await SystemPort.AskAsync(() => peer._socket.ConnectAsync(new IPEndPoint(IPAddress.Parse(masterUri.Host), masterUri.Port))).WaitAsync(Bound);
-        return peer;
-    }
+    public static async Task<Peer> ConnectAsync(Uri masterUri, int? receiveBuffer = LoopbackLink.ReceiveBuffer) =>
+        new(await SystemPort.ConnectAsync(new IPEndPoint(IPAddress.Parse(masterUri.Host), masterUri.Port), receiveBuffer).WaitAsync(Bound), receiveBuffer);
 
     public async Task SendAsync(WireFrame frame)
     {

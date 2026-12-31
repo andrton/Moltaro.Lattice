@@ -265,9 +265,9 @@ internal sealed class StoreConnection : IAsyncDisposable
         }
     }
 
-    // Windows refuses the one connect that meets the end of its ports with the error of a system out of buffers, and gives the
-    // next one a port, as measured on Windows 11 and Windows Server 2025: so the driver is asked once more, at once, by a string
-    // of its own. By the first one it would pass over the host of the refused connect, which it takes for offline for a while.
+    // Windows refuses one connect in a round of its ports, as a system out of buffers or as an address in use, and gives the next
+    // socket a port (docs/design/milestone-1-engine-contract.md, "Where it listens"): so the driver is asked once more, at once,
+    // by a string of its own. By the first one it would pass over the refused host, which it takes for offline for a while.
     private static async Task<NpgsqlConnection> OpenAsync(string connectionString, CancellationToken token)
     {
         try
@@ -301,7 +301,7 @@ internal sealed class StoreConnection : IAsyncDisposable
     private static bool HoldsRefusedPort(Exception? failure) => failure switch
     {
         null => false,
-        SocketException error => error.SocketErrorCode == SocketError.NoBufferSpaceAvailable,
+        SocketException error => error.SocketErrorCode is SocketError.NoBufferSpaceAvailable or SocketError.AddressAlreadyInUse,
         AggregateException several => several.InnerExceptions.Any(HoldsRefusedPort),
         _ => HoldsRefusedPort(failure.InnerException),
     };

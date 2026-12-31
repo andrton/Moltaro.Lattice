@@ -28,8 +28,8 @@ internal sealed class ConnectedPeer : IDisposable
     {
         using var listener = new TcpListener(LoopbackAddresses.Next(), 0);
         SystemPort.Ask(() => listener.Start(1));
-        var peer = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        await SystemPort.AskAsync(() => peer.ConnectAsync((IPEndPoint)listener.LocalEndpoint)).WaitAsync(Bound);
+        var peer = await SystemPort.ConnectAsync(listener.LocalEndpoint).WaitAsync(Bound);
+        peer.NoDelay = true;
 
         return new ConnectedPeer(peer, await listener.AcceptSocketAsync().WaitAsync(Bound));
     }

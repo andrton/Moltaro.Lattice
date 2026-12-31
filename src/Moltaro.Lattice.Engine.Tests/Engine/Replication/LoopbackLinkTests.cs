@@ -17,27 +17,24 @@ public sealed class LoopbackLinkTests
         try
         {
             await using var link = new LoopbackLink(AddressOf(master), LoopbackLink.CopyAsync);
-            var address = IPAddress.Parse(link.Address.Host);
-            var port = link.Address.Port;
+            var address = EndPointOf(link);
 
-            using (var first = Connect())
+            using (await SystemPort.ConnectAsync(address).WaitAsync(Bound))
             {
-                await SystemPort.AskAsync(() => first.ConnectAsync(address, port)).WaitAsync(Bound);
                 using var passed = await master.AcceptSocketAsync().WaitAsync(Bound);
             }
 
             // The reset can reach the attempt before its connect completes (Linux) or after it (Windows).
-            using var later = Connect();
             var reset = await Record.ExceptionAsync(async () =>
             {
-                await SystemPort.AskAsync(() => later.ConnectAsync(address, port)).WaitAsync(Bound);
+                using var later = await SystemPort.ConnectAsync(address).WaitAsync(Bound);
                 await later.ReceiveAsync(new byte[1], SocketFlags.None).WaitAsync(Bound);
             });
             Assert.Equal(SocketError.ConnectionReset, Assert.IsType<SocketException>(reset).SocketErrorCode);
 
             var taking = Record.Exception(() =>
             {
-                var other = new TcpListener(address, port);
+                var other = new TcpListener(address);
                 other.Start();
                 other.Stop();
             });
@@ -63,8 +60,7 @@ public sealed class LoopbackLinkTests
             var link = toMaster
                 ? new LoopbackLink(AddressOf(master), LoopbackLink.CopyAsync, Refused)
                 : new LoopbackLink(AddressOf(master), Refused);
-            using var child = Connect();
-            await SystemPort.AskAsync(() => child.ConnectAsync(IPAddress.Parse(link.Address.Host), link.Address.Port)).WaitAsync(Bound);
+            using var child = await SystemPort.ConnectAsync(EndPointOf(link)).WaitAsync(Bound);
             using var passed = await master.AcceptSocketAsync().WaitAsync(Bound);
             accepted.SetResult();
 
@@ -92,5 +88,5 @@ public sealed class LoopbackLinkTests
 
     private static Uri AddressOf(TcpListener master) => new($"lattice://{master.LocalEndpoint}");
 
-    private static Socket Connect() => new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+    private static IPEndPoint EndPointOf(LoopbackLink link) => new(IPAddress.Parse(link.Address.Host), link.Address.Port);
 }
