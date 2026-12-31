@@ -29,10 +29,11 @@ public sealed class AbortedOperationTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
+        using var aborts = new AtTheAbort();
         var frames = FramesBeyondTheRoom(peer);
         var receiving = peer.Begin(operation, CancellationToken.None);
 
-        await AbortAsync(peer, receiving);
+        await AbortAsync(aborts, peer, receiving);
         await peer.SendAsync(frames);
 
         Assert.Null(await Eventually.EndsAsync(receiving));
@@ -48,13 +49,14 @@ public sealed class AbortedOperationTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
+        using var aborts = new AtTheAbort();
         var frames = FramesBeyondTheRoom(peer);
         var receiving = peer.Begin(operation, CancellationToken.None);
 
-        await AbortAsync(peer, receiving);
+        await AbortAsync(aborts, peer, receiving);
         await peer.SendAsync(frames[..1]);
         await Eventually.HoldsAsync(() => receiving.IsCompleted || ConnectionProbe.Unread(peer.Connection) == 1, "The byte did not arrive.");
-        await AbortAsync(peer, receiving);
+        await AbortAsync(aborts, peer, receiving);
         await peer.SendAsync(frames[1..]);
 
         Assert.Null(await Eventually.EndsAsync(receiving));
@@ -67,11 +69,12 @@ public sealed class AbortedOperationTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
+        using var aborts = new AtTheAbort();
 
         for (var sequence = 1UL; sequence <= 3; sequence++)
         {
             var receiving = peer.Connection.ReceiveAsync(reading: null, CancellationToken.None).AsTask();
-            await AbortAsync(peer, receiving);
+            await AbortAsync(aborts, peer, receiving);
             await peer.SendAsync(Frame(sequence));
 
             Assert.Null(await Eventually.EndsAsync(receiving));
@@ -90,18 +93,19 @@ public sealed class AbortedOperationTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
+        using var aborts = new AtTheAbort();
         using var stop = new CancellationTokenSource();
         var asked = 0;
         await using var reading = new ReadProgress(new StillTime(), Silence, stop.Token, beforeRead: () => Interlocked.Increment(ref asked));
         var cancelled = peer.Connection.ReceiveAsync(reading, stop.Token).AsTask();
-        await AbortAsync(peer, cancelled);
+        await AbortAsync(aborts, peer, cancelled);
         await Eventually.HoldsAsync(() => cancelled.IsCompleted || Volatile.Read(ref asked) == 2, "The receive was not asked for once more.");
         await stop.CancelAsync();
         Assert.IsAssignableFrom<OperationCanceledException>(await Eventually.EndsAsync(cancelled));
 
         var frames = FramesBeyondTheRoom(peer);
         var receiving = peer.Begin(operation, CancellationToken.None);
-        await AbortAsync(peer, receiving);
+        await AbortAsync(aborts, peer, receiving);
         await peer.SendAsync(frames);
 
         Assert.Null(await Eventually.EndsAsync(receiving));
@@ -118,10 +122,11 @@ public sealed class AbortedOperationTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
+        using var aborts = new AtTheAbort();
         var receiving = peer.Begin(operation, CancellationToken.None);
 
-        await AbortAsync(peer, receiving);
-        await AbortAsync(peer, receiving);
+        await AbortAsync(aborts, peer, receiving);
+        await AbortAsync(aborts, peer, receiving);
         await AbortToItsEndAsync(peer, receiving);
 
         ExpectTheAbort(await Eventually.EndsAsync(receiving));
@@ -157,7 +162,7 @@ public sealed class AbortedOperationTests
         using var ends = new AtTheAbort(stop.Cancel);
         var receiving = peer.Begin(operation, stop.Token);
 
-        await AbortAsync(peer, receiving);
+        await AbortAsync(ends, peer, receiving);
 
         Assert.IsAssignableFrom<OperationCanceledException>(await Eventually.EndsAsync(receiving));
     }
@@ -178,7 +183,7 @@ public sealed class AbortedOperationTests
         });
         var receiving = peer.Connection.ReceiveAsync(reading, CancellationToken.None).AsTask();
 
-        await AbortAsync(peer, receiving);
+        await AbortAsync(passes, peer, receiving);
         await Eventually.HoldsAsync(() =>
         {
             time.DeliverDueTimers();
@@ -198,6 +203,7 @@ public sealed class AbortedOperationTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
+        using var aborts = new AtTheAbort();
         var time = new ControlledTime();
         var asked = 0;
         var left = wholeMessage ? Silence / 2 : Silence;
@@ -206,7 +212,7 @@ public sealed class AbortedOperationTests
         var receiving = peer.Connection.ReceiveAsync(reading, CancellationToken.None).AsTask();
         time.Advance(left - Tick);
 
-        await AbortAsync(peer, receiving);
+        await AbortAsync(aborts, peer, receiving);
         await Eventually.HoldsAsync(() => receiving.IsCompleted || Volatile.Read(ref asked) == 2, "The receive was not asked for once more.");
         Assert.Equal(0, time.DeliverDueTimers());
         Assert.False(receiving.IsCompleted, $"The receive ended with {receiving.Exception?.InnerException} before its time was up.");
@@ -247,21 +253,15 @@ public sealed class AbortedOperationTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
         using var peer = await ConnectedPeer.ConnectAsync();
+        using var aborts = new AtTheAbort();
         var sending = peer.Begin(operation, CancellationToken.None);
 
-        await AbortAsync(peer, sending);
+        await AbortAsync(aborts, peer, sending);
 
         ExpectTheAbort(await Eventually.EndsAsync(sending));
     }
 
-    // Aborts the operation once it waits on the socket.
-    private static Task AbortAsync(ConnectedPeer peer, Task operation) =>
-        Eventually.HoldsAsync(() =>
-        {
-            Assert.False(operation.IsCompleted, $"The operation did not wait: it has ended with {operation.Exception?.InnerException}");
-
-            return SystemAbort.Of(peer.Socket);
-        }, "The operation did not wait on the socket.");
+    private static Task AbortAsync(AtTheAbort aborts, ConnectedPeer peer, Task operation) => aborts.OnceAsync(peer.Socket, operation);
 
     // Aborts the receive whenever it waits on the socket.
     private static Task AbortToItsEndAsync(ConnectedPeer peer, Task receiving) =>

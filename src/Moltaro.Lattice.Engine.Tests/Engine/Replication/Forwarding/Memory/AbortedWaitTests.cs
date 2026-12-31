@@ -20,8 +20,7 @@ public sealed class AbortedWaitTests
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
-        var aborted = 0;
-        using var aborts = new AtTheAbort(() => Interlocked.Increment(ref aborted));
+        using var aborts = new AtTheAbort();
         await using var nodes = await BreakerNodes.OpenAsync(onTheReaders: aborts.Follow);
         var (master, child) = (nodes.Master, nodes.Child);
         var follower = child.Follower!;
@@ -32,12 +31,10 @@ public sealed class AbortedWaitTests
         using (LoadRoom.Leave(master, 0))
         {
             (connection, writing) = await WaitForMemoryAsync(nodes);
-            var before = Volatile.Read(ref aborted);
-            await SystemAbort.OnceAsync(SocketOf(connection));
-            await SystemAbort.OnceAsync(ConnectionProbe.SocketOf(follower.Link.Connection));
 
-            // Memory that comes before the receive of the master has thrown would end it as cancelled.
-            await Eventually.HoldsAsync(() => Volatile.Read(ref aborted) >= before + 2, "The receives at the two ends did not end with the abort.");
+            // Memory comes only after these: before the receive of the master has thrown, it would end it as cancelled.
+            await aborts.OnceAsync(SocketOf(connection));
+            await aborts.OnceAsync(ConnectionProbe.SocketOf(follower.Link.Connection));
         }
 
         Assert.Null(await Eventually.EndsAsync(writing));
@@ -56,7 +53,8 @@ public sealed class AbortedWaitTests
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
-        await using var nodes = await BreakerNodes.OpenAsync();
+        using var aborts = new AtTheAbort();
+        await using var nodes = await BreakerNodes.OpenAsync(onTheReaders: aborts.Follow);
         var master = nodes.Master;
         Task writing;
 
@@ -64,16 +62,12 @@ public sealed class AbortedWaitTests
         {
             (var connection, writing) = await WaitForMemoryAsync(nodes);
             var socket = SocketOf(connection);
-            var aborts = 0;
+            await aborts.OnceAsync(socket);
+            await aborts.OnceAsync(socket);
 
             // The child comes back at once, on another connection.
-            await Eventually.HoldsAsync(() =>
-            {
-                aborts += SystemAbort.Of(socket) ? 1 : 0;
-
-                return !ConnectionProbe.Connections(master).Contains(connection);
-            }, "The master still held the connection after its receive had been aborted again and again.");
-            Assert.True(aborts >= 2, "The first abort ended the connection.");
+            await Eventually.HoldsAsync(() => !ConnectionProbe.Connections(master).Contains(connection),
+                "The master still held the connection after its receive had been aborted twice in a row.");
         }
 
         // The child has sent the request and does not learn what became of it.

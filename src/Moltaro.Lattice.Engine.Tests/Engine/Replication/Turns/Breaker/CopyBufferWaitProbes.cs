@@ -310,8 +310,7 @@ public sealed class CopyBufferWaitProbes
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), SystemAbort.OnlyWindows);
 
-        var aborted = 0;
-        using var aborts = new AtTheAbort(() => Interlocked.Increment(ref aborted));
+        using var aborts = new AtTheAbort();
         var reservations = new ConcurrentQueue<long>();
         await using var master = await TurnMaster.OpenAsync(limit: 1, new EngineTestInputs
         {
@@ -360,12 +359,7 @@ public sealed class CopyBufferWaitProbes
             bool IsKept() => ConnectionProbe.Connections(master).Contains(connection);
 
             // Memory that comes before the receive has thrown would end it as cancelled.
-            async Task AbortAsync()
-            {
-                var before = Volatile.Read(ref aborted);
-                await SystemAbort.OnceAsync(ConnectionProbe.SocketOf(ConnectionProbe.Frames(connection)));
-                await Eventually.HoldsAsync(() => Volatile.Read(ref aborted) > before, "The receive did not end with the abort.");
-            }
+            Task AbortAsync() => aborts.OnceAsync(ConnectionProbe.SocketOf(ConnectionProbe.Frames(connection)));
         }
         finally
         {
