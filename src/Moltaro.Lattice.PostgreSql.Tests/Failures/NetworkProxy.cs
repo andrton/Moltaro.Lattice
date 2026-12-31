@@ -151,7 +151,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
 
     // Runs the action once, when the server has been given that many bytes of what the clients send from now on; null disarms
     // it. The connection that reaches the byte gives nothing more before, and the others pass on from then on. The action
-    // runs outside the gate, on the thread that forwards.
+    // runs outside the gate, on the thread that forwards, and also when the server has ended that connection.
     public void AtByte(long bytes, Action? action)
     {
         lock (_gate)
@@ -523,16 +523,17 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     }
                 }
 
-                if (!held)
+                var given = held || await GiveAsync(pair, buffer.AsMemory(0, passing));
+                if (given && !held && passing < read)
                 {
-                    await pair.ServerStream.WriteAsync(buffer.AsMemory(0, passing), _listener.Stopping);
-                    if (passing < read)
-                    {
-                        HoldRest(pair, buffer.AsSpan(passing, read - passing));
-                    }
+                    HoldRest(pair, buffer.AsSpan(passing, read - passing));
                 }
 
                 RunDueAction(pair);
+                if (!given)
+                {
+                    break;
+                }
             }
         }
         catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
@@ -557,6 +558,20 @@ internal sealed class NetworkProxy : IAsyncDisposable
             {
                 // Already ended.
             }
+        }
+    }
+
+    // False when the server has ended the connection.
+    private async Task<bool> GiveAsync(Pair pair, ReadOnlyMemory<byte> sent)
+    {
+        try
+        {
+            await pair.ServerStream.WriteAsync(sent, _listener.Stopping);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException)
+        {
+            return false;
         }
     }
 

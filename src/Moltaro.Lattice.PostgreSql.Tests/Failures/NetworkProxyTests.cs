@@ -6,7 +6,8 @@ using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures;
 
-// The proxy in front of a plain server: an action at a byte (NetworkProxy.AtByte) stops no other connection.
+// The proxy in front of a plain server: an action at a byte (NetworkProxy.AtByte) stops no other connection, and it runs
+// whatever becomes of the write that brings the server there.
 public sealed class NetworkProxyTests
 {
     private const int Step = 16 * 1024;
@@ -31,6 +32,24 @@ public sealed class NetworkProxyTests
         // The write that reached the byte ends once the server reads, and the action runs behind it.
         await standing.Server.ReadExactlyAsync(new byte[sent], Token).AsTask().WaitAsync(TestWait.Bound, Token);
         await ran.WaitAsync(TestWait.Bound, Token);
+    }
+
+    [Fact]
+    public async Task An_action_at_a_byte_runs_also_when_the_server_has_ended_the_connection()
+    {
+        using var server = Listen();
+        await using var proxy = Before(server);
+        await using var connection = await ConnectAsync(proxy, server);
+
+        // With a reset, so that the next write to it fails: the socket, since its stream would end it in order first.
+        connection.Server.Socket.LingerState = new LingerOption(true, 0);
+        connection.Server.Socket.Dispose();
+        Assert.Equal(0, await connection.Client.ReadAsync(new byte[1], Token).AsTask().WaitAsync(TestWait.Bound, Token));
+
+        var ran = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        proxy.AtByte(1, ran.SetResult);
+        await connection.Client.WriteAsync(new byte[1], Token);
+        await ran.Task.WaitAsync(TestWait.Bound, Token);
     }
 
     // Sends until the write that reaches the byte of an action stands still, and returns what was sent and the run of that
