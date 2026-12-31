@@ -19,7 +19,8 @@ internal sealed class AtTheAbort : IDisposable
 
     private readonly Action? _act;
 
-    private long _aborts;
+    // Each abort once: an exception is thrown again in every asynchronous method it passes through.
+    private readonly HashSet<Exception> _aborts = new(ReferenceEqualityComparer.Instance);
 
     public AtTheAbort(Action? act = null)
     {
@@ -36,10 +37,10 @@ internal sealed class AtTheAbort : IDisposable
     // not gone yet. An operation given that ends without the abort fails the test.
     public Task OnceAsync(Socket socket, Task? operation = null)
     {
-        long before;
+        int before;
         lock (_asking)
         {
-            before = _aborts;
+            before = _aborts.Count;
         }
 
         Stopwatch? found = null;
@@ -47,7 +48,7 @@ internal sealed class AtTheAbort : IDisposable
         {
             lock (_asking)
             {
-                if (_aborts > before)
+                if (_aborts.Count > before)
                 {
                     return true;
                 }
@@ -64,15 +65,6 @@ internal sealed class AtTheAbort : IDisposable
         }, "Nothing that waited on the socket ended with the abort.");
     }
 
-    // Asks the system once, whatever it finds: for an abort in the moment of something else.
-    public bool Ask(Socket socket)
-    {
-        lock (_asking)
-        {
-            return SystemAbort.Of(socket);
-        }
-    }
-
     public void Dispose() => AppDomain.CurrentDomain.FirstChanceException -= Act;
 
     private void Act(object? sender, FirstChanceExceptionEventArgs thrown)
@@ -81,7 +73,7 @@ internal sealed class AtTheAbort : IDisposable
         {
             lock (_asking)
             {
-                _aborts++;
+                _aborts.Add(thrown.Exception);
             }
 
             _act?.Invoke();

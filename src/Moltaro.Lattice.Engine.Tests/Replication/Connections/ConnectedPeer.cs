@@ -59,7 +59,7 @@ internal sealed class ConnectedPeer : IDisposable
             ConnectionOperationEnum.Receive => Connection.ReceiveAsync(reading: null, token).AsTask(),
             ConnectionOperationEnum.ReceiveWithReading => ReceiveWithReadingAsync(token),
             ConnectionOperationEnum.Send => Connection.SendAsync(token).AsTask(),
-            _ => Connection.SendPartAsync(Connection.TakeOutgoing(), send: null, token).AsTask(),
+            _ => SendPartAsync(token),
         };
     }
 
@@ -94,6 +94,11 @@ internal sealed class ConnectedPeer : IDisposable
         await using var reading = new ReadProgress(new StillTime(), TimeSpan.FromSeconds(30), token);
         await Connection.ReceiveAsync(reading, token);
     }
+
+    // Awaited here, so that the end of the send is thrown where the test is followed (AtTheAbort) and not on a bare thread of
+    // the socket.
+    private async Task SendPartAsync(CancellationToken token) =>
+        await Connection.SendPartAsync(Connection.TakeOutgoing(), send: null, token);
 
     // Windows takes a send whole while it holds less than its send buffer: a part far larger than the buffers of both sides
     // leaves no room behind it.
