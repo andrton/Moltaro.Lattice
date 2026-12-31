@@ -47,8 +47,9 @@ internal sealed class StoreRun : IThreadPoolWorkItem
         }
     }
 
-    // The part that goes on makes the call at its end, whichever thread the run has come to since. When none goes on, or it has
-    // a call already, the pool does.
+    // The part that goes on makes the call at its end, whichever thread the run has come to since. So the run may not block its
+    // thread on a call it has started: the call would fail at the end of its attempt, though nothing would hang. When no part
+    // goes on, or it has a call already, the pool makes the call.
     public void Start(IThreadPoolWorkItem call)
     {
         lock (_gate)
