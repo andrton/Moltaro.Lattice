@@ -687,9 +687,9 @@ ordinary use, longer after a bulk import. If PostgreSQL does not answer, the clo
 and ends within `OpenTimeout` and twice `PersistenceAttemptTimeout` together, 40 seconds by default. That
 time counts from your call, or from the moment PostgreSQL stopped answering if that was later.
 
-A master with children can take longer, up to 70 seconds by default when PostgreSQL does not answer
-either. It tells its children first and waits for those that do not answer, for all of them together at
-most one `SlowPeerTimeout`, 30 seconds by default.
+A `Ready` master with children can take longer, up to 70 seconds by default when PostgreSQL does not
+answer either. It tells its children first and waits for those that do not answer, for all of them
+together at most one `SlowPeerTimeout`, 30 seconds by default. A `Faulted` one stays within the 40.
 
 No confirmed write is lost either way, also when a supervisor kills the process before the close has
 ended. The next open then takes longer, because it has to replay the journal.
