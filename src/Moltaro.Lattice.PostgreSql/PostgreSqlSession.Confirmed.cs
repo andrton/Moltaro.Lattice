@@ -109,8 +109,8 @@ internal sealed partial class PostgreSqlSession
     }
 
     // Once the transaction that Count advanced is confirmed. One whose reply was lost is counted by the next connection, and so
-    // is one that was given up: the next turn, which may have begun, has counted it then, and one more would stand above what the
-    // store holds.
+    // is one that was given up: one more would stand above what the store holds. The end of the call has looked at the token
+    // already (StoreConnection.EndAsync), but the token can fire, and the next turn count, between that look and this one.
     private void Counted(CancellationToken token)
     {
         lock (_gate)
