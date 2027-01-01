@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp.StalledMaster;
@@ -30,8 +31,8 @@ public sealed class CloseWithASilentChildTests
         await stalled.ExpectNotReleasedAsync(closing, release);
     }
 
-    // It lets its store go from its fault on, so the child adds nothing: both times are 30 s, and one move of the clock ends
-    // them. With that the close takes two attempts at the most, those of the move included.
+    // The time of the child runs from the fault, and that of the store once the move is given up, so the child ends first and
+    // adds nothing: the close takes OpenTimeout and two attempts at the most, those of the move included.
     [Fact]
     public async Task A_Faulted_master_gives_its_child_and_its_store_their_time_side_by_side()
     {
@@ -39,11 +40,20 @@ public sealed class CloseWithASilentChildTests
         using var child = await SettledPeer.ConnectAsync(stalled.Master);
         var release = stalled.HoldClose();
         await stalled.LoseLeadershipAsync(id: 2);
+        await child.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.Closed);
+        await Eventually.HoldsAsync(() => stalled.Clock.HasTimerDueIn(SlowPeerTimeout),
+            () => $"The Faulted master gives its child no time to end. The clock: {stalled.Clock.Describe()}.");
         var closing = stalled.Master.CloseAsync().AsTask();
-        var told = child.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.Closed);
 
-        var before = await PassAsync(stalled.Clock, Attempt, () => told.IsCompleted && release.HasBegun, passed => Waits(stalled, passed));
-        await stalled.Clock.AdvanceOnceArmedAsync(OpenTimeout, OpenTimeout, timers: 2);
+        var before = await PassAsync(stalled.Clock, Attempt, () => release.HasBegun, passed => Waits(stalled, passed));
+        var left = SlowPeerTimeout - before * Attempt;
+        await stalled.Clock.AdvanceOnceArmedAsync(left, left - Tick);
+        ConnectionProbe.ExpectOneStands(stalled.Master);
+        stalled.Move(Tick);
+        await ConnectionProbe.NoneAsync(stalled.Master);
+        Assert.False(closing.IsCompleted, "The close ended before the time of its store was up.");
+
+        await stalled.Clock.AdvanceOnceArmedAsync(OpenTimeout - left, OpenTimeout - left);
         await PassAsync(stalled.Clock, Attempt, () => closing.IsCompleted,
             passed => $"The close has not ended after its child, its store and {before + passed} attempts. The clock: {stalled.Clock.Describe()}.", most: 2 - before);
         await stalled.ExpectNotReleasedAsync(closing, release);
