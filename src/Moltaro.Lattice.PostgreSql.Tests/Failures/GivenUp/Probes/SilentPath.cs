@@ -213,31 +213,27 @@ internal sealed class SilentPath : IAsyncDisposable
     public void EndLost() => _proxy?.CutSilent();
 
     // The process of the server that holds the store.
-    public async Task<int> LeaderAsync(string store)
-    {
-        await using var connection = new NpgsqlConnection(Beside);
-        await SystemPort.AskAsync(() => connection.OpenAsync());
-        await using var leader = new NpgsqlCommand(PostgreSqlDatabase.StoreLockBackend, connection);
-        leader.Parameters.AddWithValue(store);
-        return (int)(await leader.ExecuteScalarAsync())!;
-    }
+    public Task<(int Pid, DateTime Started)> LeaderAsync(string store) => PostgreSqlDatabase.LeadershipBackendAsync(Beside, store);
 
     // Returns once the server has ended the process of a silent client, which frees the store. On a real path the server does it
     // by itself, after some 10 seconds, on Windows after some 25; the proxy still answers for the client, so there it is told.
-    public async Task NoticeAsync(int process)
+    // The master may have ended that process already, and Windows gives its ID again within seconds: also to the connection here.
+    public async Task NoticeAsync((int Pid, DateTime Started) process)
     {
         await using var connection = new NpgsqlConnection(Beside);
         await SystemPort.AskAsync(() => connection.OpenAsync());
         if (_proxy is null)
         {
-            await using var ended = new NpgsqlCommand("SELECT NOT EXISTS (SELECT FROM pg_stat_activity WHERE pid = $1)", connection);
-            ended.Parameters.AddWithValue(process);
+            await using var ended = new NpgsqlCommand("SELECT NOT EXISTS (SELECT FROM pg_stat_activity WHERE pid = $1 AND backend_start = $2)", connection);
+            ended.Parameters.AddWithValue(process.Pid);
+            ended.Parameters.AddWithValue(process.Started);
             await Eventually.HoldsAsync(async token => (bool)(await ended.ExecuteScalarAsync(token))!, "The server keeps the process of a silent client.");
             return;
         }
 
-        await using var end = new NpgsqlCommand("SELECT pg_terminate_backend($1, 10000)", connection);
-        end.Parameters.AddWithValue(process);
+        await using var end = new NpgsqlCommand("SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE pid = $1 AND backend_start = $2", connection);
+        end.Parameters.AddWithValue(process.Pid);
+        end.Parameters.AddWithValue(process.Started);
         await end.ExecuteScalarAsync();
     }
 
