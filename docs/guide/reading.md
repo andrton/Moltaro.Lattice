@@ -349,8 +349,10 @@ What to know about every such index:
 
 **What it costs.** The index has an entry for each member of each product. 50,000 products with 20 words
 make a million entries. A write changes only the entries of members that came or went, but a new value in a field that
-stands beside them, such as `Kind` above, changes every entry of the product in that index. A search looks through the
-members of each product it meets until one matches.
+stands beside them, such as `Kind` above, changes every entry of the product in that index. A write that changes one member
+costs more the larger the collection is: one word replaced in a product took 10 ms with 1,000 words and 280 ms with
+20,000, against 0.3 ms and 7 ms without the index. A search looks through the members of each product it meets until
+one matches.
 
 Opening the database and loading a child take clearly longer with such an index, because its entries are not stored: each time
 they are made from the members and sorted. 50,000 products with 38 members each in three indexes were ready after 6 s, and
