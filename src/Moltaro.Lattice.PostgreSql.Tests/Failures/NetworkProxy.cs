@@ -36,6 +36,7 @@ internal sealed class NetworkProxy : IAsyncDisposable
     private byte[]? _heldBehind;
     private int _answersToHeldEnd;
     private JoinedAnswers? _joined;
+    private int _partsToSilence;
     private long? _bytesPerSecond;
     private long _forwarded;
     private long _actionAt;
@@ -61,6 +62,20 @@ internal sealed class NetworkProxy : IAsyncDisposable
     }
 
     public string ConnectionString { get; }
+
+    // Whether the path went silent at the part of SilenceAtReply.
+    public bool IsSilent
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return field;
+            }
+        }
+
+        private set;
+    }
 
     // The stalled connections whose client has closed its side.
     public int Abandoned
@@ -315,6 +330,16 @@ internal sealed class NetworkProxy : IAsyncDisposable
         lock (_gate)
         {
             _pairs.ForEach(pair => pair.Silent = true);
+        }
+    }
+
+    // The whole path goes silent as the server sends the part of the number given, counted over all connections from now on: that
+    // part is lost already, and new connections get no answer. So a test can lose every answer in turn, over TLS as well.
+    public void SilenceAtReply(int part)
+    {
+        lock (_gate)
+        {
+            _partsToSilence = part;
         }
     }
 
@@ -746,6 +771,13 @@ internal sealed class NetworkProxy : IAsyncDisposable
                     {
                         _heldFrom = null;
                         pair.Replies = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    }
+
+                    if (_partsToSilence > 0 && --_partsToSilence == 0)
+                    {
+                        _receiving = false;
+                        _pairs.ForEach(open => open.Silent = true);
+                        IsSilent = true;
                     }
 
                     dropping = _droppingReplies || pair.Unheard || pair.Silent;

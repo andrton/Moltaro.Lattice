@@ -75,16 +75,4 @@ public sealed class SilentSaveTests(EncryptedServer encrypted)
 
     private static void ExpectError(LatticeErrorEnum error, Exception? told) =>
         Assert.Equal(error, Assert.IsType<LatticeException>(told).Error);
-
-    // The path first: a master that still waits for the save would not end. The test has asked how the close ended, unless it
-    // failed before, and that failure is the one to show.
-    private sealed class ClosedAtTheEnd(NetworkProxy proxy, EngineDatabase master) : IAsyncDisposable
-    {
-        public async ValueTask DisposeAsync()
-        {
-            proxy.CutSilent();
-            proxy.Restore();
-            await master.CloseAsync().AsTask().WaitAsync(TestWait.Bound).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        }
-    }
 }
