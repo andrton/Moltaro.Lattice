@@ -42,6 +42,34 @@ public sealed class HangingCheckpointTests
         await stalled.GoesOnAsync(id: 3, position: 3);
     }
 
+    // Each checkpoint here saved with success before its move did not return. What the move ends with later is no other failure.
+    [Fact]
+    public async Task A_checkpoint_that_failed_counts_once_however_many_calls_it_made_and_whatever_the_one_given_up_ends_with()
+    {
+        await using var stalled = await OpenAsync(checkpointBytes: 1);
+        var first = stalled.HoldNextBaseCall(BaseCallKindEnum.Move);
+        await stalled.ResultAsync(stalled.Insert(1));
+        await stalled.FailCheckpointAsync(first, failures: 1);
+        Assert.Single(stalled.Provider.Saves);
+
+        await OwnThread.Run(() => first.Fail(new LatticeException(LatticeErrorEnum.Unavailable, "The store refused the move.")));
+        Assert.Equal(0, stalled.Provider.BaseCallsOut);
+        await stalled.GoesOnAsync(id: 2, position: 2);
+        Assert.Equal(1, stalled.Master.GetLocalStatus().CheckpointFailures);
+
+        var second = stalled.HoldNextBaseCall(BaseCallKindEnum.Move);
+        await stalled.PassCheckpointPauseAsync(failures: 1);
+        await stalled.FailCheckpointAsync(second, failures: 2);
+        Assert.Equal(2, stalled.Provider.Saves.Count);
+        await ReturnAsync(second);
+        await stalled.GoesOnAsync(id: 3, position: 3);
+        Assert.Equal(2, stalled.Master.GetLocalStatus().CheckpointFailures);
+
+        await stalled.PassCheckpointPauseAsync(failures: 2);
+        await stalled.CheckpointFailuresAsync(0, "once the next checkpoint was due");
+        Assert.Equal(3UL, stalled.Provider.Head.BaseSequence);
+    }
+
     // The checkpoint reads from the journal the deletes whose IDs the full budget left no room for. The call that is out holds
     // the enumeration, which ends once its step does.
     [Theory]

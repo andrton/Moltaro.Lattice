@@ -171,6 +171,10 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     // to a later call or a later open. Without this it never arrives.
     public bool TakesLateBaseCalls { get; init; }
 
+    // As above, also behind a later save: the rule that our store keeps and the engine does not need for a move
+    // (ILatticePersistenceSession.SaveBaseAsync).
+    public bool TakesLateMovesBehindASave { get; init; }
+
     // What the engine has lent to the last save, as it was given. A test that looks for who holds it lets go of it here.
     public (ReadOnlyMemory<long> Removed, ReadOnlyMemory<LatticeSavedRoot> Roots) LentToSave { get; set; }
 
@@ -244,14 +248,14 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     private bool HoldsConfirmed => _held.Commits >= _confirmed.Commits && _held.Base >= _confirmed.Base;
 
     // Under the gate, as a save or a move reaches the store.
-    private void ReachBase(long call, CancellationToken cancellationToken)
+    private void ReachBase(long call, CancellationToken cancellationToken, bool behindALaterCall = false)
     {
         if (!TakesLateBaseCalls)
         {
             cancellationToken.ThrowIfCancellationRequested();
         }
 
-        if (call != _lastBaseCall)
+        if (call != _lastBaseCall && !behindALaterCall)
         {
             throw new IOException("The store gave the base to a later call before this one arrived.");
         }
@@ -612,7 +616,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
 
             lock (_gate)
             {
-                ReachBase(call, cancellationToken);
+                ReachBase(call, cancellationToken, TakesLateMovesBehindASave);
                 if (sequence < _head.BaseSequence || sequence > _head.Sequence)
                 {
                     throw new LatticeException(LatticeErrorEnum.Unavailable, "The base position cannot move there.");
@@ -798,7 +802,11 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         lock (_gate)
         {
             _baseCallsOut--;
-            _baseBusy &= call != _lastBaseCall;
+            if (call == _lastBaseCall)
+            {
+                _baseBusy = false;
+                _lastBaseToken = default;
+            }
         }
     }
 

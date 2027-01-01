@@ -73,6 +73,39 @@ public sealed class LateBaseCallTests
         await ExpectSecondPieceOnlyAsync(provider);
     }
 
+    // The base then holds later images than its position says, and the journal behind that position is there. Our store refuses
+    // such a move; the engine does not rely on it.
+    [Fact]
+    public async Task A_move_given_up_that_takes_effect_between_the_saves_and_the_move_of_the_next_checkpoint_loses_nothing_when_the_master_dies_then()
+    {
+        var provider = new ControlledProvider { TakesLateBaseCalls = true, TakesLateMovesBehindASave = true };
+        await using var stalled = await OpenAsync(provider: provider, checkpointBytes: 1);
+        var move = stalled.HoldNextBaseCall(BaseCallKindEnum.Move);
+        await stalled.ResultAsync(stalled.Insert(1));
+        await stalled.FailCheckpointAsync(move, failures: 1);
+        await stalled.ResultAsync(stalled.Pieces.DeleteAsync(1L).AsTask());
+        await stalled.ResultAsync(stalled.Insert(2));
+
+        // As the store would be found after the death of the master.
+        ControlledProvider? found = null;
+        provider.Moving = async _ =>
+        {
+            provider.Moving = null;
+            await ReturnAsync(move);
+            found = provider.Copy();
+        };
+        await SaveNextAsync(stalled);
+
+        Assert.Equal([1UL, 3UL], provider.Moves);
+        Assert.NotNull(found);
+        Assert.Equal(1UL, found.Head.BaseSequence);
+        await ExpectSecondPieceOnlyAsync(found);
+        Assert.Equal((1UL, 3UL), found.JournalRead);
+
+        await stalled.CloseAsync();
+        await ExpectSecondPieceOnlyAsync(provider);
+    }
+
     private static async Task SaveNextAsync(StalledMaster stalled)
     {
         await stalled.PassCheckpointPauseAsync(failures: 1);
