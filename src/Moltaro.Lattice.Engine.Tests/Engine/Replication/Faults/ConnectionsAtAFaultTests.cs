@@ -21,7 +21,7 @@ public sealed class ConnectionsAtAFaultTests
         var master = await faulting.OpenAsync(Inputs(faulting, delivery), slowPeerTimeout: SlowPeerTimeout);
         await Returning.InsertAsync(master, 1);
         using var silent = await SettledPeer.ConnectAsync(master);
-        await using var child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(master.ListenUri!), new EngineTestInputs());
+        await using var child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(master.ListenUri!), Returning.ReturningByItself());
         await Returning.AnsweredAsync(child);
         Advance(delivery, TimeSpan.FromSeconds(7));
 

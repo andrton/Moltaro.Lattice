@@ -31,7 +31,7 @@ public sealed class LocksOfAFaultedMasterTests
     {
         var operations = new ControlledTime();
         await using var master = await Returning.OpenMasterAsync(new EngineTestInputs { OperationTime = operations });
-        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(master.ListenUri!, Returning.ReturningByItself());
         var held = await master.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
         var waiting = await QueueAsync(child, operations);
 

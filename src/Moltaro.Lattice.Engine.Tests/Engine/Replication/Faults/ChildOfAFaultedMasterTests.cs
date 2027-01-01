@@ -24,7 +24,10 @@ public sealed class ChildOfAFaultedMasterTests
             BeforeMasterSend = sending.WaitAsync,
             DisableBackgroundMaintenance = true,
         });
-        await using var child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(master.ListenUri!), new EngineTestInputs());
+
+        // The master gives no sign of life while its send is held.
+        await using var child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(master.ListenUri!),
+            new EngineTestInputs { Time = TimeProvider.System, SilenceTime = new StillTime() });
         await Returning.InsertAsync(master, 1);
         await sending.EnteredAsync();
         var last = await Returning.InsertAsync(master, 2);
