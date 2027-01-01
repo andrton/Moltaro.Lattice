@@ -73,19 +73,20 @@ children while it is still empty; here that would show an empty warehouse.
 ## How a wait is answered
 
 `MarkAsync` returns the number of the mark, the ID of its transaction and the timeline of PostgreSQL, which changes with every
-failover. A child asks its master, and the master asks PostgreSQL, on its one connection, first for the state of the transaction
-(`pg_xact_status`) and then, in a statement of its own, for the mark:
+failover. A child asks its master, and the master asks PostgreSQL on its one connection. The timeline is compared first. A mark of
+another timeline is answered "not known, look in your table", whether a mark with its number is there or not. Then comes the
+state of the transaction (`pg_xact_status`) and then, in a statement of its own, the mark:
 
 | The transaction | The mark | The answer |
 | --- | --- | --- |
+| Of another timeline | | An error: not known, look in your table. The failover may have lost the transaction, and another one may have its ID now |
 | Committed | Is there | Once it is applied, the position of the master |
 | Committed | Is gone | It was applied: the position of the master |
 | Rolled back | | An error: nothing was saved |
 | Still running | | An error: wait after the commit, not before it |
 | So old that PostgreSQL has forgotten it | Is gone | As for a committed one |
-| Of another timeline | Is gone | An error: not known, look in your table. The failover may have lost the transaction, and another one may have its ID now |
 
-The node then waits for that position, as a child does today. The order of the two questions matters: asked the other
+The node then waits for that position, as a child does today. The order of the last two questions matters: asked the other
 way round, or from one snapshot, a commit between them looks like a mark that was applied. After a new connection no wait is
 answered until the tables read over it are published: another master may have removed the mark of a change that this one
 does not have yet. What the function returns is taken from the documentation of PostgreSQL 18 and not yet tried; how the
