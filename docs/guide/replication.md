@@ -53,8 +53,8 @@ try again, because the master at that address would answer the same; a longer `O
 does not help.
 
 If this happens, read the two names in the message. If the address is wrong, correct the
-child's `MasterUri`. If the child's name is wrong, correct its `DatabaseName`. Then open the
-child again. If the master's name is the wrong one, give the master the right name as the
+child's `MasterUri`. If the child's name is wrong, correct its `DatabaseName`. Then open a
+new child. If the master's name is the wrong one, give the master the right name as the
 next paragraph describes; a durable master keeps its name, so give the child that name
 instead.
 
@@ -169,8 +169,10 @@ rows need you:
 | The master moved to another address | It keeps trying the old one. Open a new child with the new `MasterUri`. |
 | Its address now leads to a database of another name | It reports `MasterRefused`. [Correct it](#when-the-master-refuses-the-child). |
 
-A master that becomes `Faulted` disconnects its children at once, as one that closes does. Close it and open it
-again, or open another one at its address: for the children that is a restart of the master.
+A master that becomes `Faulted` disconnects its children too. Close it at once, and read
+[what to do first](hosting.md#when-postgresql-cannot-be-reached) before you open it again: another
+master may have taken its place. Once a master is open at the same address, the children come back as
+after a restart.
 
 Until the child is back, or begins to load, it is `Ready` and `Disconnected`:
 
@@ -341,8 +343,8 @@ not open it again for this alone: set the larger limit for its next start. Until
 load while your application writes less, for example after a nightly import instead of during it.
 
 A child that has been open tries again by itself, at most 5 seconds after each load that ended, and is
-back with the first one that fits. A child whose first open failed does not try again: open it once
-more when fewer writes come.
+back with the first one that fits. A child whose first open failed does not try again: open a
+new one when fewer writes come.
 
 ### A child with too little memory
 
@@ -358,8 +360,8 @@ injection, restart the process.
 `MasterRefused` says that the child reached something that will not serve it: a master of another
 `DatabaseName`, an instance that is not a master, or another version of Lattice. Correct the
 address, the name or the version. The child asks again every 5 seconds, so it comes back by itself
-once the master accepts it. If the mistake is in the options of the child, open it again with the
-right ones.
+once the master accepts it. If the mistake is in the options of the child, close it and
+open a new one with the right ones.
 
 ### When the master has another schema
 
@@ -406,13 +408,14 @@ and its reads wait and then fail as during a load. A child with `ReloadFailed` h
 
 If a child stays `Ready` and `Disconnected` with `MasterClosed`, `ConnectionLost`, `MasterTimeout`,
 `WriteTimeout` or `Unknown`, it has not got a usable answer from a master since. The reason says how
-the connection ended, not why the child is not back. A write or a lock request on the child tells you that: it
-fails with `Unavailable`, and if the last attempt did not reach a master, the `InnerException` is its failure.
-[This table](hosting.md#when-a-child-cannot-reach-its-master) says what to do about it; an
-`OperationCanceledException` means that no answer came, as `TimedOut` does. If a master answered and refused
-the child, there is no such failure, and the `Reason` of the status says why. Check also that the master is
-`Ready`. If it is, compare the versions of Lattice on both nodes: a
-master of a very different version cannot read what the child asks, and hangs up without an answer.
+the connection ended, not why the child is not back. The error of a write or a lock request that failed
+on the child tells you that: the `InnerException` of the `Unavailable` is the failure of the last
+attempt to reach the master. [This table](hosting.md#when-a-child-cannot-reach-its-master) says what to
+do about it; an `OperationCanceledException` means the same as `TimedOut` there. Without an
+`InnerException` no attempt had failed by then. One can take up to the child's `OpenTimeout`, 30 seconds
+by default, so look at the error of a later call. Check also that the master is `Ready`. If it is,
+compare the versions of Lattice on both nodes: a master of a very different version cannot read what the
+child asks, and hangs up without an answer.
 
 ### How often a child tries
 
@@ -499,7 +502,7 @@ new object: check on demand or on a timer, not in a busy loop.
 | Observation | What to check |
 | --- | --- |
 | `Connected` with `Memory` or `RootSlots` | The child waits for space to receive or apply a change. Check its budget and let long reads finish; it resumes when space returns. |
-| `Ready` and `Disconnected` | The child [connects again by itself](#when-a-child-falls-behind-or-disconnects). `MasterClosed`: the master was closed or became `Faulted`. `ConnectionLost`: the connection broke. `Unknown`: the cause is not known. If it lasts, check the address, the network and the version of the master. |
+| `Ready` and `Disconnected` | The child [connects again by itself](#when-a-child-falls-behind-or-disconnects). `MasterClosed`: the master was closed or became `Faulted`. `ConnectionLost`: the connection broke. `Unknown`: the cause is not known. If it lasts, [find out why](#when-a-child-does-not-come-back). |
 | `MasterTimeout` | The child read no byte from its master in time. Check the connection and the load on both nodes. |
 | `WriteTimeout` | A forwarded write or lookup timed out after the sender took it, and the child disconnected. Look up the write once it is connected again. |
 | `MasterRefused` | The master is another database, not a master, or another version. [Correct it](#when-the-master-refuses-the-child); the child then comes back by itself. |
