@@ -302,6 +302,13 @@ never assume rollback or blindly repeat already-applied operations. Preserve the
 single-applier invariant even across connection recovery. This is separate from
 retrying a caller's mutation, whose ambiguity is already covered by Q09.1.
 
+**Clarified on 1 January 2027.** To resolve an attempt does not mean to wait for its
+reply. One from which the store does not return is given up, and the next may begin. The
+store then decides between the two: before the next one changes anything, what the earlier
+one writes into the base and its position has either committed or can no longer commit.
+What it did is read from the store or saved again, never assumed. A store that cannot
+refuse one that arrives late does not meet this.
+
 Keep the accepted hard-limit behavior: explicitly refuse an append that would exceed
 the logically retained-journal budget. Successful application creates cleanup
 eligibility only when required consumers release the covered history. Failure cannot

@@ -18,6 +18,14 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Left by S34E, 1 January 2027
+
+- **B29, open; a test, not a refactoring.** No test fails without the counting of a new maintenance connection
+  (`PostgreSqlSession.CountConnectionAsync`): the count that each transaction of the base asks for already decides between two of them
+  ([checkpoint and loading](../design/checkpoint-and-load.md#checkpoint), 4). By reading, the counting gives three other things. It waits
+  for a transaction still open, it learns the count when a reply was lost, and it gives the session a confirmed transaction that lies
+  behind every earlier one, which a synchronous standby needs. Wanted: one short test that shows the second or the third.
+
 ## Left by S25Q, 31 December 2026
 
 - **B28, open, for the architect's review at the end of stage 7.** One separator rule for every split between two keys,
