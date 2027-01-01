@@ -223,6 +223,8 @@ Ordinary reads and writes do not consult the lock table.
 
 | Feature | Sprint |
 | --- | --- |
-| Activation of a restored database | S36 |
-| Schema migration | S37 |
-| Diagnostics | S39 |
+| An index over the members of a collection, text that begins with, a count of matches | S43 |
+| The application's own tables as the source | S44, S45 |
+| Activation of a restored database | S36, Epic 3 |
+| Schema migration | S37, Epic 3 |
+| Diagnostics | S39, Epic 3 |

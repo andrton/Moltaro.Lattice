@@ -1,5 +1,9 @@
 # Acceptance
 
+**Changed on 1 January 2027** with the [new order of the plan](decisions.md#the-new-order-of-1-january-2027). What a
+sprint of [Epic 3](../epic-3/README.md) closes is accepted there: restore, migration, diagnostics, the load gates
+G2 to G6 and the condition of a batch. Their rows stay in the tables below, so that nothing is lost.
+
 The epic is done when all of the following hold.
 
 **Behavior.**
@@ -17,6 +21,11 @@ The epic is done when all of the following hold.
    `README.md` compiles.
 4. Nothing that Epic 2 needs from the core is missing: its [R1, R2, R7 and R13](https://github.com/andrton/Moltaro.Lattice/blob/b26e0ee4e45f28effb1dd74c241d63134aac1624/docs/work/epic-2/README.md#what-the-package-needs-from-the-database).
 
+5. An application keeps its own PostgreSQL tables in memory on every node, and the stock test of [S45](sprints/s45.md)
+   holds: whatever is stopped at whatever moment, every balance equals the sum of its entries and every copy
+   equals the tables.
+6. A product is found by any of its barcodes, codes, words and characteristics through declared indexes ([S43](sprints/s43.md)).
+
 **Release checks.** Each row of the
 [verification table](../../design/milestone-1-engine-contract.md#verification-handoff-and-closure)
 is closed by one sprint; the sprints listed as contributing deliver their part earlier.
@@ -26,11 +35,11 @@ is closed by one sprint; the sprints listed as contributing deliver their part e
 | Q07.3.6 Binding and comparison | Every scalar and key family, overflow, null, NaN, Unicode and composite ranges agree between key lookup, index search, typed access and access by name | S20 | S07, S14, S15, S19 |
 | Q08.1.3 Replication | A real topology of 5–10 processes; a child loads while single writes and batches continue; gaps, duplicates, disconnection and a change of history; bounded buffers | S35 | S10–S11, S12, S33–S34 |
 | Q09.2 Base and journal | Foreground, applier, cleanup and reopen interrupted at every boundary; operation expiry; bounded storage; the recovered state equals the acknowledged one | S29 | S28 |
-| Q09.4 Restore | Restore into an isolated target; a damaged or incompatible target is refused; children reload on the new history | S36 | S27 |
-| Q10.1 Targets | The same data in an optimized managed reference; the ordinary and the burst profile; no prototype timing reused | S41 | S25, S40 |
+| Q09.4 Restore | Restore into an isolated target; a damaged or incompatible target is refused; children reload on the new history | [S36](../epic-3/sprints/s36.md), Epic 3 | S27 |
+| Q10.1 Targets | The same data in an optimized managed reference; the ordinary and the burst profile; no prototype timing reused | [S41](../epic-3/sprints/s41.md), Epic 3 | S25, S40 |
 | Q13 Writes and retry | Typed, by-name and remote submission agree; cancellation, an unknown outcome and a repeat never apply an effect twice | S35 | S20, S26, S28–S29 |
-| Q14 Bounded resources | Each budget exhausted in a test; protected readers drain; nothing queued runs after its cancellation; no unbounded wait | S39 | S08, S09, S10–S11, S14–S15, S17, S21–S22, S24, S26, S29, S33–S34 |
-| Q16 Layout and formats | Binary round trips for every type; malformed input refused before use; ownership and reference counts audited | S37 | S05, S10–S11, S13, S18, S19, S29 |
+| Q14 Bounded resources | Each budget exhausted in a test; protected readers drain; nothing queued runs after its cancellation; no unbounded wait | [S39](../epic-3/sprints/s39.md), Epic 3 | S08, S09, S10–S11, S14–S15, S17, S21–S22, S24, S26, S29, S33–S34 |
+| Q16 Layout and formats | Binary round trips for every type; malformed input refused before use; ownership and reference counts audited | [S37](../epic-3/sprints/s37.md), Epic 3 | S05, S10–S11, S13, S18, S19, S29 |
 | Q17 Lifetime and compaction | Churn with a constant live set, including deletes and reinserts. Move data referenced by indexes and preserve primary and secondary search results. Retained memory stabilizes. | S23 | S04, S13 |
 
 **Numeric gates.** The targets are those of the
@@ -42,12 +51,12 @@ with seed 42.
 | # | Gate | Target | Measured in | Early figure in |
 | --- | --- | --- | --- | --- |
 | G1 | Retained storage memory | Reported, not a ratio to meet. Every gate run reports the engine's retained bytes per entity, by component, after load and after churn. Memory does not grow between builds without an explained cause. Plain waste is removed where it costs no speed. The ratio to the optimized managed reference with the same data, indexes and metadata is reported for information, with no threshold. The target of at most 75% was withdrawn by the owner on 4 December 2026 ([performance requirements](../../design/performance-requirements.md#accepted-retained-data-memory-target)) | S25, and again in S41 on the final build | — |
-| G2 | Small local read | p99 at most 1 ms for reads by identifier and by exact index value, at 10,000 reads/s per ready child, required position already applied, while 200 changes/s arrive. Range reads are reported as their own class | S40 | S25 on one node |
-| G3 | Small write through a child | p99 at most 50 ms for single-entity writes, from the call to application on the calling child, durable commit and admission included, at 200 logical changes/s in total. Batches are reported as their own class | S40 | S12 through a child in MemoryOnly; S28 on a Durable master alone |
-| G4 | Readiness of a new child | At most 10 s from its open call to Ready, under the ordinary load, the other children reading; 5 runs, each within the target | S40 | S35 |
-| G5 | Peak memory of a node | At most 1.5 times its steady ready-state memory, for the master and each child, during ordinary mutations with compaction and during the start of one child | S40 | S23 on one node |
-| G6 | Burst | 10,000 changes/s offered for 30 s, then the ordinary profile restored within 60 s at 200 changes/s; every submitted operation resolved as completed, refused or uncertain; no accepted write lost | S41 | — |
-| G7 | Deployment profile | Every gate above holds with 5 children and with 10 | S40, S41 | S35 for correctness |
+| G2 | Small local read | p99 at most 1 ms for reads by identifier and by exact index value, at 10,000 reads/s per ready child, required position already applied, while 200 changes/s arrive. Range reads are reported as their own class | [S40](../epic-3/sprints/s40.md), Epic 3 | S25 on one node |
+| G3 | Small write through a child | p99 at most 50 ms for single-entity writes, from the call to application on the calling child, durable commit and admission included, at 200 logical changes/s in total. Batches are reported as their own class | [S40](../epic-3/sprints/s40.md), Epic 3 | S12 through a child in MemoryOnly; S28 on a Durable master alone |
+| G4 | Readiness of a new child | At most 10 s from its open call to Ready, under the ordinary load, the other children reading; 5 runs, each within the target | [S40](../epic-3/sprints/s40.md), Epic 3 | S35 |
+| G5 | Peak memory of a node | At most 1.5 times its steady ready-state memory, for the master and each child, during ordinary mutations with compaction and during the start of one child | [S40](../epic-3/sprints/s40.md), Epic 3 | S23 on one node |
+| G6 | Burst | 10,000 changes/s offered for 30 s, then the ordinary profile restored within 60 s at 200 changes/s; every submitted operation resolved as completed, refused or uncertain; no accepted write lost | [S41](../epic-3/sprints/s41.md), Epic 3 | — |
+| G7 | Deployment profile | Every gate above holds with 5 children and with 10 | [S40](../epic-3/sprints/s40.md), Epic 3, and S41 | S35 for correctness |
 
 Older measurement manifests refer to “Acceptance, rules for every measurement”
 in `docs/work/epic-1-core.md`. Those rules now live here in

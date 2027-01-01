@@ -71,7 +71,7 @@ The size of a batch is the application's choice.
 change: that it exists, or that it still has a given revision. The master checks the
 condition and applies the batch as one step; when the condition fails, nothing is written.
 The required entity keeps its revision. The application states each condition. The database
-still checks no reference by itself (Q02.1). [S34C](../work/epic-1/sprints/s34c.md) builds
+still checks no reference by itself (Q02.1). [S34C](../work/epic-3/sprints/s34c.md) builds
 it; it is not implemented yet.
 
 **Confirmed for v1 on 12 November 2026:** atomicity and coherent reads

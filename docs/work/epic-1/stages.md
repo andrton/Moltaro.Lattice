@@ -243,14 +243,18 @@ performance losses documented without opening a separate investigation.
 - [S25Q · Several values and several indexes in one search](sprints/s25q.md)
 - [S34E · A call to the store that does not return](sprints/s34e.md)
 - S34F · A Faulted master ends the connections of its children
-- [S34C · A write batch checks an entity it does not change](sprints/s34c.md)
+
+## Stage 8. The application's own tables
+
+An application whose data lives in its own PostgreSQL tables reads it from memory on every node, and finds it
+by any member of a collection. Planned on 1 January 2027
+([why](decisions.md#the-new-order-of-1-january-2027)). The owner approves the contract of S43 by itself, and those of
+S44 and S45 together.
+
+- [S43 · An entity is found by a member of its collection](sprints/s43.md)
+- [S44 · A master keeps the application's tables in memory](sprints/s44.md)
+- [S45 · A caller waits until its own change is in memory](sprints/s45.md)
 - [S35 · Cluster verification](sprints/s35.md)
-- [S36 · Restore and a new history](sprints/s36.md)
-
-## Stage 8. Operation
-
-- [S37 · Schema migration by an offline tool](sprints/s37.md)
-- [S39 · Diagnostics](sprints/s39.md)
 
 ## Stage 9. Release gates
 
@@ -260,6 +264,6 @@ either read from state the engine keeps anyway when a collector asks, or kept pe
 and summed on request. An instrument that needs a counter incremented by every read on
 one cache line is not built.
 
-- [S40 · Ordinary-load gates](sprints/s40.md)
-- [S41 · Burst and recovery profile](sprints/s41.md)
 - [S42 · Close](sprints/s42.md)
+
+The load gates, restore, migration and the diagnostic service are in [Epic 3](../epic-3/README.md).
