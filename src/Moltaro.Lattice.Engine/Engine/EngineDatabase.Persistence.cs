@@ -30,6 +30,10 @@ internal sealed partial class EngineDatabase
     // session from then on; the close waits for it in place of closing the session. Set under the state lock.
     private Task? _releasing;
 
+    // Since when this instance ends, by the clock of the delivery: its close or its fault, whichever came first. Set once
+    // under the state lock, before anything of that end is waited for.
+    private long? _endsSince;
+
     // The clock of an open, of a close and of the delivery to children.
     private TimeProvider DeliveryTime => _testInputs?.DeliveryTime ?? TimeProvider.System;
 
@@ -223,25 +227,30 @@ internal sealed partial class EngineDatabase
         }
 
         _persistenceSession = null;
+        _endsSince ??= DeliveryTime.GetTimestamp();
         var store = _store!;
         var checkpoint = _checkpoint!;
         _releasing = InstanceWorker.Start(async () =>
         {
             // Side by side: each waits for a call of its own to end or to be given up.
             await Task.WhenAll(store.EndAsync(), checkpoint.StopAsync()).ConfigureAwait(false);
-            await CloseSessionAsync(session).ConfigureAwait(false);
+            await ReleaseLeadershipAsync(session).ConfigureAwait(false);
         });
     }
 
     // Releases the leadership within OpenTimeout, and discards the connection that held it after that; on the system clock
     // the deadline, armed once, may end up to a millisecond early. No token of a caller reaches it, so its end is no
-    // cancellation to anyone who waits for the close.
-    private async Task CloseSessionAsync(ILatticePersistenceSession session)
+    // cancellation to anyone who waits for the close. A provider that does not return then is waited for one attempt more, or
+    // for what the calls before have left of two: so they all take OpenTimeout and two attempts at most.
+    private async Task ReleaseLeadershipAsync(ILatticePersistenceSession session)
     {
-        using var deadline = new CancellationTokenSource(_options.OpenTimeout, _testInputs?.DeliveryTime ?? TimeProvider.System);
+        var attempt = _options.PersistenceAttemptTimeout;
+        var left = attempt + attempt - DeliveryTime.GetElapsedTime(_endsSince!.Value);
+        var rest = TimeSpan.FromTicks(Math.Clamp(left.Ticks, 0, attempt.Ticks));
+        using var deadline = new CancellationTokenSource(_options.OpenTimeout, DeliveryTime);
         try
         {
-            await session.CloseAsync(deadline.Token).ConfigureAwait(false);
+            await CloseSessionAsync(session, deadline.Token, rest, DeliveryTime).ConfigureAwait(false);
         }
         catch (OperationCanceledException exception)
         {

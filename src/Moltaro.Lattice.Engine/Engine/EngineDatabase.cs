@@ -491,6 +491,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             {
                 _closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _lifecycle.TryClose();
+                _endsSince ??= DeliveryTime.GetTimestamp();
 
                 // Without parts nothing can be read, and none are published any more (Build, PublishLoad).
                 readMark = _instance?.Parts?.Epochs.Close() ?? 0;
@@ -757,7 +758,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             }
             else if (session is not null)
             {
-                await CloseSessionAsync(session).ConfigureAwait(false);
+                await ReleaseLeadershipAsync(session).ConfigureAwait(false);
             }
         }
         catch (Exception exception)
