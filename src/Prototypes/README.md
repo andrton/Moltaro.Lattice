@@ -6,6 +6,10 @@ or evidence that its concurrent allocator, replication or recovery is complete.
 [PostgresRestart](PostgresRestart/README.md) exercises the public API
 across a PostgreSQL restart and independent master and child processes.
 
+[ApplicationTables](ApplicationTables/README.md) uses the public API to keep
+the application's own PostgreSQL tables in memory on every node, and checks that
+balances calculated from that memory stay right.
+
 [PostgresJournal](PostgresJournal/README.md) measures direct single-row
 PostgreSQL commits and ordered scans for the S28 journal study.
 

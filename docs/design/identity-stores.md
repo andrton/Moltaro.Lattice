@@ -239,7 +239,7 @@ The decisions the code relies on, beside the rules above:
 
 Everything it needs works, except one thing: a write batch cannot check an entity it does not change
 ([Q103](../work/open-questions-answered.md#q103-should-a-write-batch-check-an-entity-it-does-not-change)).
-The owner decided on 30 December 2026 that it will, and [S34C](../work/epic-1/sprints/s34c.md) adds it.
+The owner decided on 30 December 2026 that it will, and [S34C](../work/epic-3/sprints/s34c.md) adds it.
 A user who joins a role while another caller deletes the role can keep a membership of a role that no
 longer exists. Until then the role store deletes the memberships it finds with the role,
 and every read skips a membership whose role is absent. What remains needs both the race and a role

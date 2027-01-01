@@ -12,6 +12,34 @@ of them, and none is open. A question that
 appears later goes to the owner, as the [development process](../process.md) says; it is not
 settled inside a sprint.
 
+## The new order of 1 January 2027
+
+Approved by the owner on 1 January 2027.
+
+**Why.** Applications that need Lattice most keep their data in PostgreSQL tables of their own. A stock document and
+the balances it changes, for example, have to be saved in one transaction there. Lattice takes no part in such a transaction, and the
+plan led on to restore, schema migration and load gates: to a complete store for data that no application was about to
+put into it.
+
+**What changes.** What S34 began is finished. Then comes what such an application needs, the search by the members of a
+collection included. The rest moves to Epic 3.
+
+| Sprint | Where | Reason |
+| --- | --- | --- |
+| S34E, S34F | Stay, first | Under way. A master on the application's tables calls PostgreSQL too, and its children have to notice when it stops |
+| [S43](sprints/s43.md), new | Epic 1, beside S34E and S34F | Barcodes, codes and characteristics are members of collections. Was R3 of Epic 3 |
+| [S44](sprints/s44.md), new | Epic 1 | The master loads the tables and follows them. Enough for the catalog |
+| [S45](sprints/s45.md), new | Epic 1 | A caller sees its own change, and the proof under failures. Enough for the warehouse |
+| [S35](sprints/s35.md), [S42](sprints/s42.md) | Stay, last | The guarantees between real processes, and the close |
+| [S34C](../epic-3/sprints/s34c.md) | Epic 3 | Conditions of a batch: in the new mode Lattice accepts no batch, and PostgreSQL has foreign keys |
+| [S36](../epic-3/sprints/s36.md), [S37](../epic-3/sprints/s37.md) | Epic 3 | Restore and migration: the application's tables have backups and migrations of their own |
+| [S39](../epic-3/sprints/s39.md) | Epic 3 | The local status exists; S45 adds how far a copy is behind |
+| [S40](../epic-3/sprints/s40.md), [S41](../epic-3/sprints/s41.md) | Epic 3 | Gates for a durable master. S43 to S45 measure what they add |
+
+**What it costs.** The milestone ends without restore, migration and proven load targets for data that Lattice stores, and
+its formats are not final yet: a new version may refuse what an older one saved. [S42](sprints/s42.md) says so openly. The two general audits, of bounded
+resources (Q14) and of formats (Q16), stay in this epic and close in S42. No guarantee of the engine changes.
+
 ## The review of 21 December 2026
 
 On 21 December 2026, at the owner's request, `fb205359` was reviewed. Five independent agents read
@@ -29,10 +57,10 @@ before S25Q. The other findings went to the documents that own their code:
 | --- | --- |
 | A child that goes silent keeps its advisory locks: the master reads its stream with no deadline | S34; the owner answered [Q99](../open-questions-answered.md): a frozen child loses its grants |
 | A durable store compares the saved schema byte for byte, the .NET class name included | S37; the owner answered [Q100](../open-questions-answered.md): the store keeps no class |
-| Q91, a base row replaced with every count kept | Placed in [S36](sprints/s36.md) |
+| Q91, a base row replaced with every count kept | Placed in [S36](../epic-3/sprints/s36.md) |
 | Q95, a handshake in a reading at rest | [Answered](../open-questions-answered.md) by [S34T](sprints/s34t.md): every test listens at an address of its own |
 | No stress of reads against relocation that never stops, on ARM64 | [S35](sprints/s35.md) |
-| A durable write stream that never pauses may stop compaction | [S41](sprints/s41.md), with Q71 |
+| A durable write stream that never pauses may stop compaction | [S41](../epic-3/sprints/s41.md), with Q71 |
 | `WriteCoordinator` does the store's work; `Arena` holds the search for destinations | [B11, B12](../refactoring.md#review-of-21-december-2026) |
 | Identity: a write at once leaves a role after a lost race; its secrets cross the replication port | [Epic 2](../../design/identity-stores.md) |
 | The merges of S33G and S33H after a red run of `main` | A rule in the [development process](../process.md#cost-against-value) |
@@ -45,7 +73,7 @@ opening child refuses a master whose name differs. On the same day he approved t
 recommendation for stored data: a Durable store is created with the name, an open under another name
 fails at once with `InvalidConfiguration`, both names shown and the store untouched, its leadership number included, and there is no
 rename in place. A Durable database is renamed only by copying it into a new store with the offline
-tool of [S37](sprints/s37.md); a MemoryOnly database by changing the options of its master and its
+tool of [S37](../epic-3/sprints/s37.md); a MemoryOnly database by changing the options of its master and its
 children together. [S33H](sprints/s33h.md) has the rules of the name and the design.
 
 ## S33G planning: deleted IDs past the list and the journal buffer
@@ -261,7 +289,7 @@ machine, durable writes from 32 callers against the build before part 4:
   be narrowed to one partition when it is planned locks all 64, more than PostgreSQL's
   fast-path locks of one connection.
 - **Carried.** A ring whose every statement names its partition, or that has far fewer
-  partitions, goes to [S40](sprints/s40.md). It changes what the limit of
+  partitions, goes to [S40](../epic-3/sprints/s40.md). It changes what the limit of
   `RemoveReceiptsAsync` means, and one shared provider test with it, so that question goes
   to the owner with its figures.
 
@@ -346,7 +374,7 @@ compares three builds at 512 MiB. The failure on the parent with
 the default limit remains on record. The cause of the rate losses
 is unresolved. Revisit scalar writes in [S28](sprints/s28.md),
 delivery and recovery in [S33](sprints/s33.md) and [S34](sprints/s34.md)
-and the full workloads in [S40](sprints/s40.md) and [S41](sprints/s41.md).
+and the full workloads in [S40](../epic-3/sprints/s40.md) and [S41](../epic-3/sprints/s41.md).
 No product default or later acceptance requirement changes.
 
 ## S25D local status and maintenance failures

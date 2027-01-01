@@ -183,7 +183,7 @@ earlier uncertain writes differ on purpose (A08, A09 of [S34A](epic-1/sprints/s3
   (`NestedValues`). The copy is also what detaches a write from the caller's object;
   removing it is a design of the write path that needs a study and a measurement, not a
   move of code. By the planner on 18 December 2026 the write gates of
-  [S40](epic-1/sprints/s40.md) name its figure. If a write gate is missed, the cost becomes
+  [S40](epic-3/sprints/s40.md) name its figure. If a write gate is missed, the cost becomes
   a performance sprint that starts with a study, before S41; otherwise it stays recorded
   with its figure.
 - **Refused: removing prototypes now.** Twelve are cited by a decision record or by the

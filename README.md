@@ -62,6 +62,8 @@ Not yet:
 
 - A master that cannot reach PostgreSQL within its recovery wait faults; you close and reopen it.
 - There is no schema migration.
+- Lattice does not keep the tables of your own application in memory yet. That is
+  [planned next](docs/guide/application-tables.md).
 
 > **The replication port has no authentication and no TLS.** Whoever reaches it can read the
 > whole database and write to it. Make it reachable only from the database's own nodes. The
