@@ -42,8 +42,8 @@ namespace Moltaro.Lattice;
 /// <para>
 /// An open gives up its reads of the base and of the journal and its first commit in the same way, and
 /// closes the session beside them. The close itself is given up at most one
-/// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> after its token fired. Nothing is
-/// called after it.
+/// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> after its token fired. The
+/// engine makes no new call after the close, but one that it had given up before can still begin then.
 /// </para>
 /// <para>
 /// The engine starts each call, though not each step of an enumeration, on a thread of the thread
@@ -55,8 +55,8 @@ namespace Moltaro.Lattice;
 /// blocked the only thread on which its own answer can arrive would never end.
 /// </para>
 /// <para>
-/// A call can begin after it was given up. So each call but the close looks at its token before it
-/// touches anything of the session: one whose token has fired by then sends nothing, notes nothing
+/// A call can begin after it was given up, also after the close. So each call but the close looks at its
+/// token before it touches anything of the session: one whose token has fired by then sends nothing, notes nothing
 /// and takes no connection. That look, the taking of its connection and the note that a commit is
 /// in doubt are one step, which the next call cannot come between.
 /// </para>
