@@ -61,6 +61,8 @@ internal struct SearchCondition
     public void TakeIndex(ReadOnlySpan<SecondaryIndex> ofLoad) => _index = ofLoad[_place];
 
     // Inside the protection of reads: whether the root, the state of the entity the search has taken, meets the condition. The
-    // members it looks at count to what the round has passed.
-    public bool IsMetBy(in RootReader root, RootHandle identity, ref int passed) => _index!.HasOneOf(root, identity, ref _keys, ref passed);
+    // members it looks at count to what the round has passed; an index over fields has none, and is not asked to count.
+    public bool IsMetBy(in RootReader root, RootHandle identity, ref int passed) => _index!.IsOverMembers
+        ? _index.HasMemberWithOneOf(root, identity, ref _keys, ref passed)
+        : _index.HasOneOf(root, identity, ref _keys);
 }

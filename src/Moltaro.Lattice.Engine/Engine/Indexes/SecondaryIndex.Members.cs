@@ -224,12 +224,12 @@ internal sealed partial class SecondaryIndex
         return false;
     }
 
-    // HasOneOf of an index over members: whether a member gives the root an entry between the ends of one of the keys. A
+    // What HasOneOf is for an index over fields: whether a member gives the root an entry between the ends of one of the keys. A
     // single key, or its ends when it is not a full one, is written once for all members. Of several keys each member finds its
     // own by halves, so that a large set costs its logarithm for a member. All members count to what the round has passed, as
     // in HasMemberWithKeyOf.
     [SkipLocalsInit]
-    private bool HasMemberWithOneOf(in RootReader root, RootHandle identity, ref IndexKeys keys, ref int passed)
+    public bool HasMemberWithOneOf(in RootReader root, RootHandle identity, ref IndexKeys keys, ref int passed)
     {
         Span<byte> scratch = stackalloc byte[MemberReader.ScratchBytes];
         Span<byte> written = stackalloc byte[Layout.WidestEntryBytes];
@@ -281,7 +281,7 @@ internal sealed partial class SecondaryIndex
     }
 
     // The same by one full key, which a member has or has not: it is compared where it lies, and no entry is written for it. That
-    // took 35 ns a member in place of 163 for a key of three numbers, and 210 in place of 262 for a word without case.
+    // took 210 ns a member in place of 262 for a word without case.
     [SkipLocalsInit]
     private bool HasMemberWithKey(ref MemberReader reader, in IndexKey bound)
     {

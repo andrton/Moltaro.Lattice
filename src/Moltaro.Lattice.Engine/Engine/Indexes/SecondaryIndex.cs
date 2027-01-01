@@ -157,21 +157,18 @@ internal sealed partial class SecondaryIndex
     // For a condition of a search, inside the protection of reads: whether a search of this index by one of the keys finds the
     // root, its entry lying between the ends of that key. The entry is written under the identity it has: under none it would
     // equal the end before every entry of a key. The entries of the keys lie apart and in their order, so halves find the one.
-    // For an index over members one of them is enough. Allocates nothing, and the scratch is not zeroed, as in HasKeyOf.
+    // Not for an index over members (HasMemberWithOneOf). Allocates nothing, and the scratch is not zeroed, as in HasKeyOf.
     [SkipLocalsInit]
-    public bool HasOneOf(in RootReader root, RootHandle identity, ref IndexKeys keys, ref int passed)
+    public bool HasOneOf(in RootReader root, RootHandle identity, ref IndexKeys keys)
     {
-        if (IsOverMembers)
-        {
-            return HasMemberWithOneOf(root, identity, ref keys, ref passed);
-        }
-
         Span<byte> written = stackalloc byte[Layout.WidestEntryBytes];
 
         return LiesInOneOf(written[..Layout.WriteEntry(root, identity, written)], ref keys);
     }
 
-    // Whether the entry lies between the ends of one of the keys, by halves (HasOneOf).
+    // Whether the entry lies between the ends of one of the keys, by halves (HasOneOf). Inlined, since a condition
+    // over fields asks it once for every match of a search.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool LiesInOneOf(ReadOnlySpan<byte> entry, ref IndexKeys keys)
     {
         var (first, last) = (0, keys.Count - 1);
