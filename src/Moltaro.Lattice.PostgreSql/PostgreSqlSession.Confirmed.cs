@@ -16,13 +16,15 @@ internal sealed partial class PostgreSqlSession
     // Of the control row. Every commit advances the number of commits, also one that changes only the admission state.
     private Counters _stored = (head.Sequence, head.LastRootId, commits);
 
-    // What the control row holds if the commit whose outcome is unknown committed; null when no outcome is unknown.
-    private Counters? _sent;
+    // What the control row holds if the commit that is out, or whose outcome is unknown, committed, and the connection it went
+    // over, by which a commit that was given up knows its own note; null when there is none.
+    private (Counters Counters, StoreConnection Over)? _sent;
 
     // The transactions of the base, as the generation in the row of the position counts them (Count).
     private long _confirmedBase = baseTransactions;
 
-    // The control row holds these counters, as a commit or a read of the row confirmed.
+    // Under _gate: the control row holds these counters, as a commit or a read of the row confirmed. A save reads the count
+    // of the commits beside the lock.
     private void Confirmed(Counters counters)
     {
         (_stored.Sequence, _stored.LastRootId) = (counters.Sequence, counters.LastRootId);
@@ -30,26 +32,26 @@ internal sealed partial class PostgreSqlSession
         _sent = null;
     }
 
-    // Whether the store is the one the session committed to. It may hold the commit whose outcome is unknown, which the
-    // engine then settles by its operation ID. The number of commits finds a lost commit that changed neither the sequence
-    // nor the last root ID, such as one of refusals or of the admission state alone.
+    // Under _gate: whether the store is the one the session committed to. It may hold the commit whose outcome is unknown,
+    // which the engine then settles by its operation ID. The number of commits finds a lost commit that changed neither the
+    // sequence nor the last root ID, such as one of refusals or of the admission state alone.
     private bool Holds((long Number, Counters Counters, bool Base) held) =>
-        held.Number == leadershipNumber && held.Base && (held.Counters == _stored || held.Counters == _sent);
+        held.Number == leadershipNumber && held.Base && (held.Counters == _stored || held.Counters == _sent?.Counters);
 
     // After the check of the control row failed, which checks the leadership number as well: true when the number is still the
     // session's own and the store holds what this session last committed, so that the check refused the request itself.
     // Numbers only grow, so a read after the failure tells. One that fails ends the connection, and one on a connection that
     // has ended tells nothing: the leadership is lost then.
-    private async ValueTask<bool> StillLeadsAsync(CancellationToken token)
+    private async ValueTask<bool> StillLeadsAsync(StoreConnection taken, Counters stored, CancellationToken token)
     {
         try
         {
-            var held = await ReadHeldAsync(connection, token).ConfigureAwait(false);
-            return held.Number == leadershipNumber && held.Counters == _stored;
+            var held = await ReadHeldAsync(taken, token).ConfigureAwait(false);
+            return held.Number == leadershipNumber && held.Counters == stored;
         }
         catch (Exception)
         {
-            await connection.DisposeAsync().ConfigureAwait(false);
+            taken.LetGo();
             return false;
         }
     }
@@ -58,15 +60,15 @@ internal sealed partial class PostgreSqlSession
     // missing row reads as the number 0, which no session holds: such a store is not the one the session led.
     private async ValueTask<(long Number, Counters Counters, bool Base)> ReadHeldAsync(StoreConnection target, CancellationToken token)
     {
-        await using var read = new NpgsqlCommand($"""
+        var read = new NpgsqlCommand($"""
             SELECT (SELECT number FROM ONLY {schema}.leadership), (SELECT sequence FROM ONLY {schema}.control),
                 (SELECT last_root_id FROM ONLY {schema}.control), (SELECT commits FROM ONLY {schema}.control),
                 (SELECT generation FROM ONLY {schema}.base_position) >= $1
             """);
         read.Parameters.AddWithValue(Volatile.Read(ref _confirmedBase));
-        return await target.ReadAnswerAsync(read, async reader =>
+        return await target.ReadAnswerAsync(read, static async (reader, driving) =>
         {
-            await reader.ReadAsync(token).ConfigureAwait(false);
+            await reader.ReadAsync(driving).ConfigureAwait(false);
             if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3) || reader.IsDBNull(4))
             {
                 return (0L, default(Counters), false);
@@ -114,7 +116,7 @@ internal sealed partial class PostgreSqlSession
     // commits (Leader). It waits for a base transaction still open on the server, at most MaintenanceLockTimeout.
     private async ValueTask CountConnectionAsync(StoreConnection opened, CancellationToken token)
     {
-        await using var next = new NpgsqlCommand($"""
+        var next = new NpgsqlCommand($"""
             WITH held AS (SELECT number FROM ONLY {schema}.leadership WHERE number = $1 FOR SHARE)
             UPDATE ONLY {schema}.base_position SET generation = generation + 1
             WHERE (SELECT count(*) FROM held) = 1 AND generation >= $2

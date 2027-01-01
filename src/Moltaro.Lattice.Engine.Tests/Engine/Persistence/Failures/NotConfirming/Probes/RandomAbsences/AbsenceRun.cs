@@ -4,6 +4,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Engine.Writes.Calls;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -12,8 +13,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.NotConfirming
 
 // A Durable master with a child, and a second child whose link breaks, on a store whose standby comes and goes as a seed
 // says. Only the driver moves the clocks, one step each time the master has armed a timer since the last one, so that a
-// step is at least one attempt of the master. The store is never away in silence for a whole window, which would end the
-// master.
+// step is at least one attempt of the master, which no step cuts short (PassAsync). The store is never away in silence for a
+// whole window, which would end the master.
 internal sealed class AbsenceRun : IAsyncDisposable
 {
     private const int Keys = 10;
@@ -24,11 +25,19 @@ internal sealed class AbsenceRun : IAsyncDisposable
     private const int Silence = 3;
     private const int Answering = 6;
 
+    // How many notes of the calls to the store a failure tells.
+    private const int LastNotes = 60;
+
     private readonly StoreWithStandby _store = new();
     private readonly ConcurrentQueue<RandomWrite> _writes = new();
     private readonly ConcurrentQueue<(RandomWrite Write, LatticeOperationStateEnum State, ulong? Position)> _statuses = new();
     private readonly ConcurrentQueue<(string Node, RandomWrite Write, long Key, int? Count, ulong? Told)> _reads = new();
     private readonly ConcurrentQueue<string> _log = new();
+
+    // The last calls to the store that had their thread and, behind each, what the store was asked and said, with their steps.
+    // One given up before it had its thread is followed by nothing. No more are kept, since every assertion of the run makes its
+    // message, whether it fails or not.
+    private readonly ConcurrentQueue<string> _calls = new();
     private readonly AsyncLocal<RandomWrite?> _submitted = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly Random _chaos;
@@ -61,13 +70,13 @@ internal sealed class AbsenceRun : IAsyncDisposable
         _seed = seed;
         _chaos = new Random(seed);
 
-        // An attempt that ends while a told group keeps the store busy, or never; IDs that stay fresh, or expire.
+        // A wait for the store that ends while a told group keeps it busy, or never; IDs that stay fresh, or expire.
         _attempt = seed % 2 == 0 ? TimeSpan.FromSeconds(5) : TimeSpan.FromHours(1);
         _generationStep = seed % 4 < 2 ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(20);
         var (confirming, looking, committing) = (_store.Provider.Confirming!, _store.Provider.LookingUp!, _store.Provider.Committing!);
 
         // While the standby flickers, every third question is confirmed and the next call finds the standby gone again.
-        _store.Provider.Confirming = token =>
+        _store.Provider.Confirming = async token =>
         {
             lock (_changing)
             {
@@ -77,15 +86,27 @@ internal sealed class AbsenceRun : IAsyncDisposable
                 }
             }
 
-            return confirming(token);
+            try
+            {
+                var leads = await confirming(token);
+                Note(leads ? "question confirmed" : "question lost");
+                return leads;
+            }
+            catch (LatticeException failure)
+            {
+                Note($"question {failure.Error}");
+                throw;
+            }
         };
         _store.Provider.LookingUp = token =>
         {
+            Note("lookup");
             Flicker(disconnects: true);
             return looking(token);
         };
         _store.Provider.Committing = token =>
         {
+            Note("commit");
             Flicker(disconnects: false);
             return committing(token);
         };
@@ -203,8 +224,7 @@ internal sealed class AbsenceRun : IAsyncDisposable
         }
 
         await settled;
-        _store.Time.Advance(WriteCoordinator.GenerationDuration);
-        _store.Time.DeliverDueTimers();
+        await PassAsync(WriteCoordinator.GenerationDuration);
         for (var moved = TimeSpan.Zero; moved < StoreWithStandby.Recovery; moved += StoreWithStandby.Step)
         {
             await StepAsync(generations: false);
@@ -247,7 +267,13 @@ internal sealed class AbsenceRun : IAsyncDisposable
             PersistenceAttemptTimeout = _attempt,
             PersistenceRecoveryTimeout = StoreWithStandby.Recovery,
             LeadershipCheckInterval = StoreWithStandby.Step,
-        }, new EngineTestInputs { OperationTime = _store.Time, LeadershipTime = _store.Leadership, DisableBackgroundMaintenance = true });
+        }, new EngineTestInputs
+        {
+            OperationTime = _store.Time,
+            LeadershipTime = _store.Leadership,
+            BeforeStoreCall = () => Note("call"),
+            DisableBackgroundMaintenance = true,
+        });
         await ReplicationNodes.OpenListeningAsync(_master);
         await DurableMaster.WatchingAsync(_store.Time);
         await DurableMaster.WatchingAsync(_store.Leadership, waits: 1);
@@ -296,10 +322,22 @@ internal sealed class AbsenceRun : IAsyncDisposable
         _store.Leadership.DeliverDueTimers();
         if (generations)
         {
-            _store.Time.Advance(_generationStep);
-            _store.Time.DeliverDueTimers();
+            await PassAsync(_generationStep);
         }
     }
+
+    // The clock of the attempts, by more than one of them. The store answers every call at once, so the clock moves as the one
+    // that is out ends, also one that still waits for its thread: given up for that, a window of them would pass as one of silence.
+    private async Task PassAsync(TimeSpan time)
+    {
+        var moved = _store.Time.AdvanceOnceEndedAsync(time, IsCall);
+        await moved.WaitAsync(Bound).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Assert.True(moved.IsCompleted, $"A call to the store did not end. {Describe()}");
+        _store.Time.DeliverDueTimers();
+    }
+
+    // Whether the timer is that of the attempt of a call: the call is its state.
+    private static bool IsCall(object? state) => state is CommitCall or LeadershipCall or LookupCall or RemovalCall;
 
     private void Change()
     {
@@ -715,6 +753,15 @@ internal sealed class AbsenceRun : IAsyncDisposable
         }
     }
 
+    private void Note(string what)
+    {
+        _calls.Enqueue($"{_steps} {what}");
+        if (_calls.Count > LastNotes)
+        {
+            _calls.TryDequeue(out _);
+        }
+    }
+
     private string Describe() =>
-        $"Seed {_seed}, step {_steps}, {_writes.Count} writes, {_store.Answers} answers; the store {string.Join(", ", _log.TakeLast(12))}; the master is {_master.State} with {_master.GetLocalStatus().Reason}.";
+        $"Seed {_seed}, step {_steps}, {_writes.Count} writes, {_store.Answers} answers; the store {string.Join(", ", _log.TakeLast(12))}; its last calls: {string.Join(", ", _calls)}; the master is {_master.State} with {_master.GetLocalStatus().Reason}.";
 }

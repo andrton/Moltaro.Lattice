@@ -2,6 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Access.Updates;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Protection;
+using Moltaro.Lattice.Engine.Writes.Calls;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Storage.Budgeting;
 
@@ -326,7 +327,7 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    private async Task RunDurableAsync()
+    private async Task RunDurableAsync(StoreRun run)
     {
         var store = _store!;
         var committed = false;
@@ -367,6 +368,7 @@ internal sealed partial class WriteCoordinator
                 return;
             }
 
+            store.Run = run;
             try
             {
                 try

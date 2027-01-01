@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Writes.Calls;
 using Moltaro.Lattice.Storage;
 
 namespace Moltaro.Lattice.Engine.Writes;
@@ -9,10 +10,16 @@ internal sealed partial class DurableStore
     // Under the turn: takes the leadership back within the window, and carries out for the master how the window ends
     // (StoreRecovery.AskAsync). True once the session leads. False when the store answers and does not confirm: the master
     // goes on, every write that waits has been refused, and the caller decides about its own work; the check of the
-    // leadership refuses nobody. Throws, and the store has ended, otherwise.
-    private async ValueTask<bool> RecoverAsync(StoreRecovery recovery, bool uncertain, bool isCheck = false)
+    // leadership refuses nobody. Throws, and the store has ended, otherwise. Uncertain: the transaction of the caller may have
+    // committed, by its last send when that is given.
+    private async ValueTask<bool> RecoverAsync(StoreRecovery recovery, bool uncertain, CommitCall? sent = null, bool isCheck = false)
     {
-        switch (await recovery.AskAsync(ConfirmAsync, isCheck, closing).ConfigureAwait(false))
+        var end = await recovery.AskAsync(ConfirmAsync, isCheck, closing).ConfigureAwait(false);
+
+        // The one look when the store ends: a rejection heard by now is the outcome of every write of the group, also one that
+        // came after the time of the window was up. One heard later counts for nothing. When the master goes on, CommitAsync looks.
+        uncertain &= sent?.Rejection is null;
+        switch (end)
         {
             case WindowEndEnum.Confirmed:
                 return true;
@@ -35,11 +42,11 @@ internal sealed partial class DurableStore
         }
     }
 
-    private async ValueTask<bool> ConfirmAsync(CancellationToken window)
+    private async ValueTask<bool> ConfirmAsync(StoreRecovery recovery, CancellationToken bound)
     {
         try
         {
-            var leads = await AttemptAsync(session.ConfirmLeadershipAsync, window).ConfigureAwait(false);
+            var leads = await CallAsync(new LeadershipCall(session), recovery, bound).ConfigureAwait(false);
             var wasAway = _unconfirmed is not null;
             _unconfirmed = null;
 
@@ -64,7 +71,7 @@ internal sealed partial class DurableStore
     // when the window ended and the store still does not confirm. Throws once the store has ended.
     public async ValueTask<bool?> SettleAsync(UnsettledGroupException unsettled)
     {
-        using var recovery = new StoreRecovery(recoveryWait, leadershipTime, goesOn: true);
+        using var recovery = new StoreRecovery(recoveryWait, leadershipTime, _turn.Progress, goesOn: true);
         while (await RecoverAsync(recovery, uncertain: true).ConfigureAwait(false))
         {
             try
@@ -100,7 +107,7 @@ internal sealed partial class DurableStore
                 return;
             }
 
-            using var recovery = new StoreRecovery(recoveryWait, leadershipTime);
+            using var recovery = new StoreRecovery(recoveryWait, leadershipTime, _turn.Progress);
             await RecoverAsync(recovery, uncertain: false, isCheck: true).ConfigureAwait(false);
         }
         finally

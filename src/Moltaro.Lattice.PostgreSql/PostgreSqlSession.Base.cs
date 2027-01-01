@@ -73,11 +73,12 @@ internal sealed partial class PostgreSqlSession
     public async IAsyncEnumerable<ReadOnlySequence<byte>> ReadBaseAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var leading = LeadingAtOpen();
         await using var read = new NpgsqlCommand($"SELECT data FROM ONLY {schema}.base");
         NpgsqlDataReader rows;
         try
         {
-            rows = await connection.StartReadAsync(read, cancellationToken).ConfigureAwait(false);
+            rows = await leading.StartReadAsync(read, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -117,7 +118,7 @@ internal sealed partial class PostgreSqlSession
         }
         finally
         {
-            await connection.FinishReadAsync(rows, cancellationToken).ConfigureAwait(false);
+            await leading.FinishReadAsync(rows, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -274,7 +275,7 @@ internal sealed partial class PostgreSqlSession
     // the next PartitionLead sequences need, bounded only by the deadline of the open. A failure fails the
     // open.
     internal async ValueTask CreateAheadAtOpenAsync(CancellationToken cancellationToken) =>
-        await CreateAheadAsync(connection, cancellationToken).ConfigureAwait(false);
+        await CreateAheadAsync(LeadingAtOpen(), cancellationToken).ConfigureAwait(false);
 
     // After a commit, on its thread: when the partitions ahead of the committed sequence run short, starts
     // their creation in the background. The commit does not wait for it.
@@ -421,8 +422,7 @@ internal sealed partial class PostgreSqlSession
     {
         try
         {
-            List<(string Name, ulong? Lower, bool Pending)> removable;
-            await using (var find = new NpgsqlCommand($"""
+            var find = new NpgsqlCommand($"""
                 SELECT c.relname::text, substring(c.relname::text FROM '^journal_([0-9]+)$')::numeric, i.inhdetachpending
                 FROM pg_class c
                 LEFT JOIN pg_inherits i ON i.inhrelid = c.oid
@@ -432,15 +432,12 @@ internal sealed partial class PostgreSqlSession
                     AND (i.inhrelid IS NULL OR (i.inhparent = to_regclass($1 || '.journal')
                         AND substring(c.relname::text FROM '^journal_([0-9]+)$')::numeric + $2 <= $3 + 1))
                 ORDER BY i.inhdetachpending IS NOT TRUE, 2
-                """))
-            {
-                find.Parameters.AddWithValue(schema);
-                find.Parameters.AddWithValue((decimal)PartitionSpan);
-                find.Parameters.AddWithValue((decimal)position);
-                find.Parameters.AddWithValue(leadershipNumber);
-                removable = await maintenance.ReadAnswerAsync(find, ReadRemovableAsync, cancellationToken).ConfigureAwait(false);
-            }
-
+                """);
+            find.Parameters.AddWithValue(schema);
+            find.Parameters.AddWithValue((decimal)PartitionSpan);
+            find.Parameters.AddWithValue((decimal)position);
+            find.Parameters.AddWithValue(leadershipNumber);
+            var removable = await maintenance.ReadAnswerAsync(find, ReadRemovableAsync, cancellationToken).ConfigureAwait(false);
             foreach (var (name, lower, pending) in removable)
             {
                 if (lower is { } attached)
@@ -469,10 +466,10 @@ internal sealed partial class PostgreSqlSession
             await DropMaintenanceAsync().ConfigureAwait(false);
         }
 
-        async Task<List<(string Name, ulong? Lower, bool Pending)>> ReadRemovableAsync(NpgsqlDataReader reader)
+        static async Task<List<(string Name, ulong? Lower, bool Pending)>> ReadRemovableAsync(NpgsqlDataReader reader, CancellationToken token)
         {
             var tables = new List<(string Name, ulong? Lower, bool Pending)>();
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            while (await reader.ReadAsync(token).ConfigureAwait(false))
             {
                 var attached = !reader.IsDBNull(2);
                 tables.Add((reader.GetString(0), attached ? (ulong)reader.GetDecimal(1) : null, attached && reader.GetBoolean(2)));
@@ -483,7 +480,7 @@ internal sealed partial class PostgreSqlSession
 
         static async Task RunAsync(StoreConnection maintenance, string sql, CancellationToken cancellationToken)
         {
-            await using var command = new NpgsqlCommand(sql);
+            var command = new NpgsqlCommand(sql);
             await maintenance.ChangeAsync(command, cancellationToken).ConfigureAwait(false);
         }
     }

@@ -77,7 +77,7 @@ internal sealed partial class EngineDatabase
             var store = new DurableStore(session, parts, _testInputs?.OperationTime ?? TimeProvider.System,
                 _options.PersistenceAttemptTimeout, _options.PersistenceRecoveryTimeout, _options.LeadershipCheckInterval,
                 _testInputs?.LeadershipTime ?? TimeProvider.System, _closing.Token, unsaved,
-                _testInputs?.WaitingForTurn);
+                _testInputs?.WaitingForTurn, _testInputs?.BeforeStoreCall);
             await store.InitializeAsync(_options.OperationRetention, call.Token).ConfigureAwait(false);
             parts.Coordinator.Attach(store);
             var checkpoint = new Checkpoint(session, parts, store, _options.CheckpointAge,

@@ -195,7 +195,7 @@ in the meantime.
 | **Measured** | A commit of 8 MiB was made to hang in Npgsql, on Linux x64 and ARM64, with a check of the leadership every second. At 21 s of the run the master was `Ready`, without a reason and with no failed checkpoint; the commit and a write behind it had not ended, and a write behind it whose caller cancelled had. A second master, started then, opened the store within 0.1 s and changed an entity. At 30 s, and each time it was asked up to 120 s, the first master was still `Ready` and gave the old value of that entity, the second the new one. The first was closed at 120 s, and its close had not ended at 180 s. In a run of its own, a close whose save hung had not ended after 121 s. |
 | **Over TLS** | Shown on Windows, for the call alone, against a scripted server that took the first 64 KiB of a batch and then read no more; the token of the call fired 0.5 s later. Over TLS a batch of 32 MiB and one of 1 MiB had not ended after 8 s, and in a run that waited longer one of 32 MiB had not after 20 s. One of 100 KiB had ended after 0.5 s, and so had one of 32 MiB over a plain connection. Those that hung ended once the server reset the connection. By reading: Npgsql says goodbye over TLS before it closes the socket, and that message waits behind the stalled one. The master then stands as in the run of the hanging commit above. |
 | **Read, not run** | A save that hangs in the background of a running master: no failure is counted and no later checkpoint starts, so the journal grows, and a close waits for it. The save holds the connection that creates the partitions of the journal as well, so a commit fails once those that exist are used up, after about 131,072 commits or more. Until then the master writes and leads as before. |
-| **Until answered** | Nothing changes in the engine. A master whose call hangs has to be ended with its process; a new master opens the store. The guide on hosting and the provider's documentation say so for TLS. |
+| **Until answered** | Answered for a commit, a lookup, a removal of receipts and a confirmation of the leadership: the engine gives the call up at the end of its attempt ([engine contract](../design/milestone-1-engine-contract.md), "A call that does not return"). For a save of the base, an open and a close nothing has changed: a master whose call hangs there has to be ended with its process, and a new master opens the store. The guide on hosting and the provider's documentation say so for TLS. |
 | **Answers** | To look at first: a master whose call to the store has not returned by its bound faults itself. It then answers no read beside a second master, the writes behind the call get their end, and no memory has to be given up that the driver may still read. [S34E](epic-1/sprints/s34e.md) builds it, after S25Q. |
 | **Until when** | Before the first release. |
 | **Decides** | The planner. |
@@ -209,5 +209,15 @@ in the meantime.
 | **Until answered** | Nothing changes. The local status gives a reason, such as `ConnectionLost`, and not the failure of the last attempt. |
 | **Answers** | A field that keeps the last failure until the child is back, given as the inner exception of both refusals. |
 | **Decides** | The planner. |
+
+### Q110. Does a master go on when a group sent again loses its connection after the recovery?
+
+| | |
+| --- | --- |
+| **Found** | 31 December 2026, during [S34E](epic-1/sprints/s34e.md). |
+| **Question** | A commit loses its connection and its group is sent again. That commit makes progress for longer than `PersistenceRecoveryTimeout` and then loses its connection too. The window has ended, so the master becomes `Faulted` without asking the store once more, although the store may be alive. Should it stay `Ready`? |
+| **Until answered** | It becomes `Faulted`, as before S34E, and `ResentGroupTests` states it. It takes one group that needs more than 30 seconds, some 37 MB at 10 Mbit/s, cut after an earlier loss. `SilenceAfterAnAnswerTests` states the same rule, that a window without an answer ends the master, for a store that answered last just before the end of a window. If the rule changes, both tests change. |
+| **Answers** | S34E made the silence of the store a time of its own. So the end of the window could tell the callers and leave the master `Ready`, and the silence alone would stop it. |
+| **Decides** | The planner, before the first release. |
 
 Answered entries are kept in the [answered questions](open-questions-answered.md).

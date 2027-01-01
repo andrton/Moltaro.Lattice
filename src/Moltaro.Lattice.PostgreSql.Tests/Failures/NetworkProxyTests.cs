@@ -57,6 +57,42 @@ public sealed class NetworkProxyTests
         await ran.Task.WaitAsync(TestWait.Bound, Token);
     }
 
+    [Fact]
+    public async Task Of_a_silent_connection_neither_side_hears_anything_until_it_is_cut_and_a_new_one_passes()
+    {
+        using var server = Listen();
+        await using var proxy = Before(server);
+        await using var silent = await ConnectAsync(proxy, server);
+        await silent.Server.WriteAsync(new byte[1], Token);
+        await silent.Client.ReadExactlyAsync(new byte[1], Token).AsTask().WaitAsync(TestWait.Bound, Token);
+        proxy.SilenceLast();
+
+        // The server says something and leaves, and the client sends until its system is full.
+        await silent.Server.WriteAsync(new byte[1], Token);
+        await silent.Server.DisposeAsync();
+        var heard = silent.Client.ReadAsync(new byte[1], Token).AsTask();
+        var sent = SendAllAsync(silent.Client);
+
+        await using var other = await ConnectAsync(proxy, server);
+        await other.Client.WriteAsync(new byte[1], Token);
+        await other.Server.ReadExactlyAsync(new byte[1], Token).AsTask().WaitAsync(TestWait.Bound, Token);
+        Assert.False(heard.IsCompleted, "The client heard something of the silent connection.");
+        Assert.False(sent.IsCompleted, "The silent connection took everything.");
+
+        proxy.CutSilent();
+        await Eventually.EndsAsync(heard);
+        Assert.NotNull(await Eventually.EndsAsync(sent));
+
+        // In steps: the system can take one write of any size.
+        static async Task SendAllAsync(NetworkStream client)
+        {
+            for (var sent = 0; sent < Most; sent += Step)
+            {
+                await client.WriteAsync(new byte[Step], Token);
+            }
+        }
+    }
+
     // Sends until the write that reaches the byte of an action stands still, and returns what was sent and the run of that
     // action. A write that is only slow passes for one that stands still, which makes the test weaker and fails nothing.
     private static async Task<(int Sent, Task Ran)> FillAsync(NetworkProxy proxy, NetworkStream client)

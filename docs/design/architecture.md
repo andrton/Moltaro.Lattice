@@ -218,18 +218,21 @@ in its headroom and blocks of the size of its index nodes, when nothing else is 
 
 After open the master ends a provider attempt that makes no progress for
 `PersistenceAttemptTimeout` (five seconds by default); a large commit or save of the base
-that the store keeps taking may last longer in all. A confirmed rollback
+that the store keeps taking may last longer in all. It then goes on without a commit whose
+call does not return, and keeps what that call was lent until it does; for a save of the base,
+an open and a close it still waits for the provider. A confirmed rollback
 gives `Unavailable` and leaves the master Ready. After a lost connection or an
 uncertain commit the master takes its leadership back and settles the group by
 its operation IDs, while the writes wait and reads go on, within
-`PersistenceRecoveryTimeout` (30 seconds by default) from the first failure; a large
-group sent again within it may last longer while the store keeps taking it.
+`PersistenceRecoveryTimeout` (30 seconds by default) from the end of the attempt that failed; a
+large group sent again within it may last longer while the store keeps taking it.
 When that wait passes, or another master has taken the store, writes that may
 have committed report `IndeterminateOutcome`, the others `Unavailable`, and the
 master faults. If the store answered in that time and does not confirm, as while a
 synchronous standby is away, the writes end in the same way and the master stays
 Ready: it serves reads, reports `StoreNotConfirming` and goes on by itself once the
-store confirms. It first settles the writes that may have committed: one that is in the
+store confirms. It faults when the store then gives no answer for that long. Once the
+store confirms, the master first settles the writes that may have committed: one that is in the
 store is published, one that is not is dropped, and none is sent again. New writes
 meanwhile wait up to `PersistenceRecoveryTimeout` and then report `Unavailable`. The
 receipt lookup of a retry waits for the store in the same way.

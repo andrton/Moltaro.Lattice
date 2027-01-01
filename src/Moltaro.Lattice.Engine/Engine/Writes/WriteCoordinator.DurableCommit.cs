@@ -1,8 +1,8 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Writes.Calls;
 using Moltaro.Lattice.Engine.Writes.Journaling;
-using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
@@ -30,8 +30,7 @@ internal sealed partial class WriteCoordinator
             }
         }
 
-        var decisions = new LatticePersistenceDecision[_group.Writes.Count];
-        var count = 0;
+        var decisions = new LentDecisions(_group.Writes.Count, _budget);
         var lastRoot = 0L;
         var dispatched = false;
 
@@ -70,12 +69,10 @@ internal sealed partial class WriteCoordinator
                 }
             }
 
-            count = _group.Writes.Count;
-            if (count != 0)
+            if (_group.Writes.Count != 0)
             {
                 dispatched = true;
-                var confirmed = await store.CommitAsync(state, lastRoot, decisions.AsMemory(0, count))
-                    .ConfigureAwait(false);
+                var confirmed = await store.CommitAsync(state, lastRoot, decisions).ConfigureAwait(false);
                 committed = true;
                 if (confirmed != expected)
                 {
@@ -93,7 +90,7 @@ internal sealed partial class WriteCoordinator
                 }
                 else
                 {
-                    wake = PublishConfirmed(store, lastRoot, decisions.AsSpan(0, count), ref hold);
+                    wake = PublishConfirmed(store, lastRoot, decisions, ref hold);
                 }
 
                 StartReadyAndCommit(ref hold);
@@ -110,7 +107,7 @@ internal sealed partial class WriteCoordinator
         {
             // What was withdrawn before the group was sent does not wait for it.
             CarryOutDecisions(ref hold);
-            await SettleAsync(store, unsettled, lastRoot, decisions.AsMemory(0, count)).ConfigureAwait(false);
+            await SettleAsync(store, unsettled, lastRoot, decisions).ConfigureAwait(false);
             return default;
         }
         catch (Exception error)
@@ -120,12 +117,12 @@ internal sealed partial class WriteCoordinator
         }
         finally
         {
-            ReleaseDecisions(decisions);
+            decisions.LetGo();
         }
     }
 
     // Under the lock, for a group the store holds: publishes it. True when the checkpoint is to be woken.
-    private bool PublishConfirmed(DurableStore store, long lastRoot, ReadOnlySpan<LatticePersistenceDecision> decisions, ref Hold hold)
+    private bool PublishConfirmed(DurableStore store, long lastRoot, LentDecisions decisions, ref Hold hold)
     {
         store.LastRootId = lastRoot;
         var wake = RecordUnsaved(store, decisions);
@@ -174,7 +171,7 @@ internal sealed partial class WriteCoordinator
     // (Journal.Encode), so only an exhausted counter, an entry not as long as its preparation measured, or a generation
     // the state has let go (AdmissionState.Admit) withdraws a write here; the admission comes first, so that a write it
     // refuses has encoded nothing.
-    private void EncodeGroup(DurableStore store, AdmissionState state, LatticePersistenceDecision[] decisions,
+    private void EncodeGroup(DurableStore store, AdmissionState state, LentDecisions decisions,
         ref long lastRoot, ref ulong sequence, ref Hold hold)
     {
         for (var index = 0; index < _group.Writes.Count;)
@@ -187,7 +184,7 @@ internal sealed partial class WriteCoordinator
                 var admission = Admit(attempt);
                 if (write.Failure is not null)
                 {
-                    decisions[index] = new(admission, DurableOutcome.Encode(attempt.Answer()), null);
+                    decisions.Add(new(admission, DurableOutcome.Encode(attempt.Answer()), null));
                 }
                 else
                 {
@@ -197,7 +194,7 @@ internal sealed partial class WriteCoordinator
                     var next = checked(sequence + 1);
                     var effects = Journal.Encode(prepared, write.OperationId, next, _clock.Leaderships.Current,
                         store.SchemaVersion, store.Arena, store.Roots, ref lastRoot);
-                    decisions[index] = new(admission, outcome, effects);
+                    decisions.Add(new(admission, outcome, effects));
                     sequence = next;
                 }
 
@@ -227,10 +224,10 @@ internal sealed partial class WriteCoordinator
     // Under the lock, before the group publishes: the stored root IDs of the roots its successes delete, each
     // with the position of its entry, which follows the last published one for each success in turn, and its
     // journal bytes. True when the checkpoint is to be woken.
-    private bool RecordUnsaved(DurableStore store, ReadOnlySpan<LatticePersistenceDecision> decisions)
+    private bool RecordUnsaved(DurableStore store, LentDecisions decisions)
     {
         var bytes = 0L;
-        foreach (var decision in decisions)
+        foreach (var decision in decisions.Memory.Span)
         {
             bytes += decision.Effects?.Length ?? 0;
         }
@@ -276,18 +273,5 @@ internal sealed partial class WriteCoordinator
         _group.RemoveAt(index);
         GiveBack(prepared);
         DecideFailure(prepared.Write, failure, ref hold);
-    }
-
-    private void ReleaseDecisions(LatticePersistenceDecision[] decisions)
-    {
-        foreach (var decision in decisions)
-        {
-            if (decision.Effects is { } effects)
-            {
-                Journal.Release(effects, _budget);
-            }
-        }
-
-        Array.Clear(decisions);
     }
 }

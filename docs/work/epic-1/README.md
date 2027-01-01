@@ -272,7 +272,7 @@ Why this order:
 | [S34D](sprints/s34d.md) | A successful write is on the synchronous standby | Full, critical | Done on 29 December 2026. [Record](sprints/s34d.md#record) |
 | [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Done on 30 December 2026. [Record](sprints/s34t.md#record) |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Done on 31 December 2026. [Record](sprints/s25q.md#record) |
-| [S34E](sprints/s34e.md) | A call to the store that does not return ([Q108](../open-questions.md)) | Full, critical | Not started |
+| [S34E](sprints/s34e.md) | A call to the store that does not return ([Q108](../open-questions.md)) | Full, critical | In progress |
 | [S34C](sprints/s34c.md) | A write batch checks an entity it does not change ([Q103](../open-questions-answered.md)) | Full, critical | Not started. Its contract goes to the owner after its study |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
 | [S36](sprints/s36.md) | Restore and a new history | Full | Not started |

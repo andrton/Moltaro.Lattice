@@ -84,9 +84,11 @@ public sealed class PostgreSqlDatabase : IAsyncLifetime
 
     // The backend of the session that holds the lock of the store whose schema is given: its process ID and the
     // time it started, which together name one connection of the server.
-    public async Task<(int Pid, DateTime Started)> LeadershipBackendAsync(string schemaName)
+    public Task<(int Pid, DateTime Started)> LeadershipBackendAsync(string schemaName) => LeadershipBackendAsync(ConnectionString, schemaName);
+
+    public static async Task<(int Pid, DateTime Started)> LeadershipBackendAsync(string connectionString, string schemaName)
     {
-        await using var connection = new NpgsqlConnection(ConnectionString);
+        await using var connection = new NpgsqlConnection(connectionString);
         await SystemPort.AskAsync(() => connection.OpenAsync());
         await using var backend = new NpgsqlCommand(
             $"SELECT pid, backend_start FROM pg_stat_activity WHERE pid = ({StoreLockBackend})", connection);

@@ -13,42 +13,43 @@ internal sealed partial class PostgreSqlSession
         ReadOnlyMemory<LatticeOperationId> operationIds, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!connection.IsOpen)
-        {
-            throw LeadershipLost();
-        }
-
-        if (operationIds.IsEmpty)
-        {
-            return [];
-        }
-
         var ids = operationIds.ToArray();
-        await using var find = new NpgsqlCommand($"""
+        var find = new NpgsqlCommand($"""
             SELECT operation_id, fingerprint, admitted_at, expires_at, sequence, outcome
             FROM ONLY {schema}.receipts WHERE operation_id = ANY($1)
             """);
         find.Parameters.AddWithValue(ids.Select(id => id.ToString()).ToArray());
+        var taken = Take(cancellationToken) ?? throw LeadershipLost();
         try
         {
-            var found = await connection.ReadAnswerAsync(find, ReadReceiptsAsync, cancellationToken).ConfigureAwait(false);
+            if (ids.Length == 0)
+            {
+                return [];
+            }
+
+            var found = await taken.ReadAnswerAsync(find, ReadReceiptsAsync, cancellationToken).ConfigureAwait(false);
             return [.. ids.Select(id => found.TryGetValue(id, out var receipt) ? receipt : (LatticePersistenceReceipt?)null)];
         }
         catch (Exception error) when (error is not LatticeException)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!connection.IsOpen)
+            if (!taken.IsOpen)
             {
                 throw LeadershipLost(error);
             }
 
             throw Unavailable("Could not read the PostgreSQL receipts.", error);
         }
+        finally
+        {
+            GiveBack(taken, cancellationToken);
+        }
 
-        async Task<Dictionary<LatticeOperationId, LatticePersistenceReceipt>> ReadReceiptsAsync(NpgsqlDataReader reader)
+        static async Task<Dictionary<LatticeOperationId, LatticePersistenceReceipt>> ReadReceiptsAsync(NpgsqlDataReader reader,
+            CancellationToken token)
         {
             var found = new Dictionary<LatticeOperationId, LatticePersistenceReceipt>();
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            while (await reader.ReadAsync(token).ConfigureAwait(false))
             {
                 var admission = new LatticePersistenceAdmission(LatticeOperationId.Parse(reader.GetString(0)), reader.GetFieldValue<byte[]>(1),
                     new DateTimeOffset(reader.GetInt64(2), TimeSpan.Zero), new DateTimeOffset(reader.GetInt64(3), TimeSpan.Zero));
@@ -75,7 +76,7 @@ internal sealed partial class PostgreSqlSession
         cancellationToken.ThrowIfCancellationRequested();
         if (!_committedOnce)
         {
-            await foreach (var entry in ReadEntriesAsync(connection, afterSequence, throughSequence, cancellationToken)
+            await foreach (var entry in ReadEntriesAsync(LeadingAtOpen(), afterSequence, throughSequence, cancellationToken)
                 .ConfigureAwait(false))
             {
                 yield return entry;

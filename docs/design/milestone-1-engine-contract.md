@@ -2418,7 +2418,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Explicit WriteBatch | Local snapshots and execution use the instance budget. A new lifetime needs an addressable root slot and a durable append needs capacity in the journal. The application chooses the number of operations and their size. |
 | Internal group | Up to 32 operations / 8 MiB; 1 ms collection delay for a durable commit only, not built before S27; never split a WriteBatch |
 | Queued write input | No limit of its own, by the owner's decision of 15 November 2026: neither on the number of requests nor on their bytes. A write waits for its turn, what waits is counted in the instance budget, and a write is refused only when the budget cannot hold it |
-| Storage recovery wait / SQL failure deadline | 30 s from the first failure (`PersistenceRecoveryTimeout`), which a send begun within it may outlast / 5 s without progress per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait. The master faults then, unless the store answered in it and did not confirm |
+| Storage recovery wait / SQL failure deadline | 30 s from the end of the first attempt that failed (`PersistenceRecoveryTimeout`), which a send begun within it may outlast / 5 s without progress per attempt (`PersistenceAttemptTimeout`), configurable; `IndeterminateOutcome` when an uncertain commit is not settled within the wait. The master faults then, unless the store answered in it and did not confirm |
 | Position wait (`SynchronizationTimeout`) / wait of a read for a reload (`ReloadReadTimeout`) | 10 s / 2 s over the whole reload, configurable, zero for the second refuses reads during a reload at once; cancellation allowed for position waits |
 | Scan/query temporary memory and execution | No limit by default, by the owner's decision of 15 November 2026. An application may set a limit on the memory an enumeration remembers and on the engine time of a read, for the database (`ReadMemoryLimit`, `ReadTimeLimit`); only time inside the engine counts, not the time a caller spends between two items. That memory is not counted in the instance budget |
 | Child open | 30 s to reach the master and between two parts of the load, configurable; then the open fails with Unavailable |
@@ -2591,7 +2591,9 @@ The check runs every `LeadershipCheckInterval`, 5 seconds by default, under the 
 of the session as a commit; the wait is `PersistenceRecoveryTimeout`, 30 seconds by
 default. A master that nobody writes to learns only by this check that another master has taken its
 store, also when that one held the lock for a while before it advanced the number: up to one
-interval later.
+interval later. A master whose store is silent becomes Faulted `PersistenceRecoveryTimeout` after the first
+attempt without a word of it, that of this check at the latest (the silence of the store, below), and until
+then its reads can be old ([one store has one master](../decisions/replication-and-hosting.md)).
 
 **How a failure of the store ends.** A provider reports each failed change of the store
 as one of three kinds (`ILatticePersistenceSession`): a definite rejection, an unknown
@@ -2603,7 +2605,8 @@ write.
   published, every reservation and claim it held is given back, no receipt is stored,
   and the master stays Ready, so the next write runs as usual. When the connection ended
   after the rejection, the next call reports the loss of the leadership, and the master
-  takes it back as below.
+  takes it back as below. A rejection that comes after the engine has given the commit up
+  counts too, as long as nothing else has decided (A call that does not return, below).
 - An unknown outcome, or the loss of the leadership: the master takes the leadership
   back as above and then settles the group by its identity. When the store holds the
   receipt of its first operation, the group committed and is published; when it does
@@ -2616,13 +2619,13 @@ write.
   the store, a write waits for the outcome of the group even when its caller cancels it.
   No caller's token reaches a call to the store, since a token that fires during a call
   ends the connection that holds the leadership: the caller stops waiting, and the call
-  ends within its own attempt.
+  has its own attempt.
 - While a synchronous standby of the store is away, the confirmation of the leadership over a
   new connection is an unknown outcome itself: the store is still the master's own and has not
   confirmed what it holds. The engine tries again until the recovery ends, and the master then
   goes on (A store that answers and does not confirm, below).
-- One call to the store runs at a time, in a turn handed on in the order the callers came
-  (`Writes.StoreTurn`). A write behind a large group that makes progress waits for it, and
+- The engine waits for one call to the store at a time, in a turn handed on in the order the callers
+  came (`Writes.StoreTurn`). A write behind a large group that makes progress waits for it, and
   one behind a call that makes none does not wait for ever: the wait for the turn is long
   enough for a first attempt, a recovery and a last attempt, and starts again with each
   handover and each progress (the table below). When that
@@ -2638,10 +2641,11 @@ write.
   again, as long as a write waits for it; a status request alone makes one attempt. A query
   the store refused ends every write that waited for it with `Unavailable`, and the master
   stays Ready: none of them was executed again, and each can be repeated with its ID.
-- One deadline, `PersistenceRecoveryTimeout` from the first failure of the transaction,
-  bounds the recovery: each confirmation of the leadership, the lookup of the receipt, and
-  the start of a send. A group sent again before it passes goes on past it while it makes
-  progress, as a first send does; when that send fails too, nothing more is sent. When the
+- One deadline, `PersistenceRecoveryTimeout` from the end of the first attempt that failed, whether
+  its call has returned or not, bounds the recovery: each confirmation of the leadership, the lookup
+  of the receipt, and the start of a send. A group sent again before it passes goes on past it while it makes
+  progress, as a first send does; when that send fails too, nothing more is sent
+  ([Q110](../work/open-questions.md#q110-does-a-master-go-on-when-a-group-sent-again-loses-its-connection-after-the-recovery)). When the
   deadline passes, or another master has taken the store, the writes of a group that may
   have committed end with `IndeterminateOutcome`, every other waiting write with
   `Unavailable`, and the master becomes Faulted, unless the store answered before the deadline and
@@ -2649,9 +2653,22 @@ write.
   `IndeterminateOutcome` by its operation ID after a reopen. When it passes after the lookup
   found nothing and before the send, the writes of the group end with `Unavailable`, as
   nothing of them is in the store, and the master stays Ready.
-- Each call to the store ends once `PersistenceAttemptTimeout` passes without progress,
+- The silence of the store is a time of the master beside that deadline, and as long
+  (`Writes.AttemptProgress.SilentSince`). It begins at the end of the first attempt without a word of the
+  store since its last one, and goes on over the ends of recoveries and from one holder of the turn to the
+  next. Once it has lasted `PersistenceRecoveryTimeout` the master becomes Faulted, and who still waits is told
+  as at the deadline. A word of the store is the answer to a call under the turn that is still waited for: a
+  success, a definite rejection, or the answer to a confirmation of the leadership that the store does not
+  confirm. A report of progress before the end of its attempt ends the silence as a word does. Otherwise a lookup
+  that got no thread within its attempt, and so was never made, could end the master: a large commit behind it
+  goes out over the same connection, goes on for longer than this time and then loses that connection, and the
+  store would not be asked once more. A time in which nothing was asked does not count:
+  the silence ends when the turn falls free, and the next call, the check of the leadership at the latest, has a
+  whole attempt and the whole time after it.
+- The attempt of a call to the store ends once `PersistenceAttemptTimeout` passes without progress,
   which the provider reports for each stretch of a large commit or save it sent and each
-  statement of it that the store completed.
+  statement of it that the store completed. What then becomes of the call is said below (A call that
+  does not return).
 - The master leads only a store that holds everything it saw confirmed. A confirmation of the
   leadership also compares the counters of the store with those of the last commit the
   master saw confirmed, or of the one whose outcome is unknown: the sequence, the last root
@@ -2666,8 +2683,54 @@ write.
   ([checkpoint-and-load.md](checkpoint-and-load.md), Checkpoint, 4). A save or a move of the
   base that comes before the check is refused by the same two counts.
 
-**A store that answers and does not confirm.** The wait of the previous list, from the first failure to
-its deadline, is a window (`Writes.StoreRecovery`), and one place decides how it ends
+**A call that does not return.** A driver can keep a call for minutes after its token has fired, or for
+ever, and can block the thread that calls it. So the engine keeps the end of each attempt itself, for the
+four calls under the turn: a commit, a lookup of receipts, a removal of receipts and a confirmation of the
+leadership (`Writes.Calls.SessionCall`). Each is made on a thread on which nobody waits, and its caller waits
+for the call or for the end of its attempt, whichever comes first.
+
+- The run that stores the writes makes its own calls (`Writes.Calls.StoreRun`). It goes on, on a thread of the
+  pool or on the one on which the provider ended the call before, until it waits for the next call. The call is
+  made only then, with nothing of the run left on the thread. So a commit costs no hand-over to another thread
+  while the store answers. The run may not block its thread on a call it has started, since that call is made
+  only once the thread is free. A run that did would fail at the end of the attempt and not hang. When a provider
+  blocks the thread of a call while every other thread of the pool is busy, the callers of the group before it can
+  hear their outcome late, once another thread takes them over. Nothing is lost or told twice.
+- A status, the rotation, the retirement and the check of the leadership have no such run. Their calls are made
+  on a thread of the pool, and what they do next runs on another one. So a provider that blocks holds up no thread
+  of the application.
+- At the end of the attempt the recovery begins, and only then the token of the call fires, on another
+  thread, since the driver can block in it.
+- A commit is given up at that moment. Its outcome is unknown, and the master asks for the leadership over
+  a new connection while the commit may still be out. The three others are lent nothing, so the provider
+  returns from them at their token; the engine waits for one more attempt at most and then gives them up too.
+- What a call that was given up says later counts for nothing: it publishes nothing, gives no caller a second
+  outcome and changes nothing of the provider's session. A call that ended by itself keeps its result, also
+  when it ends in the same moment as its attempt.
+- One answer still counts: that the store rolled the commit back. The master looks for it once its store has
+  confirmed the leadership, before the lookup and again before it sends the group once more. The writes then
+  end with `Unavailable`, nothing more is sent, and the master stays Ready. The recovery ends no later for it
+  and no earlier. The rejection has to be that of the last send that was made: after a further send the first
+  one settles nothing. The provider takes back its note of the refused commit, by the connection it went over,
+  since the same group sent again has the same counters.
+- When the recovery ends first, the master looks once more, at the moment in which it ends the recovery for the
+  callers. A rejection it has heard by then is their outcome, `Unavailable`, also one that came when the time of
+  the recovery was up and the last question was still waited for. One that comes later counts for nothing: the
+  callers have `IndeterminateOutcome`. How the master itself ends does not depend on it.
+- A call that was given up before it began is never made. Which of the two came first is decided once, under
+  the lock of the call.
+- The decisions of a commit, its admission state and the memory charged for its entries are lent to it until the
+  provider returns, also past the fault and the close, and go back once. A commit that never returns keeps
+  these, the session of the provider and the memory budget; the entities, the indexes and all else of a closed
+  instance are freed. Each further send follows a confirmation of the leadership, so such commits do not pile
+  up while the store is away.
+- Once the close has begun no question goes to the store, and the close waits for no call that was given up.
+
+This does not hold yet for a save and a move of the base, the partitions of the journal, the reads of an open,
+the open and the close of a session: there the engine still waits until the provider returns.
+
+**A store that answers and does not confirm.** The wait of the list before it, from the end of the first attempt
+that failed to its deadline, is a window (`Writes.StoreRecovery`), and one place decides how it ends
 (`StoreRecovery.AskAsync`): the store confirmed, another master has it, it did not confirm, or it was not
 reached. It "did not confirm" when a confirmation of the leadership in this window ended with
 `IndeterminateOutcome`, also one that the end of the window cut short. No other failure says so: a store
@@ -2678,7 +2741,9 @@ master itself that it cannot end. Nobody but this master can lead under its numb
 holder can, as in a store restored from a backup, so there the answer is `Unavailable`.
 
 At the end of such a window the master stays Ready, and its local status gives `StoreNotConfirming` until
-the store confirms:
+the store confirms. That lasts for as long as the store goes on answering, at least once in each
+`PersistenceRecoveryTimeout`. When it says nothing any more its silence (above) ends the master, also in the
+middle of a later window. What the end of a window means for the writes and for the master's own work:
 
 - Each write that waits at that moment is refused with `Unavailable` and never runs later, whatever it
   waits for: a place among the admitted writes, the reserve of a delete, a generation, its lookup, memory,
@@ -2810,11 +2875,12 @@ master whose store is whole on the promoted server. The commit of step 3 changes
 store that turns out to have lost something.
 
 Only after step 4 is the connection the session's own, and only then does the session take over the counters
-it read. So while that connection is open, no commit sent before it is in doubt, and every receipt
-read over it is on the synchronous standby. The commit runs on every new connection, also when nothing
-is in doubt, because equal counters do not prove equal contents: that old primary can also have counted
-as many commits, of other writes. While a synchronous standby is required there, none confirms, and the
-session does not lead. Without one nothing tells the two apart.
+it read. A question that was given up before that lets its connection go, and its process is one of those that
+step 1 of the next question may end. So while the connection of the session is open, no commit sent
+before it is in doubt, and every receipt read over it is on the synchronous standby. The commit runs on
+every new connection, also when nothing is in doubt, because equal counters do not prove equal contents:
+that old primary can also have counted as many commits, of other writes. While a synchronous standby is
+required there, none confirms, and the session does not lead. Without one nothing tells the two apart.
 
 The provider refuses a server in recovery with `Unavailable` wherever it makes a connection. Such a
 server answers reads and gives the lock, and may not show everything it has received: a receipt missing
@@ -2863,7 +2929,8 @@ provider cancels the batch itself when the token fires: a refused call that make
 ends as any other does. An ordinary group or save has one synchronization at its end. It reports no
 progress, and the driver gives the provider its refusal only at that end. So on a path that does
 not carry one of up to 2 MiB within `PersistenceAttemptTimeout` its outcome is unknown, refused
-or not. The group can still commit late, when the system had taken all of it from the driver. Otherwise
+or not: a refusal that comes later is not heard (below). The group can still commit late, when the system
+had taken all of it from the driver. Otherwise
 it is sent again, and the master is Faulted when the recovery ends.
 
 The end of an answer is a message of its own, a few bytes, and the driver reads it without the token
@@ -2894,15 +2961,41 @@ speed of a save to about its size in each round trip. Linux cuts it to `net.core
 Npgsql ends a cancelled call by sending a cancel request to the server on a new connection, inside
 the token's callback and so on the thread that cancels the token, before it breaks the connection.
 On a network gone silent that request waits for the connect `Timeout`, twice with GSS encryption at
-Prefer, after the lookup of the host name. An attempt that makes no progress therefore ends within
-`PersistenceAttemptTimeout` of its last progress plus that time, and an open, a close and the
-maintenance of the base end that much after their own deadlines. Over TLS this does not hold yet for a
-call whose connection stalls while the driver still sends: it may never end
+Prefer, after the lookup of the host name. Whoever ends the connection meanwhile waits for it as well. Over
+TLS the driver then says goodbye before it closes the socket, and behind a send that stalled that message
+waits until the system gives the socket up. With a silent network that took about 16 minutes on Linux; with
+a server process that had stopped it had not happened after 20.
+
+While that request is out the driver reads on, but not past the next statement that returns a column: it stops
+there, and leaving the statement waits for the callback (`NpgsqlDataReader.NextResult`). Once the request has its
+answer, the read is cancelled, since `CancellationTimeout` is -1, and the driver hears only what is in its buffer by
+then. It reports an error at the message that ends the answer, which PostgreSQL sends apart from the error. So a
+refusal that comes after the token counts only when it is that of the statement the driver is reading and its end
+comes while the request is out. In a large group that is the next answer to come, since each statement is answered
+by itself. An ordinary group is answered as a whole, and the driver stops at the check of the leadership, the first
+that returns a column: the refusal of a later one is not heard, unless its end happened to come in one piece with
+it. A lookup then settles the group, which is sent once more when the store does not hold it. When the receipts
+cannot be read before the recovery ends, as behind a long `VACUUM FULL`, the write ends with
+`IndeterminateOutcome` and the master is Faulted, although the server is healthy. Read in the source of Npgsql
+10.0.3 (`NpgsqlConnector.PerformUserCancellationUnsynchronized`, `NpgsqlReadBuffer.EnsureLong`) and of PostgreSQL 18
+(`send_message_to_frontend` in `elog.c`).
+
+So the provider lets no caller wait for the driver where it can. The driver gets a token of its own for each
+command; the provider returns when the token of the call fires, cancels the driver on another thread, and ends
+the connection behind the caller. Two things still wait for the driver. A batch may carry what the engine lent,
+so a commit, a save and a move return only with it; a commit the engine gives up meanwhile. And an open and a
+close wait until their own connection has ended, so that the store is free once they return, or a moment later
+when only the end of the connection frees it. A close that cut the
+check of the leadership, a lookup or a removal waits for that connection as well, no longer than its own deadline.
+It does not wait for a commit that was given up and has not returned, so there the store may not be free yet:
+PostgreSQL frees it when it notices that the connection has ended. An open meanwhile says that another master owns
+the store and can be repeated. An open, a close and
+the maintenance of the base therefore end up to the time of the cancel request after their own deadlines, and
+over TLS possibly never
 ([Q108](../work/open-questions.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)).
-The engine never cancels the token
-of a call to the session on a thread whose blocking stops other work: a timer ends an attempt, and a
-token that the application, the close or the bound of an attempt cancels reaches the call from a
-thread of the pool (`Writes.SessionCancellation`).
+The engine never cancels the token of a call to the session on a thread whose blocking stops other work: the
+token of a call under the turn is cancelled on a thread of the pool (`Writes.Calls.SessionCall`), and so is every
+other that the application, the close or the bound of an attempt cancels (`Writes.SessionCancellation`).
 
 That request can also reach the server after the answer to its call, and cancels what the same server
 process runs then: a group that has not committed yet would be rolled back, and a commit that waits for
@@ -2919,21 +3012,33 @@ so that a test can move one and leave the other.
 | --- | --- | --- | --- |
 | Room among the admitted writes | `OperationAdmissionTimeout`, for a forwarded write what is left of its deadline when that is less; operation clock | with the call | never |
 | The turn of the store | `PersistenceRecoveryTimeout` and twice `PersistenceAttemptTimeout`; operation clock | when the group, or the lookup before it, comes to wait | at each handover of the turn and each progress of its holder |
-| One call to the store: a send, a lookup, a confirmation of the leadership | `PersistenceAttemptTimeout`; operation clock | with the call | at each progress of that call, which only a large send reports before its end |
-| The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the first failure of the transaction | after each window in which the store answered and did not confirm, for a group whose callers were told |
-| The end of a call whose token has fired | the provider's own; for PostgreSQL twice the connect `Timeout` and a lookup of the host name, over TLS not yet ([Q108](../work/open-questions.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)) | when the token fires | never |
+| The attempt of one call to the store: a send, a lookup or a removal of receipts, a confirmation of the leadership | `PersistenceAttemptTimeout`; operation clock | with the call | at each progress of that call, which only a large send reports before its end |
+| The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt that failed, whether its call has returned or not | after each window in which the store answered and did not confirm, for a group whose callers were told |
+| The silence of the store | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt without a word of the store | after each word of the store and each progress of a send, and when the turn falls free |
+| The return of a call whose attempt has ended | none for a send, which is given up at once; for any other `PersistenceAttemptTimeout` once more, which our provider does not need; operation clock | at the end of the attempt | never |
+| All of these for a store that is silent, up to `Faulted` | `PersistenceAttemptTimeout` and `PersistenceRecoveryTimeout`, 35 s by default, and up to 1 s more after an answer that the store does not confirm. For a master that has nothing to write when its store falls silent, up to one `LeadershipCheckInterval` more than the 35 s, 40 s in all. One `PersistenceAttemptTimeout` more, 41 s and 45 s, when that answer came only because its attempt ended, as while a synchronous standby is away. One `PersistenceAttemptTimeout` more with a provider that does not return at its token | with the last word of the store or the last progress of a write | never |
+| The loan of a commit that was given up | none of the engine; until the provider returns | at the end of the attempt | never |
 
-- The recovery and a call bound each other: the end of the recovery also ends a confirmation
-  or a lookup in progress. It does not end a send, which has only the bound of a call.
+- The recovery and a call bound each other: the end of the recovery also ends the attempt of a confirmation,
+  a lookup or a removal in progress. It does not end a send, which has only the bound of its attempt.
+- The end of the silence also ends a confirmation in progress. Any other call then has the bound of its attempt.
+- The 1 s is the longest pause before a question. The store answers that it does not confirm, and only the
+  attempt after the pause ends without a word: 1 + 5 + 30 s. After an answer in the last seconds of a recovery it
+  is less, because the next recovery then has no answer and its end makes the master Faulted.
+- While a synchronous standby is away PostgreSQL answers a question at once and holds back the commit that
+  belongs to it. If it falls silent then, the provider says that the store does not confirm only at the end of
+  that attempt, 5 s after PostgreSQL last said anything. So a master with a group whose callers were told is
+  Faulted after up to 5 + 1 + 5 + 30 s, and one that nobody writes to after up to 5 + 5 + 5 + 30 s. This cannot
+  add up: the next question needs a new connection that PostgreSQL has really answered.
 - So a group that is no larger than one statement holds the turn at most for a first send, a
-  recovery and a last send begun just before the recovery ended, and for the ends of two calls.
+  recovery and a last send begun just before the recovery ended, whatever the driver does.
   A larger one may take longer while the store keeps taking it, and a write behind it waits
   that much longer.
 - A group whose callers were told keeps the turn for as long as the store does not confirm. A write behind
   it waits at most until the current recovery ends.
 - A caller's cancellation ends the first two waits and no call to the store.
 - The close ends a recovery at once and waits for a send in progress, the first or a repeated
-  one, which ends by the bound of its call.
+  one, until its attempt ends. It does not wait for one that was given up.
 
 A failed checkpoint never faults the master. It is started again after a pause that
 doubles from 100 ms up to `CheckpointAge`, and the failures in a row show in the local

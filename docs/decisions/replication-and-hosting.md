@@ -1532,12 +1532,33 @@ Durable master takes the leadership of its store when it opens and holds it whil
 open; a second master that opens the same store is refused at once and takes nothing
 over. When the master closes or its process dies, the store is free for another. A
 master that lost its leadership while still running commits nothing more to the store.
+It can go on answering reads for a bounded time (amended below).
 This is exclusion, not election: the engine still appoints no master, promotes no child
 and moves no leadership, and it adds no service of its own. Which process is started as
 the master, and where, stays the environment's choice. The mechanism — a session lock in
 PostgreSQL, a leadership number checked by every transaction that changes the store —
 and its starting interval are in the
 [milestone contract](../design/milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary).
+
+**Amended on 31 December 2026: how long a replaced master can answer.** A master that cannot reach its store
+does not know whether another one has taken it, and it goes on answering reads, so its answers can be old. With the
+default times it is Faulted and answers nothing any more at most 35 seconds after the last word of its store or the last
+progress of a write, or 36 when that word was that the store does not confirm; a master that has nothing to write then
+asks its store only at its next check, and is after 40. If the store fell silent while it waited for a synchronous
+standby, each is five seconds more, 41 and 45. That holds whatever the driver does with the call that hangs. A master that stopped reading at the first silence
+would fail every read at each short pause of the store instead.
+
+Two cases last longer. The old primary of a PostgreSQL failover that waits for a synchronous standby goes on answering
+its master and confirms nothing. That master commits nothing either, and stays Ready with `StoreNotConfirming` until
+somebody closes it or that server falls silent ([hosting](../guide/hosting.md#promoting-the-standby)).
+
+The other is a path that goes on taking the bytes of a write for a server that no longer gets them, as something between
+the two can that acknowledges in its place. The time then counts from the last bytes the path took. Only the write that is
+under way can prolong it so, not the one after it, and it does for as long as its bytes last. On PostgreSQL, with times
+shortened so that 8 seconds are promised, a path that took 8 MiB at 1 MiB/s let the old value be read for 13.9 seconds. By
+calculation 8 MiB taken 64 KiB at a time, which is what one report of progress stands for, each just before the 5 seconds
+of an attempt are over, would last some 11 minutes. The rule stays all the same: a large write over a slow path has to be
+able to end, and the master cannot tell the two apart.
 
 **Also decided on 14 November 2026:** a child's open has a finite, configurable
 timeout, 30 seconds by default; an empty child whose master stays unreachable fails

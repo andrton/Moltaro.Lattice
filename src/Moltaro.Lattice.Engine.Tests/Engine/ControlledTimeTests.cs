@@ -5,6 +5,29 @@ namespace Moltaro.Lattice.Engine.Tests.Engine;
 public sealed class ControlledTimeTests
 {
     [Fact]
+    public void A_move_that_waits_for_timers_is_made_with_the_end_of_the_last_of_them()
+    {
+        var time = new ControlledTime();
+        var step = TimeSpan.FromSeconds(20);
+        var waitedFor = new object();
+        ITimer Arm(object state) => time.CreateTimer(_ => { }, state, TimeSpan.FromHours(1), Timeout.InfiniteTimeSpan);
+        using var other = Arm(new object());
+        var first = Arm(waitedFor);
+        var moving = time.AdvanceOnceEndedAsync(step, state => state == waitedFor);
+        var second = Arm(waitedFor);
+
+        first.Dispose();
+        Assert.Equal((false, 0), (moving.IsCompleted, time.GetTimestamp()));
+        second.Dispose();
+        Assert.Equal((true, step.Ticks), (moving.IsCompleted, time.GetTimestamp()));
+
+        // With no such timer at once, and only once each.
+        Assert.True(time.AdvanceOnceEndedAsync(step, state => state == waitedFor).IsCompleted);
+        Arm(waitedFor).Dispose();
+        Assert.Equal(2 * step.Ticks, time.GetTimestamp());
+    }
+
+    [Fact]
     public async Task Asynchronous_disposal_waits_for_every_running_callback_and_prevents_rearming()
     {
         var time = new ControlledTime();

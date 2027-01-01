@@ -100,6 +100,8 @@ internal sealed class StoreTurn
             next = _waiters.First?.Value;
             if (next is null)
             {
+                // Nobody asks the store now, so it is not silent: the next call begins anew.
+                Progress.SilentSince = null;
                 _held = false;
                 return;
             }

@@ -4,18 +4,28 @@ using Moltaro.Lattice.Schema;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
-// One store, reopened by the same test. The engine serializes session calls, except that
-// it saves the base and reads the journal for it while other calls may run: those calls
-// have a flag of their own, and the gate keeps the head, the journal and the base whole.
-// Hooks pause before a transaction or simulate a lost response after commit.
+// One store, reopened by the same test. The engine waits for one session call at a time and makes the next beside it only
+// once its token has fired, except that it saves the base and reads the journal for it while other calls may run: those
+// calls have a flag of their own. The gate keeps the head, the journal, the receipts and the base whole.
+// Hooks pause before a transaction, or before its answer, or simulate a lost response after commit.
 // The test only inspects the store between calls or while the engine is paused.
 internal sealed class ControlledProvider : ILatticePersistenceProvider, ILatticePersistenceSession
 {
     private readonly Lock _gate = new();
     private byte[]? _catalog;
-    private int _busy;
     private int _saving;
     private LatticePersistenceHead _head;
+
+    // Under the gate: the number and the token of the last call, whether it is out, and how many are out in all. A call the
+    // engine has given up is known by its number, which is no longer the last.
+    private long _lastCall;
+    private CancellationToken _lastToken;
+    private bool _busy;
+    private int _callsOut;
+
+    // Under the gate: a commit up to this number is decided. The store gave the leadership to a later call or a later open,
+    // which it does only once the connection of every earlier commit has ended.
+    private long _decided;
 
     // The commits and the transactions of the base the store holds, and those this session saw confirmed. Under the gate.
     private (long Commits, long Base) _held;
@@ -58,6 +68,22 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
 
     // Changes the head that an open gives the engine, and not the store, for a line no store may give.
     public Func<LatticePersistenceHead, LatticePersistenceHead>? GivenHead { get; set; }
+
+    // The calls that have not returned, those the engine has given up included, without the saves and the reads.
+    public int CallsOut
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _callsOut;
+            }
+        }
+    }
+
+    // Whether a call was made beside one whose token had not fired. The engine takes that failure for one of the store and may
+    // recover from it, so a test asks here.
+    public bool CalledBesideAnother { get; private set; }
 
     public Dictionary<LatticeOperationId, LatticePersistenceReceipt> Receipts { get; } = [];
     public List<LatticeJournalEntry> Journal { get; } = [];
@@ -103,6 +129,12 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public Func<CancellationToken, Task>? LookingUp { get; set; }
     public Func<CancellationToken, Task>? Committing { get; set; }
     public Action? Committed { get; set; }
+
+    // Called once the commit stands in the store and before the engine has the answer.
+    public Func<CancellationToken, Task>? Answering { get; set; }
+
+    // What the engine has lent to the last commit, as it was given. A test that looks for who holds it lets go of it here.
+    public (ReadOnlyMemory<byte> AdmissionState, ReadOnlyMemory<LatticePersistenceDecision> Decisions) Lent { get; set; }
 
     // What the engine gave the commit in progress to report progress, so that a hook can stand for a store that keeps
     // taking it.
@@ -228,6 +260,8 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         lock (_gate)
         {
             _confirmed = _held;
+            _decided = _lastCall;
+            _busy = false;
         }
 
         BaseImagesRead = 0;
@@ -242,7 +276,8 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         Action reportProgress,
         CancellationToken cancellationToken)
     {
-        Enter();
+        cancellationToken.ThrowIfCancellationRequested();
+        var call = Enter(cancellationToken);
         try
         {
             // Counted before the checks: the engine takes a failed one for an unknown outcome and may recover from it.
@@ -267,68 +302,84 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             Assert.Equal(ids.Length, ids.Distinct().Count());
 
             CommitProgress = reportProgress;
+            Lent = (admissionState, decisions);
             if (Committing is not null)
             {
                 await Committing(cancellationToken);
             }
 
-            if (ids.Any(Receipts.ContainsKey))
-            {
-                throw new LatticeException(LatticeErrorEnum.Unavailable, "An operation of the group already has a receipt.");
-            }
-
             var sequence = expectedSequence;
             var entries = new List<LatticeJournalEntry>();
-            foreach (var decision in group)
-            {
-                var admission = decision.Admission;
-                Assert.Equal(32, admission.Fingerprint.Length);
-                Assert.True(admission.AdmittedAt < admission.ExpiresAt);
-                Assert.False(decision.Outcome.IsEmpty);
-                var receipt = LatticeOperationStateEnum.Rejected;
-                ulong? position = null;
-                if (decision.Effects is { } effects)
-                {
-                    Assert.False(effects.IsEmpty);
-                    receipt = LatticeOperationStateEnum.Committed;
-                    position = checked(++sequence);
-                    entries.Add(new(sequence, admission.OperationId, new ReadOnlySequence<byte>(effects.ToArray())));
-                }
-
-                var owned = admission with { Fingerprint = admission.Fingerprint.ToArray() };
-                Receipts.Add(admission.OperationId, new(owned, receipt, position, decision.Outcome.ToArray()));
-            }
-
-            if (sequence == expectedSequence)
-            {
-                Assert.Equal(head.LastRootId, lastRootId);
-            }
-
             lock (_gate)
             {
+                if (call <= _decided)
+                {
+                    throw new IOException("The connection of this commit had ended before the store gave the leadership to a later call.");
+                }
+
+                if (ids.Any(Receipts.ContainsKey))
+                {
+                    throw new LatticeException(LatticeErrorEnum.Unavailable, "An operation of the group already has a receipt.");
+                }
+
+                foreach (var decision in group)
+                {
+                    var admission = decision.Admission;
+                    Assert.Equal(32, admission.Fingerprint.Length);
+                    Assert.True(admission.AdmittedAt < admission.ExpiresAt);
+                    Assert.False(decision.Outcome.IsEmpty);
+                    var receipt = LatticeOperationStateEnum.Rejected;
+                    ulong? position = null;
+                    if (decision.Effects is { } effects)
+                    {
+                        Assert.False(effects.IsEmpty);
+                        receipt = LatticeOperationStateEnum.Committed;
+                        position = checked(++sequence);
+                        entries.Add(new(sequence, admission.OperationId, new ReadOnlySequence<byte>(effects.ToArray())));
+                    }
+
+                    var owned = admission with { Fingerprint = admission.Fingerprint.ToArray() };
+                    Receipts.Add(admission.OperationId, new(owned, receipt, position, decision.Outcome.ToArray()));
+                }
+
+                if (sequence == expectedSequence)
+                {
+                    Assert.Equal(head.LastRootId, lastRootId);
+                }
+
                 Journal.AddRange(entries);
                 _head = _head with { Sequence = sequence, LastRootId = lastRootId, AdmissionState = state };
                 _held.Commits++;
             }
 
             Committed?.Invoke();
+            if (Answering is not null)
+            {
+                await Answering(cancellationToken);
+            }
+
             lock (_gate)
             {
-                _confirmed.Commits++;
+                // One that was given up changes nothing the session has seen confirmed.
+                if (call == _lastCall)
+                {
+                    _confirmed.Commits++;
+                }
             }
 
             return sequence;
         }
         finally
         {
-            Leave();
+            Leave(call);
         }
     }
 
     public async ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> FindReceiptsAsync(
         ReadOnlyMemory<LatticeOperationId> operationIds, CancellationToken cancellationToken)
     {
-        Enter();
+        cancellationToken.ThrowIfCancellationRequested();
+        var call = Enter(cancellationToken);
         try
         {
             var ids = operationIds.ToArray();
@@ -339,11 +390,14 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                 await LookingUp(cancellationToken);
             }
 
-            return [.. ids.Select(id => Receipts.TryGetValue(id, out var receipt) ? receipt : (LatticePersistenceReceipt?)null)];
+            lock (_gate)
+            {
+                return [.. ids.Select(id => Receipts.TryGetValue(id, out var receipt) ? receipt : (LatticePersistenceReceipt?)null)];
+            }
         }
         finally
         {
-            Leave();
+            Leave(call);
         }
     }
 
@@ -413,7 +467,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public async IAsyncEnumerable<ReadOnlySequence<byte>> ReadBaseAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        Enter();
+        var call = Enter(cancellationToken);
         try
         {
             await Task.Yield();
@@ -433,7 +487,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
         finally
         {
-            Leave();
+            Leave(call);
         }
     }
 
@@ -521,7 +575,8 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public async ValueTask<int> RemoveReceiptsAsync(long throughGeneration, int limit, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
-        Enter();
+        cancellationToken.ThrowIfCancellationRequested();
+        var call = Enter(cancellationToken);
         try
         {
             Calls.Add((StoreCallEnum.Removal, []));
@@ -531,23 +586,27 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            var removed = Receipts.Keys.Where(id => id.Generation <= throughGeneration).Take(limit).ToList();
-            foreach (var id in removed)
+            lock (_gate)
             {
-                Receipts.Remove(id);
-            }
+                var removed = Receipts.Keys.Where(id => id.Generation <= throughGeneration).Take(limit).ToList();
+                foreach (var id in removed)
+                {
+                    Receipts.Remove(id);
+                }
 
-            return removed.Count;
+                return removed.Count;
+            }
         }
         finally
         {
-            Leave();
+            Leave(call);
         }
     }
 
     public async ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken)
     {
-        Enter();
+        cancellationToken.ThrowIfCancellationRequested();
+        var call = Enter(cancellationToken);
         try
         {
             Confirmations++;
@@ -563,20 +622,26 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                     return false;
                 }
 
-                // A commit whose reply was lost is settled now.
-                _confirmed.Commits = _held.Commits;
+                _decided = Math.Max(_decided, call);
+
+                // A commit whose reply was lost is settled now. A confirmation that was given up settles nothing.
+                if (call == _lastCall)
+                {
+                    _confirmed.Commits = _held.Commits;
+                }
+
                 return true;
             }
         }
         finally
         {
-            Leave();
+            Leave(call);
         }
     }
 
     public async ValueTask CloseAsync(CancellationToken cancellationToken)
     {
-        Enter();
+        var call = Enter(cancellationToken);
         CloseCalls++;
         CancelledAtClose = cancellationToken.IsCancellationRequested;
         try
@@ -590,7 +655,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         finally
         {
             Released = true;
-            Leave();
+            Leave(call);
         }
     }
 
@@ -617,13 +682,33 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         return [.. line.Where(entry => entry.StartSequence != start).Append(new((place << 32) | nonce, start)).TakeLast(1_000)];
     }
 
-    private void Enter()
+    // Returns the number of the call.
+    private long Enter(CancellationToken cancellationToken)
     {
         Assert.False(Released);
-        Assert.Equal(0, Interlocked.Exchange(ref _busy, 1));
+        lock (_gate)
+        {
+            if (_busy && !_lastToken.IsCancellationRequested)
+            {
+                CalledBesideAnother = true;
+                Assert.Fail("A call to the session was made beside one whose token had not fired.");
+            }
+
+            _busy = true;
+            _lastToken = cancellationToken;
+            _callsOut++;
+            return ++_lastCall;
+        }
     }
 
-    private void Leave() => Volatile.Write(ref _busy, 0);
+    private void Leave(long call)
+    {
+        lock (_gate)
+        {
+            _callsOut--;
+            _busy &= call != _lastCall;
+        }
+    }
 
     private void EnterSaving()
     {

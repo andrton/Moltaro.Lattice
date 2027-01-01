@@ -64,35 +64,6 @@ public sealed class DurableFailureTests
     }
 
     [Fact]
-    public async Task A_definitely_uncommitted_attempt_timeout_is_unavailable_and_leaves_the_master_ready()
-    {
-        var provider = new ControlledProvider();
-        var time = new ControlledTime();
-        var id = default(LatticeOperationId);
-        var timeout = TimeSpan.FromSeconds(3);
-        await using var master = await OpenAsync(provider, time, value => id = value, attempt: timeout);
-        var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
-        provider.Committing = token =>
-        {
-            entered.SetResult(token);
-            return Task.Delay(Bound, token);
-        };
-
-        var write = master.Set("Piece").DeleteAsync(1L).AsTask();
-        var deadline = await entered.Task.WaitAsync(Bound);
-        time.Advance(timeout - TimeSpan.FromTicks(1));
-        time.DeliverDueTimers();
-        Assert.False(deadline.IsCancellationRequested);
-        time.Advance(TimeSpan.FromTicks(1));
-        time.DeliverDueTimers();
-        Assert.True(deadline.IsCancellationRequested);
-        await FailureAsync(write, LatticeErrorEnum.Unavailable, id);
-        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
-        Assert.Empty(provider.Journal);
-        Assert.False(provider.Receipts.ContainsKey(id));
-    }
-
-    [Fact]
     public async Task An_unavailable_lookup_cannot_authorize_a_repeat_or_masquerade_as_a_confirmed_result()
     {
         var provider = new ControlledProvider();

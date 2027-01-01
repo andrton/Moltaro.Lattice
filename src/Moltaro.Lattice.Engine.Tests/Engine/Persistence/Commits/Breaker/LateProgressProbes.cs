@@ -68,7 +68,7 @@ public sealed class LateProgressProbes
         Assert.True(ended, "A report of a commit that had completed kept a later, silent call past PersistenceAttemptTimeout.");
     }
 
-    // A call of the session that says nothing until its token ends it.
+    // A call of the session that says nothing until its token ends it. A later one passes, as the commit of a group sent again.
     private sealed class SilentCall
     {
         private readonly TaskCompletionSource<CancellationToken> _began = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -77,8 +77,10 @@ public sealed class LateProgressProbes
 
         public async Task HoldAsync(CancellationToken cancellationToken)
         {
-            _began.TrySetResult(cancellationToken);
-            await Task.Delay(Timeout.Infinite, cancellationToken).WaitAsync(Bound);
+            if (_began.TrySetResult(cancellationToken))
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken).WaitAsync(Bound);
+            }
         }
     }
 }

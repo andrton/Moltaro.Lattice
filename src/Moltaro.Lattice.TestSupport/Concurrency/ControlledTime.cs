@@ -28,6 +28,9 @@ internal sealed class ControlledTime : TimeProvider
     private long _endedAt;
     private long _nearestEnded;
 
+    // The move that waits until every timer of its own has ended (AdvanceOnceEndedAsync).
+    private (TimeSpan Elapsed, Func<object?, bool> IsWaitedFor, TaskCompletionSource Moved)? _move;
+
     // The clock notes itself for the test that makes it, whose failure then tells how it stood.
     public ControlledTime(Action? afterFirstTimer = null)
     {
@@ -120,6 +123,42 @@ internal sealed class ControlledTime : TimeProvider
         }
     }
 
+    // Whether a wait is armed for no longer than the time given: tells a pause from the attempts and the windows around it.
+    public bool HasWaitUpTo(TimeSpan longest)
+    {
+        lock (_gate)
+        {
+            return _timers.Any(timer => timer.Armed && timer.ArmedFor <= longest);
+        }
+    }
+
+    // Moves the clock once no timer is left whose state the condition holds for: at once, or as a part of the disposal of the
+    // last one, so that no other can be armed before the move. A test that looked for such a moment could miss each of them.
+    public Task AdvanceOnceEndedAsync(TimeSpan elapsed, Func<object?, bool> isWaitedFor)
+    {
+        lock (_gate)
+        {
+            Assert.Null(_move);
+            var moved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _move = (elapsed, isWaitedFor, moved);
+            MoveOnceEnded();
+            return moved.Task;
+        }
+    }
+
+    // Under the lock.
+    private void MoveOnceEnded()
+    {
+        if (_move is not { } move || _timers.Any(timer => move.IsWaitedFor(timer.State)))
+        {
+            return;
+        }
+
+        _move = null;
+        Advance(move.Elapsed);
+        move.Moved.SetResult();
+    }
+
     // How the clock stands. The timers that have ended count too: a test that fails closes its instances first.
     public string Describe()
     {
@@ -191,6 +230,8 @@ internal sealed class ControlledTime : TimeProvider
         public long DueAt => _dueAt;
 
         public TimeSpan ArmedFor { get; private set; }
+
+        public object? State => state;
 
         public void Notification() => Deliver(queued: true);
 
@@ -278,11 +319,22 @@ internal sealed class ControlledTime : TimeProvider
         // Under the lock.
         private void End()
         {
-            if (!owner._timers.Remove(this) || !Armed)
+            if (!owner._timers.Remove(this))
             {
                 return;
             }
 
+            if (Armed)
+            {
+                CountEnd();
+            }
+
+            owner.MoveOnceEnded();
+        }
+
+        // Under the lock.
+        private void CountEnd()
+        {
             var now = Volatile.Read(ref owner._timestamp);
 
             if (owner._ended == 0 || owner._endedAt != now)

@@ -25,7 +25,9 @@ public sealed class AttemptProgressTests
         var attempt = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         provider.Committing = async token =>
         {
-            attempt.TrySetResult(token);
+            // The group is sent again once this attempt has ended.
+            provider.Committing = null;
+            attempt.SetResult(token);
             await Task.Delay(Timeout.Infinite, token).WaitAsync(Bound);
         };
         var write = pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask();

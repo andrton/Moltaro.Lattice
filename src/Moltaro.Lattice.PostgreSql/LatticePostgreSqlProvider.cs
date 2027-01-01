@@ -43,25 +43,30 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     /// <param name="connectionString">The Npgsql connection string for the physical database.</param>
     /// <param name="schemaName">The dedicated PostgreSQL schema name, without SQL quoting.</param>
     /// <remarks>
-    /// Leave <c>Command Timeout</c> out of the connection string. The engine bounds every call to the
+    /// Leave <c>Command Timeout</c> out of the connection string. The engine bounds its calls to the
     /// store: an attempt ends once <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> passes
     /// without progress. A commit or a save of the base of more than 2 MiB makes progress while the
     /// store keeps taking its data or finishes parts of it, and may take longer in all; a smaller one
     /// has to finish within that time.
     /// <para>
-    /// Before Npgsql breaks a connection whose call the engine ends, it sends a cancel request to the
-    /// server on a new connection. On a network gone silent that request waits for the connect
-    /// <c>Timeout</c>, twice when <c>GssEncryptionMode</c> is <c>Prefer</c>, its default, since
-    /// Npgsql then tries again without GSS encryption, and a host name is looked up first. So an
-    /// attempt ends within <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> of its last
-    /// progress plus at most twice <c>Timeout</c> and that lookup; an open, a close and a save of the
-    /// base end that much after their own deadlines. The lookup depends on the resolver of the system,
-    /// which has to be reliable. A shorter <c>Timeout</c> shortens the rest, and so does
-    /// <c>GssEncryptionMode=Disable</c> where the server does not use GSS encryption.
+    /// The master waits no longer than that for a commit, a lookup of outcomes, a removal of old ones or
+    /// a check of its leadership, whatever Npgsql does, over TLS as well. Npgsql can go on with the call
+    /// behind it. A commit keeps the memory it was sent from until Npgsql is done: over TLS about 16
+    /// minutes on Linux when the network has gone silent.
     /// </para>
     /// <para>
-    /// Over TLS that bound does not hold yet: if the connection stalls while a large change is being
-    /// sent, the call may never end, and the process then has to be ended. Keep TLS on all the same,
+    /// An open, a close and a save of the base still wait for Npgsql. Before it breaks a connection whose
+    /// call was ended, it sends a cancel request to the server on a new connection. On a network gone
+    /// silent that request waits for the connect <c>Timeout</c>, twice when <c>GssEncryptionMode</c> is
+    /// <c>Prefer</c>, its default, since Npgsql then tries again without GSS encryption, and a host name
+    /// is looked up first. So these three end at most twice <c>Timeout</c> and that lookup after their own
+    /// deadlines. The lookup depends on the resolver of the system, which has to be reliable. A shorter
+    /// <c>Timeout</c> shortens the rest, and so does <c>GssEncryptionMode=Disable</c> where the server
+    /// does not use GSS encryption.
+    /// </para>
+    /// <para>
+    /// Over TLS that bound does not hold yet for these three: if the connection stalls while much data is
+    /// being sent, the call may never end, and the process then has to be ended. Keep TLS on all the same,
     /// since without it nothing protects the data on its way or proves which server answers.
     /// </para>
     /// </remarks>
@@ -134,10 +139,10 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         try
         {
             connection = await StoreConnection.ConnectAsync(_connectionString, "", cancellationToken).ConfigureAwait(false);
-            await using var begin = new NpgsqlCommand("BEGIN");
+            var begin = new NpgsqlCommand("BEGIN");
             await connection.ExecuteAsync(begin, cancellationToken).ConfigureAwait(false);
             var session = await AcquireAsync(connection, initialCatalog, Check, leadershipNonce, cancellationToken).ConfigureAwait(false);
-            await using var commit = new NpgsqlCommand("COMMIT");
+            var commit = new NpgsqlCommand("COMMIT");
             await connection.ChangeAsync(commit, cancellationToken).ConfigureAwait(false);
             await session.CreateAheadAtOpenAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
@@ -203,7 +208,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
 
             try
             {
-                await using var rollback = new NpgsqlCommand("ROLLBACK");
+                var rollback = new NpgsqlCommand("ROLLBACK");
                 await connection.ExecuteAsync(rollback, cancellationToken).ConfigureAwait(false);
                 await connection.UnlockAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -219,7 +224,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     {
         // The first key identifies Lattice ("LATT"). The namespace OID identifies a
         // live schema within this database only. It never becomes a stored identity.
-        await using var acquire = new NpgsqlCommand($"""
+        var acquire = new NpgsqlCommand($"""
             SELECT pg_try_advisory_lock({PostgreSqlSession.LockNamespace}, oid::integer)
             FROM pg_namespace WHERE nspname::text COLLATE "C" = $1
             """);
@@ -243,7 +248,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
 
         // Only a missing namespace is new. PostgreSQL arbitrates two simultaneous
         // creators through the unique name in pg_namespace. Never adopt the winner's schema.
-        await using var create = new NpgsqlCommand($"CREATE SCHEMA {_quotedSchema}");
+        var create = new NpgsqlCommand($"CREATE SCHEMA {_quotedSchema}");
         try
         {
             await connection.ExecuteAsync(create, cancellationToken).ConfigureAwait(false);
@@ -259,7 +264,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         }
 
         var first = new LatticePersistenceLeadership((1L << 32) | leadershipNonce, StartSequence: 0);
-        await using var tables = new NpgsqlCommand($"""
+        var tables = new NpgsqlCommand($"""
             CREATE TABLE {_quotedSchema}.catalog (data bytea NOT NULL);
             CREATE TABLE {_quotedSchema}.leadership (number bigint NOT NULL CHECK (number > 0));
             CREATE TABLE {_quotedSchema}.leaderships (
@@ -306,7 +311,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             INSERT INTO {_quotedSchema}.base_position VALUES (0, '', 0)
             """);
         await connection.ExecuteAsync(tables, cancellationToken).ConfigureAwait(false);
-        await using var install = new NpgsqlCommand($"INSERT INTO {_quotedSchema}.catalog VALUES ($1) RETURNING data");
+        var install = new NpgsqlCommand($"INSERT INTO {_quotedSchema}.catalog VALUES ($1) RETURNING data");
         install.Parameters.AddWithValue(initialCatalog.Value);
         var catalog = (byte[])(await connection.ReadScalarAsync(install, cancellationToken).ConfigureAwait(false))!;
         var head = new LatticePersistenceHead(0, 0, default, new[] { first });
@@ -322,7 +327,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         // and bound to its range. A table of that name that is no partition is a partition
         // whose detach ended before its drop; it holds nothing after the base and is dropped
         // by the next move of the base.
-        await using var layout = new NpgsqlCommand("""
+        var layout = new NpgsqlCommand("""
             WITH relations AS (
                 SELECT c.oid, c.relname::text AS name, c.relkind, c.relpersistence,
                     pg_get_expr(c.relpartbound, c.oid) AS bound,
@@ -377,7 +382,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         // The engine checks the stored catalog before anything changes, so that a refused open leaves the store and
         // its leadership number as they were. The catalog is written only when the store is created, so it is what
         // the open would read after the advance.
-        await using var stored = new NpgsqlCommand($"SELECT (SELECT data FROM ONLY {_quotedSchema}.catalog)");
+        var stored = new NpgsqlCommand($"SELECT (SELECT data FROM ONLY {_quotedSchema}.catalog)");
         if (await connection.ReadScalarAsync(stored, cancellationToken).ConfigureAwait(false) is not byte[] catalog)
         {
             throw Incomplete();
@@ -388,7 +393,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         // A server that confirms nothing keeps its number: a later one would end the master that may still run on this store.
         // What came before only read, so this ends the first transaction of the open. The lock of the store outlasts it, and
         // without that lock nobody advances the number, so there is none to check.
-        await using var nothing = new NpgsqlCommand($"UPDATE ONLY {_quotedSchema}.control SET commits = commits; COMMIT; BEGIN");
+        var nothing = new NpgsqlCommand($"UPDATE ONLY {_quotedSchema}.control SET commits = commits; COMMIT; BEGIN");
         await connection.ChangeAsync(nothing, cancellationToken).ConfigureAwait(false);
 
         // Scalar subqueries reject duplicate rows and report a missing row as NULL.
@@ -400,7 +405,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         // statement, whose snapshot holds what that transaction committed; a snapshot
         // taken before the wait would hold an older base position, behind partitions that
         // the earlier master may drop after its move.
-        await using var advance = new NpgsqlCommand($"""
+        var advance = new NpgsqlCommand($"""
             WITH advanced AS (UPDATE ONLY {_quotedSchema}.leadership SET number = (((number >> 32) + 1) << 32) | $1 RETURNING number)
             SELECT (SELECT number FROM advanced)
             """);
@@ -412,7 +417,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
 
         // The leadership of this open, in the place of one that wrote nothing. Its start is the last commit of the
         // earlier master, which only a statement after the advance is sure to see.
-        await using var enter = new NpgsqlCommand($"""
+        var enter = new NpgsqlCommand($"""
             INSERT INTO {_quotedSchema}.leaderships (start_sequence, number)
                 SELECT sequence, number FROM ONLY {_quotedSchema}.control, ONLY {_quotedSchema}.leadership
                 ON CONFLICT (start_sequence) DO UPDATE SET number = excluded.number;
@@ -421,7 +426,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             """);
         await connection.ExecuteAsync(enter, cancellationToken).ConfigureAwait(false);
 
-        await using var read = new NpgsqlCommand($"""
+        var read = new NpgsqlCommand($"""
             SELECT sequence, last_root_id, admission_state,
                 EXISTS (SELECT FROM ONLY {_quotedSchema}.receipts),
                 EXISTS (SELECT FROM {_quotedSchema}.journal WHERE sequence > control.sequence),
@@ -441,9 +446,9 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         read.Parameters.AddWithValue(_schemaName);
         return await connection.ReadAnswerAsync(read, ReadSessionAsync, cancellationToken).ConfigureAwait(false);
 
-        async Task<PostgreSqlSession> ReadSessionAsync(NpgsqlDataReader reader)
+        async Task<PostgreSqlSession> ReadSessionAsync(NpgsqlDataReader reader, CancellationToken token)
         {
-            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.IsDBNull(5) || reader.IsDBNull(6))
+            if (!await reader.ReadAsync(token).ConfigureAwait(false) || reader.IsDBNull(5) || reader.IsDBNull(6))
             {
                 throw Incomplete();
             }
@@ -460,7 +465,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             // original admission windows. A zero sequence alone cannot identify a new store.
             if (head.LastRootId < 0 || reader.GetBoolean(4) || head.BaseSequence > head.Sequence ||
                 (head.AdmissionState.IsEmpty && (head.Sequence != 0 || head.LastRootId != 0 || reader.GetBoolean(3))) ||
-                await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                await reader.ReadAsync(token).ConfigureAwait(false))
             {
                 throw Incomplete();
             }
