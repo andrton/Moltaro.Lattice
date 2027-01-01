@@ -252,6 +252,10 @@ the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
   move that gives up fails and the checkpoint is tried again; a removal or a creation
   that gives up is tried again after a later move or commit. Only if creations failed for
   the whole lead, 131,072 commits, would a commit find no partition and fail.
+- Each use of the second connection is a turn, one at a time. A turn ends with its call or, when
+  the call is given up, at its token. The connection goes with such a call, and the next turn
+  opens one of its own, whose count shuts out what the call can still do. So a call that the
+  driver does not end keeps neither a later save nor the next partition waiting.
 - No call of the engine waits for the creation of a partition, so it has a bound of its
   own, the `Timeout` of the connection string: a creation whose reply is lost would keep
   the second connection, and with it every later save. When it had committed after all, the

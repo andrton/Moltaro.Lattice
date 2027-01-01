@@ -49,24 +49,26 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     /// store keeps taking its data or finishes parts of it, and may take longer in all; a smaller one
     /// has to finish within that time.
     /// <para>
-    /// The master waits no longer than that for a commit, a lookup of outcomes, a removal of old ones or
-    /// a check of its leadership, whatever Npgsql does, over TLS as well. Npgsql can go on with the call
-    /// behind it. A commit keeps the memory it was sent from until Npgsql is done: over TLS about 16
-    /// minutes on Linux when the network has gone silent.
+    /// The master waits no longer than that for a commit, a lookup of outcomes, a removal of old ones, a
+    /// check of its leadership or a call for the base, whatever Npgsql does, over TLS as well. Npgsql can
+    /// go on with the call behind it. A commit and a save of the base keep the memory they were sent from
+    /// until Npgsql is done: over TLS about 16 minutes on Linux when the network has gone silent. A close
+    /// waits for neither. It releases the leadership within
+    /// <see cref="LatticeDatabaseOptions.OpenTimeout"/>, or reports that it could not.
     /// </para>
     /// <para>
-    /// An open, a close and a save of the base still wait for Npgsql. Before it breaks a connection whose
-    /// call was ended, it sends a cancel request to the server on a new connection. On a network gone
+    /// An open still waits for Npgsql when one of its calls was ended. Before Npgsql breaks the connection
+    /// of such a call, it sends a cancel request to the server on a new connection. On a network gone
     /// silent that request waits for the connect <c>Timeout</c>, twice when <c>GssEncryptionMode</c> is
     /// <c>Prefer</c>, its default, since Npgsql then tries again without GSS encryption, and a host name
-    /// is looked up first. So these three end at most twice <c>Timeout</c> and that lookup after their own
-    /// deadlines. The lookup depends on the resolver of the system, which has to be reliable. A shorter
+    /// is looked up first. So an open ends at most twice <c>Timeout</c> and that lookup after its own
+    /// deadline. The lookup depends on the resolver of the system, which has to be reliable. A shorter
     /// <c>Timeout</c> shortens the rest, and so does <c>GssEncryptionMode=Disable</c> where the server
     /// does not use GSS encryption.
     /// </para>
     /// <para>
-    /// Over TLS that bound does not hold yet for these three: if the connection stalls while much data is
-    /// being sent, the call may never end, and the process then has to be ended. Keep TLS on all the same,
+    /// Over TLS that bound does not hold yet for an open: if the connection stalls while data is being
+    /// sent, the call may never end, and the process then has to be ended. Keep TLS on all the same,
     /// since without it nothing protects the data on its way or proves which server answers.
     /// </para>
     /// </remarks>

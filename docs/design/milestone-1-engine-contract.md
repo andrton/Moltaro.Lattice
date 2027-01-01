@@ -2734,8 +2734,8 @@ the checkpoint and the call have let go. The close clears the budget, but what w
 call returns. While two such calls are out no checkpoint starts
 ([checkpoint and loading](checkpoint-and-load.md#checkpoint), 3 and 6).
 
-This does not hold yet for the partitions of the journal, the reads of an open, the open and the close of a
-session: there the engine or the provider still waits until the driver returns.
+This does not hold yet for an open: one that fails still waits until the driver has returned from its last
+call. Nor does the engine give up the close of a session: it relies on a provider that returns at its token.
 
 **A store that answers and does not confirm.** The wait of the list before it, from the end of the first attempt
 that failed to its deadline, is a window (`Writes.StoreRecovery`), and one place decides how it ends
@@ -2990,17 +2990,21 @@ cannot be read before the recovery ends, as behind a long `VACUUM FULL`, the wri
 
 So the provider lets no caller wait for the driver where it can. The driver gets a token of its own for each
 command; the provider returns when the token of the call fires, cancels the driver on another thread, and ends
-the connection behind the caller. Two things still wait for the driver. A batch may carry what the engine lent,
-so a commit, a save and a move return only with it; a commit the engine gives up meanwhile. And an open and a
-close wait until their own connection has ended, so that the store is free once they return, or a moment later
-when only the end of the connection frees it. A close that cut the
-check of the leadership, a lookup or a removal waits for that connection as well, no longer than its own deadline.
-It does not wait for a commit that was given up and has not returned, so there the store may not be free yet:
-PostgreSQL frees it when it notices that the connection has ended. An open meanwhile says that another master owns
-the store and can be repeated. An open, a close and
-the maintenance of the base therefore end up to the time of the cancel request after their own deadlines, and
-over TLS possibly never
+the connection behind the caller. A read of the base or of the journal, which its caller takes row by row, returns
+so at each step, and a row that the driver holds already costs no change of thread. Two things still wait for the
+driver. A commit and a save carry what the engine lent, so they return only with it; the engine gives them up
+meanwhile. And an open that fails waits until its own connection has ended, so that the store is free once it
+returns, or a moment later when only the end of the connection frees it. Such an open therefore ends up to the
+time of the cancel request after its own deadline, and over TLS possibly never
 ([Q108](../work/open-questions.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)).
+
+A close waits for the connections of its session no longer than its own deadline: for the one it releases the
+store on, or the one on which it cut the check of the leadership, a lookup or a removal, and for those of the
+base. It does not wait for a commit or a save that was given up and has not returned. Beside such a commit the store
+may not be free yet: PostgreSQL frees it when it notices that the connection has ended. An open meanwhile says
+that another master owns the store and can be repeated. A save does not keep the store, but an open waits for its
+transaction as long as the server holds that.
+
 The engine never cancels the token of a call to the session on a thread whose blocking stops other work: the
 token of a call under the turn is cancelled on a thread of the pool (`Writes.Calls.SessionCall`), and so is every
 other that the application, the close or the bound of an attempt cancels (`Writes.SessionCancellation`).
