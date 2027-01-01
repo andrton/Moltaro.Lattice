@@ -25,9 +25,9 @@ public sealed class SilentSaveTests(EncryptedServer encrypted)
         await using var proxy = new NetworkProxy(server.ConnectionString, buffer: 64 * 1024);
         var store = $"silent_save_{faulted}_{tls}".ToLowerInvariant();
         var provider = new LatticePostgreSqlProvider(EncryptedServer.ConnectionString(proxy, tls), store);
-        await using var master = EngineDatabase.Create(Blobs.Options(provider, Attempt, open: 5 * Attempt, recovery: Attempt), new EngineTestInputs());
+        var master = EngineDatabase.Create(Blobs.Options(provider, Attempt, open: 5 * Attempt, recovery: Attempt), new EngineTestInputs());
+        await using var end = new ClosedAtTheEnd(proxy, master);
         await master.OpenAsync(TestContext.Current.CancellationToken);
-        await using var end = new PathRestored(proxy);
         var blobs = master.Set("Blob");
         for (var piece = 1; piece <= Pieces; piece++)
         {
@@ -45,12 +45,20 @@ public sealed class SilentSaveTests(EncryptedServer encrypted)
         await silent.Task.WaitAsync(TestWait.Bound);
         if (faulted)
         {
-            Assert.NotNull(await Eventually.EndsAsync(blobs.InsertAsync(Blobs.Blob(blobs, Pieces + 1, 1)).AsTask()));
+            var fifth = blobs.InsertAsync(Blobs.Blob(blobs, Pieces + 1, 1)).AsTask();
+            ExpectError(LatticeErrorEnum.IndeterminateOutcome, await Eventually.EndsAsync(fifth));
             await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, () => $"The master is {master.State}.");
         }
 
-        var closing = OwnThread.Run(() => master.CloseAsync());
-        await Eventually.EndsAsync(closing);
+        var closing = await Eventually.EndsAsync(OwnThread.Run(() => master.CloseAsync()));
+        var disposing = await Eventually.EndsAsync(OwnThread.Run(() => master.DisposeAsync()));
+        if (!faulted)
+        {
+            // It still leads, and no answer confirms that it let its store go (ILatticeDatabase.CloseAsync).
+            ExpectError(LatticeErrorEnum.Unavailable, closing);
+            ExpectError(LatticeErrorEnum.Unavailable, disposing);
+        }
+
         Assert.NotNull(await Eventually.EndsAsync(checkpoint));
         Assert.Equal(LatticeDatabaseStateEnum.Closed, master.State);
 
@@ -58,17 +66,25 @@ public sealed class SilentSaveTests(EncryptedServer encrypted)
         proxy.Restore();
         await PostgreSqlDatabase.EndLeadershipAsync(server.ConnectionString, store);
         await using var next = await LatticeDatabase.OpenAsync(Blobs.Options(new LatticePostgreSqlProvider(server.ConnectionString, store)));
-        Assert.Equal([1L, 2L, 3L, 4L], next.Set("Blob").Enumerate().Select(blob => blob.Get<long>("Id")).Order());
+        long[] stored = [.. next.Set("Blob").Enumerate().Select(blob => blob.Get<long>("Id")).Order()];
+
+        // The fifth write may be there: the proxy was already reading from that idle connection when the path went silent, and
+        // passes on what it reads first.
+        Assert.Equal(faulted && stored.Contains(5L) ? [1L, 2L, 3L, 4L, 5L] : [1L, 2L, 3L, 4L], stored);
     }
 
-    // Before the master is disposed: one that still waits for the save would not end.
-    private sealed class PathRestored(NetworkProxy proxy) : IAsyncDisposable
+    private static void ExpectError(LatticeErrorEnum error, Exception? told) =>
+        Assert.Equal(error, Assert.IsType<LatticeException>(told).Error);
+
+    // The path first: a master that still waits for the save would not end. The test has asked how the close ended, unless it
+    // failed before, and that failure is the one to show.
+    private sealed class ClosedAtTheEnd(NetworkProxy proxy, EngineDatabase master) : IAsyncDisposable
     {
-        public ValueTask DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             proxy.CutSilent();
             proxy.Restore();
-            return ValueTask.CompletedTask;
+            await master.CloseAsync().AsTask().WaitAsync(TestWait.Bound).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 }
