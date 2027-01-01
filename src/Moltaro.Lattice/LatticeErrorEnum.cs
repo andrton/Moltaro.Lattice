@@ -130,8 +130,8 @@ public enum LatticeErrorEnum
     /// A child that was away for too long loads the whole database again by itself. Reads report this
     /// error once that load has taken longer than
     /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>, and a write or a lock request reports it
-    /// at once and was not executed. An enumeration or a search that began before the load reports it at
-    /// its next step: begin it again.
+    /// at once, without an <see cref="Exception.InnerException"/>, and was not executed. An enumeration
+    /// or a search that began before the load reports it at its next step: begin it again.
     /// </para>
     /// <para>
     /// The child becomes ready again by itself, except in these cases, which

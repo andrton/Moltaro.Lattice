@@ -1242,8 +1242,7 @@ internal sealed partial class WriteCoordinator
     {
         _lifecycle.FaultStorage(maintenance: false);
         hold.Faulted = true;
-        DecideFailure(write, new LatticeException(LatticeErrorEnum.Unavailable,
-            "The database faulted while preparing the write. It was not dispatched.", failure), ref hold);
+        DecideFailure(write, NotExecutedFailure.Because("The database faulted while preparing the write.", failure), ref hold);
         RejectUndispatched(ref hold);
     }
 
