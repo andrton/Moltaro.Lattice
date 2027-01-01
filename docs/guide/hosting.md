@@ -222,21 +222,27 @@ lasted that long. If your network does this again and again, raise `PersistenceR
 If the server is still unreachable when that wait ends, a write that may have committed gets
 `IndeterminateOutcome`, every other waiting write gets `Unavailable`, and the master becomes
 Faulted: it has stopped, answers nothing more and has to be opened again. Let a health check look at
-`State`. A Faulted master does not recover by itself, and one that you registered with `AddLattice` is
-only opened again when the application restarts. If you started a replacement elsewhere, stop this
-application instead: an instance that keeps trying to open the store can take it from the replacement.
+`State`. A Faulted master does not recover by itself and holds its memory until you close it. One that you
+registered with `AddLattice` is only opened again when the application restarts. If you started a replacement
+elsewhere, stop this application instead: an instance that keeps trying to open the store can take it from the
+replacement.
+
+The children of a Faulted master are told at once, as when it closes. They go on answering reads from the data
+they have, which can be old. They report `Disconnected` with the reason `MasterClosed` and
+[connect by themselves](replication.md#when-a-child-falls-behind-or-disconnects) to the next master at their
+address. If that one listens at another address, open new children with that address. A child that was loading
+the database in its first open fails with `Unavailable`: open it again, as after a close of the master.
 
 If you started a replacement while the old master still ran, the old one does not know that another master
 has taken the store. Until the time in the table its answers can be old, and both masters can grant the same
-[advisory lock](advisory-locks.md#waiting-and-loss). Its children go on longer: they answer from the old data
-and can still report `Connected` until you close the Faulted master, and they go on answering after that too,
-until they reach the new one. If the new master listens at another address, open new children with that
-address.
+[advisory lock](advisory-locks.md#waiting-and-loss).
 
 Another master can open the store even before you have closed the Faulted one, which releases it by
 itself. If a background save is in progress, it first gives that up, which takes up to
 `PersistenceAttemptTimeout`. A connection that the network cut is released by PostgreSQL itself, when
-it notices ([connection settings](#connection-settings)).
+it notices ([connection settings](#connection-settings)). The new master can also listen at the address of the
+Faulted one, once the connections of the children have ended. That is usually at once, and by default at most
+30 seconds (`SlowPeerTimeout`) after the fault.
 
 #### Writes that failed in an outage
 

@@ -116,11 +116,13 @@ The same choices exist for `TryAcquireSharedAsync`. Cancellation raises
   master ends. Stop protected work when signalled.
   Cancellation cannot undo an operation already sent. A child that connects
   again does not get its locks back.
-- Stop the old master before you start another one. While both run, both can grant the
-  same name, and a holder on a child of the old master is not told before that master is
-  closed. If you could not stop it first, close it as soon as you can reach it, whether it
-  is `Ready` or `Faulted` ([when PostgreSQL cannot be
-  reached](hosting.md#when-postgresql-cannot-be-reached)). What such a holder writes
+- Stop the old master before you start another one, or close it as soon as you can reach it
+  ([when PostgreSQL cannot be reached](hosting.md#when-postgresql-cannot-be-reached)). While
+  both run, both can grant the same name. A holder on a child of the old master is told when
+  that master closes or becomes `Faulted`, usually at once. A child that reads slowly hears of
+  it up to the master's `SlowPeerTimeout` (30 seconds by default) later, and one whose
+  connection is lost, its own `PeerSilenceTimeout` (20 seconds) after the last thing it heard.
+  One delay can follow the other. What such a holder writes
   through the old master once the new one has opened never reaches the new one. A write
   it sent before that may be saved: after `IndeterminateOutcome`, do as
   [after the loss of a lock](#after-the-loss-of-a-lock). Pass `LockLostToken` to every

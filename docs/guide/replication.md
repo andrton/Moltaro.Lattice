@@ -169,6 +169,9 @@ rows need you:
 | The master moved to another address | It keeps trying the old one. Open a new child with the new `MasterUri`. |
 | Its address now leads to a database of another name | It reports `MasterRefused`. [Correct it](#when-the-master-refuses-the-child). |
 
+A master that becomes `Faulted` disconnects its children at once, as one that closes does. Close it and open it
+again, or open another one at its address: for the children that is a restart of the master.
+
 Until the child is back, or begins to load, it is `Ready` and `Disconnected`:
 
 | What you call on a disconnected child | What happens |
@@ -403,9 +406,11 @@ and its reads wait and then fail as during a load. A child with `ReloadFailed` h
 
 If a child stays `Ready` and `Disconnected` with `MasterClosed`, `ConnectionLost`, `MasterTimeout`,
 `WriteTimeout` or `Unknown`, it has not got a usable answer from a master since. The reason says how
-the connection ended, not why the child is not back. Check the address, the port and whether the
-master runs. If it does, compare the versions of Lattice on both nodes: a master of a very different
-version cannot read what the child asks, and hangs up without an answer.
+the connection ended, not why the child is not back. A write or a lock request on the child tells you that: it
+fails with `Unavailable`, and the `InnerException` is what the last attempt to reach a master failed with. There
+is none until an attempt has failed. [This table](hosting.md#when-a-child-cannot-reach-its-master) says what to do
+about each. Check also that the master is `Ready`. If it is, compare the versions of Lattice on both nodes: a
+master of a very different version cannot read what the child asks, and hangs up without an answer.
 
 ### How often a child tries
 
@@ -436,8 +441,8 @@ writes during a load, disconnects a child you want to keep, when your network fa
 - `SlowPeerTimeout`, 30 seconds by default, is how long a child has to confirm each change
   from its publication, even while disconnected. For a child that loads the time begins once it is
   `Ready`. It also limits a stalled send, and gives all
-  connections together that long to finish when the master closes. A new connection has a third
-  of it to introduce itself.
+  connections together that long to finish when the master closes or becomes `Faulted`. A new
+  connection has a third of it to introduce itself.
 
   Raise it when your network fails for longer than 30 seconds and the children should go on without a
   new load; raise `PendingDeliveryByteLimit` with it then. Raise it also when a child needs longer than
@@ -492,7 +497,7 @@ new object: check on demand or on a timer, not in a busy loop.
 | Observation | What to check |
 | --- | --- |
 | `Connected` with `Memory` or `RootSlots` | The child waits for space to receive or apply a change. Check its budget and let long reads finish; it resumes when space returns. |
-| `Ready` and `Disconnected` | The child [connects again by itself](#when-a-child-falls-behind-or-disconnects). `MasterClosed`: the master was closed. `ConnectionLost`: the connection broke. `Unknown`: the cause is not known. If it lasts, check the address, the network and the version of the master. |
+| `Ready` and `Disconnected` | The child [connects again by itself](#when-a-child-falls-behind-or-disconnects). `MasterClosed`: the master was closed or became `Faulted`. `ConnectionLost`: the connection broke. `Unknown`: the cause is not known. If it lasts, check the address, the network and the version of the master. |
 | `MasterTimeout` | The child read no byte from its master in time. Check the connection and the load on both nodes. |
 | `WriteTimeout` | A forwarded write or lookup timed out after the sender took it, and the child disconnected. Look up the write once it is connected again. |
 | `MasterRefused` | The master is another database, not a master, or another version. [Correct it](#when-the-master-refuses-the-child); the child then comes back by itself. |
