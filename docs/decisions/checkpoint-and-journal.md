@@ -366,7 +366,9 @@ recovery guarantee. The existing prototype stops its experiment on a worker fail
 rollback/reopen checks do not implement or validate continued admission and automatic
 retries. Production failure handling is implemented: a failed checkpoint is retried after a pause
 that doubles up to `CheckpointAge` without faulting the master, and a failed publication after a
-confirmed commit faults it.
+confirmed commit faults it. A save of the base from which the store does not return is given up and is
+such a failure, and while two calls given up are still out no checkpoint starts, so the journal grows
+until one of them returns ([checkpoint and loading](../design/checkpoint-and-load.md#checkpoint), 3).
 
 ### PostgreSQL saved-unit baseline — 256 bytes accepted for v1
 

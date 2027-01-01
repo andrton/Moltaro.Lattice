@@ -234,7 +234,7 @@ Ready: it serves reads, reports `StoreNotConfirming` and goes on by itself once 
 store confirms. It faults when the store then gives no answer for that long. Once the
 store confirms, the master first settles the writes that may have committed: one that is in the
 store is published, one that is not is dropped, and none is sent again. New writes
-meanwhile wait up to `PersistenceRecoveryTimeout` and then report `Unavailable`. The
+meanwhile wait up to `PersistenceRecoveryTimeout` and one attempt, and then report `Unavailable`. The
 receipt lookup of a retry waits for the store in the same way.
 A store that lost a commit the master acknowledged, or only a checkpoint, as after
 a failover to an asynchronous standby, faults the master at its next write or

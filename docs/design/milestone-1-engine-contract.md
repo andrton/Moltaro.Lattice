@@ -2909,7 +2909,9 @@ first message of a commit to its end the state is `active`, or `idle in transact
 of a large one. In these and every other state the process is left alone, also when it waits for something
 else, such as a lock on a table. The answer is `Unavailable` all the same, so the recovery wait bounds it,
 and each attempt looks anew. When the network path dropped in the middle of a commit, the keepalives end the
-process. With `track_activities` off no process shows as idle, and the keepalives end that one too. With
+process. Something in between that keeps the server's side of the connection alive, as a proxy or a pooler can,
+prevents that: then nobody ends the process, and the master becomes Faulted.
+With `track_activities` off no process shows as idle, and the keepalives end that one too. With
 nothing in doubt, as after a commit that PostgreSQL refused, the process is ended at once in any state.
 Seen on PostgreSQL 14 and 18.
 
@@ -3090,7 +3092,7 @@ so that a test can move one and leave the other.
 | The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt that failed, whether its call has returned or not | after each window in which the store answered and did not confirm, for a group whose callers were told |
 | The silence of the store | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt without a word of the store | after each word of the store and each progress of a send, and when the turn falls free |
 | The return of a call whose attempt has ended | none for a send, which is given up at once; for any other `PersistenceAttemptTimeout` once more, which our provider does not need; operation clock | at the end of the attempt | never |
-| All of these for a store that is silent, up to `Faulted` | `PersistenceAttemptTimeout` and `PersistenceRecoveryTimeout`, 35 s by default, and up to 1 s more after an answer that the store does not confirm. For a master that has nothing to write when its store falls silent, up to one `LeadershipCheckInterval` more than the 35 s, 40 s in all. One `PersistenceAttemptTimeout` more, 41 s and 45 s, when that answer came only because its attempt ended, as while a synchronous standby is away. One `PersistenceAttemptTimeout` more with a provider that does not return at its token. At most one more when a question to the store waited for a thread until its recovery ended: it was never made, so no silence begins with it | with the last word of the store or the last progress of a write | never |
+| All of these for a store that is silent, up to `Faulted` | `PersistenceAttemptTimeout` and `PersistenceRecoveryTimeout`, 35 s by default, and up to 1 s more after an answer that the store does not confirm. For a master that has nothing to write when its store falls silent, up to one `LeadershipCheckInterval` more than the 35 s, 40 s in all. One `PersistenceAttemptTimeout` more, 41 s and 45 s, when that answer came only because its attempt ended, as while a synchronous standby is away. One `PersistenceAttemptTimeout` more with a provider that does not return at its token. At most one more when the thread pool of the process has no free thread and a question to the store waited for one until its recovery ended: it was never made, so no silence begins with it | with the last word of the store or the last progress of a write | never |
 | The loan of a commit that was given up | none of the engine; until the provider returns | at the end of the attempt | never |
 
 - The recovery and a call bound each other: the end of the recovery also ends the attempt of a confirmation,

@@ -1545,8 +1545,10 @@ does not know whether another one has taken it, and it goes on answering reads, 
 default times it is Faulted and answers nothing any more at most 35 seconds after the last word of its store or the last
 progress of a write, or 36 when that word was that the store does not confirm; a master that has nothing to write then
 asks its store only at its next check, and is after 40. If the store fell silent while it waited for a synchronous
-standby, each is five seconds more, 41 and 45. That holds whatever the driver does with the call that hangs. A master that stopped reading at the first silence
-would fail every read at each short pause of the store instead.
+standby, each is five seconds more, 41 and 45. That holds whatever the driver does with the call that hangs. A master that
+stopped reading at the first silence would fail every read at each short pause of the store instead. A silent store does
+not hold an open or a close without an end either; the
+[engine contract](../design/milestone-1-engine-contract.md#diagnostics-backup-and-deployment-boundary) gives their times.
 
 Two cases last longer. The old primary of a PostgreSQL failover that waits for a synchronous standby goes on answering
 its master and confirms nothing. That master commits nothing either, and stays Ready with `StoreNotConfirming` until
