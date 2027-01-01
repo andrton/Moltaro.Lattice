@@ -72,7 +72,7 @@ in the meantime.
 | **Found** | 4 December 2026, the study of the reserve for one delete (Q70), Epic 1, sprint S25 |
 | **Question** | A delete frees slots inside segments, not bytes of the budget; the budget gets bytes back only when maintenance empties a segment beyond the one it keeps ([automatic incremental compaction](../decisions/allocation-and-compaction.md#automatic-incremental-compaction)). So at a full budget an insert can still be refused right after deletes have made a segment emptiable. Q14 as amended waits only for the reads that hold retired memory, and O20 asks the database to wait where it can instead of refusing. Should a write refused at a full budget wait, bounded, for compaction when deletes have made a segment emptiable? |
 | **Until answered** | Such a write is refused after the resolution of Q14, as today; nothing changes in S25 |
-| **Decides** | The planner, and the owner if it changes a guarantee, with the figure of the first step of [S41](epic-1/sprints/s41.md): at a full budget on the fixture, delete a given share of the entities spread across segments, and record the time until the first insert is admitted |
+| **Decides** | The planner, and the owner if it changes a guarantee, with the figure of the first step of [S41](epic-3/sprints/s41.md): at a full budget on the fixture, delete a given share of the entities spread across segments, and record the time until the first insert is admitted |
 
 ### Q76. Should an entity type have variants?
 
@@ -117,7 +117,7 @@ in the meantime.
 | **Found** | 5 December 2026, the second ARM64 run of Epic 1, sprint S25F |
 | **Question** | The criterion of an ARM64 run takes its margins from the gauge G, a second build of the parent P at the same commit. The band of a rate is the largest ratio between G and P, at least 1.03; the threshold of a bytes line is the largest difference between them, at least 0.5 B. Two shifts escape that gauge. (1) G is the same binary as P, so the band holds the noise of the machine and of the run, but not a shift that comes only with a different binary, such as the placement and alignment of hot code. In S25F's second run three speed lines fell to 0.963–0.968, at the band's floor. Two of them run no code the sprint changed, and the third runs a path the sprint made cheaper. All three had been above 1 in the first run. (2) With 8 callers, the managed bytes per write move with the throughput on the same build, and a quiet machine keeps G and P in one regime. On the workstation, index-writes with 6 indexes and 8 callers that replace changing every key allocated 288.0 to 288.1 B per write at 106,000 to 130,000 writes a second on both builds. At 44,000 to 56,000, H allocated 288.6 to 288.7 and P mostly 288.1, once 288.7. Loaded, at about 20,000, P allocated up to 289.6 and H up to 290.0. On ARM64 that line rose 0.6 B against a threshold of 0.5, with no allocation the change added per write. The planner accepted all four lines ([record of S25F](epic-1/sprints/s25f.md#record)). How should the method tell such shifts from a cost the change causes? |
 | **Until answered** | The criterion stands as written. The planner judges a line that falls or rises by it, with its reason per line, as S25F's were judged. |
-| **Decides** | The planner, with the harness items of [S41](epic-1/sprints/s41.md). |
+| **Decides** | The planner, with the harness items of [S41](epic-3/sprints/s41.md). |
 
 ### Q82. One separator rule for every split between two keys
 
@@ -145,7 +145,7 @@ in the meantime.
 | **Question** | Recovery compares the count of each entity type after the replay with the count saved at the base position, plus the inserts and less the deletes of the replayed journal. A store that loses the row of one entity and keeps the row of one deleted before the position leaves every count right, and the master opens Ready with the wrong entities. Should recovery detect that too? |
 | **Until answered** | Accepted as the limit of S33F part 1 (the planner, 18 December 2026): the brief prescribed the count and named this case as the one it cannot catch. `docs/decisions/checkpoint-and-journal.md` says a base that lost or gained a row that changes the count of its entity type never opens, and that a substitution which keeps every count is not detected yet. `SubstitutedRowProbes` stays in the tree, skipped with that reason. |
 | **Planned** | Beside each count, an order-independent digest of the root IDs of that entity type, adjusted by every insert and delete as the count is, saved with the base at its position and adjusted by the replayed journal; recovery compares it after the replay. Cost: one hash and one addition per insert and delete on the publishing thread, one digest per entity type in the stored base, and at recovery one hash per loaded root and per replayed effect. A fuzzy base is read while writes go on, so the digest, like the count, has to be the one of the saved position, not one computed from the rows read. |
-| **Decides** | Placed in [S36](epic-1/sprints/s36.md) by the planner on 21 December 2026, after [the review of that day](epic-1/decisions.md#the-review-of-21-december-2026): a restore validates a store, and the digest is part of that validation. |
+| **Decides** | Placed in [S36](epic-3/sprints/s36.md) by the planner on 21 December 2026, after [the review of that day](epic-1/decisions.md#the-review-of-21-december-2026): a restore validates a store, and the digest is part of that validation. |
 
 ### Q96. A child's status request waits for a write
 
@@ -229,6 +229,6 @@ in the meantime.
 | **Question** | A master that becomes `Faulted` leaves the connections of its children open and goes on sending heartbeats. Only a fault whose retirement is uncertain ends them (`EngineDatabase.Fault`). So a child stays `Ready` and `Connected`, without a reason, and answers from the old data until the master is closed. The holder of an advisory lock on a child is not told that its lock is gone, while another master may have granted the same name. Should the fault end the connections? |
 | **Until done** | Nothing changes. The guide says it as it is, and says to close a Faulted master at once. |
 | **Decided** | By the planner on 1 January 2027: yes. `Connected` says that the child follows its master, and a Faulted master publishes nothing any more. A fault ends the connections as a close does, and a forwarded write under way keeps its outcome first. The child becomes `Disconnected`, goes on reading and looks for its master, and its holders hear that their locks are gone. |
-| **Where** | S34F, a sprint of its own after S34E and before S34C. It takes [Q109](#q109-should-a-child-say-why-it-has-no-master) along. |
+| **Where** | S34F, a sprint of its own after S34E. It takes [Q109](#q109-should-a-child-say-why-it-has-no-master) along. |
 
 Answered entries are kept in the [answered questions](open-questions-answered.md).

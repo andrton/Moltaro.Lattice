@@ -583,7 +583,9 @@ separate target, verify it, then activate a new history; children reload fully.<
 <li><strong>Automatic maintenance:</strong> MemoryOnly master and child run bounded compaction,
 epoch reclamation and collection shrink. A Durable master also saves its base in the
 background and drops the journal partitions the base covers.</li>
-<li><strong>Deferred:</strong> OQL, joins, external transactions, cross-call graph snapshots, lazy
+<li><strong>Planned:</strong> a master that keeps the application's own PostgreSQL tables in memory
+(<a href="questions/application-tables.md">proposal</a>), and indexes over the members of a collection.</li>
+<li><strong>Deferred:</strong> OQL, joins, taking part in external transactions, cross-call graph snapshots, lazy
 schema conversion, manual maintenance commands and a management UI.</li>
 <li><strong>Not part of the design:</strong> a partition layer, and election or promotion of a master.
 These were removed, not postponed.</li>

@@ -437,7 +437,9 @@ hosting decision.
 - **Automatic maintenance:** MemoryOnly master and child run bounded compaction,
   epoch reclamation and collection shrink. A Durable master also saves its base in the
   background and drops the journal partitions the base covers.
-- **Deferred:** OQL, joins, external transactions, cross-call graph snapshots, lazy
+- **Planned:** a master that keeps the application's own PostgreSQL tables in memory
+  ([proposal](questions/application-tables.md)), and indexes over the members of a collection.
+- **Deferred:** OQL, joins, taking part in external transactions, cross-call graph snapshots, lazy
   schema conversion, manual maintenance commands and a management UI.
 - **Not part of the design:** a partition layer, and election or promotion of a master.
   These were removed, not postponed.

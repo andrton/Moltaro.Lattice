@@ -1,5 +1,10 @@
 # Epic 1: Core
 
+**The plan changed on 1 January 2027.** The epic now ends with what an application needs that keeps its
+own PostgreSQL tables in memory, such as a warehouse and its catalog: [S43](sprints/s43.md),
+[S44](sprints/s44.md) and [S45](sprints/s45.md). What serves only data that Lattice itself stores moved to
+[Epic 3](../epic-3/README.md). [Why](decisions.md#the-new-order-of-1-january-2027).
+
 **State of `main` · 31 December 2026.** Done through [S25Q](sprints/s25q.md#record): a durable
 master in PostgreSQL that starts fast from a saved base and recovers under failure
 ([S29](sprints/s29.md#record)), bounded delivery to children ([S33](sprints/s33.md#record)),
@@ -33,8 +38,7 @@ conditions on several indexes, with reads by the full key of a unique index ([S2
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. Next is
 [S34E](sprints/s34e.md), which the planner placed first for a fault found on 31 December 2026, then S34F, which the
-planner added on 1 January 2027 for what S34E found, and [S34C](sprints/s34c.md), which the owner added on
-30 December 2026.
+planner added on 1 January 2027 for what S34E found. [S43](sprints/s43.md) runs beside them.
 
 ## Goal
 
@@ -42,6 +46,10 @@ The engine replaced the original managed placeholder in S12. The first productio
 milestone requires PostgreSQL durability and replication to 5–10 children within
 the memory and latency targets. It is for applications that keep a read-dominated working
 set in memory on every node and need writes that are durable, ordered and atomic.
+
+Since 1 January 2027 it is also for applications whose data stays in their own PostgreSQL tables, and
+that is the use the epic finishes first: Lattice holds a copy of those tables in memory on every node, finds
+an entity by any member of its collections, and a caller can wait until its own committed change is there.
 
 The [product status](../../../README.md#status) lists what works in each mode.
 
@@ -65,14 +73,16 @@ key. Typed access and access by name, owned copies and protected read-only views
 storage with bounded allocation, compaction and explicit memory-pressure outcomes. Primary
 and declared secondary indexes, unique indexes, index search. Complete writes, explicit
 partial updates, expected revisions, the atomic write batch. Operation identities and safe
-retry. Journal, saved base, recovery, restore into a new history. Session consistency.
-Schema migration by an offline tool while the master is stopped. Diagnostics. Every release check of the
-[verification table](../../design/milestone-1-engine-contract.md#verification-handoff-and-closure).
+retry. Journal, saved base, recovery. Session consistency. Indexes over the members of a collection.
+The application's own tables as the source of the data. The release checks that
+[Acceptance](acceptance.md) keeps in this epic.
 
 **Outside this milestone.** The [SQL Server provider](sprints/s31s.md) is
-deferred until after the first release. A query language, its parser and planner; joins; automatic
-index choice; indexes on collection members; snapshots across calls; external
-transactions; lazy conversion of mixed schemas; generic continuation by the last key;
+deferred until after the first release. Restore into a new history, schema migration by an offline tool,
+conditions of a batch, the diagnostic service and the load gates are in [Epic 3](../epic-3/README.md) since
+1 January 2027. A query language, its parser and planner; joins; automatic
+index choice; snapshots across calls; taking part in an external
+transaction; lazy conversion of mixed schemas; generic continuation by the last key;
 manual maintenance commands, CLI or GUI; a message broker. A partition layer and the
 election or promotion of a master are not part of the design at all. Nothing else is left
 out: an accepted feature that is hard is scheduled, not deferred.
@@ -90,7 +100,8 @@ specification tests, become a check of the finished engine when Epic 2 runs.
   implementation; the reviewer and the breaker give the independent view.
 - A sprint on the full track has its own branch, `epic-1/sprint-NN-name`, cut from
   `main` and merged back when the sprint closes, as [branches and releases](../branches.md)
-  says; the light sprint S01 uses a light-track branch. One sprint runs at a time. `main` stays green after every merge: what is not implemented refuses and
+  says; the light sprint S01 uses a light-track branch. One sprint runs at a time, except S43, which runs
+  [beside S34E and S34F](#beside-the-main-line). `main` stays green after every merge: what is not implemented refuses and
   its tests are skipped.
 - Use the accepted decisions and amendments at the sprint's starting
   revision. If a guarantee changes, reconcile the affected plan before
@@ -99,7 +110,7 @@ specification tests, become a check of the finished engine when Epic 2 runs.
   members"; the owner approves them with the plan, and the implementer of the sprint puts
   them into code as written. A later brief says what its contract must be able to do, and the
   planner writes its types and members before its stage begins: S13–S17, S18–S25,
-  S26–S29, S33–S36, S37–S39. The owner approves the contract of each stage before its
+  S26–S29, S33–S35, S43–S45. The owner approves the contract of each stage before its
   first sprint, as the [development process](../process.md#the-plan) says. For stage 5 he
   approves it in two parts (the owner, 23 November 2026): S18 and S19 together, which add
   no type and no member, so that S18 does not wait; then S20, S21 and S22 together,
@@ -148,9 +159,9 @@ S01 ground
                                              └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
                                                  └─ S29 fast start, one durable transaction, saved base, recovery under failure
                                                      └─ S33 bounded delivery ── S34A advisory locks ── S33R ── S33D ── S33F review fixes, receipt cleanup, simpler contract ── S33G encoding refusals ── S33H database name ── S33FL load failures ── S33FR
-                                                         └─ S33C documents, release workflow ── S33S waits with an end ── S33E reads that end ── S34B deadlines ── S34L listener ── S34 reconnect ── S34D synchronous standby ── S34T test causes ── S25Q several values and indexes ── S34E a store call that hangs ── S34F children of a Faulted master ── S34C conditions of a batch ── S35 cluster
-                                                             └─ S36 restore ── S37 offline migration
-                                                                 └─ S39 ── S40 ── S41 ── S42
+                                                         └─ S33C documents, release workflow ── S33S waits with an end ── S33E reads that end ── S34B deadlines ── S34L listener ── S34 reconnect ── S34D synchronous standby ── S34T test causes ── S25Q several values and indexes ── S34E a store call that hangs ── S34F children of a Faulted master
+                                                             ├─ S43 members of a collection (beside S34E and S34F)
+                                                             └─ S44 the application's tables ── S45 waiting for a change ── S35 cluster ── S42 close
 ```
 
 Why this order:
@@ -177,11 +188,19 @@ Why this order:
   cleanup policy. Deployment, driver and database-specific checks stay in
   the provider. A later provider must run the same suite.
 
-- **Migration and diagnostics last among the features.** Migration needs the saved base
-  and the reload of children; diagnostics report counters that exist only when their
-  mechanisms do.
+- **The first user before the rest.** S43 to S45 are what an application needs that has its data in its
+  own tables. Restore, migration and the load gates serve data that Lattice stores, and come after it, in
+  [Epic 3](../epic-3/README.md).
 - [Epic 2](https://github.com/andrton/Moltaro.Lattice/blob/b26e0ee4e45f28effb1dd74c241d63134aac1624/docs/work/epic-2/README.md#beside-epic-1) runs beside this epic, by rules of its own that keep it
   out of the engine.
+
+### Beside the main line
+
+S43 may run while S34E and S34F are finished, by another coordinator in a worktree of its own. It works on the
+indexes and on how a write keeps them; S34E and S34F work on the calls to the store, on open and close, and on
+the connections of children. What both touch is merged by the later one. They share the rented machine, one
+series at a time. The study and the contract of S44 and S45 can be written in the same time. S44 itself waits for S34E
+and S34F: it changes how a master opens, as S34E does.
 
 ### Status
 
@@ -244,7 +263,7 @@ Why this order:
 | [S25N](sprints/s25n.md) | Bounded delivery for MemoryOnly | Full, critical | Done on 12 December 2026. [Record](sprints/s25n.md#record), [pull request fixes](sprints/s25n.md#pull-request-verification), [owner acceptance of write costs and three unexplained failures](decisions.md#s25n-close-and-residual-risks), [follow-up in S28, S33 and S35](sprints/s25n.md#follow-up) |
 | [S25T](sprints/s25t.md) | Finite outcome for forwarded writes | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25t-forwarded-write-deadline), [record](sprints/s25t.md#record), [measurements](sprints/s25t.md#arm64-comparison) and [mixed-load follow-up in S33](sprints/s33.md) |
 | [S25B](sprints/s25b.md) | Release an abandoned batch | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25b-write-batch-disposal), [record](sprints/s25b.md#record) and [measurements](sprints/s25b.md#arm64-comparison) |
-| [S25D](sprints/s25d.md) | Local status | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25d-local-status-and-maintenance-failures), [record](sprints/s25d.md#record), [polling cost](sprints/s25d.md#polling-results), [write comparisons](sprints/s25d.md#write-results-for-the-complete-change) and [diagnostics follow-up](sprints/s39.md) |
+| [S25D](sprints/s25d.md) | Local status | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25d-local-status-and-maintenance-failures), [record](sprints/s25d.md#record), [polling cost](sprints/s25d.md#polling-results), [write comparisons](sprints/s25d.md#write-results-for-the-complete-change) and [diagnostics follow-up](../epic-3/sprints/s39.md) |
 | [S25K](sprints/s25k.md) | Composite primary keys and open enums | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25k-key-values-and-open-enum-codes), [record](sprints/s25k.md#record), [performance exception for this sprint](sprints/s25k.md#performance-against-the-brief) and [final checks](sprints/s25k.md#final-checks-and-evidence) |
 | [S25KR](sprints/s25kr.md) | Queued write tests and batch delete validation | Refactoring | Done on 13 December 2026. [Review](../refactoring-archive.md#after-s25k) and [record](sprints/s25kr.md#record). Paused at the owner's request |
 | [S25W](sprints/s25w.md) | Detection of a silent master | Full, critical | Done on 13 December 2026. [Approval](decisions.md#s25w-detection-of-a-silent-master) and [record](sprints/s25w.md#record) |
@@ -275,13 +294,10 @@ Why this order:
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Done on 31 December 2026. [Record](sprints/s25q.md#record) |
 | [S34E](sprints/s34e.md) | A call to the store that does not return ([Q108](../open-questions.md)) | Full, critical | In progress |
 | S34F | A Faulted master ends the connections of its children ([Q111](../open-questions.md#q111-does-a-faulted-master-keep-its-children-connected)); a child says why it has no master ([Q109](../open-questions.md#q109-should-a-child-say-why-it-has-no-master)) | To be set by its brief | Not started. The planner writes its brief |
-| [S34C](sprints/s34c.md) | A write batch checks an entity it does not change ([Q103](../open-questions-answered.md)) | Full, critical | Not started. Its contract goes to the owner after its study |
+| [S43](sprints/s43.md) | An entity is found by a member of its collection; text that begins with; a count of matches | Full, critical | Not started. May run beside S34E and S34F. Its contract goes to the owner after its study |
+| [S44](sprints/s44.md) | A master keeps the application's tables in memory and follows their changes | Full, critical | Not started. Its contract goes to the owner after its study |
+| [S45](sprints/s45.md) | A caller waits until its own change is in memory | Full, critical | Not started. Its contract is approved with that of S44 |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
-| [S36](sprints/s36.md) | Restore and a new history | Full | Not started |
-| [S37](sprints/s37.md) | Schema migration by an offline tool | Full | Not started. S38 folded in by the owner's decision of 15 December 2026 |
-| [S39](sprints/s39.md) | Diagnostics | Full | Not started |
-| [S40](sprints/s40.md) | Ordinary-load gates | Full | Not started |
-| [S41](sprints/s41.md) | Burst and recovery profile | Full | Not started |
 | [S42](sprints/s42.md) | Close | Full | Not started |
 
 ## Parts of this epic
