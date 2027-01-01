@@ -46,6 +46,10 @@ internal sealed class FollowingLoop
     // The failure behind the reason ReloadFailed, null with every other one.
     private volatile Exception? _loadFailure;
 
+    // What the last attempt to come back failed with, until the child is back. Null before the first attempt has failed,
+    // and when a master has answered the last one and refused it.
+    private volatile Exception? _attemptFailure;
+
     // Whether the next attempt comes without a pause, and the pauses before the ones after it.
     private bool _atOnce = true;
 
@@ -90,6 +94,9 @@ internal sealed class FollowingLoop
     // why it is not (LatticeStatusReasonEnum.ReloadFailed). Null when there is none.
     public Exception? LoadFailure => _loadFailure;
 
+    // For the refusals of a child that has no master: why its last attempt did not reach one.
+    public Exception? AttemptFailure => _attemptFailure;
+
     // The holds of the tests on the application.
     public Suspensions Suspensions { get; } = new();
 
@@ -102,6 +109,8 @@ internal sealed class FollowingLoop
     // Before the child is Ready with a load, so that no write finds it without its master.
     public void Follow(Follower follower)
     {
+        // First, so that no refusal after the next loss finds it.
+        _attemptFailure = null;
         _locks.Attach(follower.Locks);
         follower.AttachWrites();
         _following = InstanceWorker.Start(follower.FollowAsync);
@@ -242,6 +251,7 @@ internal sealed class FollowingLoop
     private void Refused(LatticeStatusReasonEnum reason, bool heldDatabase)
     {
         Explain(reason);
+        _attemptFailure = null;
 
         if (reason != LatticeStatusReasonEnum.ReloadRequired)
         {
@@ -283,6 +293,8 @@ internal sealed class FollowingLoop
     // database keeps the reason it has.
     private void Failed(Exception failure, bool accepted)
     {
+        _attemptFailure = failure;
+
         if (HasEnded || !_lifecycle.Read().IsReloading)
         {
             return;

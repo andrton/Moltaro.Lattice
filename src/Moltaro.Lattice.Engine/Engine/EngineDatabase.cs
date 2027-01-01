@@ -167,7 +167,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         _budget = new MemoryBudget { BeforeArrayRetirement = testInputs?.BeforeArrayRetirement };
         _barrier = new CloseBarrier(this);
         _lifecycle = new InstanceLifecycle(this);
-        _locks = new AdvisoryLocks(options, _lifecycle, testInputs?.OperationTime ?? TimeProvider.System);
+        _locks = new AdvisoryLocks(options, _lifecycle, testInputs?.OperationTime ?? TimeProvider.System, () => _followingLoop?.AttemptFailure);
         _reloads = new ReloadWaits(_lifecycle, options.ReloadReadTimeout, testInputs?.ReloadReadTime ?? TimeProvider.System, () => _followingLoop?.LoadFailure);
     }
 
@@ -1324,7 +1324,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
 
         var forwarder = child
-            ? new Forwarder(parts.Clock, _lifecycle, _options.SynchronizationTimeout, _options.SlowPeerTimeout, _budget, _testInputs)
+            ? new Forwarder(parts.Clock, _lifecycle, _options.SynchronizationTimeout, _options.SlowPeerTimeout, _budget, _testInputs,
+                () => _followingLoop?.AttemptFailure)
             : null;
         var reads = new ReadSettings(_options, _testInputs?.ReadTimestamps);
         var operations = new Dictionary<LatticeEntityType, SetOperations>();
