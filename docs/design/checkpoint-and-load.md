@@ -258,8 +258,9 @@ the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
   driver does not end keeps neither a later save nor the next partition waiting.
 - No call of the engine waits for the creation of a partition, so it has a bound of its
   own, the `Timeout` of the connection string: a creation whose reply is lost would keep
-  the second connection, and with it every later save. When it had committed after all, the
-  next creation finds the partition and goes on after it.
+  the second connection, and with it every later save. Until that bound, 15 seconds by default,
+  a save behind it fails at the end of its attempt and is tried again. When the creation had
+  committed after all, the next one finds the partition and goes on after it.
 
 ## Fast loading
 

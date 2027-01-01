@@ -26,8 +26,9 @@ internal sealed partial class PostgreSqlSession
     // Under _gate: idle between two turns. None while a turn has it, and none after a failure.
     private StoreConnection? _maintenance;
 
-    // Under _gate: completes once every connection that a turn did not give back has ended. For the close. That of a save given
-    // up comes here only once its call has returned, so the close does not wait for it.
+    // Under _gate, for the close: completes once the connections that turns ended with and did not give back have ended. That of
+    // a save given up comes here only once its call has returned; one that its turn replaced, or that was cut while it was
+    // opened, never does. The close does not wait for those, and none of them holds the lock of the store.
     private Task _maintenanceEnding = Task.CompletedTask;
 
     private async ValueTask<MaintenanceTurn> MaintainAsync(CancellationToken token)

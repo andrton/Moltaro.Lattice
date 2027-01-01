@@ -135,8 +135,8 @@ follow. Cancelling the `CloseAsync` token stops only your wait, not the save. If
 fails, or the process ends before it finished, nothing is lost: the next open replays the
 journal instead. If PostgreSQL does not answer at the close, the master closes without that
 save, and the next open takes longer. `CloseAsync` then throws `Unavailable`, because the master
-could not release the store: it is closed all the same. With the default timeouts that
-takes about 40 seconds at most from the last answer of PostgreSQL.
+could not release the store: it is closed all the same. With the default timeouts the close ends at
+most about 40 seconds after you called it, or after PostgreSQL stopped answering if that was later.
 
 **When storage fails.** A successful write has both a committed PostgreSQL transaction and a
 published result in memory. The master commits each group of writes, with the outcomes of
@@ -207,8 +207,8 @@ change is there. A write that got `Unavailable` never executed: submit it again 
 was [itself a repeat or its ID was repeated elsewhere](writes-and-outcomes.md#when-a-write-is-unavailable).
 
 Another master can open the store even before you have closed the Faulted one, which releases it by
-itself. If a background save is in progress, it first waits until that has ended or has made no progress
-for `PersistenceAttemptTimeout`. A connection that the network cut is released by PostgreSQL itself, when
+itself. If a background save is in progress, it first gives that up, which takes up to
+`PersistenceAttemptTimeout`. A connection that the network cut is released by PostgreSQL itself, when
 it notices ([connection settings](#connection-settings)).
 
 **Leadership is checked.** Every `LeadershipCheckInterval`, five seconds by default, the master

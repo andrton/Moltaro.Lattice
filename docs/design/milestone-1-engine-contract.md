@@ -2726,6 +2726,9 @@ for the call or for the end of its attempt, whichever comes first.
   instance are freed. Each further send follows a confirmation of the leadership, so such commits do not pile
   up while the store is away.
 - Once the close has begun no question goes to the store, and the close waits for no call that was given up.
+  A call under the turn whose attempt then ends without an answer ends the store, also a lookup or a removal of
+  receipts that ends as cancelled. Nothing more is sent: the writes that waited behind it end with `Unavailable`,
+  and the last save of the base is left out.
 
 The calls of a checkpoint are given up in the same way: a save at the end of its attempt, a move of the base and
 a read of the journal one more attempt later. That fails the checkpoint and not the master. The roots, the
@@ -3006,8 +3009,9 @@ that another master owns the store and can be repeated. A save does not keep the
 transaction as long as the server holds that.
 
 The engine never cancels the token of a call to the session on a thread whose blocking stops other work: the
-token of a call under the turn is cancelled on a thread of the pool (`Writes.Calls.SessionCall`), and so is every
-other that the application, the close or the bound of an attempt cancels (`Writes.SessionCancellation`).
+token of a call under the turn or of a checkpoint is cancelled on a thread of the pool
+(`Writes.Calls.SessionCall`), and so is that of an open when the application or the close cancels it
+(`Writes.SessionCancellation`).
 
 That request can also reach the server after the answer to its call, and cancels what the same server
 process runs then: a group that has not committed yet would be rolled back, and a commit that waits for
