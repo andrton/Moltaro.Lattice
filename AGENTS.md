@@ -104,7 +104,8 @@ These hold across the contract and the engine.
    nothing spans two databases or an external one.
 6. **Three identities stay separate.** A revision identifies one state of one entity, a
    position says how far the database history has been applied, an operation id identifies
-   a submitted write. None stands in for another.
+   a submitted write. None stands in for another. A change mark of the planned mode names a
+   transaction of the application's own database and is none of the three.
 7. **Never a stale or approximate success.** An operation that depends on a position waits
    for it or fails. An index search uses the named index or fails; it does not read
    everything instead. A requested mode is honored or refused, never quietly replaced.

@@ -34,11 +34,11 @@ are not needed now. What it returns may depend only on the tables: a condition o
 
 The master **looks** at the tables: when it opens, at an interval, and at once when somebody waits for a change. A look has these steps:
 
-1. It begins a `REPEATABLE READ` transaction and reads all marks its snapshot shows.
+1. Holding the lock described below, it begins a `REPEATABLE READ` transaction and reads all marks its snapshot shows.
 2. Through the readers, in the same transaction, it reads the rows the marks name. A key that returns no row is a deleted entity.
-3. It checks that no table it read was rewritten since the snapshot. If one was, it throws the look away and begins again.
+3. It checks that every table it read is still the one its snapshot shows. If one is not, it throws the look away and begins again.
 4. It compares the rows with the memory and publishes what differs as one write batch.
-5. It deletes the marks it read, by their numbers.
+5. It deletes the marks it read, by their numbers, and does not wait for a standby to confirm that: a mark that comes back is read once more.
 
 **Why all marks at once, from one snapshot.** What is published in one step is then a state the database really had.
 
@@ -49,10 +49,15 @@ the copy stays wrong. With a queue, a mark counts until it is deleted, whenever 
 **Why deletion comes last.** If the master stops between steps 4 and 5, the rows are read once more
 and give the same state.
 
-**Why step 3.** After a `TRUNCATE`, or an `ALTER TABLE` that rewrites the table, a transaction with an older snapshot sees the table
-[empty](https://www.postgresql.org/docs/18/mvcc-caveats.html). Without the check a migration during a look would empty the warehouse, and
-no mark would repair it. For every table and materialized view the session has locked, `pg_class.relfilenode` of the snapshot is compared
-with `pg_relation_filenode`; a locked one that is not in the snapshot counts as changed too.
+**Why step 3.** A migration can change a table between the snapshot and the moment its reader opens it. After a `TRUNCATE`, or an `ALTER TABLE`
+that rewrites the table, the older snapshot sees it [empty](https://www.postgresql.org/docs/18/mvcc-caveats.html). The same happens when a
+new table, filled after the snapshot, is renamed into the place of the old one or attached as a partition. Without the check such a migration
+would empty the warehouse. For every table of the application that the session has locked, three things of the snapshot are
+compared with the present: its file (`relfilenode`), its full name and its parent as a partition. A locked table that the snapshot does
+not know counts as changed.
+
+A view that is pointed at another table during a look is not noticed. A migration that replaces data therefore marks the whole entity type in
+its last transaction, as the guide asks for every change. The next look then repairs the copy.
 
 **Why step 4 compares.** A mark for a whole entity type, and every new connection, read whole tables. An upsert sends an
 entity to every child although nothing in it changed, so 50,000 products would travel for one that differs. The comparison also finds what is
@@ -60,6 +65,11 @@ gone: whatever the reader did not return. It may take an equal entity for a diff
 
 **Large changes.** One mark can name many keys, as a stock document of 200 lines needs. An import that changes most
 of a table marks the whole entity type instead.
+
+**A mark the master cannot use makes it read every table.** The mark names an entity type this master does not have, as when two versions of the
+application run side by side or a trigger has a typing error. Or its keys cannot be read. Or the reader returns a row with a key that was not asked for, as with
+a column that ignores case. Something changed, and the master does not know what. To delete the mark would lose the change, and to
+keep it would stop every later one. The status names the mark.
 
 **Why no `NOTIFY`.** It would tell the master of a commit at once. But PostgreSQL then commits one such transaction after another on the
 whole server, refuses to prepare it for a two-phase commit, and fails the commit when its queue is full. A mark must not do that to the
@@ -70,6 +80,7 @@ application. Whoever waits makes the master look at once; whoever does not wait 
 The master does all of this on **one connection**, which holds a session advisory lock of PostgreSQL for these marks. While that
 connection lives nobody else has the lock, so nobody else deletes marks. A second master is refused.
 Every look checks that its own session holds the lock: behind a pooler that shares connections between transactions it does not.
+Every new connection checks that the server is not in recovery. A standby gives the lock as well, to somebody who then reads old data, so it counts as out of reach.
 
 When the connection ends, the master takes the lock on a new one and **reads all tables again**, as if every entity type
 were marked. Its children stay connected and receive the differences. Its own old connection, whose end PostgreSQL may not have noticed
@@ -84,9 +95,17 @@ children while it is still empty; here that would show an empty warehouse.
 ## When the master cannot read, and when it stops
 
 **It cannot read:** PostgreSQL is out of reach, or a reader fails. The master goes on answering reads with the last state it read, says so in
-its status together with the time of that state, and tries again at every interval. A durable master stops in this case, because writes wait for it. Here none do.
-Nobody can save while PostgreSQL is down, so the copy is then not even behind. A master that is cut off alone does fall behind, and
-only its status tells. *This is the recommendation; the approved acceptance of S44 says "stops". The owner decides.*
+its status, and tries again at every interval. A durable master stops in this case, because writes wait for it. Here none do. *This is the
+recommendation. The acceptance of S44 that was approved first says "stops after the recovery time". The owner decides.*
+
+| | The master goes on | The master stops after 30 seconds |
+| --- | --- | --- |
+| PostgreSQL restarts or fails over, for a minute or for an hour | Reads go on everywhere. Nobody can save meanwhile, so the copy misses at most what was committed after the last look. Afterwards the master catches up by itself | The reads of the master's own node fail until somebody opens it again. Then every other node loads its copy again, and its reads wait or fail for that time |
+| A reader fails, as after a renamed column | People go on saving, and **every** entity type stands still, not only the one with the column, because a look publishes all or nothing | The same outage as above, until the reader is corrected |
+| The master alone is cut off from PostgreSQL, and another one is opened | PostgreSQL gives the lock to the new one. The old one cannot learn of it. Its children stay with it, show stock that gets older, and it grants the same advisory locks as the new one, **until somebody closes it** | The same, for 30 seconds at most |
+
+In no case a wrong number gets into the tables as long as a posting calculates in PostgreSQL or checks the version. What can be wrong without a limit is what
+people read. So every node, a child too, shows from when its data is (`SourceReadAtUtc`), and an application can refuse to serve what is too old.
 
 **It stops,** and says why, in two cases:
 
@@ -105,25 +124,28 @@ each transaction whether it was complete (`pg_visible_in_snapshot`) and how it e
 
 | The transaction | The answer |
 | --- | --- |
-| Of another server or timeline, or with an ID this server has not given yet | An error: not known, look in your table. The failover may have lost it, and another one may have its ID now |
+| Of another server or timeline | An error: not known, look in your table. The failover may have lost it, and another one may have its ID now |
 | Complete in the snapshot and committed | Once the look is published, the position of the master |
 | Complete, and so old that PostgreSQL has forgotten how it ended | The same: whatever it committed is in memory |
 | Rolled back | An error: nothing was saved |
-| Not complete in the snapshot | An error: wait after the commit, not before it |
+| Not complete in the snapshot, or never begun | An error: wait after the commit, not before it |
 
 The node then waits for that position, as a child does today. A snapshot that shows the transaction as complete shows all its marks
-that were not applied before, so nothing depends on finding a mark or on the order of two questions. A wait during a load, or after a
-new connection, is answered by the look that reads the tables.
+that were not applied before, so nothing depends on finding a mark or on the order of two questions. A wait is always answered by a look whose
+snapshot was taken **after** the wait reached the master, also during a load or after a new connection: in an older snapshot a
+transaction that has just committed looks as if it were still running. How a transaction ended is asked only for a complete one, because
+PostgreSQL fails the whole look over an ID it has not given yet.
 
 **What a wait does not tell** is whether a commit succeeded that reported an error. If the server crashed before the commit reached
 its disk, it can give the same ID to another transaction. So a caller waits only after `CommitAsync` returned.
 
 ## What is guaranteed
 
-1. After `WaitForMarkAsync` every read on that node sees the change, or a later state.
+1. After `WaitForMarkAsync` every read on that node sees the change, or a later state. The one exception is a failover that loses the commit:
+   the tables no longer have it, and the copy follows them.
 2. After a commit the change reaches the memory as long as a master runs or starts again, whatever
    became of the process that committed.
-3. What the master publishes is always a state the tables had. Across several reads there is no snapshot, as today.
+3. What the master publishes is always a state the tables had, as long as every change is marked. Across several reads there is no snapshot, as today.
 4. The copy can be behind, on any node. What must not rest on old data is calculated in PostgreSQL, or under an
    [advisory lock](../../guide/advisory-locks.md) with a version check in the `UPDATE`. The version covers every row the
    calculation read, also those it does not change: an old row that is only read fails no check. It is
@@ -169,7 +191,8 @@ balance equalled the sum of its entries. Without the version check 15 of 16 bala
 Server, which also hands out keys and has the current rows read in one snapshot. It corrected steps 3 and 4, the wait and the `NOTIFY`.
 
 **On PostgreSQL 18.7 and 14.25,** with an ordinary role: a table of 5 rows showed 0 to an older snapshot after a change of a column's type, a
-`TRUNCATE`, also of a partition, and a replacement by a new table of the same name. The check of step 3 found each of them. The answers of
+`TRUNCATE`, also of a partition, a replacement by a new table of the same name, a swap by renaming and a swap of partitions. The check of step 3 found each of
+them, did not find a view that was pointed elsewhere, and stayed quiet beside `VACUUM`, `ANALYZE`, a new index and a new column. The answers of
 `pg_visible_in_snapshot` and `pg_xact_status` are as the table above says, for a prepared transaction and inside a savepoint too.
 
 Neither the model nor the prototype covers a second master, a row that is read and not changed, or a change without a mark. All of this checks the design,

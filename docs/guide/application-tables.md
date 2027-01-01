@@ -169,6 +169,9 @@ change to any of its rows raises it, and every posting checks it. Read that vers
 other way round, a change that arrives between the two reads gives you an old row with the new version, and the
 check passes.
 
+**A row that is missing in memory has no version.** With `quantity > 0` in the reader, a place where nothing is left is not in memory. Somebody may have
+received five there a moment ago. Do not take the missing row for zero and write: check the version of the product, or calculate in PostgreSQL.
+
 **The second try calculates in PostgreSQL,** the first of the two ways. It raises the version like every change, and marks
 every row it read. If the memory is wrong because
 somebody forgot a mark, trying again from memory would fail every time.
@@ -220,7 +223,7 @@ Use something else when:
 
 ## Rules to keep
 
-1. **Every change leaves a mark,** also an import, a migration and a correction by hand. A change without a mark stays
+1. **Every change leaves a mark,** also an import, a migration and a correction by hand. A migration that fills, replaces or swaps a table calls `MarkAllAsync` in its last transaction. A change without a mark stays
    invisible until the master reads the table again, for example when it starts. Keep the writes of a table in one place, and the mark with them.
 2. **One transaction, one wait.** When another module calls your code inside its own transaction, your
    code sets the mark and returns. Whoever commits does the waiting: before the commit there is nothing to wait for. Waiting for any one
@@ -241,8 +244,9 @@ Use something else when:
 | `WaitForMarkAsync` says `HistoryMismatch` | PostgreSQL failed over to another server meanwhile, and the change may be lost. Look for the document in your table |
 | `WaitForMarkAsync` says `MarkNotCommitted` | The transaction was rolled back, or it is not committed yet. Wait only after `CommitAsync` has returned |
 | `WaitForMarkAsync` runs out of time | It was saved, and only the memory is late. **Do not repeat the operation.** Whoever gets the lock next may still see the old balance; the version check protects the table |
-| PostgreSQL is out of reach | You cannot save, and reads go on. On the master `GetLocalStatus()` gives the reason `SourceNotRead`, and `SourceReadAtUtc` says from when its data is. When PostgreSQL is back, the master reads your tables again by itself |
-| One of your readers fails, for example because a column was renamed | The same: reads go on with the last state, and `SourceFailure` in the status names the cause |
+| PostgreSQL is out of reach | You cannot save, and reads go on with what was read last. On the master `GetLocalStatus()` gives the reason `SourceNotRead`, and `SourceReadAtUtc` says from when its data is. When PostgreSQL is back, the master reads your tables again by itself |
+| One of your readers fails, for example because a column was renamed | Saving works, and reads go on, but **no change of any table reaches the memory** until the reader works again. `SourceFailure` in the status names the cause. Watch for `SourceNotRead` and raise an alarm |
+| A master that lost PostgreSQL goes on, and you open another one | Close the old one first. Until then its nodes show stock that gets older. `SourceReadAtUtc` on each node says from when its data is |
 | The master is down | The other nodes go on answering reads with what they have, which may be old. Writing in PostgreSQL works, and the marks wait for the master. No lock of Lattice is given, so nothing that calculates from memory starts |
 | The master starts again | It reads your tables first and serves the nodes after that. Each of them then loads the copy again, and for that time [its reads wait or fail](replication.md#when-a-child-loads-again). The linked page has measured times |
 | A committed row does not fit the schema or a unique index you declared for Lattice | The master stops and names the row. Close it at once, since the other nodes go on with what they have. It does not go on with a copy it knows to be wrong. Correct the row in your table, then open the master again |
@@ -255,7 +259,8 @@ Use something else when:
   the copy is not, and nobody knows. A mark is saved with the data or not at all.
 - **Why a mark in your code and not a trigger?** A trigger cannot be forgotten, but it hides a part of your logic in the
   database, and some teams forbid triggers. If you prefer one, it can insert
-  the same row: `INSERT INTO stock_marks.mark (entity, keys) VALUES ('StockBalance', '["relay/A"]')`. The master creates this table when it first opens.
+  the same row: `INSERT INTO stock_marks.mark (entity, keys) VALUES ('StockBalance', '["relay/A"]')`. The master creates this table when it first opens,
+  so open one master before the first program that sets marks: without the table your transaction fails.
 
 How the master follows the marks without losing one is in the
 [design](../design/questions/application-tables.md). A [prototype](../../src/Prototypes/ApplicationTables/README.md) tries to
