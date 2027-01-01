@@ -68,7 +68,8 @@ A field may hold more than one value:
 
 An owned type does not contain itself, and a declaration nests at most 32 deep, counted
 through collections and owned types together. An index may cover a field inside an owned
-value: its part is written as the path of field identities to it, such as `[5, 1]`.
+value: its part is written as the path of field identities to it, such as `[5, 1]`. An index may also
+cover [the members of a collection](#indexes-over-the-members-of-a-collection).
 
 Without a .NET class such an entity is a `LatticeRecord` that holds `LatticeOwnedValue`s and
 collections. A record copies what is set into it. See the
@@ -175,6 +176,42 @@ including unknown bits in Flags. Include a default case when you switch on an op
 Indexes order codes numerically. A bound .NET enum still has to match the schema's declared
 names, values, backing type and Flags setting. `LatticeEnumType.IsOpen` says which rule the
 schema uses.
+
+## Indexes over the members of a collection
+
+An index can find an entity by what is in one of its Lists, Sets or Maps: a product by any of its barcodes. In the path of an
+index part, the field of the collection is followed by the word that declares what you mean:
+
+| The collection | The word | Finds the entity by |
+| --- | --- | --- |
+| List or Set | `"Element"` | Each element |
+| Map | `"Key"` | Each key |
+| Map | `"Value"` | Each value |
+
+```json
+"Fields": [
+  { "Id": 1, "Name": "Id", "Type": "Int64" },
+  { "Id": 2, "Name": "Kind", "Type": "String" },
+  { "Id": 4, "Name": "Barcodes", "Type": "Set", "Element": { "Type": "String" } },
+  { "Id": 6, "Name": "Characteristics", "Type": "List", "Element": { "Type": "Owned", "OwnedType": "Characteristic" } },
+  { "Id": 7, "Name": "Prices", "Type": "Map", "Key": { "Type": "String" }, "Value": { "Type": "Decimal" } }
+],
+"Indexes": [
+  { "Id": 1, "Name": "ByBarcode", "Fields": [[4, "Element"]] },
+  { "Id": 3, "Name": "ByKindAndNumber", "Fields": [2, [6, "Element", 1], [6, "Element", 2]] },
+  { "Id": 4, "Name": "ByText", "Fields": [[6, "Element", 1], [6, "Element", 3]] },
+  { "Id": 5, "Name": "ByPrice", "Fields": [[7, "Key"], [7, "Value"]] }
+]
+```
+
+- After `"Element"` or `"Value"` the path goes on into an owned type: `[6, "Element", 1]` is the field 1 of a
+  characteristic, here what it describes; 2 is its number and 3 its text.
+- Fields of the entity may stand beside those of a member, in any place.
+- All parts that go into a collection have to go into the same one. A path goes into one collection, not into a List inside a List.
+- Such an index cannot be `Unique`.
+- A schema that breaks one of these rules is refused with `InvalidSchema`, which names the index.
+
+[How to search by such an index, and what it costs](reading.md#one-of-several-values-an-entity-has).
 
 ## Unique indexes
 

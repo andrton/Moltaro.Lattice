@@ -503,10 +503,10 @@ memory, so that an application can free memory by deleting
 pressure"). A master keeps a reserve for it in two parts, which only the last try of the
 resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
 
-- *Bytes in the headroom* that no structure takes (`Headroom.DeleteReserveBytes`): the
+- *Bytes in the headroom* that no structure takes (`DeleteDemand.BytesOf`): the
   estimate of one write, 3,712 bytes, and the growth of the queue of what is retired to the
   places a delete uses there, P = 1 + 67 for each secondary index of the entity type that
-  has the most. While the queue grows to cover those reservations, the old
+  has the most. An index over the members of a collection has a part of its own (below). While the queue grows to cover those reservations, the old
   ring and the new are charged together. Above four places the estimate covers a ring
   of 2P − 2 beside one of P − 1, with P and each capacity bounded by `Array.MaxLength`.
   Up to four places it covers one ring of four. 67 is one more than the most
@@ -559,6 +559,31 @@ blocks; a later delete that needs it waits for both in its own resolution. A rin
 queue of what is retired that grew while the reserve was open goes back to the length it had
 before once a drain empties the queue, so the bytes the reserve lent to it are free again
 (`RetiredQueue.ReturnLentGrowth`).
+
+*What an index over members adds.* A delete takes one entry for each different key of the members out of
+such an index, so what it needs follows the data and not the schema alone
+(`Engine/Entities/DeleteDemand.cs`, the one place that counts both parts of the reserve). For each such index
+the master knows the most members M an entity of the type has, equal ones too, and the most levels L its tree can
+have once the prepared writes are published. A delete then takes, beside the part of the schema:
+
+- 2 × M blocks of the node size of the index;
+- M × (L + 1) places in the queue of what is retired;
+- the place of each member in its collection, 4 bytes, and the record that holds them
+  ([ordered index](ordered-index.md#an-index-over-the-members-of-a-collection)).
+
+With nodes of 1 KiB and four levels that is about 2.8 KB for each member. The parts of the indexes of one entity
+type add up, since a delete touches all of them; over the entity types the reserve is the largest, of the bytes
+and of the blocks of each size, since a delete is of one.
+
+An empty database holds the part of the schema alone. A write that leaves an entity with more members, or that
+can take the tree to more levels, raises the reserve as the last step of its preparation, the bytes first and then the
+blocks, and is refused for memory when they do not fit, with the reserve as it was. Nothing after that step
+can refuse the write for memory. The reserve does not fall when the entity goes, and a write that is cancelled or
+that the store fails may leave it raised. A database that opens with data counts both from what it loaded, after the build
+of the indexes and before it is ready, and the open fails for memory when the reserve does not fit.
+
+A raise while a delete still has blocks out adds the new blocks to those held and leaves the rest to come back as
+they do without a raise (`Arena.TryRaiseHeld`).
 
 A child keeps a reserve of its own for the single delete it forwards
 (`Headroom.ChildDeleteReserveBytes`): the estimate of one write and the payload of one

@@ -928,6 +928,12 @@ public sealed class LatticeDatabaseOptions
     /// refused for memory does not raise it.
     /// </para>
     /// <para>
+    /// Opening a database again can need more memory than writing its data did. The open builds the indexes one
+    /// after another and sorts the entries of each beside the data: at least 24 bytes for each entity, or for
+    /// each member in an index over a collection. Raise the limit when a database that has filled it does not
+    /// open.
+    /// </para>
+    /// <para>
     /// A value set smaller than 4 MiB (4,194,304 bytes) is refused by <see cref="Validate"/>.
     /// A standard native segment takes 4 MiB before its managed backing is counted.
     /// A budget of exactly 4 MiB therefore cannot fund a standard segment and its backing.

@@ -278,7 +278,9 @@ later growth doubles capacity when needed. If the peak cannot be reserved, fail 
 commit. Nothing grows inside publication.
 
 A secondary index is kept by copy on write. Its entry is (key, identity of the root
-entry), unique, so the entries of one key form a run ordered by identity. A write copies
+entry), unique, so the entries of one key form a run ordered by identity. An entity has one
+entry in an index over its fields, and in an index over the members of a collection one for each
+different key of them ([ordered index](ordered-index.md#an-index-over-the-members-of-a-collection)). A write copies
 each node it changes into a node reserved for it and publishes the copy by one store of
 its address, with release semantics, into the live parent or into the root of the tree;
 a reader loads every address with acquire semantics, takes no lock, checks no version and
@@ -2337,8 +2339,10 @@ renames preserve IDs, deletion does not recycle IDs. In the descriptor the top a
 `EntityTypes`, an index carries its own `Id`, and an index has no kind: one secondary
 structure serves equality and ranges. A part of an index key is a field of the entity type
 or, by the owner's decision of 14 November 2026, a path from such a field through owned
-values to a field inside them; a path never goes through a collection, and an absent
-owned value on it makes that component null. Persist a monotonically increasing
+values to a field inside them. An absent owned value on it makes that component null. By the
+decision of 1 January 2027 ([index access](../decisions/index-access.md#selected-explicit-declared-index-access))
+a path may go through one List, Set or Map, by the word `"Element"`, `"Key"` or `"Value"`, and the
+entity is then found by each member; without a member it is not in the index. Persist a monotonically increasing
 catalog version plus deterministic layout fingerprints. The builder and JSON reader
 use the same compiler, including persisted Unique index flags in schema fingerprints.
 Bind .NET classes/generated views once per schema version;

@@ -261,8 +261,8 @@ at once, or one root of its load. A
 publication at the sequence s has three steps:
 
 1. **The stores before the position.** First the new entries of the secondary indexes of
-   every change, of an insert and of a replace that moves a key, each by the one store of
-   its tree ([ordered index](ordered-index.md#the-entries-of-one-write)); a search that
+   every change, of an insert and of a replace that moves a key, in an index over the members of a
+   collection one for each key that came, each by the one store of its tree ([ordered index](ordered-index.md#the-entries-of-one-write)); a search that
    finds one checks it against its root. Then, change by change, the stores of each entity
    with the stamp s: an insert installs its root, then its root entry, with the stamp s and
    the state Live stored last, then its entry of the primary index, which publishes both to
@@ -588,6 +588,12 @@ reserve for one delete needs no journal bytes. Encoding a group therefore refuse
 memory; only an exhausted counter or that defect withdraws a write there. The sequence and the
 stored IDs of inserts are still assigned then.
 
+In a database with an index over the members of a collection one step follows that one, on a MemoryOnly
+master too: the reserve for one delete rises to what a delete of the entities the write leaves can need
+(`WriteCoordinator.TryRaiseDeleteReserve`; [the memory budget](storage-and-maintenance.md#the-memory-budget), "The
+reserve for one delete"). A refusal gives everything the preparation took back, the journal charge included, and is a
+refusal for memory as well. A delete raises nothing, so the try with the reserve open never comes here.
+
 Each coordinator owns one `MemoryRefusal`. The write lock protects the
 active write and the FIFO of deferred writes. This object also runs the
 reader wait on the thread pool. `PendingWrite.Execute` handles withdrawal.
@@ -634,7 +640,7 @@ notification that captures the hold and runs after the caller unlocks.
    writes prepared, none: what an index took for it went back to the arena with its
    withdrawal, not into its reserve, and what it took from the held blocks went back to
    them. For a single delete only what the reserve does not count can bring this about: its
-   bytes bound what a single delete of the schema can charge beside its nodes, and its
+   bytes bound what a single delete of an entity stored can charge beside its nodes, and its
    blocks the nodes a delete can take, since every class that has a node holds all its
    blocks. Either way the resolution ends, and the deferred writes start at once, in their
    order.

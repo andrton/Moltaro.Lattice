@@ -130,6 +130,7 @@ When a page filters by more than one value, the filter decides what to use:
 | One field, any of several values | A [set of values](#any-of-several-values): `IndexKey.In` |
 | Two fields, each with its own index | `Find` on the index whose order you need, and a [condition](#several-conditions-at-once) on the other |
 | Two fields that each match many entities but together few | One index over both fields |
+| One of several values an entity has, such as its barcodes | An index [over the members of a collection](#one-of-several-values-an-entity-has) |
 
 ### One entity by a unique value
 
@@ -261,6 +262,85 @@ many matches the key of `Find` has:
   you got it in. An order whose region, date or status changes while the search runs may be missing.
 
 See the [sample of several conditions](../../src/Moltaro.Lattice.Samples/Indexes/SeveralConditionsSample.cs).
+
+### One of several values an entity has
+
+Someone scans a barcode. A product has several of them, one on the box and one on each piece, and keeps them
+in a Set. An index over the members of that Set finds the product by any of them. In the
+[schema](schema.md#indexes-over-the-members-of-a-collection) the word `"Element"` leads into the collection:
+
+```json
+"Indexes": [
+  { "Id": 1, "Name": "ByBarcode", "Fields": [[4, "Element"]] }
+]
+```
+
+```csharp
+var products = database.Set("Product");
+var scanned = products.Index("ByBarcode").Find(IndexKey.Equal("4006381333931")).FirstOrDefault();
+```
+
+- While a batch moves a barcode from one product to another, the search can miss both. Search once more before
+  you answer "no such product".
+- The database does not stop two products from having the same barcode: such an index cannot be unique. If a
+  barcode must belong to one product, also write an entity `Barcode`, whose key is the code, in the same batch as
+  the product. The second product with that code is then refused.
+
+**A characteristic and its value.** A screw has a diameter and a length, a mug has a volume. Keep such
+characteristics in a List of an owned type `Characteristic`: `Feature` says what is described, and `Number` or `Text` has
+the value. The index `ByKindAndNumber` has the kind of the product, then the feature and the number of a
+characteristic ([how it is declared](schema.md#indexes-over-the-members-of-a-collection)). `ByText` has the feature and the text. One key
+then finds the screws with a diameter of 4 mm:
+
+```csharp
+// The application's own numbers for what a characteristic describes.
+const int material = 1;
+const int diameter = 2;
+
+var steel = products.Index("ByText").Condition(IndexKey.Equal(material, "steel"));
+var screws = products.Index("ByKindAndNumber").Find(IndexKey.Equal("screw", diameter, 4), steel);
+```
+
+The feature and the number of a key have to be in the same characteristic. So a screw with a diameter of 6 mm and a
+length of 4 mm is not found. The material is another characteristic, so it is a [condition](#several-conditions-at-once)
+of its own.
+
+**Two typed words.** Someone types "hex steel" into a search box. Keep the words a product should be found by in
+a Set, without case. Search one of the words, and make each further one a condition on the same index:
+
+```csharp
+var byWord = products.Index("ByWord");
+var alsoSteel = byWord.Condition(IndexKey.Equal("steel"));
+var page = byWord.Find(IndexKey.Equal("hex"), new LatticeFindOptions { Limit = 20 }, alsoSteel);
+```
+
+This finds whole words. A search for the words that begin with what was typed is planned and not built yet.
+
+What to know about every such index:
+
+- A product comes once, however many of its members match, at the first match in the direction of the search.
+  So `Reverse` need not give the exact opposite order here.
+- A product without any member is not in the index. Even `IndexKey.All` leaves it out. To find the products without
+  a barcode, keep a field that says so.
+- Equal members count once.
+- A key takes [several values](#any-of-several-values) or a range as on any index. It has one range: for a price
+  below 10 and a stock above 5 of the same supplier, search by one and check the other on the copies.
+
+**What it costs.** The index has an entry for each member of each product. 50,000 products with 20 words
+make a million entries, as many as a million products would in an index over one of their fields. A write changes only the entries of
+members that came or went, but a new value in a field that stands beside them, such as `Kind` above, changes every entry of the
+product. A search looks through the members of each product it meets until one matches.
+
+Choose it when people look for an entity by things it has several of. If one entity would have many thousands of
+them and they change often, consider making them entities of their own, with an index over the field that names the owner.
+
+**If a write is refused for memory.** A batch takes memory for the entries of all its products at once. When an import is
+refused with `WriteRejected` and `Memory`, submit it in smaller batches. The database also keeps enough memory
+aside to delete the product with the most members, about 3 KB for each of them in each such index. So a write that gives
+one product very many members can be refused while smaller ones still fit
+([memory](hosting.md#memory)).
+
+See the [catalog sample](../../src/Moltaro.Lattice.Samples/Indexes/CatalogSample.cs).
 
 ## Reading your own writes
 

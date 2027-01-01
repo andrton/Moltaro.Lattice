@@ -96,14 +96,27 @@ several indexes ([how they work](../design/ordered-index.md#conditions-on-severa
   says "absent" only when at some moment during it no entity had the value.
 - A key may give a value to every field of its index, however many the index has.
 
-**Members of a collection, the beginning of a text and a count, approved by the owner on 1 January 2027.** Not built yet.
-The contract is written out in [S43](../work/epic-1/sprints/s43.md#the-contract).
+**Members of a collection, the beginning of a text and a count, approved by the owner on 1 January 2027.**
+The contract is written out in [S43](../work/epic-1/sprints/s43.md#the-contract). The first two points are built
+([how they work](../design/ordered-index.md#an-index-over-the-members-of-a-collection)), the last two not yet.
 
 - The path of an index part may go through one List, Set or Map. The entity is then found by each of its members, and
   comes once. The fields of one key are compared within one member.
 - An entity without a member is not in such an index. Such an index cannot be unique.
 - A key may ask for the texts that begin with a given one, on any index. It is asked for by name, `StartsWith`, and is no pattern.
 - The entities that match a key and its conditions can be counted without a copy.
+
+**Cost of a search** over the members of a collection. The search looks through the members of a candidate until one
+matches, for its own key and for every condition.
+
+- An entity that was returned, or passed over by Offset, costs one lookup of its key at each further match, and its
+  members are not looked at again. So an entity whose thousand members all match costs a thousand lookups and not a
+  thousand times a thousand members.
+- An entity that a condition rejected is not remembered, since a write may make it match before the search ends. Its
+  members are looked at again at each further match.
+- A condition prepares its key once for an entity, however many members the entity has.
+
+The index with the fewest matches therefore still comes first. Of two alike, search the one over the longer collection.
 
 An index on (Section, Name) supports Section equality plus a Name range. It does not
 give an efficient Name-only lookup: declare another index or explicitly enumerate

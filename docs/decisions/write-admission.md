@@ -237,7 +237,8 @@ the master cannot hold and ends `Unavailable` at its deadline, not executed. A d
 on the master itself is not bounded by this.
 
 **The reserve follows the data too, approved by the owner on 1 January 2027** with the contract of
-[S43](../work/epic-1/sprints/s43.md#what-it-amends); not built yet. The guarantee stays as it is. An index over the members of a
+[S43](../work/epic-1/sprints/s43.md#what-it-amends); built ([how](../design/storage-and-maintenance.md#the-memory-budget), "The reserve for one
+delete"). The guarantee stays as it is. An index over the members of a
 collection has an entry for each different member, so a delete can need more than the schema tells. The reserve then also covers
 the most members one entity has in such an index. A write that raises that number, or adds a level to the tree, takes the larger reserve,
 and may itself be refused for memory. The reserve does not fall until the database is opened again.

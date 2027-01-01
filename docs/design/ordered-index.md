@@ -37,11 +37,12 @@ run of five seconds a case; the engine measures the structure again.
 ## Entries and their order
 
 An entry is the key of an entity in this index and the identity of its root entry, the
-8-byte root handle. A state of an entity contributes one entry to each index, so an
-entry is unique by (key, identity), and the entries of one key form a run ordered by
-identity. A search finds the first entry of a key and walks its run; a range walks from
-one key to another in the same order. An index on the members of a collection,
-where a state would contribute a set of entries, is not built.
+8-byte root handle. A state of an entity contributes one entry to each index over its
+fields, so an entry is unique by (key, identity), and the entries of one key form a run
+ordered by identity. A search finds the first entry of a key and walks its run; a range
+walks from one key to another in the same order. To an index over the members of a
+collection a state contributes one entry for each different key of its members
+([below](#an-index-over-the-members-of-a-collection)), and an entry is unique all the same.
 
 Entries are ordered part by part in the order of the index, each part by the comparison
 of its field, and then by identity. Keys are compared by their values, never by bytes in
@@ -1165,6 +1166,72 @@ The search looks at every match of its own key, so its cost follows the index it
 conditions that each match many entities and together match few stay slow whichever is walked. One
 index over the fields of both is the answer there.
 
+## An index over the members of a collection
+
+A part of an index may go through one List, Set or Map, by the word `"Element"`, `"Key"` or
+`"Value"` after the field of the collection ([index
+access](../decisions/index-access.md#selected-explicit-declared-index-access)). The tree, its
+nodes and the form of an entry are those of any index: the key by its values and the identity of the
+root entry, a hint that is checked against the root. What differs is how many entries a state gives,
+what a write does to them and what a search looks at.
+
+A *member* is one element, or one key with its value, named by its place in the collection of one
+root, an Int32. A root never changes once it is prepared, so a place names the same member until the
+root is freed, also when compaction moves its blocks. The parts of a key that go through the collection are
+read from the record of one member (`Storage/Roots/MemberReader.cs`), the others from the root. A
+text of a member above 64 bytes lies in the text table, as the text of an indexed field does, so
+the entry and the member share it.
+
+1. **The entries of a state.** One for each different key, and none for an entity whose collection is
+   absent or empty. Members equal by the order of the index are one key, twice in a List, in another
+   case or as 1.0 and 1.00; the entry has the spelling of the first of them.
+2. **What a write changes** (`Engine/Entities/ChangePublisher.Members.cs`,
+   `Engine/Indexes/SecondaryIndex.Members.cs`). When both roots have the same collection, by its
+   descriptor and, for one that lies inline, by its bytes, and equal fields of the entity in the key,
+   nothing changes, which is known from one member. Otherwise the members are compared place by place,
+   which ends at the first difference, and if there is one the places of each state are sorted by
+   key. A key in one of the two lists alone came or went; a key in both is no change, so the tree is
+   never asked for an entry it holds already. Another order of a List or another spelling of an equal
+   key therefore changes no entry, and no entry is rewritten. Another value in a field of the entity
+   that stands in the key moves every entry of the entity.
+3. **The memory of a write.** What came and what went is kept with the prepared change as places, 4
+   bytes for each member, charged to the budget. The entries are written at the publication, each
+   once, from the root they belong to. The arrays go back when the change is published, withdrawn or
+   refused.
+4. **A search** meets an entity at each of its matching entries, and returns it at the first. So it
+   remembers from the first entity it returns or passes over by Offset, since the next entry may be one
+   of the same entity; a key that gives every field meets an entity once at most and remembers as any
+   search does. The step asks first whether an entity was returned, before it looks at the members; then
+   whether a member of the current root has the key of the very entry it stands at, and not merely one
+   the search looks for, so that the entity comes at the place of a key it has; then the conditions. It
+   is compiled apart for such an index (`Engine/Entities/MemberCopy.cs`), chosen by one test when a step
+   begins, so the step over an index over fields is what it was.
+5. **The reverse is no mirror.** The first matching entry of an entity from one end is not the last from the
+   other, so the two directions may return the same entities in orders that do not mirror each other.
+6. **A condition** accepts an entity when one of its members gives an entry between the two ends of its key. The
+   ends are written once for an entity, then each member is compared until one fits. Of a set of values each
+   member finds its own by halving.
+7. **The place of an index in its entity type.** The indexes over fields stand first, in the order of
+   their declaration, and those over members after them (`EntityTable.PlainIndexes`,
+   `EntityTable.MemberIndexes`). The masks of a write count the former alone ("The entries of one
+   write"); a change of an index over members sets the last bit, so the steps of a write that ask the mask go on to it, and
+   the indexes over fields past the 63rd find again that nothing changed.
+
+**The most entries.** An entity can give such an index any number of entries, so the number of entities does
+not bound them. The index counts the entries it holds and those reserved for writes, and refuses a write
+that would take them above the length of the longest array of .NET, 2,147,483,591
+(`SecondaryIndex.TryReserveEntries`): what was written could not be sorted in one array when the database is
+opened again. The write is refused as one without memory is, with `WriteRejected` and `Memory`. The
+smallest entry takes 16 bytes, so an index comes there at some 32 GiB of its own.
+
+**The reserve for one delete** grows with the most members one entity has:
+[storage and maintenance](storage-and-maintenance.md#the-memory-budget), "The reserve for one delete".
+
+**A build** writes an entry for every member, sorts them and leaves out the repeated ones of an entity
+("The build after a load"). It needs the sorted entries of one index beside the data, at least 16 + 8 bytes
+for each member, 24 MB for 50,000 products of 20 words. So a database written within a limit may need a
+higher one to open.
+
 ## The keys a read has returned
 
 An enumeration, and a search that more than one entity can match, returns no entity twice. It
@@ -1275,7 +1342,7 @@ master that wrote it.
 
 A refusal, by the budget for the sorted entries or by the arena for a node, frees what the
 build took and fails the open as a refusal of a load does. The scratch holds one index at
-a time: its entries and 12 bytes for the place of each.
+a time: its entries and 8 bytes for the place of each.
 
 For 100,000 users of the reference fixture with its three indexes, compared with the
 engine that kept the indexes root by root: a child's load (`child-load`) and a master's

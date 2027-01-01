@@ -639,7 +639,9 @@ enumeration workspace and the master's delivery history for children are outside
 
 A write that cannot fit fails with `WriteRejected` and `Limit` set to `Memory`. A master keeps
 a small reserve for a single delete of one entity, so that you can free memory by deleting; a
-batch never takes it. A child keeps one too, for a single delete it forwards to its master,
+batch never takes it. With an [index over the members of a
+collection](reading.md#one-of-several-values-an-entity-has) this reserve grows with the most members
+one entity has, and becomes smaller only when you open the database again. A child keeps one too, for a single delete it forwards to its master,
 unless the key is about 64 KB or longer: such a delete is refused for memory on a full child.
 When every root slot is in use or worn out and no new one can be addressed, `Limit` is
 `RootSlots`.
@@ -678,6 +680,10 @@ After a network fault the memory in use can stay higher. A write or a save that 
 database driver keeps what it was sending, even after the close, until the driver lets go: after about
 16 minutes on Linux if the network is silent, in other cases perhaps only when the process ends. If you
 need that memory sooner, restart the process.
+
+Opening a database can need more memory than writing its data did. An open builds the indexes again, one after
+another, and sorts the entries of one of them beside the data: at least 24 bytes for each entity, or for each
+member in an index over a collection. If a database that has filled its limit does not open, raise `MemoryLimit`.
 
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).
 
