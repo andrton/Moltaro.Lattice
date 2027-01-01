@@ -10,8 +10,8 @@ internal static class ProviderCall
     // Makes the call on a thread of the pool, which the provider may block, and waits until it returns. Once end fires, so does
     // the token of the call, and the caller waits for the rest and no longer: the call given up ends as cancelled, its failure
     // reaches nobody, and late gets a result that still comes. When end has fired before, the call is made with a token that
-    // has fired.
-    public static async Task<T> MakeAsync<T>(Func<CancellationToken, Task<T>> call, CancellationToken end, TimeSpan rest, TimeProvider time,
+    // has fired. It is made with the source of its token, for one that fails beside what the provider still does for it.
+    public static async Task<T> MakeAsync<T>(Func<CancellationTokenSource, Task<T>> call, CancellationToken end, TimeSpan rest, TimeProvider time,
         Func<T, Task>? late = null)
     {
         // Never disposed: it has no timer and no link, and the provider may use the token of a call given up at any time.
@@ -22,7 +22,7 @@ internal static class ProviderCall
             token.Cancel();
         }
 
-        var making = InstanceWorker.Start(() => call(token.Token));
+        var making = InstanceWorker.Start(() => call(token));
         await ((Task)making).WaitAsync(end).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         if (!making.IsCompleted)
         {

@@ -6,8 +6,8 @@ namespace Moltaro.Lattice.Engine.Persistence;
 // The saved base read on a task of its own into two runs (BaseRun) that alternate with the placer
 // (docs/design/checkpoint-and-load.md, "Fast loading", 1). A run belongs to one side at a time: the reader
 // fills it and hands it over full, the placer hands it back empty (Placed); the two channels carry that
-// hand-over, and nothing else is shared. Disposal stops the reader and waits for it before it releases the
-// runs, so that no row is read into a run released.
+// hand-over, and nothing else is shared. Disposal stops a reader that has not ended and waits for it before it
+// releases the runs, so that no row is read into a run released.
 internal sealed class BaseRuns : IAsyncDisposable
 {
     private readonly BaseRun _first;
@@ -18,13 +18,16 @@ internal sealed class BaseRuns : IAsyncDisposable
 
     private readonly Channel<BaseRun> _full = Channel.CreateUnbounded<BaseRun>(new() { SingleReader = true, SingleWriter = true });
 
-    private readonly CancellationTokenSource _stop;
+    private readonly CancellationTokenSource _call;
 
     private readonly Task _reading;
 
-    // Starts to read the base of the session; BudgetRefusedException when the budget cannot hold the runs.
-    public BaseRuns(ILatticePersistenceSession session, MemoryBudget budget, CancellationToken cancellationToken)
+    // Starts to read the base of the session; BudgetRefusedException when the budget cannot hold the runs. The provider gets
+    // the token of the call of the recovery itself: one linked to it would fire only after it, and the session could be closed
+    // between the two (Writes.Calls.CallToken).
+    public BaseRuns(ILatticePersistenceSession session, MemoryBudget budget, CancellationTokenSource call)
     {
+        _call = call;
         _first = new BaseRun(budget);
         try
         {
@@ -38,8 +41,7 @@ internal sealed class BaseRuns : IAsyncDisposable
 
         _empty.Writer.TryWrite(_first);
         _empty.Writer.TryWrite(_second);
-        _stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _reading = Task.Run(() => ReadAsync(session, _stop.Token), CancellationToken.None);
+        _reading = Task.Run(() => ReadAsync(session, call.Token), CancellationToken.None);
     }
 
     // The next run read, or null once the reader completed the channel of full runs; what the reading threw,
@@ -64,10 +66,15 @@ internal sealed class BaseRuns : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        // What a callback of the provider throws at the token reaches nobody, and the reader is waited for all the same.
-        await _stop.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        // The placer left before the reader had ended, so the recovery has failed. After a base read whole the journal is read
+        // with the same token.
+        if (!_reading.IsCompleted)
+        {
+            // What a callback of the provider throws at the token reaches nobody, and the reader is waited for all the same.
+            await _call.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+
         await _reading.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        _stop.Dispose();
         _first.Dispose();
         _second.Dispose();
     }

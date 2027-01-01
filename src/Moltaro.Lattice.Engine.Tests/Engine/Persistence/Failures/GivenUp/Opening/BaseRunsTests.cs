@@ -14,7 +14,7 @@ public sealed class BaseRunsTests
         await using var open = await StalledOpen.OfAStoreAsync();
         var row = open.Hold(OpenStepEnum.FirstRow);
         var budget = new MemoryBudget();
-        var runs = new BaseRuns(open.Provider, budget, CancellationToken.None);
+        var runs = new BaseRuns(open.Provider, budget, new CancellationTokenSource());
         var token = await row.BegunAsync();
         var thrown = false;
         await using var callback = token.Register(() =>
@@ -40,7 +40,7 @@ public sealed class BaseRunsTests
         await using var open = await StalledOpen.OfAStoreAsync();
         var row = open.Hold(OpenStepEnum.FirstRow);
         var call = new CancellationTokenSource();
-        var runs = new BaseRuns(open.Provider, new MemoryBudget(), call.Token);
+        var runs = new BaseRuns(open.Provider, new MemoryBudget(), call);
         var token = await row.BegunAsync();
 
         // The callback registered last runs first, so it holds the thread before every other one.
