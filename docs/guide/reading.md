@@ -114,7 +114,8 @@ Console.WriteLine($"{page.Items.Count} settings, more follow: {page.HasMore}");
 - `IndexKey.Equal` matches one to four leading fields in index order, and each `ThenEqual` after
   it one field more, as many as the index has. A key of fewer fields matches a prefix. Add
   `Range` on the next field, or use `IndexKey.All.Range` for a range on the first field.
-- Results follow index order, with missing values last, or its exact reverse. Each matching
+- Results follow index order, with missing values last, or its exact reverse (not exact
+  [over the members of a collection](#one-of-several-values-an-entity-has)). Each matching
   entity comes at most once, even across deletion and re-creation.
 - An unpaged search includes every entity that matches and keeps its indexed values
   throughout the search. The result is not a snapshot.
@@ -267,7 +268,8 @@ See the [sample of several conditions](../../src/Moltaro.Lattice.Samples/Indexes
 
 Someone scans a barcode. A product has several of them, one on the box and one on each piece, and keeps them
 in a Set. An index over the members of that Set finds the product by any of them. In the
-[schema](schema.md#indexes-over-the-members-of-a-collection) the word `"Element"` leads into the collection:
+[schema](schema.md#indexes-over-the-members-of-a-collection) the word `"Element"` leads into the collection, here the
+field 4, `Barcodes`:
 
 ```json
 "Indexes": [
@@ -283,14 +285,17 @@ var scanned = products.Index("ByBarcode").Find(IndexKey.Equal("4006381333931")).
 - While a batch moves a barcode from one product to another, the search can miss both. Search once more before
   you answer "no such product".
 - The database does not stop two products from having the same barcode: such an index cannot be unique. If a
-  barcode must belong to one product, also write an entity `Barcode`, whose key is the code, in the same batch as
-  the product. The second product with that code is then refused.
+  barcode must belong to one product, also keep an entity `Barcode`, whose key is the code. Insert it in the batch that
+  gives the product the code, and delete it in the batch that takes the code away or deletes the product. A second
+  product with that code is then refused with `DuplicateKey`; an upsert would take the code over instead. To move a
+  code to another product in one batch, leave its `Barcode`, or replace it if it names the product: a batch takes one
+  operation per entity.
 
 **A characteristic and its value.** A screw has a diameter and a length, a mug has a volume. Keep such
 characteristics in a List of an owned type `Characteristic`: `Feature` says what is described, and `Number` or `Text` has
 the value. The index `ByKindAndNumber` has the kind of the product, then the feature and the number of a
-characteristic ([how it is declared](schema.md#indexes-over-the-members-of-a-collection)). `ByText` has the feature and the text. One key
-then finds the screws with a diameter of 4 mm:
+characteristic. `ByText` has the feature and the text. The [schema guide](schema.md#indexes-over-the-members-of-a-collection)
+declares both. One key then finds the screws with a diameter of 4 mm:
 
 ```csharp
 // The application's own numbers for what a characteristic describes.
@@ -305,8 +310,17 @@ The feature and the number of a key have to be in the same characteristic. So a 
 length of 4 mm is not found. The material is another characteristic, so it is a [condition](#several-conditions-at-once)
 of its own.
 
+**A price in one currency.** The key and the value of a Map entry are one member, so one key can have both. This finds
+the products that cost 10 to 20 euro, the cheapest first:
+
+```csharp
+var tenToTwenty = IndexKey.Equal("EUR").Range(IndexBound.Inclusive(10), IndexBound.Inclusive(20));
+var affordable = products.Index("ByPrice").Find(tenToTwenty);
+```
+
 **Two typed words.** Someone types "hex steel" into a search box. Keep the words a product should be found by in
-a Set, without case. Search one of the words, and make each further one a condition on the same index:
+a Set that ignores case. The database does not split text: fill the Set yourself, and again when the name changes.
+Search one of the words, and make each further one a condition on the same index:
 
 ```csharp
 var byWord = products.Index("ByWord");
@@ -314,7 +328,12 @@ var alsoSteel = byWord.Condition(IndexKey.Equal("steel"));
 var page = byWord.Find(IndexKey.Equal("hex"), new LatticeFindOptions { Limit = 20 }, alsoSteel);
 ```
 
-This finds whole words. A search for the words that begin with what was typed is planned and not built yet.
+- Which products match does not depend on the word you search, but the time does: take the one you expect in the
+  fewest products. One index over both words is not possible, since a key is compared with one member.
+- The products come in no particular order. To have them by name, search an index over the name with `IndexKey.All`
+  and make every word a condition. The search then looks at the products in the order of their names until the page is full.
+- This finds whole words. A search for the words that begin with what was typed, and a count of the matches, are planned
+  and not built yet. `HasMore` says whether more follow.
 
 What to know about every such index:
 
@@ -323,13 +342,15 @@ What to know about every such index:
 - A product without any member is not in the index. Even `IndexKey.All` leaves it out. To find the products without
   a barcode, keep a field that says so.
 - Equal members count once.
-- A key takes [several values](#any-of-several-values) or a range as on any index. It has one range: for a price
-  below 10 and a stock above 5 of the same supplier, search by one and check the other on the copies.
+- A key takes [several values](#any-of-several-values) or a range as on any index. It has one range. For a price
+  below 10 and a stock above 5 of the same supplier, search by the price and check the stock on the copies, without a
+  `Limit`, which would count those you drop. Do not make the stock a condition: another supplier of the product could
+  meet it.
 
 **What it costs.** The index has an entry for each member of each product. 50,000 products with 20 words
-make a million entries, as many as a million products would in an index over one of their fields. A write changes only the entries of
-members that came or went, but a new value in a field that stands beside them, such as `Kind` above, changes every entry of the
-product. A search looks through the members of each product it meets until one matches.
+make a million entries. A write changes only the entries of members that came or went, but a new value in a field that
+stands beside them, such as `Kind` above, changes every entry of the product in that index. A search looks through the
+members of each product it meets until one matches.
 
 Choose it when people look for an entity by things it has several of. If one entity would have many thousands of
 them and they change often, consider making them entities of their own, with an index over the field that names the owner.
@@ -337,8 +358,9 @@ them and they change often, consider making them entities of their own, with an 
 **If a write is refused for memory.** A batch takes memory for the entries of all its products at once. When an import is
 refused with `WriteRejected` and `Memory`, submit it in smaller batches. The database also keeps enough memory
 aside to delete the product with the most members, about 3 KB for each of them in each such index. So a write that gives
-one product very many members can be refused while smaller ones still fit
-([memory](hosting.md#memory)).
+one product very many members can be refused while smaller ones still fit. If a batch of one product is refused, raise
+`MemoryLimit`. Deleting the product with the most members does not make what is kept aside smaller: only the next open
+does ([memory](hosting.md#memory)).
 
 See the [catalog sample](../../src/Moltaro.Lattice.Samples/Indexes/CatalogSample.cs).
 

@@ -42,7 +42,7 @@ When an open fails, the message of the exception says which of these causes it w
 
 | Error on open | Cause | What to do |
 | --- | --- | --- |
-| `InvalidSchema` | The supplied Lattice schema differs from the stored one. | Supply the saved definition, or none. |
+| `InvalidSchema` | The supplied Lattice schema differs from the stored one. | Supply the saved definition, or none. A store [keeps its schema](schema.md#changing-the-schema-of-a-durable-store). |
 | `InvalidConfiguration` | An option breaks its rule, such as a missing `DatabaseName`. | Correct the option. |
 | `InvalidConfiguration` | The store does not exist and no Lattice schema was supplied. | Supply the schema to create the store, or correct the schema name of the provider. |
 | `InvalidConfiguration` | The store was created under another `DatabaseName`. | Correct the schema name of the provider or `DatabaseName`, as above. |
@@ -50,6 +50,7 @@ When an open fails, the message of the exception says which of these causes it w
 | `InvalidConfiguration` | The connection string, or the `PGOPTIONS` environment variable, sets a server setting the provider fixes. | Remove the setting there ([connection settings](#connection-settings)). |
 | `Unavailable` | Another master holds the store. | If that is the replacement you started, leave it running. Otherwise stop it first. If it is gone already, because its machine was lost for example, try again as [described below](#when-an-open-says-that-another-master-owns-the-store). |
 | `Unavailable` | The open did not finish within `OpenTimeout`; the message names that time. PostgreSQL stopped answering, or the database needs longer. | Check that PostgreSQL answers, then open again. If the open runs out of time again, raise `OpenTimeout`. |
+| `Unavailable` | The database does not fit into `MemoryLimit`; the message speaks of the available memory. | Raise `MemoryLimit` ([memory](#memory)). |
 | `Unavailable` | PostgreSQL did not confirm a commit: a synchronous standby may be away. The inner exception can be the one that says so. | See [when the standby is away](#when-the-standby-is-away). |
 | `Unavailable` | The server is a standby that is not promoted. | Name every server in the connection string and ask for the primary, as described [below](#promoting-the-standby). Only if the primary is lost, promote the standby, in the order given there. |
 | `Unavailable` | The server could not be reached or refused the connection. | Read the driver's reason in `InnerException`, and check the connection string. |
@@ -683,7 +684,9 @@ need that memory sooner, restart the process.
 
 Opening a database can need more memory than writing its data did. An open builds the indexes again, one after
 another, and sorts the entries of one of them beside the data: at least 24 bytes for each entity, or for each
-member in an index over a collection. If a database that has filled its limit does not open, raise `MemoryLimit`.
+member in an index over a collection. If the memory does not suffice, the open fails with `Unavailable`. The message of
+a master says that it cannot open the catalog within its available memory, that of a child names what it cannot hold.
+Raise `MemoryLimit` and open again.
 
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).
 
