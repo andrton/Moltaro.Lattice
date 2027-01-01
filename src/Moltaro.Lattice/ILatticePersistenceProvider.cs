@@ -55,13 +55,22 @@ public interface ILatticePersistenceProvider
     /// question, and the open can be repeated.
     /// </para>
     /// <para>
-    /// Release acquired resources before reporting failure or cancellation. A lost
+    /// Release acquired resources before reporting failure or cancellation, so that the store is
+    /// free for the next open. Once <paramref name="cancellationToken"/> has fired, return without
+    /// waiting for the end of the connection: let it go on behind the call, and execute nothing more
+    /// for this open there. The same holds for the negotiation of a connection: when it ends after
+    /// cancellation, discard the connection, issue no store commands and acquire no leadership. A lost
     /// reply to initialization may leave a complete store for a later open.
-    /// Only initial connection negotiation may outlive cancellation, up to a finite
-    /// driver timeout. In that case issue no store commands, acquire no leadership,
-    /// execute no work and discard the connection as soon as negotiation ends.
     /// Let whatever <paramref name="checkCatalog"/> throws, of whatever type, reach the caller
     /// unchanged.
+    /// </para>
+    /// <para>
+    /// The engine gives an open up that has not returned one
+    /// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> after its token fired. The
+    /// instance is then closed while this call may still run, and another open of the store can begin
+    /// beside it. So <paramref name="checkCatalog"/> throws <see cref="OperationCanceledException"/>
+    /// once the token has fired, which ends the open as any refusal does, and a session that is
+    /// returned after the open was given up is closed at once, with a token that has fired.
     /// </para>
     /// </remarks>
     /// <exception cref="LatticeException">

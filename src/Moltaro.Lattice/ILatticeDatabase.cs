@@ -227,11 +227,10 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <see cref="LatticeErrorEnum.Unavailable"/> as other operations in flight do: the caller has
     /// no instance yet that could be unavailable, and closing it withdraws the request to open.
     /// An open called on a closed instance is <see cref="ObjectDisposedException"/>. An open that
-    /// fails, times out or is cancelled releases the instance's resources. Only the
-    /// provider's initial connection negotiation may continue after cancellation or
-    /// expiry, up to the driver's finite timeout. It executes no work, sends no store
-    /// commands and acquires no leadership. The provider discards the connection as
-    /// soon as negotiation ends.
+    /// fails, times out or is cancelled releases the instance's resources. Only the end of the
+    /// provider's connection may come after cancellation or expiry. The connection executes no
+    /// work for the instance any more. Until the store has noticed its end, an open that follows
+    /// can report <see cref="LatticeErrorEnum.Unavailable"/>: try it again.
     /// </para>
     /// </remarks>
     /// <param name="cancellationToken">
@@ -494,8 +493,10 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// <para>
     /// A close or dispose shares the instance's close. Successful completion means the
     /// native memory has been released. A Durable master releases leadership once with
-    /// a fresh <see cref="LatticeDatabaseOptions.OpenTimeout"/> budget. Ending that call can take the
-    /// provider longer; its documentation says how long. A caller's cancellation token ends only that
+    /// a fresh <see cref="LatticeDatabaseOptions.OpenTimeout"/> budget. If the store does not answer, the
+    /// close leaves the save out and ends within that budget and twice
+    /// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/>, counted from the call or from the
+    /// moment the store fell silent if that was later. A caller's cancellation token ends only that
     /// caller's wait, with <see cref="OperationCanceledException"/>, and the close goes on. The
     /// synchronous <see cref="IDisposable.Dispose"/> blocks its thread until the close has completed.
     /// </para>

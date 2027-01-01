@@ -32,6 +32,12 @@ namespace Moltaro.Lattice;
 /// behind them. So a lookup sends a copy of the IDs it was given, and a move a copy of the state.
 /// </para>
 /// <para>
+/// An open gives up its reads of the base and of the journal and its first commit in the same way, and
+/// closes the session beside them. The close itself is given up at most one
+/// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/> after its token fired. Nothing is
+/// called after it.
+/// </para>
+/// <para>
 /// The exception is a commit that was given up and then ends with
 /// <see cref="LatticeErrorEnum.Unavailable"/>, the definite rejection described below: nothing of that
 /// transaction took effect, and nothing of it can. While the outcome of the group is still open, the

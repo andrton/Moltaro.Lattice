@@ -57,19 +57,18 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     /// <see cref="LatticeDatabaseOptions.OpenTimeout"/>, or reports that it could not.
     /// </para>
     /// <para>
-    /// An open still waits for Npgsql when one of its calls was ended. Before Npgsql breaks the connection
-    /// of such a call, it sends a cancel request to the server on a new connection. On a network gone
-    /// silent that request waits for the connect <c>Timeout</c>, twice when <c>GssEncryptionMode</c> is
+    /// An open does not wait for Npgsql either once <see cref="LatticeDatabaseOptions.OpenTimeout"/> has
+    /// passed or it was cancelled: its connection ends behind it. Before Npgsql breaks a connection whose
+    /// call was ended, it sends a cancel request to the server on a new one. On a network gone silent
+    /// that request waits for the connect <c>Timeout</c>, twice when <c>GssEncryptionMode</c> is
     /// <c>Prefer</c>, its default, since Npgsql then tries again without GSS encryption, and a host name
-    /// is looked up first. So an open ends at most twice <c>Timeout</c> and that lookup after its own
-    /// deadline. The lookup depends on the resolver of the system, which has to be reliable. A shorter
-    /// <c>Timeout</c> shortens the rest, and so does <c>GssEncryptionMode=Disable</c> where the server
-    /// does not use GSS encryption.
+    /// is looked up first. Over TLS the end of the connection can also wait for data that stalled on its
+    /// way, as above. Until the server has noticed the end, another open can report that another master
+    /// owns the store: try it again.
     /// </para>
     /// <para>
-    /// Over TLS that bound does not hold yet for an open: if the connection stalls while data is being
-    /// sent, the call may never end, and the process then has to be ended. Keep TLS on all the same,
-    /// since without it nothing protects the data on its way or proves which server answers.
+    /// Keep TLS on all the same, since without it nothing protects the data on its way or proves which
+    /// server answers.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
