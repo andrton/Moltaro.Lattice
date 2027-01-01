@@ -164,9 +164,10 @@ public interface ILatticeIndex<TEntity>
     /// </para>
     /// <para>
     /// On an index over the members of a collection the search looks through the members of each candidate
-    /// until one matches, for its own key and for every condition, and does so again at each further match
-    /// of an entity that a condition rejected. Of two such indexes with equally few matches, call it on the
-    /// one over the longer collection. The key and a condition may be met by two members or by the same one.
+    /// until one matches, for its own key and for every condition. An entity that a condition rejected is
+    /// not remembered, so its conditions may be asked again at each further match of it. Of two such indexes
+    /// with equally few matches, call it on the one over the longer collection. The key and a condition may
+    /// be met by two members or by the same one.
     /// </para>
     /// <para>
     /// Every entity returned matches the key and every condition in the state it is returned in, and
