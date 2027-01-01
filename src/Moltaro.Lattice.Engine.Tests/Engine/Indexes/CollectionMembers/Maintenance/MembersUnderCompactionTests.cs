@@ -40,7 +40,7 @@ public sealed class MembersUnderCompactionTests
         """);
 
     // The text lies alone in a region of a later segment, and an earlier one has a slot for it.
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Long_text_is_found_by_the_entry_of_a_member_that_waited_to_be_published_while_compaction_ran_and_after_the_text_has_moved()
     {
         var persistence = new HeldPersistence(holding: false);
@@ -112,7 +112,7 @@ public sealed class MembersUnderCompactionTests
         LatticeRecord RecordOf(long id, string label, List<string> tags) => new(tagged.EntityType) { ["Id"] = id, ["Label"] = label, ["Tags"] = tags };
     }
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData("Exact")]
     [InlineData("Region")]
     public async Task Entries_and_searches_are_what_they_were_once_compaction_has_moved_what_deletes_left_sparse(string type)

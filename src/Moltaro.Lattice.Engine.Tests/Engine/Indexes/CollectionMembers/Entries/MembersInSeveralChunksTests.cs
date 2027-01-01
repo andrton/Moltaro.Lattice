@@ -28,7 +28,7 @@ public sealed class MembersInSeveralChunksTests
     ];
 
     // So many members fill the first chunk of every collection, as the test checks first.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData("Exact", 1_700)]
     [InlineData("Depot", 1_700)]
     [InlineData("Int64", 7_500)]

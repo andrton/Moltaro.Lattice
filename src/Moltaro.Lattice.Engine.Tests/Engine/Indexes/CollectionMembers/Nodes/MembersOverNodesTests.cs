@@ -20,7 +20,7 @@ public sealed class MembersOverNodesTests
 
     private static readonly int FirstSeed = LongRun.Number("LATTICE_MEMBER_FIRST_SEED", 1);
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData("Int64")]
     [InlineData("Folded")]
     [InlineData("Region")]
@@ -50,7 +50,7 @@ public sealed class MembersOverNodesTests
         }
     }
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData("Int64", true)]
     [InlineData("Int64", false)]
     [InlineData("Exact", true)]

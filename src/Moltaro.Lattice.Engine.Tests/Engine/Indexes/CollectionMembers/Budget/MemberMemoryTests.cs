@@ -15,7 +15,7 @@ public sealed class MemberMemoryTests
 
     private const int Members = 200;
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData("Int64")]
     [InlineData("Region")]
     public async Task Database_at_rest_after_any_writes_is_charged_for_exactly_what_it_holds_and_closed_for_nothing(string type)
@@ -49,7 +49,7 @@ public sealed class MemberMemoryTests
 
     // The room under the limit grows step by step from none to all the write takes, so that it is refused at one step of its
     // preparation after the other. Every write has as many members as the largest entity, so none raises the reserve of a delete.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData("insert")]
     [InlineData("replace")]
     [InlineData("partial update")]
@@ -156,7 +156,7 @@ public sealed class MemberMemoryTests
     }
 
     // Its root and its lists find a place, as those of an entity without a code do; only the nodes of its entries do not.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Write_whose_entries_find_no_node_in_a_full_arena_is_refused_and_leaves_nothing_behind(bool replaces)

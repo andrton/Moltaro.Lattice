@@ -14,7 +14,7 @@ public sealed class EveryMemberMatchesTests
     private const int Searches = 20;
 
     // The condition is on a second collection as large, and the last of its members alone meets it.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Entity_of_very_many_matching_members_is_passed_over_at_each_of_them_without_a_look_at_its_members(bool hasCondition)

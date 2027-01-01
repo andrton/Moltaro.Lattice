@@ -29,7 +29,7 @@ public sealed class TwoCollectionsOfOneOwnedTypeTests
         }
         """);
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Index_over_the_collection_of_one_owned_value_finds_nothing_by_that_of_another_of_the_same_type()
     {
         await using var database = await TestDatabases.OpenMasterAsync(Schema);

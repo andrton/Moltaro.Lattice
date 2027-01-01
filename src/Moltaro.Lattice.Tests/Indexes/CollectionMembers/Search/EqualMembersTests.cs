@@ -9,7 +9,7 @@ public sealed class EqualMembersTests
     public static TheoryData<string, bool, bool> Cases =>
         new MatrixTheoryData<string, bool, bool>(["Exact", "Folded", "Region", "Decimal", "Float64", "Int32"], [true, false], [true, false]);
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Entity_with_two_equal_members_comes_once_and_is_found_until_both_have_gone(string type, bool firstGoes, bool byUpdate)
     {

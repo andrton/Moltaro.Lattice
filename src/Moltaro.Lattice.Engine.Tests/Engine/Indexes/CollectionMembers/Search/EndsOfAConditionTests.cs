@@ -11,7 +11,7 @@ public sealed class EndsOfAConditionTests
 
     public static TheoryData<string, int> Cases => new MatrixTheoryData<string, int>(["a value", "a set of one value", "a range"], [1, 20, 200]);
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Ends_of_a_condition_are_written_once_for_an_entity_however_many_members_it_has(string kind, int members)
     {

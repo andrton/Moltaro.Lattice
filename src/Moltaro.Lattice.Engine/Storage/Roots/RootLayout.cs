@@ -54,8 +54,7 @@ internal sealed class RootLayout
     // - an entity type whose FixedSize would exceed Arena.MaxBlockSize, its owned values included, or that
     //   holds a collection whose entry does not fit one chunk, with LatticeException,
     //   InvalidSchema, that names the entity type: two rules of the schema language, which the milestone
-    //   contract asks to be reported before data is admitted (StructureLayout);
-    // - an entity type with an index over the members of a collection, with NotSupportedException.
+    //   contract asks to be reported before data is admitted (StructureLayout).
     public static RootLayout Compile(LatticeEntityType entityType, LatticeSchema schema)
     {
         ArgumentNullException.ThrowIfNull(entityType);
@@ -65,13 +64,6 @@ internal sealed class RootLayout
         if (!schema.EntityTypes.Contains(entityType))
         {
             throw new ArgumentException($"The entity type {entityType.Name} is not an entity type of the given schema.", nameof(entityType));
-        }
-
-        // Every open compiles the layout of each entity type first, whatever the role and the store.
-        if (entityType.Indexes.FirstOrDefault(index => index.CollectionPart is not null) is { } overMembers)
-        {
-            throw new NotSupportedException(
-                $"The index {overMembers.Name} of the entity type {entityType.Name} covers the members of a collection, which the engine does not build yet.");
         }
 
         var indexed = entityType.Indexes.SelectMany(index => index.Parts).ToList();

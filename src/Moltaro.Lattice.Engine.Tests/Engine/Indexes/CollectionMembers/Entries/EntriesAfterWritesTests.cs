@@ -22,7 +22,7 @@ public sealed class EntriesAfterWritesTests
 
     private static readonly int FirstSeed = LongRun.Number("LATTICE_MEMBER_FIRST_SEED", 1);
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [MemberData(nameof(ShelfSchema.MemberTypesInEncodings), MemberType = typeof(ShelfSchema))]
     public async Task Index_holds_one_entry_for_each_different_key_of_each_entity_after_any_writes_and_a_fresh_build_holds_the_same(string type, string encoding)
     {
@@ -54,7 +54,7 @@ public sealed class EntriesAfterWritesTests
         }
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Index_holds_no_entry_once_every_entity_is_deleted()
     {
         var data = new ShelfData(ShelfAccess.Of("Folded"), FirstSeed, Shelves);

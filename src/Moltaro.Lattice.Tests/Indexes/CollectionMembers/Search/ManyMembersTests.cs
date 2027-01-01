@@ -15,7 +15,7 @@ public sealed class ManyMembersTests
 
     public static TheoryData<string, int> Cases => new MatrixTheoryData<string, int>(["ByElement", "ByMember", "ByKeyed"], [1, 8, 9, 255, 256, 257, 4_000, 20_000]);
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Entity_is_found_by_every_member_and_once_when_all_of_them_match(string index, int count)
     {
@@ -36,7 +36,7 @@ public sealed class ManyMembersTests
     }
 
     // The large entity lies on either side of the border of a page, and only its members follow it, or others do.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Page_counts_an_entity_once_and_HasMore_does_not_see_the_other_members_of_those_returned(string index, int count)
     {
@@ -68,7 +68,7 @@ public sealed class ManyMembersTests
     }
 
     // The row of the large entity is another than that of the two beside it.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Condition_that_rejects_an_entity_of_which_every_member_matches_leaves_the_others_and_their_pages(string index, int count)
     {

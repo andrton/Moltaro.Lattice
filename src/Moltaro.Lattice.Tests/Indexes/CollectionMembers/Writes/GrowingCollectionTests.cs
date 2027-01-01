@@ -8,7 +8,7 @@ public sealed class GrowingCollectionTests
 {
     private static readonly int[] Counts = [1, 8, 9, 40, 257, 9_000, 20_000, 9_000, 9, 8, 1, 0, 9];
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData("ByElement")]
     [InlineData("ByMember")]
     [InlineData("ByKeyed")]

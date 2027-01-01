@@ -22,7 +22,7 @@ public sealed class MembersThatGoDuringAWalkTests
         { "5", [5, 9], [9], [], [] },
     };
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Entity_whose_member_goes_as_a_step_comes_to_it_is_returned_at_the_member_it_keeps_or_not_at_all(
         string searched, long[] before, long[] after, long[] forward, long[] reverse)
@@ -44,7 +44,7 @@ public sealed class MembersThatGoDuringAWalkTests
     }
 
     // The entity has the member of the condition when the search begins, and not in the state it would be returned in.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Entity_whose_member_of_a_condition_goes_as_a_step_comes_to_it_is_not_returned(bool reverse)

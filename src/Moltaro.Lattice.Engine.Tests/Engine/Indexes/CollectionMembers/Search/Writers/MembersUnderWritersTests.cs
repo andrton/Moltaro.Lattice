@@ -15,7 +15,7 @@ public sealed class MembersUnderWritersTests(ITestOutputHelper output)
 
     private static readonly int Writes = LongRun.Number("LATTICE_MEMBER_WRITES", 3_000);
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Searches_beside_a_writer_of_members_return_every_entity_that_keeps_a_match_none_twice_and_nothing_stale()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(ShelfAccess.Of("Int64").Compile("Utf8"));

@@ -17,7 +17,7 @@ public sealed class ReserveForOneDeleteTests
 
     private const int Many = 400;
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData("insert")]
     [InlineData("replace")]
     [InlineData("replace that adds equal members alone")]
@@ -92,7 +92,7 @@ public sealed class ReserveForOneDeleteTests
     }
 
     // A delete can need the entries of its entity removed in both indexes, so the blocks are those of both together.
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Blocks_are_those_of_every_index_of_the_entity_type_together()
     {
         await using var database = await EngineMaster.OpenWithoutMaintenanceAsync(CodedSchema.Schema);
@@ -102,7 +102,7 @@ public sealed class ReserveForOneDeleteTests
         Assert.True(ReserveOf(database).Blocks >= 2 * NodePool.NodesOfOneRemove * Many, $"{ReserveOf(database).Blocks} blocks are held for {Many} members in each of two indexes.");
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Bytes_rise_when_the_tree_gains_a_level_with_no_entity_larger_than_before()
     {
         const int Codes = 20;
@@ -131,7 +131,7 @@ public sealed class ReserveForOneDeleteTests
 
     // The room grows step by step until the insert fits. Its entry in the journal alone takes ten steps, so that it is what
     // does not fit in some of them.
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Insert_refused_at_any_step_on_a_durable_master_leaves_the_reserve_as_it_was()
     {
         const int Step = 16 * 1024;

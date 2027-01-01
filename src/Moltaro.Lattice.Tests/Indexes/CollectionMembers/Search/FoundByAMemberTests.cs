@@ -10,7 +10,7 @@ public sealed class FoundByAMemberTests
     private const int Coating = 2;
     private const int Diameter = 3;
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Product_is_found_by_each_of_its_barcodes_by_name_and_through_a_class_and_by_no_other()
     {
         await using var database = await OpenAsync();
@@ -25,7 +25,7 @@ public sealed class FoundByAMemberTests
         ExpectFound(database, "ByWord", IndexKey.Equal("SCREW"), [1, 3]);
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Product_found_by_several_of_its_members_comes_once()
     {
         await using var database = await OpenAsync();
@@ -37,7 +37,7 @@ public sealed class FoundByAMemberTests
     }
 
     // The first product is of steel with a coating of zinc, so no one characteristic of it is a material of zinc.
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Values_of_one_key_are_compared_with_one_member()
     {
         await using var database = await OpenAsync();
@@ -50,7 +50,7 @@ public sealed class FoundByAMemberTests
         ExpectFound(database, "ByPrice", IndexKey.Equal("USD").Range(IndexBound.Inclusive(10), IndexBound.Inclusive(20)), [3]);
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Field_of_the_product_stands_beside_the_fields_of_a_member_in_one_key()
     {
         await using var database = await OpenAsync();
@@ -61,7 +61,7 @@ public sealed class FoundByAMemberTests
         ExpectFound(database, "ByKindAndNumber", IndexKey.Equal("screw", Diameter).Range(IndexBound.Exclusive(4), null), [3]);
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Key_and_condition_are_met_by_two_members_or_by_the_same_one()
     {
         await using var database = await OpenAsync();
@@ -75,7 +75,7 @@ public sealed class FoundByAMemberTests
         Assert.Equal([1L, 2L], products.Index("ByText").Find(IndexKey.Equal(Material, "steel"), steel).Select(product => product.Id).Order());
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Two_and_three_conditions_return_the_products_that_meet_every_one()
     {
         await using var database = await OpenAsync();
@@ -94,7 +94,7 @@ public sealed class FoundByAMemberTests
     }
 
     // The third product has no barcode, and the fourth has no member at all.
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Entity_without_members_is_found_by_no_key_of_the_index_the_whole_one_included()
     {
         await using var database = await OpenAsync();
@@ -108,7 +108,7 @@ public sealed class FoundByAMemberTests
     }
 
     // The barcodes of the first lie before and after that of the second.
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Entity_comes_at_the_first_of_its_matching_members_in_the_direction_of_the_search()
     {
         await using var database = await TestDatabases.OpenMasterAsync(CatalogSchema.Schema);
@@ -123,7 +123,7 @@ public sealed class FoundByAMemberTests
         Assert.Equal([2L, 3L, 1L], byBarcode.Find(IndexKey.All.Range(IndexBound.Exclusive("1"), null)).Select(product => product.Id));
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Returned_product_has_all_its_members_and_is_a_copy()
     {
         await using var database = await OpenAsync();
@@ -138,7 +138,7 @@ public sealed class FoundByAMemberTests
     }
 
     // Several products can have a barcode, since such an index is never unique.
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Read_of_the_one_entity_of_a_key_is_refused()
     {
         await using var database = await OpenAsync();

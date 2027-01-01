@@ -14,7 +14,7 @@ public sealed class MembersAfterAReloadTests
     // Some are longer than an entry holds itself, so an index of the load that has ended refers to memory that has gone.
     private static readonly string[] Tags = ["hex", "Steel", "zinc", "M4", new('l', 100), new string('l', 100) + "x", new('w', 300)];
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Child_that_loads_again_finds_by_every_member_what_its_master_does()
     {
         var random = new Random(1);

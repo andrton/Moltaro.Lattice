@@ -19,7 +19,7 @@ public sealed class MembersAgainstTheModelTests(ITestOutputHelper output)
 
     private static readonly int FirstSeed = LongRun.Number("LATTICE_MEMBER_FIRST_SEED", 1);
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [MemberData(nameof(ShelfSchema.MemberTypesInEncodings), MemberType = typeof(ShelfSchema))]
     public async Task Searches_by_a_value_a_set_and_a_range_with_up_to_three_conditions_find_what_the_model_does(string type, string encoding)
     {

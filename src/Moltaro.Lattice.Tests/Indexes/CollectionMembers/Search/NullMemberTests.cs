@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Tests.Indexes.CollectionMembers.Search;
 // has no members and is in no index over them.
 public sealed class NullMemberTests
 {
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Null_member_is_found_by_null_and_an_absent_or_an_empty_collection_is_not()
     {
         await using var database = await OpenAsync(
@@ -30,7 +30,7 @@ public sealed class NullMemberTests
     }
 
     // The row 7 has a line without a value, the row 8 an absent line, whose value and number are null both.
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Null_field_of_a_member_and_an_absent_owned_member_are_found_by_null()
     {
         await using var database = await OpenAsync(
@@ -44,7 +44,7 @@ public sealed class NullMemberTests
         Assert.Equal([1L, 2L], Found(database, "ByLineAndNote", IndexKey.Equal((int?)null)).Order());
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Absent_owned_value_inside_a_member_and_a_null_inside_it_are_found_by_null_alike()
     {
         await using var database = await OpenAsync(
@@ -56,7 +56,7 @@ public sealed class NullMemberTests
         Assert.Equal([3L], Found(database, "ByInner", IndexKey.Equal(2, 7, 9)));
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Null_field_of_the_entity_beside_a_member_is_found_by_null()
     {
         await using var database = await OpenAsync(
@@ -70,7 +70,7 @@ public sealed class NullMemberTests
     }
 
     // The key of a Map is never null, and a box that is absent has no lines: neither gives a key a null.
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Null_is_refused_where_only_the_collection_or_an_owned_value_before_it_can_be_absent()
     {
         await using var database = await OpenAsync(

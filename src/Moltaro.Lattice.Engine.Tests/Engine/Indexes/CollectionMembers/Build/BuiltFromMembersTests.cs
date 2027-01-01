@@ -15,7 +15,7 @@ public sealed class BuiltFromMembersTests
 {
     // Three entities without a member, one entity with one, a leaf and more, and a tree of three levels. Every third entity has
     // no members at all, so that an index has fewer entries than roots as well as more.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData("a master", 0, 0)]
     [InlineData("a master", 3, 0)]
     [InlineData("a master", 1, 1)]

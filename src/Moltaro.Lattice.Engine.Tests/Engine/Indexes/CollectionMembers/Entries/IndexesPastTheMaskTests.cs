@@ -12,7 +12,7 @@ public sealed class IndexesPastTheMaskTests
 {
     private const int Indexes = 70;
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData(0)]
     [InlineData(62)]
     [InlineData(63)]

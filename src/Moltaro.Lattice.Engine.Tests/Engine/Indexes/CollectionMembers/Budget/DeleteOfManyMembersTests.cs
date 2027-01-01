@@ -30,7 +30,7 @@ public sealed class DeleteOfManyMembersTests
     public static TheoryData<bool, string> Cases => new MatrixTheoryData<bool, string>(
         [true, false], ["as written", "after an update that made it large", "after a recovery", "after the tree has grown"]);
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Entity_of_a_thousand_members_is_deleted_when_arena_and_budget_are_full(bool allDifferent, string moment)
     {
@@ -88,7 +88,7 @@ public sealed class DeleteOfManyMembersTests
 
     // There is room for what the write stores, as a batch of as many new entries shows, and none for the larger reserve beside
     // it. Codes equal to those of the entity change no entry, and the reserve counts them all the same.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Write_refused_because_its_larger_reserve_does_not_fit_leaves_the_one_the_next_delete_needs(bool allDifferent)

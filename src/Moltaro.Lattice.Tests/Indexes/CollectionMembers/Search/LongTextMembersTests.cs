@@ -9,7 +9,7 @@ public sealed class LongTextMembersTests
 {
     public static TheoryData<string, string, int> Cases => new MatrixTheoryData<string, string, int>(["Exact", "Folded", "Region"], ["Utf8", "Utf16"], [32, 64, 65, 128, 256, 257, 70_000]);
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Text_held_by_two_members_and_two_entities_is_found_until_the_last_of_them_goes(string type, string encoding, int length)
     {

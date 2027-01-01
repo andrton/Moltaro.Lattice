@@ -19,7 +19,7 @@ public sealed class RejectedMembersAllocationTests
     public static TheoryData<string, string, int> Cases => new MatrixTheoryData<string, string, int>(
         ["one value", "a set", "a range"], ["an exact condition", "a set", "a range"], [1, 2, 3]);
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Search_allocates_for_the_entities_it_returns_and_nothing_for_those_a_condition_rejects(string by, string kind, int conditions)
     {

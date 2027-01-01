@@ -32,7 +32,7 @@ public sealed class TakenValueBesideMembersTests
 
     public static TheoryData<string, string> Cases => new MatrixTheoryData<string, string>(["insert", "replace", "batch"], ["the master", "a child"]);
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Write_that_takes_a_value_of_a_unique_index_is_refused_by_the_name_of_that_index_and_leaves_nothing_behind(string write, string through)
     {

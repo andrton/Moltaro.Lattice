@@ -25,7 +25,7 @@ public sealed class UntouchedEntriesTests
         Box = [(1, LineOf(5L, 1)), (2, LineOf(9L, 2))],
     };
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData("nothing")]
     [InlineData("the order of the members")]
     public async Task Replace_that_changes_nothing_or_the_order_alone_touches_no_entry(string what)
@@ -45,20 +45,20 @@ public sealed class UntouchedEntriesTests
         await ExpectUntouchedAsync("Int64", Numbers, AllOf("Int64"), (access, database) => access.ReplaceAsync(database, after));
     }
 
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData("Folded", "steel", "STEEL")]
     [InlineData("Region", "steel", "Steel")]
     public async Task Replace_that_changes_the_spelling_of_a_text_alone_touches_no_entry(string type, string before, string after) =>
         await ExpectUntouchedAsync(type, Spelled(before), AllOf(type), (access, database) => access.ReplaceAsync(database, Spelled(after)), other: Spelled("wood") with { Id = 2 });
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Replace_that_changes_the_scale_of_a_Decimal_or_the_sign_of_a_zero_alone_touches_no_entry()
     {
         await ExpectUntouchedAsync("Decimal", Spelled(1.0m), AllOf("Decimal"), (access, database) => access.ReplaceAsync(database, Spelled(1.00m)), other: Spelled(7m) with { Id = 2 });
         await ExpectUntouchedAsync("Float64", Spelled(0.0), AllOf("Float64"), (access, database) => access.ReplaceAsync(database, Spelled(-0.0)), other: Spelled(7.0) with { Id = 2 });
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Partial_update_of_a_field_outside_the_key_or_of_another_collection_touches_no_entry()
     {
         string[] withoutTheNote = [.. AllOf("Int64").Where(index => index != "ByLineAndNote")];
@@ -68,7 +68,7 @@ public sealed class UntouchedEntriesTests
     }
 
     // Of two lines of one value and one number, and of two equal numbers in a List, one goes or comes.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Write_that_takes_or_adds_one_of_two_equal_members_touches_no_entry(bool byUpdate)
@@ -99,7 +99,7 @@ public sealed class UntouchedEntriesTests
 
     // The member 0 lies in the first leaf and the one that changes in the last, so that an entry touched for a key that both
     // states have costs a leaf of its own.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData("ByElement")]
     [InlineData("ByRowAndLine")]
     public async Task Key_that_both_states_have_costs_the_write_nothing_beside_the_one_that_changes(string index)

@@ -9,7 +9,7 @@ public sealed class FoundAfterAWriteTests
     private const int Diameter = 3;
     private const int Length = 4;
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Replaced_product_is_found_by_the_barcodes_it_has_and_not_by_those_it_lost()
     {
         await using var database = await OpenAsync(Screw(1, "a", "b", "c"), Screw(2, "b"));
@@ -26,7 +26,7 @@ public sealed class FoundAfterAWriteTests
         ExpectFound(products, "ByBarcode", IndexKey.All, [2]);
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Partial_update_of_a_collection_changes_by_which_members_the_product_is_found()
     {
         await using var database = await OpenAsync(Screw(1, "a", "b"), Screw(2, "c"));
@@ -62,7 +62,7 @@ public sealed class FoundAfterAWriteTests
     }
 
     // No member changes; the kind stands before them in the key.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Another_value_in_a_field_of_the_product_that_stands_in_the_key_moves_it_for_every_member(bool byUpdate)
@@ -91,7 +91,7 @@ public sealed class FoundAfterAWriteTests
         ExpectFound(products, "ByBarcode", IndexKey.Equal("a"), [1]);
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Partial_update_of_a_field_outside_the_key_leaves_the_product_found_by_all_its_members()
     {
         await using var database = await OpenAsync(Screw(1, "a", "b"));
@@ -106,7 +106,7 @@ public sealed class FoundAfterAWriteTests
     }
 
     // Three numbers lie inside the entity itself and take the same place whatever they are; twenty lie outside it.
-    [Theory(Skip = SkipReason.MemberIndexes)]
+    [Theory]
     [InlineData(3, false)]
     [InlineData(3, true)]
     [InlineData(20, false)]
@@ -137,7 +137,7 @@ public sealed class FoundAfterAWriteTests
         Assert.Single(byElement.Find(IndexKey.Equal(count - 1)));
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Batch_that_moves_a_barcode_from_one_product_to_another_leaves_it_with_the_second_alone()
     {
         await using var database = await OpenAsync(Screw(1, "a", "b"), Screw(2, "c"));
@@ -155,7 +155,7 @@ public sealed class FoundAfterAWriteTests
         ExpectFound(products, "ByBarcode", IndexKey.Equal("d"), [3]);
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Batch_of_every_kind_of_write_leaves_each_product_found_by_the_members_it_then_has()
     {
         await using var database = await OpenAsync(Screw(1, "a"), Screw(2, "b"), Screw(3, "b", "c"));
@@ -177,7 +177,7 @@ public sealed class FoundAfterAWriteTests
         ExpectFound(products, "ByBarcode", IndexKey.Equal("d"), [3, 4]);
     }
 
-    [Fact(Skip = SkipReason.MemberIndexes)]
+    [Fact]
     public async Task Deleted_product_is_found_by_none_of_its_members()
     {
         await using var database = await OpenAsync(Screw(1, "a", "b"), Screw(2, "b"));
