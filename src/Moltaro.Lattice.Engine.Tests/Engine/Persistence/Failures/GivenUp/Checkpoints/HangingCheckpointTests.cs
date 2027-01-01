@@ -38,6 +38,12 @@ public sealed class HangingCheckpointTests
 
         Assert.Equal(2UL, stalled.Provider.Head.BaseSequence);
         Assert.Equal(2, stalled.Provider.Base.Count);
+        if (!ignoresToken && kind is BaseCallKindEnum.Save or BaseCallKindEnum.ArrivedSave)
+        {
+            // The engine gives a save up as its token fires, and does not wait until the provider has returned from it.
+            await Eventually.HoldsAsync(() => stalled.Provider.BaseCallsOut == 0, "The provider did not return from the save at its token.");
+        }
+
         Assert.Equal(ignoresToken ? 1 : 0, stalled.Provider.BaseCallsOut);
         await stalled.GoesOnAsync(id: 3, position: 3);
     }
@@ -100,7 +106,7 @@ public sealed class HangingCheckpointTests
             var checkpoint = master.CheckpointAsync();
             await read.BegunAsync();
             await PassAsync(clock, Attempt, () => checkpoint.IsCompleted,
-                passed => $"The checkpoint waits for its read of the journal after {passed} attempts. The clock: {clock.Describe()}.");
+                passed => $"The checkpoint waits for its read of the journal after {passed} attempts. The clock: {clock.Describe()}.", read.MostAttempts);
             Assert.NotNull(await Eventually.EndsAsync(checkpoint));
             Assert.Equal((since, based), (master.UnlistedSince, provider.Head.BaseSequence));
             Assert.Equal(deleted.Count, RowsOf(provider, deleted));

@@ -177,7 +177,7 @@ internal sealed partial class EngineDatabase
         ILatticePersistenceProvider provider, DurableCatalog? candidate, string name, uint nonce, CancellationToken end, TimeSpan rest,
         TimeProvider time)
     {
-        return ProviderCall.MakeAsync(OpenAsync, end, rest, time,
+        return ProviderCall.MakeAsync(call => OpenAsync(call.Token), end, rest, time,
             late: static opened => opened.Session.CloseAsync(new CancellationToken(canceled: true)).AsTask());
 
         async Task<(ILatticePersistenceSession Session, (Guid Id, ulong History, DatabaseLayout Layout)? Stored)> OpenAsync(CancellationToken token)
@@ -195,9 +195,9 @@ internal sealed partial class EngineDatabase
     }
 
     private static Task CloseSessionAsync(ILatticePersistenceSession session, CancellationToken end, TimeSpan rest, TimeProvider time) =>
-        ProviderCall.MakeAsync(async token =>
+        ProviderCall.MakeAsync(async call =>
         {
-            await session.CloseAsync(token).ConfigureAwait(false);
+            await session.CloseAsync(call.Token).ConfigureAwait(false);
             return true;
         }, end, rest, time);
 

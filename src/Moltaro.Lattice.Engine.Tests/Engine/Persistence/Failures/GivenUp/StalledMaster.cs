@@ -320,8 +320,8 @@ internal sealed class StalledMaster : IAsyncDisposable
 
     // Passes the attempt of the call that is out, and the one more that the engine waits for a call to which nothing is lent,
     // until the condition holds.
-    public Task PassAttemptsAsync(Func<bool> until, string failure) =>
-        PassAsync(Clock, Attempt, until, passed => $"{failure} after {passed} attempts. {Describe()}");
+    public Task PassAttemptsAsync(Func<bool> until, string failure, int most = 2) =>
+        PassAsync(Clock, Attempt, until, passed => $"{failure} after {passed} attempts. {Describe()}", most);
 
     // Passes the time given until the condition holds: as often as given at most, and each time once a timer is armed for it.
     // Returns how often.
@@ -368,7 +368,8 @@ internal sealed class StalledMaster : IAsyncDisposable
     public async Task FailCheckpointAsync(StuckCall call, int failures)
     {
         await call.BegunAsync();
-        await PassAttemptsAsync(() => Master.GetLocalStatus().CheckpointFailures == failures, $"The checkpoint did not fail beside {call.Name},");
+        await PassAttemptsAsync(() => Master.GetLocalStatus().CheckpointFailures == failures, $"The checkpoint did not fail beside {call.Name},",
+            call.MostAttempts);
     }
 
     // Passes the pause after so many failed checkpoints in a row: from 100 ms, doubled each time, up to the age.
