@@ -284,7 +284,16 @@ internal sealed partial class SecondaryIndex
             ordinals[ordinal] = ordinal;
         }
 
-        ordinals.AsSpan().Sort(new ByKey(this, root));
+        try
+        {
+            // It allocates, for the comparer, and so can fail for memory.
+            ordinals.AsSpan().Sort(new ByKey(this, root));
+        }
+        catch
+        {
+            _arena.Budget.Release(ordinals);
+            throw;
+        }
 
         foreach (var ordinal in ordinals)
         {

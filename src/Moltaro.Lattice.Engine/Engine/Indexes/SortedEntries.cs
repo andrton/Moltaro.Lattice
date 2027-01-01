@@ -44,7 +44,7 @@ internal sealed class SortedEntries : IDisposable
 
         try
         {
-            _pieces = budget.Allocate<byte[]>((capacity + perPiece - 1) / perPiece);
+            _pieces = budget.Allocate<byte[]>((int)(((long)capacity + perPiece - 1) / perPiece));
         }
         catch
         {
