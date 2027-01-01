@@ -29,7 +29,7 @@ public sealed class NextMasterAtTheAddressTests
 
         if (lacksAChange)
         {
-            faulting.LoseTheNextAnswer();
+            faulting.FaultWithTheNextWrite();
             await ErrorAsync(Returning.InsertAsync(faulted, 2), LatticeErrorEnum.IndeterminateOutcome);
             await faulting.FaultedAsync();
         }

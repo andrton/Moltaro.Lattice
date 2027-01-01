@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
+using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -80,10 +81,16 @@ internal sealed class FaultingMaster(FaultKindEnum kind) : IAsyncDisposable
         await FaultedAsync();
     }
 
-    // The store takes the next commit, its answer is lost, and another master has the store by then: the writes of that
-    // commit are in doubt, and the master faults with them while no clock moves.
-    public void LoseTheNextAnswer()
+    // The next write is in doubt, and the master faults with it while no clock moves: the store takes its commit, the answer is
+    // lost, and another master has the store by then. Without a store its publication fails, in the call that makes it.
+    public void FaultWithTheNextWrite()
     {
+        if (kind == FaultKindEnum.FailedPublication)
+        {
+            _master!.ArmFault(EngineFaultPointEnum.BeforePublication);
+            return;
+        }
+
         Store.Confirming = _ => Task.FromResult(false);
         Store.Committed = () =>
         {

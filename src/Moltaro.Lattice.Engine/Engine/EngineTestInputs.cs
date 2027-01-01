@@ -295,8 +295,9 @@ internal sealed class EngineTestInputs
     public Action<bool, Action>? AfterForwardedRegistration { get; init; }
 
     // On a master, outside locks, on the thread that tells the outcome of the forwarded write of the ID given: after the
-    // hold of the lock of the writes that decided it, and before its reply is recorded. A success that the
-    // hold itself records does not come here; the answer of a repeat given from memory does.
+    // hold of the lock of the writes that decided it, and before its reply is recorded. What does not come here: a success
+    // and the answer of a repeat found in the store, which the hold itself records; what a group is told while its store
+    // does not confirm (ToldGroup.Tell); and the refusal of a request that the closed barrier or the memory keeps out.
     public Action<LatticeOperationId>? BeforeForwardedReply { get; init; }
 
     // On the receiving task, outside all locks, before the delivery tail is given a sequence the child

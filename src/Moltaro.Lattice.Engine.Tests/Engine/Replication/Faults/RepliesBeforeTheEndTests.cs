@@ -27,13 +27,16 @@ public sealed class RepliesBeforeTheEndTests
         await nodes.ExpectToldOfTheEndLastAsync();
     }
 
-    // The store holds the write and its answer was lost: the thread that faults the master has the outcome to tell.
-    [Fact]
-    public async Task A_child_hears_that_the_outcome_of_its_write_is_unknown_before_the_end_of_the_master_that_faulted_with_it()
+    // The thread that faults the master has the outcome to tell: the store holds the write and its answer was lost, or the
+    // publication failed on the thread that received the write.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_child_hears_that_the_outcome_of_its_write_is_unknown_before_the_end_of_the_master_that_faulted_with_it(bool durable)
     {
-        await using var nodes = await HeldReplyNodes.OpenAsync(FaultKindEnum.ReplacedMaster);
+        await using var nodes = await HeldReplyNodes.OpenAsync(durable ? FaultKindEnum.ReplacedMaster : FaultKindEnum.FailedPublication);
         await Returning.InsertAsync(nodes.Child, 1);
-        nodes.Faulting.LoseTheNextAnswer();
+        nodes.Faulting.FaultWithTheNextWrite();
         var writing = await nodes.HoldTheReplyAsync(child => Returning.InsertAsync(child, 2));
 
         await nodes.Faulting.FaultedAsync();
@@ -42,7 +45,7 @@ public sealed class RepliesBeforeTheEndTests
         nodes.LetTheReplyGo();
         await ErrorAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
         await nodes.ExpectToldOfTheEndLastAsync();
-        Assert.Equal(2, nodes.Faulting.Store.Journal.Count);
+        Assert.Equal(durable ? 2 : 0, nodes.Faulting.Store.Journal.Count);
     }
 
     // The write stands since its first call, so the worst the child could hear of the repeat is that nothing ran.
@@ -87,6 +90,26 @@ public sealed class RepliesBeforeTheEndTests
             Advance(nodes.Delivery, Tick);
         }
 
+        await ExpectLostWithTheReplyAsync(nodes, writing);
+    }
+
+    // The master cannot say which writes ran, so it waits for no reply and for no clock.
+    [Fact]
+    public async Task A_child_loses_a_master_that_faults_with_an_uncertain_retirement_by_a_reset_at_once()
+    {
+        await using var nodes = await HeldReplyNodes.OpenAsync(FaultKindEnum.ReplacedMaster);
+        await Returning.InsertAsync(nodes.Child, 1);
+        var writing = await nodes.HoldTheReplyAsync(child => Returning.InsertAsync(child, 1));
+
+        LoseTheRetirement(nodes.Master);
+
+        await ExpectLostWithTheReplyAsync(nodes, writing);
+        Assert.Equal(LatticeDatabaseStateEnum.Faulted, nodes.Master.State);
+    }
+
+    // The connection ends while the reply is held.
+    private static async Task ExpectLostWithTheReplyAsync(HeldReplyNodes nodes, Task writing)
+    {
         await ErrorAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
         nodes.LetTheReplyGo();
         await ConnectionProbe.NoneAsync(nodes.Master);

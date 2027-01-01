@@ -143,7 +143,7 @@ internal sealed partial class WriteCoordinator
                 : RequestEncoding.Fingerprint(SchemaFingerprint, submission.Table!, submission.Kind, submission.Key,
                     submission.Values, submission.Update, submission.Expected, submission.KeyWidths));
 
-    private static ValueTask<LatticeWriteResult> RefuseBeforeAdmission(ForwardedOrigin? forwarded, CloseBarrier.Scope scope,
+    private ValueTask<LatticeWriteResult> RefuseBeforeAdmission(ForwardedOrigin? forwarded, CloseBarrier.Scope scope,
         LatticeOperationId id, Exception failure)
     {
         if (failure is BudgetRefusedException rejected)
@@ -338,12 +338,13 @@ internal sealed partial class WriteCoordinator
     // (Admit). A forwarded write has its refusal recorded as its reply before it leaves, and its success
     // was recorded by the hold that published it; its task carries nothing, since no one looks at it
     // (Forward).
-    private static ValueTask<LatticeWriteResult> ReturnOwnOutcome(ForwardedOrigin? forwarded, LatticeWriteResult result, Exception? failure)
+    private ValueTask<LatticeWriteResult> ReturnOwnOutcome(ForwardedOrigin? forwarded, LatticeWriteResult result, Exception? failure)
     {
         if (forwarded is not null)
         {
             if (failure is not null)
             {
+                _beforeForwardedReply?.Invoke(forwarded.Operation.Id);
                 forwarded.Refuse(failure);
             }
 
