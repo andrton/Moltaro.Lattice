@@ -1,0 +1,213 @@
+using Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
+using Moltaro.Lattice.TestSupport.Concurrency;
+using Moltaro.Lattice.TestSupport.Persistence;
+using Npgsql;
+
+namespace Moltaro.Lattice.PostgreSql.Tests.Failures.GivenUp;
+
+// A save or a move of the base whose token has fired while the driver does not return. The session goes on with the base over
+// another connection, makes the next partition of the journal, learns nothing from the late return, and closes beside it
+// (ILatticePersistenceSession.SaveBaseAsync).
+[Collection<EncryptedServerCollection>]
+public sealed class GivenUpBaseTests(EncryptedServer encrypted)
+{
+    // A save of so many values is one statement, or a large one with error barriers (StoreChange).
+    private const int Small = 1;
+    private const int Large = 4;
+
+    // The sequences of one partition of the journal. The commit that reaches the half of the last one has the next created.
+    private const ulong Span = 1UL << 18;
+
+    // The answer is lost, and the driver waits for that to its cancel request, which the proxy holds.
+    [PostgreSqlTheory]
+    [InlineData("save", Small, false)]
+    [InlineData("save", Small, true)]
+    [InlineData("save", Large, false)]
+    [InlineData("save", Large, true)]
+    [InlineData("move", Small, false)]
+    [InlineData("move", Small, true)]
+    public async Task A_save_or_a_move_that_arrived_although_it_was_given_up_leaves_the_base_to_the_next_calls_and_its_late_return_changes_nothing(
+        string change, int values, bool tls)
+    {
+        var server = await encrypted.StartedAsync();
+        await using var proxy = new NetworkProxy(server.ConnectionString);
+        var store = $"base_{change}_{values}_{tls}".ToLowerInvariant();
+        await ProviderWrites.InSessionAsync(Provider(proxy, tls, store), async (session, token) =>
+        {
+            await StoreChange.SendAsync(session, "commit", Small, token);
+            await using var given = await GiveUpArrivedAsync(server, proxy, store, session, change, values, token);
+
+            await BesideAsync(() => StoreChange.SendAsync(session, "save", Small, token));
+            await BesideAsync(() => StoreChange.SendAsync(session, "move", Small, token));
+            await SessionUse.ConfirmBesideAsync(session, "The session took the store that holds its own call for the base for one it has lost.", token);
+
+            await given.ReturnAsync();
+            Assert.True(await session.ConfirmLeadershipAsync(token), "The late return of the call made the session take its store for one it has lost.");
+            await StoreChange.SendAsync(session, "save", Small, token);
+            await StoreChange.SendAsync(session, "move", Small, token);
+        }, create: true);
+    }
+
+    // The path of the connection goes silent in the middle of the save. The server notices that its client is gone.
+    [PostgreSqlTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_save_given_up_while_it_was_still_being_sent_is_made_again_beside_its_call(bool tls)
+    {
+        var server = await encrypted.StartedAsync();
+        await using var proxy = new NetworkProxy(server.ConnectionString, buffer: 64 * 1024);
+        var store = $"base_cut_{tls}".ToLowerInvariant();
+        await ProviderWrites.InSessionAsync(Provider(proxy, tls, store), async (session, token) =>
+        {
+            await using var given = await GiveUpSilentAsync(proxy, session, token);
+            Assert.True(await EndBaseProcessAsync(server, store), "The server has no process for the connection of the base.");
+
+            await BesideAsync(() => StoreChange.SendAsync(session, "save", Large, token));
+            await given.ReturnAsync();
+            Assert.True(await session.ConfirmLeadershipAsync(token), "The late return of the save made the session take its store for one it has lost.");
+            await StoreChange.SendAsync(session, "save", Large, token);
+        }, create: true);
+        Assert.Equal(Large, await server.AskAsync<long>($"SELECT count(*) FROM {store}.base"));
+    }
+
+    // No commit waits for the partition, but one that reaches it finds it only once it is made.
+    [PostgreSqlTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_next_partition_of_the_journal_is_made_beside_a_save_that_was_given_up_and_a_commit_reaches_it(bool tls)
+    {
+        var server = await encrypted.StartedAsync();
+        await using var proxy = new NetworkProxy(server.ConnectionString);
+        var store = $"base_partition_{tls}".ToLowerInvariant();
+        var provider = Provider(proxy, tls, store);
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+            await session.CommitAsync(0, 0, new byte[] { 1 }, default, ProgressReports.Ignored, token), create: true);
+        await MoveSequenceAsync((Span / 2) - 1);
+
+        await ProviderWrites.InSessionAsync(provider, async (session, token) =>
+        {
+            await using var given = await GiveUpArrivedAsync(server, proxy, store, session, "save", Small, token);
+            await CommitAsync(session, Span / 2, 1, token);
+            await Eventually.HoldsAsync(async _ => await server.AskAsync<long>($"SELECT count(*) FROM pg_inherits WHERE inhparent = '{store}.journal'::regclass") == 2,
+                "The next partition was not made beside a save that was given up.");
+
+            await MoveSequenceAsync(Span - 1);
+            await CommitAsync(session, Span, 2, token);
+            await given.ReturnAsync();
+        });
+
+        Task MoveSequenceAsync(ulong sequence) => server.ExecuteAsync($"UPDATE {store}.control SET sequence = {sequence}");
+    }
+
+    // The close has a short time of its own. What the driver still holds goes with the call.
+    [PostgreSqlTheory]
+    [InlineData("save", false)]
+    [InlineData("save", true)]
+    [InlineData("move", false)]
+    [InlineData("move", true)]
+    public async Task A_session_closes_and_lets_its_store_go_beside_a_save_or_a_move_that_the_driver_does_not_end(string change, bool tls)
+    {
+        var server = await encrypted.StartedAsync();
+        await using var proxy = new NetworkProxy(server.ConnectionString, buffer: 64 * 1024);
+        var store = $"base_close_{change}_{tls}".ToLowerInvariant();
+        using var bound = new CancellationTokenSource(TestWait.Bound);
+        var session = await Provider(proxy, tls, store).OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 0, bound.Token);
+        await StoreChange.SendAsync(session, "commit", Small, bound.Token);
+        await using var given = change == "save"
+            ? await GiveUpSilentAsync(proxy, session, bound.Token)
+            : await GiveUpArrivedAsync(server, proxy, store, session, change, Small, bound.Token);
+
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var closing = OwnThread.Run(() => session.CloseAsync(limit.Token));
+        await Eventually.EndsAsync(closing);
+        await Eventually.HoldsAsync(async _ => !await server.AskAsync<bool>(PostgreSqlDatabase.StoreLockHeldOf(store)),
+            "The session still held its store after the close.");
+        await given.ReturnAsync();
+    }
+
+    // The server knows the processes of the session by the name of its store.
+    private static LatticePostgreSqlProvider Provider(NetworkProxy proxy, bool tls, string store) =>
+        new(new NpgsqlConnectionStringBuilder(EncryptedServer.ConnectionString(proxy, tls)) { ApplicationName = store }.ConnectionString, store);
+
+    // The call stands in the store, its token has fired, and the driver waits for the answer to its cancel request.
+    private static async Task<GivenUpCall> GiveUpArrivedAsync(PostgreSqlContainer server, NetworkProxy proxy, string store,
+        ILatticePersistenceSession session, string change, int values, CancellationToken token)
+    {
+        // The first save opens the connection of the base, which is the last one of the proxy then.
+        await session.SaveBaseAsync(default, default, ProgressReports.Ignored, token);
+        var before = await CountAsync();
+        proxy.DropRepliesOfLast();
+        var attempt = new CancellationTokenSource();
+        var call = Task.Run(() => StoreChange.SendAsync(session, change, values, attempt.Token), token);
+        await Eventually.HoldsAsync(async _ => call.IsCompleted || await CountAsync() > before, $"The {change} did not arrive.");
+        proxy.HoldNext();
+        var firing = OwnThread.Run(attempt.Cancel);
+        await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
+        return new GivenUpCall(call, firing, attempt, proxy.ReleaseNextAsync);
+
+        Task<long> CountAsync() => server.AskAsync<long>($"SELECT generation FROM {store}.base_position");
+    }
+
+    // A large save whose connection went silent in its middle, and whose token has fired.
+    private static async Task<GivenUpCall> GiveUpSilentAsync(NetworkProxy proxy, ILatticePersistenceSession session, CancellationToken token)
+    {
+        await session.SaveBaseAsync(default, default, ProgressReports.Ignored, token);
+        var silent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        proxy.AtByte(Large * Transfer.LargeGroupBytes / 4, () =>
+        {
+            proxy.SilenceLast();
+            silent.SetResult();
+        });
+        var attempt = new CancellationTokenSource();
+        var call = Task.Run(() => StoreChange.SendAsync(session, "save", Large, attempt.Token), token);
+        await silent.Task.WaitAsync(token);
+        var firing = OwnThread.Run(attempt.Cancel);
+        await Eventually.HoldsAsync(() => attempt.IsCancellationRequested, "The token did not fire.");
+        return new GivenUpCall(call, firing, attempt, () =>
+        {
+            proxy.CutSilent();
+            return Task.CompletedTask;
+        });
+    }
+
+    // On a thread of its own: a session that waits for the driver of the other call would hold the test without an end.
+    private static async Task BesideAsync(Func<Task> call)
+    {
+        var beside = OwnThread.Run(call);
+        Assert.Null(await Eventually.EndsAsync(beside));
+    }
+
+    private static async Task CommitAsync(ILatticePersistenceSession session, ulong sequence, byte write, CancellationToken token) =>
+        Assert.Equal(sequence, await session.CommitAsync(sequence - 1, 1, new byte[] { 2 },
+            new[] { ProviderWrites.Success(ProviderWrites.Admission(write)) }, ProgressReports.Ignored, token));
+
+    // Ends the process of the server for the connection of the base, as its keepalives do once the client is gone. True when
+    // there was one.
+    private static async Task<bool> EndBaseProcessAsync(PostgreSqlContainer server, string store) => await server.AskAsync<bool>($"""
+        SELECT coalesce(bool_and(pg_terminate_backend(pid, 10000)), false) FROM pg_stat_activity
+        WHERE application_name = '{store}' AND pid <> {await SessionUse.LeaderAsync(server, store)}
+        """);
+
+    // A call that its token did not end, until the driver is let go on. A test that fails lets it go before its session closes.
+    private sealed class GivenUpCall(Task call, Task firing, CancellationTokenSource attempt, Func<Task> letDriverGoOnAsync) : IAsyncDisposable
+    {
+        private bool _returned;
+
+        public async Task ReturnAsync()
+        {
+            _returned = true;
+            await letDriverGoOnAsync();
+            Assert.NotNull(await Eventually.EndsAsync(call));
+            await firing;
+            attempt.Dispose();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (!_returned)
+            {
+                await letDriverGoOnAsync();
+            }
+        }
+    }
+}
