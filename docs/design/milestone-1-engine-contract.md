@@ -2971,7 +2971,10 @@ speed of a save to about its size in each round trip. Linux cuts it to `net.core
 212,992 bytes before 6.18: the silence is then shorter, and a save to a distant store slower.
 
 Npgsql ends a cancelled call by sending a cancel request to the server on a new connection, inside
-the token's callback and so on the thread that cancels the token, before it breaks the connection.
+the token's callback, before it breaks the connection. That callback runs on the thread that cancels the
+token. It also runs on a thread that comes to register on a token already cancelled, and Npgsql registers
+only after it has sent a command, and again for each row it has to wait for, on the thread that called it
+(`NpgsqlDataReader.NextResult` and `Read`).
 On a network gone silent that request waits for the connect `Timeout`, twice with GSS encryption at
 Prefer, after the lookup of the host name. Whoever ends the connection meanwhile waits for it as well. Over
 TLS the driver then says goodbye before it closes the socket, and behind a send that stalled that message
@@ -2993,13 +2996,19 @@ cannot be read before the recovery ends, as behind a long `VACUUM FULL`, the wri
 (`send_message_to_frontend` in `elog.c`).
 
 So the provider lets no caller wait for the driver where it can. The driver gets a token of its own for each
-call but a commit, on whose token nothing else hangs; the provider returns when the token of the call fires,
-cancels the driver on another thread, and ends the connection behind the caller. A read of the base or of the journal, which its caller takes row by row, returns
-so at each step, and a row that the driver holds already costs no change of thread. Two things still wait for the
-driver. A commit and a save carry what the engine lent, so they return only with it; the engine gives them up
-meanwhile. And an open that fails waits until its own connection has ended, so that the store is free once it
-returns, or a moment later when only the end of the connection frees it. Such an open therefore ends up to the
-time of the cancel request after its own deadline, and over TLS possibly never
+call but a commit, on whose token nothing else hangs. When the token of the call fires, the caller first stops
+waiting for the driver. Only then, when it is no longer inside the driver, does the provider cancel the driver's
+token, on another thread, and it ends the connection behind the caller. In the other order the caller could come
+to register on a cancelled token and wait for the cancel request itself. A read of the base or of the journal,
+which its caller takes row by row, returns so at each step and at its end, and a row that the driver holds already
+costs no change of thread.
+
+Two things still wait for the driver. A commit and a save carry what the engine lent, so they return only with it;
+the engine gives them up meanwhile. A commit, whose token is the driver's, can also hold the thread that called it
+until the cancel request has its answer: the engine waits for no such thread (`Writes.Calls.SessionCall`). And an
+open that fails waits until its own connection has ended, so that the store is free once it returns, or a moment
+later when only the end of the connection frees it. Such an open therefore ends up to the time of the cancel
+request after its own deadline, and over TLS possibly never
 ([Q108](../work/open-questions.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)).
 
 A close waits for the connections of its session no longer than its own deadline: for the one it releases the

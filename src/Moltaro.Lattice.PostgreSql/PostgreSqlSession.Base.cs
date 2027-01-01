@@ -132,10 +132,17 @@ internal sealed partial class PostgreSqlSession
 
         batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
 
-        // The look behind the count that the save read (Count). The turn ends at the same token, so the driver has its own.
+        // The look behind the count that the save read (Count). The turn ends at the same token, so the driver has its own. The
+        // save returns with the driver, which has the images.
         cancellationToken.ThrowIfCancellationRequested();
-        using var driving = new DriverToken(cancellationToken);
+        var driving = new CancellationTokenSource();
         var sent = SendAsync(maintenance, batch, largeProgress, driving.Token).AsTask();
+        await sent.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (!sent.IsCompleted)
+        {
+            _ = StoreConnection.CancelAsync(driving);
+        }
+
         await EndOfBaseAsync(sent, maintenance, batch, leader, "The save of the PostgreSQL base failed.", cancellationToken).ConfigureAwait(false);
     }
 

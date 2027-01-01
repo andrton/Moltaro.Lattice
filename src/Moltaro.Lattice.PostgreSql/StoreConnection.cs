@@ -96,8 +96,8 @@ internal sealed class StoreConnection : IAsyncDisposable
     }
 
     // Sends a batch, whose statements return no row, in one round trip, and with reportProgress reports each statement that
-    // completed (ReadEachAsync). It returns with the driver, which may still read what the engine lent for it. The driver gets
-    // the token itself: a caller that has anything else on its token gives a DriverToken.
+    // completed (ReadEachAsync). It returns with the driver, which may still read what the engine lent for it, and which gets
+    // the token itself: a caller with anything else on its token gives one of its own (CancelAsync).
     public ValueTask ExecuteAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
     {
         batch.Connection = _driver;
@@ -144,33 +144,46 @@ internal sealed class StoreConnection : IAsyncDisposable
     {
         token.ThrowIfCancellationRequested();
         command.Connection = _driver;
-        var driving = new DriverToken(token);
-        try
-        {
-            var started = command.ExecuteReaderAsync(driving.Token);
-            await UntilTokenAsync(started, token).ConfigureAwait(false);
-            return new StoreRows(this, await started.ConfigureAwait(false), driving, token);
-        }
-        catch
-        {
-            driving.Dispose();
-            throw;
-        }
+        var driving = new CancellationTokenSource();
+
+        // For a read that ends between two steps of the driver, as in ReadAsync.
+        driving.Token.UnsafeRegister(static sent => ((NpgsqlCommand)sent!).Cancel(), command);
+        var started = command.ExecuteReaderAsync(driving.Token);
+        await UntilTokenAsync(started, driving, token).ConfigureAwait(false);
+        return new StoreRows(this, await started.ConfigureAwait(false), driving, token);
     }
 
     // Waits for the driver until the token fires. The driver then goes on behind the caller, and the connection ends once it is
     // done.
-    public async Task UntilTokenAsync(Task call, CancellationToken token)
+    public async Task UntilTokenAsync(Task call, CancellationTokenSource driving, CancellationToken token)
     {
         await call.WaitAsync(token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        if (!call.IsCompleted)
+        try
         {
-            _ = EndAfterAsync(call);
-            throw new OperationCanceledException(token);
-        }
+            if (!call.IsCompleted)
+            {
+                _ = EndAfterAsync(call);
+                throw new OperationCanceledException(token);
+            }
 
-        await EndAsync(call, token).ConfigureAwait(false);
+            await EndAsync(call, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Also behind a row that came as the token fired: the driver reads the rest of an answer before it ends a connection.
+            if (IsLetGo)
+            {
+                _ = CancelAsync(driving);
+            }
+        }
     }
+
+    // Fires the token that the driver has of its own for a call, on a thread of the pool, once the caller waits for the driver
+    // no more. Npgsql sends its cancel request on the thread that fires a token, and also on one that registers on a token that
+    // has fired, as the caller's does while it is in the driver, and holds that thread until the request is answered. What the
+    // driver throws there reaches nobody, also not as an exception that nobody observed.
+    public static async Task CancelAsync(CancellationTokenSource driving) =>
+        await driving.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
     // Ends the transaction of a batch that failed and returns the error by which PostgreSQL rolled it back, or null when it
     // may have committed: the three kinds of error in docs/design/milestone-1-engine-contract.md, How a failure of the store
@@ -239,13 +252,14 @@ internal sealed class StoreConnection : IAsyncDisposable
         }
     }
 
-    // The answer of a command.
+    // The answer of a command. The source of the driver's token is never disposed, here as elsewhere: it has no timer and no
+    // link, and the driver may use the token after the call was given up.
     private async Task<T> AnswerAsync<T>(Func<CancellationToken, Task<T>> send, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        using var driving = new DriverToken(token);
+        var driving = new CancellationTokenSource();
         var answer = send(driving.Token);
-        await UntilTokenAsync(answer, token).ConfigureAwait(false);
+        await UntilTokenAsync(answer, driving, token).ConfigureAwait(false);
         return await answer.ConfigureAwait(false);
     }
 

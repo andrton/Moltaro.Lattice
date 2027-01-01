@@ -3,24 +3,28 @@ using Npgsql;
 namespace Moltaro.Lattice.PostgreSql;
 
 // An answer that the caller of the session consumes row by row (StoreConnection.StartReadAsync). Each step returns when the
-// token fires, whatever the driver does, and the connection then ends once the driver is done with that step.
-internal sealed class StoreRows(StoreConnection connection, NpgsqlDataReader reader, DriverToken driving, CancellationToken token)
+// token fires, whatever the driver does, and the connection then ends once the driver is done with that step. The driver has
+// one token of its own for the whole read, which fires once the connection is let go (StoreConnection.UntilTokenAsync).
+internal sealed class StoreRows(StoreConnection connection, NpgsqlDataReader reader, CancellationTokenSource driving, CancellationToken token)
     : IAsyncDisposable
 {
     public NpgsqlDataReader Reader => reader;
 
-    // For what reads on within a step.
-    public CancellationToken Driving => driving.Token;
+    public ValueTask<bool> ReadAsync() => StepAsync(new ValueTask<bool>(NextAsync()));
 
-    public ValueTask<bool> ReadAsync() => StepAsync(new ValueTask<bool>(reader.ReadAsync(driving.Token)));
+    // The next row, for what reads on within a step. While the rows come without a wait the driver is not told of the token, so
+    // this looks at it.
+    public Task<bool> NextAsync()
+    {
+        token.ThrowIfCancellationRequested();
+        return reader.ReadAsync(driving.Token);
+    }
 
     // A step whose rows are in the buffer of the driver costs nothing more, and none changes the thread.
     public ValueTask<T> StepAsync<T>(ValueTask<T> step) => step.IsCompleted ? step : new(WaitAsync(step.AsTask()));
 
     public async ValueTask DisposeAsync()
     {
-        using var ending = driving;
-
         // The driver may still be in a step, with the reader.
         if (connection.IsLetGo)
         {
@@ -29,7 +33,7 @@ internal sealed class StoreRows(StoreConnection connection, NpgsqlDataReader rea
 
         try
         {
-            await connection.UntilTokenAsync(ReadRestAsync(), token).ConfigureAwait(false);
+            await connection.UntilTokenAsync(ReadRestAsync(), driving, token).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -40,7 +44,7 @@ internal sealed class StoreRows(StoreConnection connection, NpgsqlDataReader rea
 
     private async Task<T> WaitAsync<T>(Task<T> step)
     {
-        await connection.UntilTokenAsync(step, token).ConfigureAwait(false);
+        await connection.UntilTokenAsync(step, driving, token).ConfigureAwait(false);
         return await step.ConfigureAwait(false);
     }
 

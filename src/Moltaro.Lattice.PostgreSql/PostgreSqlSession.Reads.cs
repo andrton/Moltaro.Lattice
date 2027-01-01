@@ -125,7 +125,6 @@ internal sealed partial class PostgreSqlSession
             while (true)
             {
                 LatticeJournalEntry entry;
-                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
                     if (!await rows.ReadAsync().ConfigureAwait(false))
@@ -138,7 +137,7 @@ internal sealed partial class PostgreSqlSession
                         yield break;
                     }
 
-                    entry = await rows.StepAsync(ReadEntryAsync(rows.Reader, checked(++position), buffer, rows.Driving)).ConfigureAwait(false);
+                    entry = await rows.StepAsync(ReadEntryAsync(rows, checked(++position), buffer)).ConfigureAwait(false);
                 }
                 catch (Exception error) when (error is not LatticeException)
                 {
@@ -151,9 +150,9 @@ internal sealed partial class PostgreSqlSession
         }
     }
 
-    private static async ValueTask<LatticeJournalEntry> ReadEntryAsync(
-        NpgsqlDataReader reader, ulong position, byte[] buffer, CancellationToken token)
+    private static async ValueTask<LatticeJournalEntry> ReadEntryAsync(StoreRows rows, ulong position, byte[] buffer)
     {
+        var reader = rows.Reader;
         var id = reader.GetString(2);
         var operation = LatticeOperationId.Parse(id);
         var length = reader.GetInt64(3);
@@ -205,7 +204,7 @@ internal sealed partial class PostgreSqlSession
                     new ReadOnlySequence<byte>(first!, 0, last, last.Memory.Length));
             }
         }
-        while (await reader.ReadAsync(token).ConfigureAwait(false));
+        while (await rows.NextAsync().ConfigureAwait(false));
 
         throw Unavailable("A journal entry ended before its declared length.");
     }
