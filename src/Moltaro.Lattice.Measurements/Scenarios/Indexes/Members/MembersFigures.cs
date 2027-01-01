@@ -9,7 +9,7 @@ internal static class MembersFigures
 
     public static string Mebibytes(long bytes) => (bytes / (1024.0 * 1024.0)).ToString("F2", CultureInfo.InvariantCulture);
 
-    public static string Milliseconds(TimeSpan elapsed) => elapsed.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture);
+    public static string Milliseconds(TimeSpan elapsed) => elapsed.TotalMilliseconds.ToString("F3", CultureInfo.InvariantCulture);
 
     public static string Spread(IEnumerable<TimeSpan> measured)
     {

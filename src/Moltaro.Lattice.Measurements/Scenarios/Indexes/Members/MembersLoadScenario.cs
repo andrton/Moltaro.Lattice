@@ -105,16 +105,17 @@ internal static class MembersLoadScenario
         var products = master.Set<CatalogProduct>();
         var alone = catalog.Products[..(catalog.Products.Length / OneIn)];
         var together = catalog.Products[alone.Length..];
-        var started = Stopwatch.GetTimestamp();
+        var ofAlone = new List<TimeSpan>(alone.Length);
 
         foreach (var product in alone)
         {
+            var insertStarted = Stopwatch.GetTimestamp();
+
             products.InsertAsync(product).AsTask().GetAwaiter().GetResult();
+            ofAlone.Add(Stopwatch.GetElapsedTime(insertStarted));
         }
 
-        var ofAlone = Stopwatch.GetElapsedTime(started);
-
-        started = Stopwatch.GetTimestamp();
+        var started = Stopwatch.GetTimestamp();
 
         foreach (var members in together.Chunk(BatchSize))
         {
@@ -135,7 +136,7 @@ internal static class MembersLoadScenario
 
         return
         [
-            $"the first {ReadSeries.Number(alone.Length)} products inserted one by one, {MembersFigures.Form(indexed)}: {Inserted(ofAlone, alone.Length)}",
+            $"the first {ReadSeries.Number(alone.Length)} products inserted one by one, {MembersFigures.Form(indexed)}: {Inserted(TimeSpan.FromTicks(ofAlone.Sum(one => one.Ticks)), alone.Length)}; one insert {MembersFigures.Spread(ofAlone)}",
             $"the other {ReadSeries.Number(together.Length)} products inserted in batches of {BatchSize}, {MembersFigures.Form(indexed)}: {Inserted(ofTogether, together.Length)}; {MembersFigures.Mebibytes(master.Counters.Arena.LiveBytes)} MiB live in the arena afterwards",
         ];
     }
