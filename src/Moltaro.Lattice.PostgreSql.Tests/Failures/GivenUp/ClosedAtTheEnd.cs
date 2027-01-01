@@ -9,6 +9,8 @@ internal sealed class ClosedAtTheEnd(NetworkProxy proxy, EngineDatabase master) 
 {
     public async ValueTask DisposeAsync()
     {
+        // A part that the play did not reach would silence this close, which nothing then ends.
+        proxy.SilenceAtReply(0);
         proxy.CutSilent();
         proxy.Restore();
         await master.CloseAsync().AsTask().WaitAsync(TestWait.Bound).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
