@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Persistence;
 // What one save of a checkpoint carries, and what the checkpoint has saved so far: the roots, copied out of the arena as the
 // saved form of the key of each and its row (SavedRow) in the pieces of one buffer, and the IDs of the roots removed. It
 // serves every save of the checkpoint. One at a time uses it: the task of the checkpoint, or the call it is lent to, which can
-// outlast the checkpoint. What it holds is charged to the budget until both have let go.
+// outlast the checkpoint. What it holds is charged to the budget until both have let go; the close clears the charge before.
 internal sealed class CheckpointBatch
 {
     // The most roots of one save, and about the most bytes of their keys and rows: one save is one transaction

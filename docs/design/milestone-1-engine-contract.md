@@ -2425,7 +2425,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable (`LeadershipCheckInterval`). A store remembers the last 1,000 leaderships that wrote something, the current one among them |
 | Retained operation outcomes of a MemoryOnly master | No limit of its own, by the owner's decision of 15 November 2026: counted in the instance budget; an unexpired outcome is never dropped, and a write is refused only when the budget cannot hold it |
 | Empty native reserve / compaction headroom | One 4-MiB segment / at most 64 KiB for retained relocation copies and the next destination, plus metadata |
-| Checkpoint saves | Up to 1,024 roots or 4 MiB of keys and rows, and 16,384 removals, in one save, each one transaction; between two saves, naps of 100 ms while the share of its work done, times 0.9 (PostgreSQL's `checkpoint_completion_target`), is at least the shares of `CheckpointAge` elapsed and of `CheckpointJournalBytes` written since it began; no pause behind that schedule, at a close or in a checkpoint a test starts; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge`; the failures in a row show in the local status |
+| Checkpoint saves | Up to 1,024 roots or 4 MiB of keys and rows, and 16,384 removals, in one save, each one transaction; between two saves, naps of 100 ms while the share of its work done, times 0.9 (PostgreSQL's `checkpoint_completion_target`), is at least the shares of `CheckpointAge` elapsed and of `CheckpointJournalBytes` written since it began; no pause behind that schedule, at a close or in a checkpoint a test starts; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge`; the failures in a row show in the local status; while the store has not returned from two calls of earlier checkpoints, each one that is due fails |
 | Checkpoint trigger / journal hard limit | A checkpoint starts after `CheckpointJournalBytes`, 64 MiB, of journal since the base position or `CheckpointAge`, 5 s, after the oldest change the base is missing. No hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused; that setting is not built yet. Without one the time of a recovery grows with the journal not yet saved |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
@@ -2537,7 +2537,8 @@ once with an error that names the reason. It does not wait, and nothing is taken
 from the master that holds the store. PostgreSQL releases the lock when the session
 ends, so a master that closed, or whose process died, frees the store without any action
 of the engine. A master that faulted closes its session as soon as the turn of the store in
-progress and the checkpoint in progress end, without waiting to be closed. The provider
+progress and the checkpoint in progress end, without waiting to be closed and for no call
+that was given up. The provider
 asks the server to end a session whose client went silent within about 11 seconds, by
 TCP keepalives and `tcp_user_timeout`, and pins the server settings its reasoning
 assumes ([hosting](../guide/hosting.md)).
@@ -2726,8 +2727,15 @@ for the call or for the end of its attempt, whichever comes first.
   up while the store is away.
 - Once the close has begun no question goes to the store, and the close waits for no call that was given up.
 
-This does not hold yet for a save and a move of the base, the partitions of the journal, the reads of an open,
-the open and the close of a session: there the engine still waits until the provider returns.
+The calls of a checkpoint are given up in the same way: a save at the end of its attempt, a move of the base and
+a read of the journal one more attempt later. That fails the checkpoint and not the master. The roots, the
+removals and the IDs that a read has collected are lent to the call, and stay charged to the memory budget until
+the checkpoint and the call have let go. The close clears the budget, but what was lent stays in memory until the
+call returns. While two such calls are out no checkpoint starts
+([checkpoint and loading](checkpoint-and-load.md#checkpoint), 3 and 6).
+
+This does not hold yet for the partitions of the journal, the reads of an open, the open and the close of a
+session: there the engine or the provider still waits until the driver returns.
 
 **A store that answers and does not confirm.** The wait of the list before it, from the end of the first attempt
 that failed to its deadline, is a window (`Writes.StoreRecovery`), and one place decides how it ends

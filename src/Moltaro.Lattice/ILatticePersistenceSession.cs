@@ -21,14 +21,15 @@ namespace Moltaro.Lattice;
 /// </para>
 /// <para>
 /// The engine waits for one call at a time, the calls for the base apart, and it can give one up.
-/// Once the token of a commit, a lookup, a removal of receipts or a confirmation of the leadership
-/// has fired, it may stop waiting and make its next call beside that one, or close the session. A
-/// call given up uses no connection but its own, which goes with the call. It changes nothing of
-/// the session, and its result counts for nothing, a success as little as a failure, with the one
-/// exception below. What it was given stays as it is until its task ends, also past the close. Of
-/// these calls only a commit may outlast its token, because what it was given can still be on its
-/// way to the store. The others return as soon as their token fires, and let their connection go
-/// behind them. So a lookup sends a copy of the IDs it was given.
+/// Once the token of a commit, a lookup, a removal of receipts, a confirmation of the leadership, a
+/// save or a move of the base, or a read of the journal for a checkpoint has fired, it may stop
+/// waiting and make its next call beside that one, or close the session. A call given up uses no
+/// connection but its own, which goes with the call. It changes nothing of the session, and its
+/// result counts for nothing, a success as little as a failure, with the one exception below. What
+/// it was given stays as it is until its task ends, also past the close. Of these calls only a
+/// commit and a save may outlast their token, because what they were given can still be on its way
+/// to the store. The others return as soon as their token fires, and let their connection go
+/// behind them. So a lookup sends a copy of the IDs it was given, and a move a copy of the state.
 /// </para>
 /// <para>
 /// The exception is a commit that was given up and then ends with
@@ -248,8 +249,8 @@ public interface ILatticePersistenceSession
     /// of the same key. The engine never passes a root whose ID is among the removals of the
     /// same call, so the order in which a store applies the two within one call does not
     /// matter. Saves and moves take effect in the order the engine makes them: once a call
-    /// that follows one reported as <see cref="LatticeErrorEnum.IndeterminateOutcome"/> has
-    /// succeeded or changed anything, that earlier transaction can no longer commit, even when
+    /// that follows one reported as <see cref="LatticeErrorEnum.IndeterminateOutcome"/>, or one
+    /// given up, has succeeded or changed anything, that earlier transaction can no longer commit, even when
     /// the network delivers it to the store later, so a removal never misses a row an earlier
     /// save commits afterwards. A call that failed and changed nothing, for example because it
     /// got no connection, does not have to shut it out. Waiting for a transaction still open in
@@ -259,6 +260,11 @@ public interface ILatticePersistenceSession
     /// every save and move requires that very count and advances it. The new connection counts
     /// only once the store has confirmed that; otherwise the call it was opened for ends with
     /// <see cref="LatticeErrorEnum.IndeterminateOutcome"/>.
+    /// <para>
+    /// A call given up that returns late, also with a success, does not raise the count the session
+    /// last saw confirmed: the store would seem to have lost a transaction, and the next
+    /// <see cref="ConfirmLeadershipAsync"/> would end a healthy master.
+    /// </para>
     /// </remarks>
     /// <param name="removedRootIds">Stored root IDs whose rows are removed. An ID without a row is ignored.</param>
     /// <param name="roots">Roots to store, with distinct root IDs, none of them among the removed ones.</param>
@@ -286,6 +292,11 @@ public interface ILatticePersistenceSession
     /// and never passes the committed sequence. Afterwards the provider may discard journal
     /// entries at or below the position; receipts keep their own retention.
     /// </summary>
+    /// <remarks>
+    /// Return with success once the store has confirmed the move, also when the token fires during
+    /// what the provider does after it: a failure there does not fail the move. A move given up can
+    /// still take effect until a later call for the base shuts it out (<see cref="SaveBaseAsync"/>).
+    /// </remarks>
     /// <param name="sequence">The new base position.</param>
     /// <param name="state">Opaque engine metadata that replaces the stored base state.</param>
     /// <param name="cancellationToken">Bounds this attempt.</param>
@@ -401,13 +412,13 @@ public interface ILatticePersistenceSession
 
     /// <summary>
     /// Releases leadership and every resource of the session before completing, except what a commit
-    /// given up still uses. On cancellation, even at entry, discard the leadership connection
+    /// or a save given up still uses. On cancellation, even at entry, discard the leadership connection
     /// immediately. Never return a live leadership connection to a pool.
     /// </summary>
     /// <remarks>
     /// Report a failed or cancelled release only once everything of the session is let go except what
-    /// a commit given up still uses: the engine does not call the session again. Do not wait for such a
-    /// commit: let go of what it uses when it ends. Any other call has returned at its token and let
+    /// a commit or a save given up still uses: the engine does not call the session again. Do not wait for
+    /// such a call: let go of what it uses when it ends. Any other call has returned at its token and let
     /// its connection go behind it. Wait for the end of that connection, no longer than the token of the
     /// close allows, so that the store is free for the next open a moment later, when the server has
     /// noticed that end.

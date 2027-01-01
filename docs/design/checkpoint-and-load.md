@@ -67,7 +67,14 @@ a set of changed roots writes only what changed, which suits hot data changed no
    from a taken or current `UnlistedSince` on is discarded before a checkpoint that read
    it saved its removals.** A provider discards journal only at or below a position a move
    committed, a value is set above the base, and one taken is given back only before its
-   move was sent.
+   move was sent. A call from which the store does not return is given up
+   ([engine contract](milestone-1-engine-contract.md), "A call that does not return"), and
+   its checkpoint has failed. What the call was lent stays charged until it returns, and it
+   can hold a connection for as long. So a checkpoint that finds two such calls still out
+   fails before it takes anything, and once one has returned the next that is due starts.
+   The journal grows meanwhile. A move given up may still take effect: every save before it
+   committed, so the base is then only further than the checkpoint knows, and the next one
+   saves more than it has to.
 4. Every checkpoint transaction checks the leadership number, as a journal commit does,
    so a master that lost the store cannot write older images over a newer master's rows.
    It also requires that the store holds everything this master saw confirmed, each commit
@@ -87,7 +94,7 @@ a set of changed roots writes only what changed, which suits hot data changed no
    transaction by which it advances the count, which lies behind every earlier one of the base.
    While a synchronous standby is away it has not, and the checkpoint fails and is started again.
    Saves and moves take effect in the order the checkpoint makes them: once a save or a
-   move that follows one whose reply was lost has succeeded or changed anything, that earlier
+   move that follows one whose reply was lost, or one given up, has succeeded or changed anything, that earlier
    transaction can no longer commit, even when the network delivers it to the store later, so
    a removal never misses a row that save would commit afterwards. One that failed and changed
    nothing, for example without a connection, does not have to shut it out. A store that only
@@ -107,10 +114,12 @@ a set of changed roots writes only what changed, which suits hot data changed no
    rate. A checkpoint of a close, or one a test starts, runs at once, as the shutdown
    checkpoint and the `CHECKPOINT` command do.
 6. A graceful close of a Durable master does what the shutdown checkpoint of PostgreSQL
-   does **[E]**: once no write runs, it saves what the base is missing, without pauses,
-   so that the next open replays no journal. A checkpoint the close finds running goes on
-   without its pauses, and then a last one saves what changed after its position. That
-   last one is not tried if the one in progress failed during the close, and its own
+   does **[E]**: once no write and no other call to the store runs, it saves what the base
+   is missing, without pauses, so that the next open replays no journal. A checkpoint the
+   close finds running goes on without its pauses, and then a last one saves what changed
+   after its position. That last one is not tried beside a store that has just been silent:
+   if the one in progress failed during the close, if the close ended a recovery or gave up
+   another call, or while two calls of earlier checkpoints are out. Its own
    failure ends the close without an error: nothing is lost, since the position moves
    only after the last save and the journal behind it stays. It reads the arena after
    the close has refused new reads, under an entry into the protection of reads that only
