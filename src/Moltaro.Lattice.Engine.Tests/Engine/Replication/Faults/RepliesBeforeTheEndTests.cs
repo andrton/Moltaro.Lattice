@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -48,6 +49,71 @@ public sealed class RepliesBeforeTheEndTests
         await ErrorAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
         await nodes.ExpectToldOfTheEndLastAsync();
         Assert.Equal(durable ? 2 : 0, nodes.Faulting.Store.Journal.Count);
+    }
+
+    // The master is Closed by the time the fault ends its connections, and no longer only Faulted. The store holds the write,
+    // whose answer was lost.
+    [Fact]
+    public async Task A_child_hears_that_the_outcome_of_its_write_is_unknown_before_the_end_of_a_Faulted_master_that_closes_meanwhile()
+    {
+        await using var nodes = await HeldReplyNodes.OpenAsync(FaultKindEnum.ReplacedMaster);
+        using var fault = new HeldEngineCallback();
+        nodes.BeforeFaultNotification = fault.Hold;
+        await Returning.InsertAsync(nodes.Child, 1);
+        nodes.Faulting.FaultWithTheNextWrite();
+        var holding = nodes.HoldTheReplyAsync(child => Returning.InsertAsync(child, 2));
+        await fault.ReachedAsync(holding);
+        await nodes.Faulting.FaultedAsync();
+
+        var closing = nodes.Master.CloseAsync().AsTask();
+        fault.Release();
+        var writing = await holding;
+
+        await nodes.ExpectNotToldOfTheEndAsync(writing);
+        nodes.LetTheReplyGo();
+        await ErrorAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
+        await nodes.ExpectToldOfTheEndLastAsync();
+        Assert.Null(await Eventually.EndsAsync(closing));
+        Assert.Equal(2, nodes.Faulting.Store.Journal.Count);
+    }
+
+    // The release of a lock waits for the writes before it, so the connection counts those apart from the later ones. The
+    // store has refused the first write, and the fault refuses the second, which waited for the store.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_child_that_released_a_lock_between_two_writes_hears_the_replies_of_both_before_the_end_of_a_Faulted_master(bool inOrder)
+    {
+        await using var nodes = await HeldReplyNodes.OpenAsync(FaultKindEnum.ReplacedMaster);
+        await Returning.InsertAsync(nodes.Child, 1);
+        var held = await nodes.Child.Locks.AcquireExclusiveAsync(Team).AsTask().WaitAsync(Bound);
+        var first = await nodes.HoldTheReplyAsync(child => Returning.InsertAsync(child, 1));
+        _ = held.DisposeAsync().AsTask();
+        var second = Returning.InsertAsync(nodes.Child, 2);
+        await Eventually.HoldsAsync(() => nodes.Master.Counters.QueuedWrites == 1, "The second write does not wait at the master.");
+
+        await nodes.Faulting.FaultAsync(id: 3);
+        await nodes.NextReply.ReachedAsync(second);
+
+        if (inOrder)
+        {
+            nodes.LetTheReplyGo();
+            await ErrorAsync(first, LatticeErrorEnum.DuplicateKey);
+            await nodes.ExpectNotToldOfTheEndAsync(second, nodes.NextReply);
+            nodes.NextReply.Release();
+        }
+        else
+        {
+            nodes.NextReply.Release();
+            await ErrorAsync(second, LatticeErrorEnum.Unavailable);
+            await nodes.ExpectNotToldOfTheEndAsync(first);
+            nodes.LetTheReplyGo();
+        }
+
+        await ErrorAsync(first, LatticeErrorEnum.DuplicateKey);
+        await ErrorAsync(second, LatticeErrorEnum.Unavailable);
+        await nodes.ExpectToldOfTheEndLastAsync(held: 2);
+        Assert.Equal(3, nodes.Sent.Count(frame => frame.Kind == FrameKindEnum.WriteReply));
     }
 
     // The write stands since its first call, so the worst the child could hear of the repeat is that nothing ran.

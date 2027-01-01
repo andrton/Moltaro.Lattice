@@ -36,6 +36,12 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
 
     public FaultingMaster Faulting { get; }
 
+    // Holds what the master is about to record after the first held reply, for a test with a second write.
+    public HeldEngineCallback NextReply { get; } = new();
+
+    // On the thread that faults the master, before the master begins to end its connections.
+    public Action? BeforeFaultNotification { get; set; }
+
     public ControlledTime Delivery { get; } = new();
 
     public ControlledTime Silence { get; } = new();
@@ -83,8 +89,8 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
     }
 
     // The Faulted master ends the other child. The sender of the held connection then looks twice at what it has to send,
-    // once for each sign of life, and the reply is still held when it has.
-    public async Task ExpectNotToldOfTheEndAsync(Task writing)
+    // once for each sign of life, and the reply, the first held one unless the test names it, is still held when it has.
+    public async Task ExpectNotToldOfTheEndAsync(Task writing, HeldEngineCallback? reply = null)
     {
         await Returning.AwayAsync(_other!, LatticeStatusReasonEnum.MasterClosed);
         await Eventually.HoldsAsync(() => IsToldOfTheEnd || ConnectionProbe.Count(Master) == 1, "The Faulted master did not end the connection of its other child.");
@@ -100,7 +106,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
         }
 
         ExpectNotToldOfTheEnd();
-        Assert.False(_reply.HasContinued, "The reply was recorded before the test let it go.");
+        Assert.False((reply ?? _reply).HasContinued, "The reply was recorded before the test let it go.");
         Assert.False(writing.IsCompleted, "The write ended before its reply was recorded.");
     }
 
@@ -117,18 +123,19 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
     }
 
     // The child has every reply of its master and then its end, which the master tells once.
-    public async Task ExpectToldOfTheEndLastAsync()
+    public async Task ExpectToldOfTheEndLastAsync(int held = 1)
     {
         await Returning.AwayAsync(Child, LatticeStatusReasonEnum.MasterClosed);
         await ConnectionProbe.NoneAsync(Master);
         Assert.Equal(FrameKindEnum.Closed, Sent[^1].Kind);
         Assert.Single(Sent, frame => frame.Kind == FrameKindEnum.Closed);
-        Assert.Equal(1, Volatile.Read(ref _held));
+        Assert.Equal(held, Volatile.Read(ref _held));
     }
 
     public async ValueTask DisposeAsync()
     {
         _reply.Release();
+        NextReply.Release();
         foreach (var child in new[] { _child, _other })
         {
             if (child is not null)
@@ -159,6 +166,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
             DeliveryTime = Delivery,
             SilenceTime = Silence,
             ChildSilenceTime = new StillTime(),
+            BeforeFaultNotification = () => BeforeFaultNotification?.Invoke(),
             BeforeForwardedReply = HoldOnceArmed,
             BeforeReplyRecord = _record.BeforeRecord,
             DisableBackgroundMaintenance = true,
@@ -172,8 +180,8 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
     {
         if (Volatile.Read(ref _armed))
         {
-            Interlocked.Increment(ref _held);
-            _reply.Hold();
+            var reply = Interlocked.Increment(ref _held) == 1 ? _reply : NextReply;
+            reply.Hold();
         }
     }
 }
