@@ -14,6 +14,10 @@ internal sealed class StuckCall(string name, bool ignoresToken, BlockedThreadEnu
     public string Name => name;
     public bool HasBegun => _begun.Task.IsCompleted;
 
+    // After so many attempts at the most the engine waits for the call no longer. The second is for a provider that ignores the
+    // token. Passed for one that obeys, it could end the wait before the token has reached the provider.
+    public int MostAttempts => ignoresToken ? 2 : 1;
+
     public async Task HoldAsync(CancellationToken cancellationToken)
     {
         await using var callback = blocks == BlockedThreadEnum.Canceller ? cancellationToken.Register(Block) : default;
