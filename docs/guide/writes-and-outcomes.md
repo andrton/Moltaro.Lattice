@@ -157,7 +157,7 @@ before your next read.
 | Success | Keep the returned position for a dependent read. `Changed` can be false. |
 | `WriteRejected` | Check `Limit` and address the resource shortage. A failed addition leaves earlier batch members intact. |
 | `Unavailable` | This attempt could not execute. Read `State` and act as [below](#when-a-write-is-unavailable). An earlier attempt with the same ID may still have run. |
-| `IndeterminateOutcome` | Look up the `OperationId` on the master or a connected child. A `Faulted` master refuses that: [open the store again](hosting.md#keeping-data-in-postgresql) first. Keep the original request for a possible repeat. |
+| `IndeterminateOutcome` | Look up the `OperationId` on the master or a connected child. A `Faulted` master refuses that: [open the store again](hosting.md#when-postgresql-cannot-be-reached) first. Keep the original request for a possible repeat. |
 | `SynchronizationTimeout` with `CommittedPosition` | The master committed. Do not repeat the write. Wait for that position on a node of the same history before reading. |
 | `OperationConflict` | The repeat differs from the original request. Check the inputs kept for this ID. |
 | `OperationExpired` or `HistoryMismatch` on repeat | The ID cannot be used here. Reconcile what happened before deciding on a new write. |
@@ -188,7 +188,8 @@ Otherwise send it again yourself:
 When you can send it depends on the instance, so read `database.State`:
 
 - **`Faulted`.** The instance has stopped and does not recover. Close it and open a new
-  one, or only close it if [another master has replaced it](hosting.md#keeping-data-in-postgresql). An application that takes the database from dependency injection cannot replace
+  one, or only close it if [another master has replaced it](hosting.md#when-postgresql-cannot-be-reached).
+  An application that takes the database from dependency injection cannot replace
   that singleton, so it restarts. A durable master reopens the same store: send the write once
   the cause is fixed and the store is open again. A MemoryOnly instance that faulted has lost
   its data.

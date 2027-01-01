@@ -173,7 +173,8 @@ This prints `dark` and `True`. The first open creates the dedicated PostgreSQL s
 `inventory`; a reopen loads the saved Lattice schema and the data. The store keeps the
 `DatabaseName` it was created with, and an open under another name is refused. Only one master
 can hold a store at a time. [Hosting a database](docs/guide/hosting.md#keeping-data-in-postgresql) says
-what each open error means and what to do when storage fails.
+what each open error means, and what to do
+[when PostgreSQL cannot be reached](docs/guide/hosting.md#when-postgresql-cannot-be-reached).
 
 ## Schema
 

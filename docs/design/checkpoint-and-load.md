@@ -99,7 +99,10 @@ a set of changed roots writes only what changed, which suits hot data changed no
    a removal never misses a row that save would commit afterwards. One that failed and changed
    nothing, for example without a connection, does not have to shut it out. A store that only
    waits for a transaction still open does not keep this rule; it has to refuse one that
-   arrives late.
+   arrives late. Two statements are outside it and do no harm when they come late. The
+   counting of a new connection advances the count once more, so that one later checkpoint
+   can fail and the next one counts again. A removal of journal partitions takes only what
+   the confirmed position covers, and the position never goes back.
 5. A checkpoint starts once `CheckpointJournalBytes` (64 MiB by default) of journal were
    written since the position, or `CheckpointAge` (five seconds) after the oldest change
    the base is missing; both are options of the instance, validated when it opens. It

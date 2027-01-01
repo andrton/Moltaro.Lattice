@@ -42,6 +42,9 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
 
     private ControlledTime _delivery = new();
 
+    // The last move of that clock by a close of the master, which can wait for the release of its store.
+    private Task _passing = Task.CompletedTask;
+
     private ControlledTime _silence = new();
 
     private EngineDatabase _master = null!;
@@ -317,7 +320,7 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
 
     private async Task OpenMasterAsync()
     {
-        (_delivery, _silence) = (new ControlledTime(), new ControlledTime());
+        (_delivery, _passing, _silence) = (new ControlledTime(), Task.CompletedTask, new ControlledTime());
         _master = await DeliveryMaster.OpenAsync(Limit, silence: SilenceTimeout, store: _store, inputs: new EngineTestInputs
         {
             DeliveryTime = _delivery,
@@ -328,7 +331,9 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
         });
     }
 
-    // It waits for its children no longer than its clock says, which passes here.
+    // It waits for its children no longer than its clock says, which passes here. The release of its store counts its OpenTimeout
+    // by the same clock, and nothing of that passes: a move waits until the release has ended. Its deadline alone is a source of
+    // a token on this clock, since no load waits here for a turn or for memory.
     private async Task CloseMasterAsync()
     {
         var closing = _master.CloseAsync().AsTask();
@@ -336,7 +341,11 @@ internal sealed class LoadsInTurn(Random random) : IAsyncDisposable
         while (await Task.WhenAny(closing, Task.Delay(5)) != closing)
         {
             Assert.False(bound.IsCancellationRequested, "The master does not close.");
-            Pass(_delivery, Timeout);
+            if (_passing.IsCompleted)
+            {
+                _delivery.DeliverDueTimers();
+                _passing = _delivery.AdvanceOnceEndedAsync(Timeout, state => state is CancellationTokenSource);
+            }
         }
 
         await closing;

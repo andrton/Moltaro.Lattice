@@ -26,7 +26,7 @@ collection included. The rest moves to Epic 3.
 
 | Sprint | Where | Reason |
 | --- | --- | --- |
-| S34E, S34F | Stay, first | Under way. A master on the application's tables calls PostgreSQL too, and its children have to notice when it stops |
+| [S34E](sprints/s34e.md), [S34F](sprints/s34f.md) | Stay, first | Under way. A master on the application's tables calls PostgreSQL too, and its children have to notice when it stops |
 | [S43](sprints/s43.md), new | Epic 1, beside S34E and S34F | Barcodes, codes and characteristics are members of collections. Was R3 of Epic 3 |
 | [S44](sprints/s44.md), new | Epic 1 | The master loads the tables and follows them. Enough for the catalog |
 | [S45](sprints/s45.md), new | Epic 1 | A caller sees its own change, and the proof under failures. Enough for the warehouse |
