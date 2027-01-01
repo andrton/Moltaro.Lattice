@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp.Checkpoints;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp.StalledMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -48,6 +49,34 @@ public sealed class LoanReleaseTests
         Assert.Equal(1, stalled.Provider.CallsOut);
     }
 
+    // As the two above, for a save of the base.
+    [Fact]
+    public async Task What_a_save_was_given_is_let_go_once_the_call_returns_after_the_close()
+    {
+        await using var stalled = await OpenAsync(checkpointBytes: 1);
+        var save = await CloseWhileSavingAsync(stalled, BlockedThreadEnum.None);
+
+        var arrays = SaveLoan.ArraysOf(stalled.Provider);
+        Assert.True(arrays.Length >= 4, "The save was given fewer arrays than its removals, its roots, a key and an image.");
+        await ReturnAsync(save);
+        await CollectAsync(arrays);
+        Assert.DoesNotContain(arrays, array => array.IsAlive);
+    }
+
+    [Theory]
+    [InlineData(BlockedThreadEnum.None)]
+    [InlineData(BlockedThreadEnum.Caller)]
+    public async Task A_closed_master_is_let_go_while_its_save_is_still_out(BlockedThreadEnum blocks)
+    {
+        await using var stalled = await OpenAsync(checkpointBytes: 1);
+        var held = PartsOf(stalled.Master);
+        await CloseWhileSavingAsync(stalled, blocks);
+
+        await CollectAsync(held);
+        Assert.DoesNotContain(held, part => part.IsAlive);
+        Assert.Equal(1, stalled.Provider.BaseCallsOut);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -93,6 +122,22 @@ public sealed class LoanReleaseTests
         });
     }
 
+    [Theory]
+    [InlineData(BaseCallKindEnum.Save)]
+    [InlineData(BaseCallKindEnum.Move)]
+    public async Task The_failure_of_a_call_for_the_base_that_was_given_up_leaves_no_unobserved_exception(BaseCallKindEnum kind)
+    {
+        await using var stalled = await OpenAsync(checkpointBytes: 1);
+        await UnobservedFailures.ExpectNoneAsync(Failure, async () =>
+        {
+            var call = stalled.HoldNextBaseCall(kind);
+            await stalled.ResultAsync(stalled.Insert(1));
+            await stalled.FailCheckpointAsync(call, failures: 1);
+            call.Fail(new LatticeException(LatticeErrorEnum.Unavailable, Failure));
+            await Eventually.HoldsAsync(() => stalled.Provider.BaseCallsOut == 0, "The call for the base did not return.");
+        });
+    }
+
     // As a driver that cannot send its cancel request.
     [Fact]
     public async Task What_a_provider_throws_at_the_token_of_a_commit_leaves_no_unobserved_exception()
@@ -129,6 +174,23 @@ public sealed class LoanReleaseTests
             GC.WaitForPendingFinalizers();
             await Task.Delay(TimeSpan.FromMilliseconds(10));
         }
+    }
+
+    // The checkpoint of a write that removes a piece and stores another does not return, and the master is closed beside it.
+    private static async Task<StuckCall> CloseWhileSavingAsync(StalledMaster stalled, BlockedThreadEnum blocks)
+    {
+        await stalled.ResultAsync(stalled.Insert(1));
+        await Eventually.HoldsAsync(() => stalled.Provider.Head.BaseSequence == 1, "The first write was not saved.");
+        var save = stalled.HoldNextBaseCall(BaseCallKindEnum.Save, blocks: blocks);
+        var batch = stalled.Master.CreateWriteBatch();
+        batch.Delete("Piece", 1L);
+        batch.Insert(PieceSchema.Of(2, 4, data: 256 * 1024));
+        await stalled.ResultAsync(batch.CommitAsync().AsTask());
+        await save.BegunAsync();
+        var closing = stalled.Master.CloseAsync().AsTask();
+        await stalled.PassAttemptsAsync(() => closing.IsCompleted, "The close waits for the save");
+        await closing.WaitAsync(Bound);
+        return save;
     }
 
     private static async Task CloseWhileOutAsync(StalledMaster stalled, StuckCall call)

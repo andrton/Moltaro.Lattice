@@ -516,7 +516,8 @@ new object: check on demand or on a timer, not in a busy loop.
   short; with `IntegrityUncertain` the instance faults.
 - On a Ready durable master, `CheckpointFailures` counts the background checkpoints that
   failed in a row; it returns to zero when one succeeds. Writes go on meanwhile, but a reopen
-  replays more journal. A count that keeps growing points to a problem with PostgreSQL.
+  replays more journal. A count that keeps growing points to a problem with PostgreSQL or the
+  network, or to saves that are [stuck after a network fault](hosting.md#keeping-data-in-postgresql).
 
 A child cannot request the master's live status yet. See the
 [master and child sample](../../src/Moltaro.Lattice.Samples/Replication/MasterAndChildSample.cs).

@@ -595,13 +595,20 @@ internal sealed partial class PostgreSqlSession(
 
     public async ValueTask CloseAsync(CancellationToken cancellationToken)
     {
-        // None when a call let it go, and none while a commit that was given up still has it, for which the close does not wait.
+        // None when it was lost or a call let it go, and none while a commit that was given up still has it, for which the close
+        // does not wait.
         StoreConnection? leading;
         Task ending;
         lock (_gate)
         {
             leading = _connection;
             _connection = null;
+            if (leading is { IsOpen: false })
+            {
+                LetGo(leading);
+                leading = null;
+            }
+
             ending = leading is null ? _ending : Task.CompletedTask;
         }
 
@@ -611,7 +618,7 @@ internal sealed partial class PostgreSqlSession(
             // close cut holds the store until the driver has ended it.
             cancellationToken.ThrowIfCancellationRequested();
             await ending.WaitAsync(cancellationToken).ConfigureAwait(false);
-            if (leading is { IsOpen: true })
+            if (leading is not null)
             {
                 await leading.UnlockAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -624,14 +631,16 @@ internal sealed partial class PostgreSqlSession(
         }
         finally
         {
+            // Idle it ends at once, which frees the store also when the token has fired. When the token cut the release it ends
+            // behind the close, which can take as long as the network stays silent.
             await _closing.CancelAsync().ConfigureAwait(false);
-            if (leading is not null)
+            if (leading is { IsLetGo: false })
             {
                 await leading.DisposeAsync().ConfigureAwait(false);
             }
 
             await _extending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            await DropMaintenanceAsync().ConfigureAwait(false);
+            await EndMaintenanceAsync(cancellationToken).ConfigureAwait(false);
             _closing.Dispose();
         }
     }

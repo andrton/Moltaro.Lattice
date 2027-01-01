@@ -1,7 +1,7 @@
 namespace Moltaro.Lattice.Engine.Writes;
 
 // The last progress of the calls of one owner to its session, a timestamp of the clock given. The attempt in progress
-// writes it (SessionCall.Report, AttemptDeadline.Report); its timer and the waiters of the turn read it without a lock.
+// writes it (SessionCall.Report); its timer and the waiters of the turn read it without a lock.
 internal sealed class AttemptProgress(TimeProvider time)
 {
     private long _last;

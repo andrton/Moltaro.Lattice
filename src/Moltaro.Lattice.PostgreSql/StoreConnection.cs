@@ -6,9 +6,9 @@ using Npgsql;
 namespace Moltaro.Lattice.PostgreSql;
 
 // One connection of a store, which one call uses at a time. Every command goes to PostgreSQL through it, so that one place
-// decides what the end of a call is worth (EndAsync). The caller makes the command without a connection. A batch may carry
-// what the engine lent and returns with the driver. A command returns when its token fires, whatever the driver does: so the
-// caller does not dispose it, after which Npgsql would not cancel it any more.
+// decides what the end of a call is worth (EndAsync). The caller makes the command without a connection. A batch that carries
+// what the engine lent returns with the driver (ExecuteAsync). Everything else returns when its token fires, whatever the
+// driver does: so the caller does not dispose the command, after which Npgsql would not cancel it any more.
 internal sealed class StoreConnection : IAsyncDisposable
 {
     private readonly NpgsqlConnection _driver;
@@ -32,7 +32,10 @@ internal sealed class StoreConnection : IAsyncDisposable
     public (int Id, DateTime? Started) Process { get; private set; }
 
     // Whether it can take a call: a connection that ended is known as such once a call has met its end.
-    public bool IsOpen => _end is null && _driver.FullState == ConnectionState.Open;
+    public bool IsOpen => !IsLetGo && _driver.FullState == ConnectionState.Open;
+
+    // No call may use it any more, and the driver may still be in the last one.
+    public bool IsLetGo => _end is not null;
 
     // A connection whose first command holds the statements of setup, each ended, and SessionSettings, in one round trip;
     // a pinned setting that the connection string contradicts is refused with InvalidConfiguration. Npgsql can wait
@@ -93,7 +96,8 @@ internal sealed class StoreConnection : IAsyncDisposable
     }
 
     // Sends a batch, whose statements return no row, in one round trip, and with reportProgress reports each statement that
-    // completed (ReadEachAsync).
+    // completed (ReadEachAsync). It returns with the driver, which may still read what the engine lent for it, and which gets
+    // the token itself: a caller with anything else on its token gives one of its own (CancelAsync).
     public ValueTask ExecuteAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
     {
         batch.Connection = _driver;
@@ -123,31 +127,67 @@ internal sealed class StoreConnection : IAsyncDisposable
         return await answer.ConfigureAwait(false);
     }
 
-    // The same for a whole transaction. After an ERROR the caller ends it, or drops the connection.
-    public Task ChangeAsync(NpgsqlBatch transaction, CancellationToken token) =>
-        EndChangeAsync(ExecuteAsync(transaction, reportProgress: null, token).AsTask());
-
-    // For an answer that the caller of the session consumes row by row; FinishReadAsync ends it.
-    public async ValueTask<NpgsqlDataReader> StartReadAsync(NpgsqlCommand command, CancellationToken token)
+    // The same for a whole transaction that carries nothing the engine lent. After an ERROR the caller ends it, or drops the
+    // connection.
+    public Task ChangeAsync(NpgsqlBatch transaction, CancellationToken token)
     {
-        command.Connection = _driver;
-        var started = command.ExecuteReaderAsync(token);
-        await EndAsync(started, token).ConfigureAwait(false);
-        return await started.ConfigureAwait(false);
+        transaction.Connection = _driver;
+        return EndChangeAsync(AnswerAsync(async driving =>
+        {
+            await ReadEachAsync(transaction, reportProgress: null, driving).ConfigureAwait(false);
+            return true;
+        }, token));
     }
 
-    public async ValueTask FinishReadAsync(NpgsqlDataReader reader, CancellationToken token)
+    // For an answer that the caller of the session consumes row by row.
+    public async ValueTask<StoreRows> StartReadAsync(NpgsqlCommand command, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
+        command.Connection = _driver;
+        var driving = new CancellationTokenSource();
+
+        // For a read that ends between two steps of the driver, as in ReadAsync.
+        driving.Token.UnsafeRegister(static sent => ((NpgsqlCommand)sent!).Cancel(), command);
+        var started = command.ExecuteReaderAsync(driving.Token);
+        await UntilTokenAsync(started, driving, token).ConfigureAwait(false);
+        return new StoreRows(this, await started.ConfigureAwait(false), driving, token);
+    }
+
+    // Waits for the driver until the token fires. The driver then goes on behind the caller, and the connection ends once it is
+    // done.
+    public async Task UntilTokenAsync(Task call, CancellationTokenSource driving, CancellationToken token)
+    {
+        await call.WaitAsync(token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         try
         {
-            await EndAsync(ReadRestAsync(reader, token), token).ConfigureAwait(false);
+            if (!call.IsCompleted)
+            {
+                _ = EndAfterAsync(call, givenUp: true);
+                throw new OperationCanceledException(token);
+            }
+
+            await EndAsync(call, token).ConfigureAwait(false);
         }
-        catch (Exception)
+        finally
         {
-            // The caller has what it read, or a failure of its own. Npgsql closes the reader with a connection that ended,
-            // and a call on it then throws. A connection that ends here is found by its next use.
+            // Also behind a row that came as the token fired: the driver reads the rest of an answer before it ends a connection.
+            if (IsLetGo)
+            {
+                _ = CancelAsync(driving);
+            }
         }
     }
+
+    // Fires the token that the driver has of its own for a call, on a thread of its own, once the caller is out of the driver.
+    // Npgsql sends its cancel request on the thread that fires a token, and also on one that registers on a token that has
+    // fired, as the caller's does while it is in the driver, and holds that thread until the request is answered. What the
+    // driver throws there reaches nobody, also not as an exception that nobody observed.
+    public static async Task CancelAsync(CancellationTokenSource driving) =>
+        await OnOwnThreadAsync(() =>
+        {
+            driving.Cancel();
+            return Task.CompletedTask;
+        }).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
     // Ends the transaction of a batch that failed and returns the error by which PostgreSQL rolled it back, or null when it
     // may have committed: the three kinds of error in docs/design/milestone-1-engine-contract.md, How a failure of the store
@@ -190,10 +230,10 @@ internal sealed class StoreConnection : IAsyncDisposable
     }
 
     // Ends the connection behind the caller.
-    public void LetGo() => _ = EndAfterAsync(Task.CompletedTask);
+    public void LetGo() => _ = EndAfterAsync(Task.CompletedTask, givenUp: false);
 
     // Ends the connection and waits for that, also when it was let go before.
-    public ValueTask DisposeAsync() => new(EndAfterAsync(Task.CompletedTask));
+    public ValueTask DisposeAsync() => new(EndAfterAsync(Task.CompletedTask, givenUp: false));
 
     // The outcome of a commit that is not confirmed and that PostgreSQL did not roll back either; the cause itself when it
     // says so already.
@@ -216,28 +256,15 @@ internal sealed class StoreConnection : IAsyncDisposable
         }
     }
 
-    // The answer of a command. The driver has a token of its own: it sends its cancel request on the thread that fires a token,
-    // and holds that thread until the request has its answer. After the token of the caller the driver goes on with the
-    // command behind it, and the connection ends once it is done.
+    // The answer of a command. The source of the driver's token is never disposed, here as elsewhere: it has no timer and no
+    // link, and the driver may use the token after the call was given up.
     private async Task<T> AnswerAsync<T>(Func<CancellationToken, Task<T>> send, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var driving = new CancellationTokenSource();
         var answer = send(driving.Token);
-        await ((Task)answer.WaitAsync(token)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        if (!answer.IsCompleted)
-        {
-            _ = EndAfterAsync(answer);
-            _ = CancelAsync(driving);
-            throw new OperationCanceledException(token);
-        }
-
-        await EndAsync(answer, token).ConfigureAwait(false);
+        await UntilTokenAsync(answer, driving, token).ConfigureAwait(false);
         return await answer.ConfigureAwait(false);
-
-        // What the driver throws at its token reaches nobody, also not as an exception that nobody observed.
-        static async Task CancelAsync(CancellationTokenSource driving) =>
-            await driving.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     // The end of every call. An answer counts only when the token has not fired and PostgreSQL did not give up waiting for a
@@ -255,9 +282,10 @@ internal sealed class StoreConnection : IAsyncDisposable
             failure = error;
         }
 
-        if (_standbyMissed || token.IsCancellationRequested)
+        var givenUp = token.IsCancellationRequested;
+        if (_standbyMissed || givenUp)
         {
-            LetGo();
+            _ = EndAfterAsync(Task.CompletedTask, givenUp);
             failure = _standbyMissed ? Unconfirmed(failure) : failure ?? new OperationCanceledException(token);
         }
 
@@ -297,15 +325,6 @@ internal sealed class StoreConnection : IAsyncDisposable
         var answer = await read(reader, token).ConfigureAwait(false);
         await reader.NextResultAsync(token).ConfigureAwait(false);
         return answer;
-    }
-
-    // Much may be unread. The disposal of the reader would read it without the token, for as long as a silent network lasts.
-    private static async Task ReadRestAsync(NpgsqlDataReader reader, CancellationToken token)
-    {
-        await using (reader.ConfigureAwait(false))
-        {
-            await reader.NextResultAsync(token).ConfigureAwait(false);
-        }
     }
 
     // Windows refuses one connect in a round of its ports, as a system out of buffers or as an address in use, and gives the next
@@ -360,15 +379,32 @@ internal sealed class StoreConnection : IAsyncDisposable
     }
 
     // The end of the connection, which the first caller begins: once the driver is done with a call, whose failure is told to
-    // nobody. On a thread of the pool: Npgsql holds whoever ends a connection until a cancel request it has sent is answered.
-    private Task EndAfterAsync(Task call)
+    // nobody. Behind a call that was given up on a thread of its own: Npgsql holds whoever ends a connection until a cancel
+    // request it has sent is answered.
+    private Task EndAfterAsync(Task call, bool givenUp)
     {
         return _end ??= EndDriverAsync();
 
         async Task EndDriverAsync()
         {
             await call.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ForceYielding);
-            await _driver.DisposeAsync().AsTask().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            var ending = () => _driver.DisposeAsync().AsTask();
+            await (givenUp ? OnOwnThreadAsync(ending) : ending()).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    // For what the driver may block its thread in. The pool is the application's too, and gives a new thread only after a while.
+    private static Task OnOwnThreadAsync(Func<Task> blocking)
+    {
+        try
+        {
+            return Task.Factory.StartNew(blocking, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+        }
+        catch (TaskSchedulerException)
+        {
+            // The system gives no thread, as in a process at its limit of them. The driver's token has to fire and the connection,
+            // which can hold the store, has to end there too, so the pool does it.
+            return Task.Run(blocking);
         }
     }
 }

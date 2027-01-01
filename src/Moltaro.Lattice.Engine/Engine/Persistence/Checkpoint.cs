@@ -1,12 +1,10 @@
-using System.Buffers;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Persistence.Calls;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.Engine.Writes.Journaling;
 using Moltaro.Lattice.Replication;
-using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Persistence;
 
@@ -23,6 +21,10 @@ internal sealed class Checkpoint
     // The positions of the journal one read of the deletes left unlisted spans. With one delete in each entry, its
     // IDs fill one page of the record of deletes (UnsavedChanges), the memory the record could not give them.
     private const int PositionsPerRead = UnsavedChanges.PageIds;
+
+    // The most calls given up that may still be out when a checkpoint starts: each can hold the memory of a batch and a
+    // connection to the store, for as long as the provider does not return.
+    private const int MostCallsOut = 2;
 
     // The pause after a failed checkpoint, doubled after each failure in a row up to the age of the trigger.
     private static readonly TimeSpan FirstRetry = TimeSpan.FromMilliseconds(100);
@@ -50,6 +52,8 @@ internal sealed class Checkpoint
     private readonly Func<CancellationToken, Task>? _beforeRemovals;
 
     private readonly SemaphoreSlim _running = new(1, 1);
+
+    private readonly CallsOut _callsOut = new();
 
     // Cancelled after a fault: the checkpoint in progress ends at its next step (StopAsync).
     private readonly CancellationTokenSource _stop = new();
@@ -99,7 +103,8 @@ internal sealed class Checkpoint
     // Starts a checkpoint whenever one is due, until the token, the close of the instance, ends it or the
     // instance faults. A failed checkpoint never faults the instance: it is started again after a pause, and the
     // failures in a row show in the local status (Failures). A checkpoint the close finds running goes on to its
-    // end without its pauses (SaveAtCloseAsync). The close waits for the worker before it frees the arena and
+    // end without its pauses (SaveAtCloseAsync), unless the close gives up a call of the writes: that ends the store, and
+    // this checkpoint with it (StopAsync). The close waits for the worker before it frees the arena and
     // closes the session.
     public async Task RunWorkerAsync(CancellationToken closing)
     {
@@ -147,11 +152,11 @@ internal sealed class Checkpoint
         }
     }
 
-    // The shutdown checkpoint of PostgreSQL: at a graceful close, once the worker has ended and no write and no
-    // maintenance runs any more, saves what the base is still missing, without pauses, so that the next open
-    // replays no journal. Not after a checkpoint that failed during the close, so that a store that fails costs
-    // the close one attempt. A failure loses nothing: the journal after the old position stays, and the close
-    // does not fail for it.
+    // The shutdown checkpoint of PostgreSQL: at a graceful close, once the worker has ended and no write, no
+    // maintenance and no other call to the store runs any more, saves what the base is still missing, without pauses,
+    // so that the next open replays no journal. Not after a checkpoint that failed during the close, so that a store
+    // that fails costs the close one attempt. A failure loses nothing: the journal after the old position stays, and
+    // the close does not fail for it.
     public async Task SaveAtCloseAsync()
     {
         if (_failedAtClose)
@@ -169,8 +174,8 @@ internal sealed class Checkpoint
         }
     }
 
-    // After a fault: ends the checkpoint in progress and returns once it has ended. None starts after the fault
-    // (CheckpointAsync), so the checkpoint calls the session no more.
+    // After a fault: ends the checkpoint in progress and returns once it has ended, its call given up if the provider does
+    // not return. None starts after the fault (CheckpointAsync), so the checkpoint calls the session no more.
     public async Task StopAsync()
     {
         await _stop.CancelAsync().ConfigureAwait(false);
@@ -234,6 +239,12 @@ internal sealed class Checkpoint
                 return new CheckpointResult(position, 0, 0, 0);
             }
 
+            if (_callsOut.Count >= MostCallsOut)
+            {
+                throw new LatticeException(LatticeErrorEnum.Unavailable,
+                    $"The durable store has not returned from {MostCallsOut} calls of earlier checkpoints.");
+            }
+
             state = BaseState.Write(_session.Catalog.Span, position, _store.LastRootId, _parts.Arena.Counters.LiveBytes,
                 _parts.Arena.Texts.Count, _parts.Tables.InSchemaOrder);
             fence = _parts.Roots.SlotExtent;
@@ -287,11 +298,7 @@ internal sealed class Checkpoint
             await RemoveAsync(batch, removals, removed, schedule, cancellationToken).ConfigureAwait(false);
             saved = true;
 
-            using (var deadline = Deadline(cancellationToken))
-            {
-                await _session.MoveBaseAsync(position, state, deadline.Token).ConfigureAwait(false);
-            }
-
+            await CallAsync(new MoveCall(_session, _callsOut, position, state), cancellationToken).ConfigureAwait(false);
             lock (_parts.Writes)
             {
                 _store.Unsaved.Forget(removed);
@@ -317,87 +324,36 @@ internal sealed class Checkpoint
         }
         finally
         {
-            batch?.Dispose();
+            batch?.LetGo();
         }
     }
 
     // Removes the rows of the deletes in the journal from the position given through the other, read PositionsPerRead
     // positions at a time and saved before the next read begins: a provider may read the journal and save the base on
-    // one connection. The deadline of a read detects a stall, so each entry reports progress. The roots of the batch wait,
-    // so that no save stores a row this checkpoint removes. An entry that does not open or lies past the interval
-    // fails the checkpoint. Returns the IDs read.
+    // one connection. The roots of the batch wait, so that no save stores a row this checkpoint removes. Returns the number
+    // of the IDs read.
     private async Task<int> RemoveUnlistedAsync(CheckpointBatch batch, ulong since, ulong through,
         CheckpointSchedule schedule, CancellationToken cancellationToken)
     {
-        long[] ids = [];
         var total = 0;
-        try
+        for (var after = since - 1; after < through;)
         {
-            for (var after = since - 1; after < through;)
+            var last = through - after > PositionsPerRead ? after + PositionsPerRead : through;
+            batch.ClearRemovals();
+            await CallAsync(new DeletesCall(_session, _callsOut, batch, _parts.Schema.Version, after, last), cancellationToken).ConfigureAwait(false);
+            batch.LeaveOut([batch.Removals]);
+            for (var offset = 0; offset < batch.Removals.Length; offset += RemovalsPerSave)
             {
-                var last = through - after > PositionsPerRead ? after + PositionsPerRead : through;
-                var count = 0;
-                var next = after + 1;
-                using (var deadline = Deadline(cancellationToken))
-                {
-                    await foreach (var entry in _session.ReadJournalAsync(after, last, deadline.Token).ConfigureAwait(false))
-                    {
-                        if (entry.Sequence != next || next > last || !Journal.TryOpen(entry, _parts.Schema.Version, out _, out var effects, out var effectCount))
-                        {
-                            throw DurableRecovery.Damaged();
-                        }
-
-                        AddDeletes(batch.Budget, effects, effectCount, ref ids, ref count);
-                        next++;
-                        deadline.Report();
-                    }
-                }
-
-                if (next != last + 1)
-                {
-                    throw DurableRecovery.Damaged();
-                }
-
-                batch.LeaveOut([ids.AsMemory(0, count)]);
-                for (var offset = 0; offset < count; offset += RemovalsPerSave)
-                {
-                    var removals = ids.AsMemory(offset, Math.Min(RemovalsPerSave, count - offset));
-                    await SaveAsync(batch, removals, withRoots: false, schedule, cancellationToken).ConfigureAwait(false);
-                }
-
-                total += count;
-                after = last;
+                var removals = batch.Removals[offset..Math.Min(offset + RemovalsPerSave, batch.Removals.Length)];
+                await SaveAsync(batch, removals, withRoots: false, schedule, cancellationToken).ConfigureAwait(false);
             }
 
-            return total;
+            total += batch.Removals.Length;
+            after = last;
         }
-        finally
-        {
-            batch.Budget.Release(ids);
-        }
-    }
 
-    private static void AddDeletes(MemoryBudget budget, ReadOnlySequence<byte> effects, int effectCount, ref long[] ids,
-        ref int count)
-    {
-        var input = new SequenceReader<byte>(effects);
-        for (var index = 0; index < effectCount; index++)
-        {
-            if (!Journal.TryReadEffect(ref input, out var effect))
-            {
-                throw DurableRecovery.Damaged();
-            }
-
-            if (effect.Kind == ChangeKindEnum.Delete)
-            {
-                if (count == ids.Length)
-                {
-                    budget.Grow(ref ids, Math.Max(16, 2 * ids.Length));
-                }
-
-                ids[count++] = effect.RootId;
-            }
-        }
+        batch.StartRemovals(0);
+        return total;
     }
 
     // Copies every root of the slots given changed since the base, and saves each full batch. The share of
@@ -420,41 +376,33 @@ internal sealed class Checkpoint
     private async Task RemoveAsync(CheckpointBatch batch, List<ReadOnlyMemory<long>> removals, int count,
         CheckpointSchedule schedule, CancellationToken cancellationToken)
     {
-        var chunk = count == 0 ? [] : batch.Budget.Allocate<long>(Math.Min(count, RemovalsPerSave));
-        try
+        var room = Math.Min(count, RemovalsPerSave);
+        var piece = 0;
+        var offset = 0;
+        do
         {
-            var piece = 0;
-            var offset = 0;
-            do
+            batch.StartRemovals(room);
+            while (batch.Removals.Length < room && piece < removals.Count)
             {
-                var filled = 0;
-                while (filled < chunk.Length && piece < removals.Count)
+                var source = removals[piece].Span[offset..];
+                var length = Math.Min(source.Length, room - batch.Removals.Length);
+                batch.AddRemovals(source[..length]);
+                offset += length;
+                if (offset == removals[piece].Length)
                 {
-                    var source = removals[piece].Span[offset..];
-                    var length = Math.Min(source.Length, chunk.Length - filled);
-                    source[..length].CopyTo(chunk.AsSpan(filled));
-                    filled += length;
-                    offset += length;
-                    if (offset == removals[piece].Length)
-                    {
-                        piece++;
-                        offset = 0;
-                    }
+                    piece++;
+                    offset = 0;
                 }
-
-                if (filled == 0 && batch.Count == 0)
-                {
-                    return;
-                }
-
-                await SaveAsync(batch, chunk.AsMemory(0, filled), withRoots: true, schedule, cancellationToken).ConfigureAwait(false);
             }
-            while (piece < removals.Count);
+
+            if (batch.Removals.IsEmpty && batch.Count == 0)
+            {
+                return;
+            }
+
+            await SaveAsync(batch, batch.Removals, withRoots: true, schedule, cancellationToken).ConfigureAwait(false);
         }
-        finally
-        {
-            batch.Budget.Release(chunk);
-        }
+        while (piece < removals.Count);
     }
 
     // One save of the provider, with the roots the batch holds or without them, after a pause while the checkpoint
@@ -467,12 +415,8 @@ internal sealed class Checkpoint
             await schedule.PauseWhileOnScheduleAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        using (var deadline = Deadline(cancellationToken))
-        {
-            var roots = withRoots ? batch.Take() : ReadOnlyMemory<LatticeSavedRoot>.Empty;
-            await _session.SaveBaseAsync(removals, roots, deadline.Report, deadline.Token).ConfigureAwait(false);
-        }
-
+        var roots = withRoots ? batch.Take() : ReadOnlyMemory<LatticeSavedRoot>.Empty;
+        await CallAsync(new SaveCall(_session, _callsOut, batch, removals, roots), cancellationToken).ConfigureAwait(false);
         if (withRoots)
         {
             batch.Saved();
@@ -520,6 +464,8 @@ internal sealed class Checkpoint
         return true;
     }
 
-    // One attempt on the store, which the caller's token ends too.
-    private AttemptDeadline Deadline(CancellationToken cancellationToken) => new(_timeout, _progress, cancellationToken);
+    // One attempt on the store, which the caller's token ends too. A call that was given up fails the checkpoint, which then
+    // lets go of its batch and never uses it again.
+    private Task CallAsync(CheckpointCall call, CancellationToken cancellationToken) =>
+        call.StartAsync(_timeout, _progress, window: null, cancellationToken, run: null, before: null);
 }

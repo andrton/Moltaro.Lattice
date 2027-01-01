@@ -7,7 +7,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.Breaker;
 
 // Each attempt of a checkpoint on the store, a read of the journal, a save or the move of the base, has a deadline of
-// PersistenceAttemptTimeout on the checkpoint's clock, which the caller's token ends too (Checkpoint.AttemptDeadline).
+// PersistenceAttemptTimeout on the checkpoint's clock, which the caller's token ends too (SessionCall).
 // These probes run on the system clock, as an instance runs without test inputs: the deadline ends a held attempt, not
 // before its time, and the close or the caller ends one whose deadline lies beyond the bound of the test. The test
 // store holds the attempt given until its token is cancelled.
@@ -155,9 +155,13 @@ public sealed class AttemptDeadlineProbes
             await master.CloseAsync().AsTask().WaitAsync(Bound);
             var closed = Stopwatch.GetElapsedTime(start);
 
+            // Each against the deadline and not against the other: the save is given up when its token fires, and what hangs on
+            // the token runs on another thread, so the close can be ahead of it. The session itself was closed after the token
+            // had fired: the provider looks at the token.
             var cancelled = Stopwatch.GetElapsedTime(start, await hold.Cancelled.WaitAsync(Bound));
             Assert.InRange(cancelled, Attempt - TimerTick, Bound);
-            Assert.InRange(closed, cancelled, Bound);
+            Assert.InRange(closed, Attempt - TimerTick, Bound);
+            Assert.False(provider.CalledBesideAnother, "The session was closed beside a save whose token had not fired.");
         }
         finally
         {

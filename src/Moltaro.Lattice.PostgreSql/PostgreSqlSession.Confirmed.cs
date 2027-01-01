@@ -7,8 +7,8 @@ namespace Moltaro.Lattice.PostgreSql;
 // failover to a standby that was behind, keeps the leadership number, and the session can never lead it again.
 internal sealed partial class PostgreSqlSession
 {
-    // The engine's use of the session writes the counters of its commits, and the holder of _maintaining, which runs beside it,
-    // the count of its transactions of the base. While the leadership number stands, nothing else advances them. So each
+    // The engine's use of the session writes the counters of its commits, and the turn of the maintenance connection, which runs
+    // beside it, the count of its transactions of the base. While the leadership number stands, nothing else advances them. So each
     // requires its own to be equal, or more only by a transaction whose reply it lost, and the other's to be at least what was
     // confirmed, since the other goes on meanwhile. It reads the other's before its statement is sent: what is confirmed after
     // the store answered would otherwise look lost. A save reads it once it has its rows, whose commits were confirmed before.
@@ -94,26 +94,39 @@ internal sealed partial class PostgreSqlSession
         return leader;
     }
 
-    // Under _maintaining, or at the open: advances the count of the transactions of the base, holds its row until COMMIT, and
-    // raises an error when the count is not the one confirmed. So a transaction of an earlier connection that comes late
-    // changes nothing: the connection after it has advanced the count.
+    // In a turn of the maintenance connection, or at the open: advances the count of the transactions of the base, holds its row
+    // until COMMIT, and raises an error when the count is not the one confirmed. This alone decides that the next turn comes
+    // after everything a call given up can still do: its connection waits for a transaction that is open there and advances the
+    // count (CountConnectionAsync), and one that comes later finds another count and changes nothing. A call reads the count
+    // before the look at its token with which it is sent, so that it never has that of a later turn.
     private NpgsqlBatchCommand Count()
     {
         var count = Checked("base_position", 1, $"""
             UPDATE ONLY {schema}.base_position SET generation = generation + 1 WHERE generation = $1
             """);
-        count.Parameters.AddWithValue(_confirmedBase);
+        count.Parameters.AddWithValue(Volatile.Read(ref _confirmedBase));
         return count;
     }
 
-    // Once the transaction that Count advanced is confirmed. One whose reply was lost is counted by the next connection.
-    private void Counted() => Volatile.Write(ref _confirmedBase, _confirmedBase + 1);
+    // Once the transaction that Count advanced is confirmed. One whose reply was lost is counted by the next connection, and so
+    // is one that was given up: one more would stand above what the store holds. The end of the call has looked at the token
+    // already (StoreConnection.EndAsync), but the token can fire, and the next turn count, between that look and this one.
+    private void Counted(CancellationToken token)
+    {
+        lock (_gate)
+        {
+            token.ThrowIfCancellationRequested();
+            Volatile.Write(ref _confirmedBase, _confirmedBase + 1);
+        }
+    }
 
-    // Under _maintaining, the first transaction of a new maintenance connection: advances the count and reads it. It checks the
+    // The first transaction of a new maintenance connection, in its turn: advances the count and reads it. It checks the
     // leadership, so that a superseded master never shuts out the connection of the master that leads, and that the store holds
     // every transaction of the base: a checkpoint copies only what changed since what was confirmed and forgets what it saved,
     // so on a store that lost some of it, it would save too little. It writes no row of the base, so it does not check the
-    // commits (Leader). It waits for a base transaction still open on the server, at most MaintenanceLockTimeout.
+    // commits (Leader). It waits for a base transaction still open on the server, at most MaintenanceLockTimeout. When it was
+    // given up itself and comes late, it advances the count once more: the next transaction of the base then fails, and the one
+    // after that has a connection that counted again.
     private async ValueTask CountConnectionAsync(StoreConnection opened, CancellationToken token)
     {
         var next = new NpgsqlCommand($"""
@@ -123,12 +136,16 @@ internal sealed partial class PostgreSqlSession
             RETURNING generation
             """);
         next.Parameters.AddWithValue(leadershipNumber);
-        next.Parameters.AddWithValue(_confirmedBase);
+        next.Parameters.AddWithValue(Volatile.Read(ref _confirmedBase));
         if (await opened.ChangeAsync(next, token).ConfigureAwait(false) is not long counted)
         {
             throw LeadershipLost();
         }
 
-        Volatile.Write(ref _confirmedBase, counted);
+        lock (_gate)
+        {
+            token.ThrowIfCancellationRequested();
+            Volatile.Write(ref _confirmedBase, counted);
+        }
     }
 }

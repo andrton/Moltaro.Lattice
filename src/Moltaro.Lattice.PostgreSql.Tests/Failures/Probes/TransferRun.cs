@@ -36,9 +36,6 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
     private bool _faulted;
     private int _outlasted;
 
-    // Set when the driver throws the refusal of this store inside itself: it has then read it.
-    private int _heard;
-
     private enum ToldEnum
     {
         Nothing,
@@ -93,7 +90,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
     {
         if (thrown.Exception is PostgresException error && error.MessageText == $"refused by {_store}")
         {
-            Volatile.Write(ref _heard, 1);
+            _provider.RefusalRead();
         }
     }
 
@@ -150,9 +147,12 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
             await Record.ExceptionAsync(() => _master.CloseAsync().AsTask());
         }
 
+        await _provider.RunningEndedAsync();
         await _provider.TokensFiredAsync();
         await JudgeCallsAsync();
-        Seen["calls looked for"] = Seen.GetValueOrDefault("calls looked for") + _provider.Looked;
+        Count("calls looked for", _provider.Looked);
+        Count("moves refused before their token fired", _provider.MovesRefused);
+        Count("moves refused and ended by their token", _provider.MovesRefusedAtToken);
     }
 
     private async Task JudgeCallsAsync()
@@ -233,8 +233,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
             (fault == TransferFaultEnum.Slow ? $", {rate} bytes a second" : ""));
         await _refusal.PlanAsync(place, row);
 
-        _provider.Refusal = call => ToldWhenRefused(call, place) is { } errors && Interlocked.Exchange(ref _heard, 0) == 1 ? errors : null;
-        Volatile.Write(ref _heard, 0);
+        _provider.Refusal = (call, fired) => ToldWhenRefused(call, place, fired);
         var expected = writes.Select(Expected).ToList();
         var repeats = writes.Select(write => write.Id is not null).ToList();
         var met = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -299,6 +298,10 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
         proxy.HoldRepliesFrom("no reply holds this");
         Heal(proxy);
 
+        // The engine gives up a call at the end of its attempt and goes on. What it reported, and what it changed, is known once
+        // it has returned.
+        await _provider.RunningEndedAsync();
+
         var refused = place is not null && await _refusal.RefusedAsync();
         var hit = met.Task.IsCompletedSuccessfully;
         Count(hit ? $"fault {fault}" : "no fault");
@@ -344,10 +347,9 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
         }
     }
 
-    // What a call that the store refused at the place may be told; null for a call that does not change the place, and so
-    // cannot be refused there. A lookup beside a save, on the other connection, may end between the moment the driver reads
-    // the refusal of the save and the end of the save.
-    private static LatticeErrorEnum[]? ToldWhenRefused(string call, string? place) => (call.Split(' ')[0], place) switch
+    // What a call that the store refused at the place may be told, and whether its token has fired; null for a call that does
+    // not change the place, and so cannot be refused there.
+    private static LatticeErrorEnum[]? ToldWhenRefused(string call, string? place, bool fired) => (call.Split(' ')[0], place) switch
     {
         // An error of the COMMIT leaves the outcome open when the ROLLBACK after it gets no answer.
         ("commit", "commit") => [LatticeErrorEnum.Unavailable, LatticeErrorEnum.IndeterminateOutcome],
@@ -355,6 +357,9 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
 
         // The commit of a confirmation changes nothing. Refused, it leaves open what the session sent before it.
         ("confirmation", "control") => [LatticeErrorEnum.IndeterminateOutcome],
+
+        // A move returns at its token, also when the driver has just read its refusal. A save returns with the driver.
+        ("move", "position") when fired => [LatticeErrorEnum.Unavailable, LatticeErrorEnum.IndeterminateOutcome],
         ("save" or "move", "base" or "position") => [LatticeErrorEnum.Unavailable],
         _ => null,
     };
@@ -409,6 +414,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
                 return;
             }
 
+            await _provider.RunningEndedAsync();
             Steps[^1] += $" => {(failure as LatticeException)?.Error.ToString() ?? failure.GetType().Name}. {await SessionsAsync()}";
             if (Stopwatch.GetElapsedTime(began) >= TestWait.Bound)
             {
@@ -671,7 +677,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
 
     private void Note(string step) => Steps.Add($"{_clock.Elapsed.TotalSeconds:F1} s: {step}");
 
-    private void Count(string what) => Seen[what] = Seen.GetValueOrDefault(what) + 1;
+    private void Count(string what, int times = 1) => Seen[what] = Seen.GetValueOrDefault(what) + times;
 
     private static LatticeRecord Blob(ILatticeSet blobs, long id, int seed, int bytes) =>
         new(blobs.EntityType) { ["Id"] = id, ["Data"] = Data(seed, bytes) };

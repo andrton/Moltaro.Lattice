@@ -5,10 +5,8 @@ using Npgsql;
 namespace Moltaro.Lattice.PostgreSql;
 
 // The saved base on the maintenance connection, fenced by the count of its transactions, and the partitions of the
-// journal, each named for its lower bound (docs/design/checkpoint-and-load.md, "Base in PostgreSQL").
-// _maintaining orders every use of the maintenance connection: a save, a move with its removal of
-// partitions, a read of the journal for the base and the creation of partitions ahead. The set of the
-// partitions has its own lock.
+// journal, each named for its lower bound (docs/design/checkpoint-and-load.md, "Base in PostgreSQL"). Every use of that
+// connection is a turn (PostgreSqlSession.Maintenance.cs). The set of the partitions has its own lock.
 internal sealed partial class PostgreSqlSession
 {
     // The sequences of one partition of the journal: 2^18, a power of two, so that the last partition
@@ -34,32 +32,13 @@ internal sealed partial class PostgreSqlSession
     // so that a short key can never equal the digest of a long one.
     private const int LongestStoredKey = 2048;
 
-    // How long a statement on the maintenance connection waits for a lock before it gives up, so that a
-    // lock another session holds on the journal or the base delays a checkpoint or the creation of a
-    // partition, never a commit: no call of an application waits for that connection.
-    private const string MaintenanceLockTimeout = "1s";
-
-    // The send buffer of the maintenance connection when the connection string gives none. A save is silent at its end
-    // until the store has taken what the system still holds of it, up to 4 MiB on Linux when nothing limits it. With this
-    // value the silence was 2.5 s at 0.4 MiB/s, the slowest path that carries a statement in the default
-    // PersistenceAttemptTimeout of 5 s.
-    private const int MaintenanceSendBuffer = 512 * 1024;
-
-    private readonly string _maintenanceConnectionString = WithSendBuffer(connectionString);
-
-    private readonly SemaphoreSlim _maintaining = new(1, 1);
-
     // How long the creation of partitions in the background may take: the time the connection string gives a connection,
-    // since no call of the engine, with a bound of its own, waits for it. A creation that lost its reply would hold
-    // _maintaining for ever.
+    // since no call of the engine, with a bound of its own, waits for it. A creation that lost its reply would keep its turn
+    // for ever.
     private readonly TimeSpan _extendingTimeout = TimeSpan.FromSeconds(new NpgsqlConnectionStringBuilder(connectionString).Timeout);
 
     // Ends the creation of partitions in the background when the session closes.
     private readonly CancellationTokenSource _closing = new();
-
-    // Opened by the first use and replaced after a failure; used under _maintaining, and disposed by the
-    // close after the creation in the background has ended and the engine has made its last save or move.
-    private StoreConnection? _maintenance;
 
     // The committed sequence: written after each confirmed commit, read by the creation of partitions ahead. A group settled
     // after its reply was lost shows with the next commit; the partitions reach far past it (PartitionLead).
@@ -74,8 +53,8 @@ internal sealed partial class PostgreSqlSession
     {
         cancellationToken.ThrowIfCancellationRequested();
         var leading = LeadingAtOpen();
-        await using var read = new NpgsqlCommand($"SELECT data FROM ONLY {schema}.base");
-        NpgsqlDataReader rows;
+        var read = new NpgsqlCommand($"SELECT data FROM ONLY {schema}.base");
+        StoreRows rows;
         try
         {
             rows = await leading.StartReadAsync(read, cancellationToken).ConfigureAwait(false);
@@ -86,7 +65,7 @@ internal sealed partial class PostgreSqlSession
             throw Unavailable("Could not read the PostgreSQL base.", error);
         }
 
-        try
+        await using (rows.ConfigureAwait(false))
         {
             var image = Array.Empty<byte>();
             while (true)
@@ -94,18 +73,18 @@ internal sealed partial class PostgreSqlSession
                 int length;
                 try
                 {
-                    if (!await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    if (!await rows.ReadAsync().ConfigureAwait(false))
                     {
                         break;
                     }
 
-                    length = checked((int)rows.GetBytes(0, 0, null, 0, 0));
+                    length = checked((int)rows.Reader.GetBytes(0, 0, null, 0, 0));
                     if (image.Length < length)
                     {
                         image = new byte[Math.Max(length, 2 * image.Length)];
                     }
 
-                    rows.GetBytes(0, 0, image, 0, length);
+                    rows.Reader.GetBytes(0, 0, image, 0, length);
                 }
                 catch (Exception error)
                 {
@@ -116,57 +95,55 @@ internal sealed partial class PostgreSqlSession
                 yield return new ReadOnlySequence<byte>(image, 0, length);
             }
         }
-        finally
-        {
-            await leading.FinishReadAsync(rows, cancellationToken).ConfigureAwait(false);
-        }
     }
 
     public async ValueTask SaveBaseAsync(ReadOnlyMemory<long> removedRootIds, ReadOnlyMemory<LatticeSavedRoot> roots,
         Action reportProgress, CancellationToken cancellationToken)
     {
+        using var turn = await MaintainAsync(cancellationToken).ConfigureAwait(false);
+        var maintenance = await turn.ConnectAsync().ConfigureAwait(false);
+        await using var batch = new NpgsqlBatch();
+        batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN"));
+        var leader = Leader();
+        batch.BatchCommands.Add(leader);
+        batch.BatchCommands.Add(Count());
+        if (!removedRootIds.IsEmpty)
+        {
+            var remove = new NpgsqlBatchCommand($"DELETE FROM ONLY {schema}.base WHERE root_id = ANY($1)");
+            remove.Parameters.AddWithValue(removedRootIds.ToArray());
+            batch.BatchCommands.Add(remove);
+        }
+
+        // Statements of at most LargeBytes of keys and images in the order of the roots, or one root alone.
+        var largeProgress = Carried(roots.Span) > LargeBytes ? reportProgress : null;
+        while (!roots.IsEmpty)
+        {
+            var count = 1;
+            var bytes = Carried(roots.Span[0]);
+            while (count < roots.Length && bytes + Carried(roots.Span[count]) <= LargeBytes)
+            {
+                bytes += Carried(roots.Span[count]);
+                count++;
+            }
+
+            batch.BatchCommands.Add(Save(roots.Span[..count], largeProgress));
+            roots = roots[count..];
+        }
+
+        batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
+
+        // The look behind the count that the save read (Count). The turn ends at the same token, so the driver has its own. The
+        // save returns with the driver, which has the images.
         cancellationToken.ThrowIfCancellationRequested();
-        await _maintaining.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        var driving = new CancellationTokenSource();
+        var sent = SendAsync(maintenance, batch, largeProgress, driving.Token).AsTask();
+        await sent.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (!sent.IsCompleted)
         {
-            var maintenance = await MaintenanceAsync(cancellationToken).ConfigureAwait(false);
-            await using var batch = new NpgsqlBatch();
-            batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN"));
-            var leader = Leader();
-            batch.BatchCommands.Add(leader);
-            batch.BatchCommands.Add(Count());
-            if (!removedRootIds.IsEmpty)
-            {
-                var remove = new NpgsqlBatchCommand($"DELETE FROM ONLY {schema}.base WHERE root_id = ANY($1)");
-                remove.Parameters.AddWithValue(removedRootIds.ToArray());
-                batch.BatchCommands.Add(remove);
-            }
-
-            // Statements of at most LargeBytes of keys and images in the order of the roots, or one root alone.
-            var largeProgress = Carried(roots.Span) > LargeBytes ? reportProgress : null;
-            while (!roots.IsEmpty)
-            {
-                var count = 1;
-                var bytes = Carried(roots.Span[0]);
-                while (count < roots.Length && bytes + Carried(roots.Span[count]) <= LargeBytes)
-                {
-                    bytes += Carried(roots.Span[count]);
-                    count++;
-                }
-
-                batch.BatchCommands.Add(Save(roots.Span[..count], largeProgress));
-                roots = roots[count..];
-            }
-
-            batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
-            await ExecuteMaintenanceAsync(maintenance, batch, leader, "The save of the PostgreSQL base failed.", largeProgress, cancellationToken)
-                .ConfigureAwait(false);
-            Counted();
+            _ = StoreConnection.CancelAsync(driving);
         }
-        finally
-        {
-            _maintaining.Release();
-        }
+
+        await EndOfBaseAsync(sent, maintenance, batch, leader, "The save of the PostgreSQL base failed.", cancellationToken).ConfigureAwait(false);
     }
 
     // One statement of a save. A later root of a key replaces an earlier one, in this statement as in a later one or a
@@ -237,38 +214,30 @@ internal sealed partial class PostgreSqlSession
 
     public async ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        await _maintaining.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            var maintenance = await MaintenanceAsync(cancellationToken).ConfigureAwait(false);
-            await using (var batch = new NpgsqlBatch())
-            {
-                batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN"));
-                var leader = Leader();
-                batch.BatchCommands.Add(leader);
-                batch.BatchCommands.Add(Count());
-                var move = Checked("base_position", 1, $"""
-                    UPDATE ONLY {schema}.base_position SET sequence = $1, state = $2
-                    WHERE sequence <= $1 AND $1 <= (SELECT sequence FROM ONLY {schema}.control)
-                    """);
-                move.Parameters.AddWithValue((decimal)sequence);
-                move.Parameters.AddWithValue(state);
-                batch.BatchCommands.Add(move);
-                batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
-                await ExecuteMaintenanceAsync(maintenance, batch, leader, "The move of the PostgreSQL base position failed.", null, cancellationToken)
-                    .ConfigureAwait(false);
-                Counted();
-            }
+        using var turn = await MaintainAsync(cancellationToken).ConfigureAwait(false);
+        var maintenance = await turn.ConnectAsync().ConfigureAwait(false);
+        var batch = new NpgsqlBatch();
+        batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN"));
+        var leader = Leader();
+        batch.BatchCommands.Add(leader);
+        batch.BatchCommands.Add(Count());
+        var move = Checked("base_position", 1, $"""
+            UPDATE ONLY {schema}.base_position SET sequence = $1, state = $2
+            WHERE sequence <= $1 AND $1 <= (SELECT sequence FROM ONLY {schema}.control)
+            """);
+        move.Parameters.AddWithValue((decimal)sequence);
 
-            // The position has moved: nothing after this point may fail the move.
-            await TrimAsync(maintenance, sequence, cancellationToken).ConfigureAwait(false);
-            await TryCreateAheadAsync(cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _maintaining.Release();
-        }
+        // A copy, since the driver may still send it when the move returns at its token.
+        move.Parameters.AddWithValue(state.ToArray());
+        batch.BatchCommands.Add(move);
+        batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
+        var sent = maintenance.ChangeAsync(batch, cancellationToken);
+        await EndOfBaseAsync(sent, maintenance, batch, leader, "The move of the PostgreSQL base position failed.", cancellationToken)
+            .ConfigureAwait(false);
+
+        // The position has moved: nothing after this point may fail the move, and the token only ends it.
+        await TrimAsync(maintenance, sequence, cancellationToken).ConfigureAwait(false);
+        await TryCreateAheadAsync(turn, cancellationToken).ConfigureAwait(false);
     }
 
     // For the open, on the connection of the leader before its first commit: creates the partitions that
@@ -290,41 +259,37 @@ internal sealed partial class PostgreSqlSession
 
     private async Task ExtendAsync()
     {
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
+        MaintenanceTurn turn;
         try
         {
-            await _maintaining.WaitAsync(_closing.Token).ConfigureAwait(false);
+            turn = await MaintainAsync(bound.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             return;
         }
 
-        try
+        using (turn)
         {
-            using var bound = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
             bound.CancelAfter(_extendingTimeout);
-            await TryCreateAheadAsync(bound.Token).ConfigureAwait(false);
-        }
-        finally
-        {
-            _maintaining.Release();
+            await TryCreateAheadAsync(turn, bound.Token).ConfigureAwait(false);
         }
     }
 
-    // Under _maintaining: the partitions ahead, on the maintenance connection. Best effort: a later commit
-    // or move tries again.
-    private async ValueTask TryCreateAheadAsync(CancellationToken cancellationToken)
+    // In the turn given: the partitions ahead. Best effort: a later commit or move tries again.
+    private async ValueTask TryCreateAheadAsync(MaintenanceTurn turn, CancellationToken cancellationToken)
     {
         try
         {
-            var maintenance = await MaintenanceAsync(cancellationToken).ConfigureAwait(false);
+            var maintenance = await turn.ConnectAsync().ConfigureAwait(false);
             await CreateAheadAsync(maintenance, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception)
         {
             // A lock not granted in time, a bound that passed, lost leadership, a lost connection or the close. A
             // failed DDL transaction leaves the connection in it, so the next use connects again.
-            await DropMaintenanceAsync().ConfigureAwait(false);
+            turn.LetGo();
         }
     }
 
@@ -359,7 +324,7 @@ internal sealed partial class PostgreSqlSession
     private async ValueTask CreatePartitionAsync(StoreConnection target, ulong lower, CancellationToken cancellationToken)
     {
         var upper = (decimal)lower + PartitionSpan;
-        await using var batch = new NpgsqlBatch();
+        var batch = new NpgsqlBatch();
         batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN"));
         batch.BatchCommands.Add(Leader());
         batch.BatchCommands.Add(Count());
@@ -376,7 +341,7 @@ internal sealed partial class PostgreSqlSession
         try
         {
             await target.ChangeAsync(batch, cancellationToken).ConfigureAwait(false);
-            Counted();
+            Counted(cancellationToken);
             AddPartition(lower);
         }
         catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.DuplicateTable)
@@ -412,7 +377,7 @@ internal sealed partial class PostgreSqlSession
         }
     }
 
-    // Under _maintaining, after a move to the position given, while this session still leads the store:
+    // In the turn of a move to the position given, after it, while this session still leads the store:
     // removes every partition wholly at or below the position, and a table of a partition whose detach
     // ended before its drop. A partition left pending detach is finished first, since PostgreSQL detaches
     // no other partition of the journal concurrently while one is pending. Best effort: the position has
@@ -463,7 +428,7 @@ internal sealed partial class PostgreSqlSession
         {
             // The connection failed, or the move was cancelled after its commit, or a synchronous standby did not confirm a
             // removal: the next use connects again.
-            await DropMaintenanceAsync().ConfigureAwait(false);
+            maintenance.LetGo();
         }
 
         static async Task<List<(string Name, ulong? Lower, bool Pending)>> ReadRemovableAsync(NpgsqlDataReader reader, CancellationToken token)
@@ -485,84 +450,26 @@ internal sealed partial class PostgreSqlSession
         }
     }
 
-    // Under _maintaining: the maintenance connection, opened when there is none.
-    private async ValueTask<StoreConnection> MaintenanceAsync(CancellationToken cancellationToken)
-    {
-        if (_maintenance is { IsOpen: true } open)
-        {
-            return open;
-        }
-
-        await DropMaintenanceAsync().ConfigureAwait(false);
-        StoreConnection opened;
-        try
-        {
-            opened = await StoreConnection.ConnectAsync(_maintenanceConnectionString, $"SET lock_timeout = '{MaintenanceLockTimeout}';",
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception error)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            throw Unavailable("Could not connect to the PostgreSQL store for its base.", error);
-        }
-
-        try
-        {
-            await CountConnectionAsync(opened, cancellationToken).ConfigureAwait(false);
-            _maintenance = opened;
-            return opened;
-        }
-        catch (Exception error)
-        {
-            await opened.DisposeAsync().ConfigureAwait(false);
-            if (error is PostgresException)
-            {
-                throw Unavailable("Could not count the new connection for the PostgreSQL base.", error);
-            }
-
-            throw;
-        }
-    }
-
-    private static string WithSendBuffer(string connectionString)
-    {
-        var settings = new NpgsqlConnectionStringBuilder(connectionString);
-        if (settings.SocketSendBufferSize == 0)
-        {
-            settings.SocketSendBufferSize = MaintenanceSendBuffer;
-        }
-
-        return settings.ConnectionString;
-    }
-
-    // Sends a save or a move. After a failure the next one opens a connection of its own. The maintenance connection holds
-    // no lock of the leadership: only the check of the number tells that another master leads.
-    private async ValueTask ExecuteMaintenanceAsync(StoreConnection maintenance, NpgsqlBatch batch, NpgsqlBatchCommand leader, string failure,
-        Action? reportProgress, CancellationToken cancellationToken)
+    // The end of a save or a move that was sent. After a failure the next one opens a connection of its own. The maintenance
+    // connection holds no lock of the leadership: only the check of the number tells that another master leads.
+    private async ValueTask EndOfBaseAsync(Task sent, StoreConnection maintenance, NpgsqlBatch batch, NpgsqlBatchCommand leader, string failure,
+        CancellationToken cancellationToken)
     {
         try
         {
-            await SendAsync(maintenance, batch, reportProgress, cancellationToken).ConfigureAwait(false);
+            await sent.ConfigureAwait(false);
+            Counted(cancellationToken);
         }
         catch (Exception error)
         {
             var rejected = await maintenance.RolledBackAsync(batch, error, cancellationToken).ConfigureAwait(false);
-            await DropMaintenanceAsync().ConfigureAwait(false);
+            maintenance.LetGo();
             if (rejected is null)
             {
                 throw StoreConnection.Unconfirmed(error);
             }
 
             throw FailedCheck(rejected, leader) ? LeadershipLost(error) : Unavailable(failure, error);
-        }
-    }
-
-    private async ValueTask DropMaintenanceAsync()
-    {
-        if (_maintenance is { } maintenance)
-        {
-            _maintenance = null;
-            await maintenance.DisposeAsync().ConfigureAwait(false);
         }
     }
 }

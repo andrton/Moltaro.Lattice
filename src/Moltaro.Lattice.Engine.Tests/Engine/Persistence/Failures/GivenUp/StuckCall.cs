@@ -11,6 +11,7 @@ internal sealed class StuckCall(string name, bool ignoresToken, BlockedThreadEnu
     // What waits for the end goes on inside Return and Fail, on the thread that ends the call (StalledMaster.RefuseAsync).
     private readonly TaskCompletionSource _ended = new();
 
+    public string Name => name;
     public bool HasBegun => _begun.Task.IsCompleted;
 
     public async Task HoldAsync(CancellationToken cancellationToken)

@@ -176,10 +176,9 @@ public sealed class LatticeDatabaseOptions
     /// <remarks>
     /// An attempt ends once this long passes without progress. Only a large commit or save of the base
     /// reports progress, while the store keeps taking it, and may take longer in all; the provider's
-    /// documentation says from which size. The master does not wait longer for a commit whose call to the
-    /// store has not returned by then; what the commit was sent from stays in memory until it returns. A
-    /// save of the base can take the provider longer to end; its documentation says how long.
-    /// When the provider is certain that nothing committed, the write reports
+    /// documentation says from which size. The master does not wait longer for a commit or a save of the
+    /// base whose call to the store has not returned by then; what it was sent from stays in memory until
+    /// it returns. When the provider is certain that nothing committed, the write reports
     /// <see cref="LatticeErrorEnum.Unavailable"/> and the master stays Ready. When the commit may have
     /// committed, as one that timed out, or the master lost its connection to the store, the master
     /// waits for the store within <see cref="PersistenceRecoveryTimeout"/> before it reports the

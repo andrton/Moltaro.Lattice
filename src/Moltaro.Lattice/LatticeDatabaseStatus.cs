@@ -98,8 +98,9 @@ public sealed class LatticeDatabaseStatus
     /// A failed checkpoint harms no write: writes go on, and the journal after the saved base
     /// keeps every change, so nothing is lost. The checkpoint is tried again after a pause that
     /// doubles from 100 milliseconds up to <see cref="LatticeDatabaseOptions.CheckpointAge"/>.
-    /// While it fails, the journal grows and a reopen replays more of it, so a count that keeps
-    /// rising calls for a look at the store.
+    /// While the store has not returned from two calls of earlier checkpoints, each one that is due
+    /// fails without a call. While it fails, the journal grows and a reopen replays more of it, so a
+    /// count that keeps rising calls for a look at the store.
     /// </remarks>
     public int? CheckpointFailures { get; }
 }

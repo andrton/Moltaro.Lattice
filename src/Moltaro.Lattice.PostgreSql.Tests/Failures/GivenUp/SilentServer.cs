@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Replication;
 using Npgsql;
 
@@ -26,6 +27,7 @@ internal sealed class SilentServer : IAsyncDisposable
     private readonly ConcurrentBag<Socket> _sockets = [];
     private readonly CancellationTokenSource _ending = new();
     private readonly TaskCompletionSource _silent = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _askedToCancel = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _accepting;
     private volatile string? _silentAt;
 
@@ -57,11 +59,21 @@ internal sealed class SilentServer : IAsyncDisposable
 
     public string ConnectionString { get; }
 
+    // The part of the connection string that no other server has.
+    public string Settings => $"Host={((IPEndPoint)_listener.LocalEndpoint).Address};Port={((IPEndPoint)_listener.LocalEndpoint).Port};";
+
     // Once a statement has come that nobody answers.
     public Task Silent => _silent.Task;
 
     // The first statement from now on that holds the text is not answered, and nothing after it.
     public void FallSilentAt(string text) => _silentAt = text;
+
+    // Whether a cancel request reaches the silent server: nothing else connects to it then.
+    public async Task<bool> IsAskedToCancelAsync()
+    {
+        await _askedToCancel.Task.WaitAsync(TestWait.Bound).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        return _askedToCancel.Task.IsCompleted;
+    }
 
     public async ValueTask DisposeAsync()
     {
@@ -73,9 +85,8 @@ internal sealed class SilentServer : IAsyncDisposable
         // Its last client ends the accepting: a cancelled accept can lose a connection that Windows has made already, and the
         // client of that one would wait for ever.
         await _ending.CancelAsync();
-        using (var last = new TcpClient())
+        using (await SystemPort.ConnectAsync(_listener.LocalEndpoint))
         {
-            await last.ConnectAsync((IPEndPoint)_listener.LocalEndpoint);
             await _accepting;
         }
 
@@ -97,6 +108,11 @@ internal sealed class SilentServer : IAsyncDisposable
             {
                 var socket = await _listener.AcceptSocketAsync();
                 _sockets.Add(socket);
+                if (_silent.Task.IsCompleted)
+                {
+                    _askedToCancel.TrySetResult();
+                }
+
                 serving.Add(ServeAsync(socket));
             }
             catch (SocketException error) when (error.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted)

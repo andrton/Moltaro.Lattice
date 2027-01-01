@@ -185,15 +185,21 @@ internal sealed class StoreWithStandby
     public async Task<TimeSpan> DriveAsync(Task until)
     {
         var moved = TimeSpan.Zero;
-        TimeSpan? window = null;
+        TimeSpan? end = null;
         while (true)
         {
             await Eventually.HoldsAsync(() =>
             {
-                window ??= Leadership.LeftOf(Recovery);
-                return until.IsCompleted || (moved < window && Leadership.ArmCount > _arms);
-            }, () => $"What the test waits for did not end. The clock of the leadership moved by {moved}; at first there was " +
-                $"{window?.ToString() ?? "nothing"} left of a window. {Describe()}");
+                // A silence of the store that began with the end of the window before is as long as a window and is armed first:
+                // the clock can have moved by one step when the window is.
+                if (Leadership.LeftOf(Recovery) is { } left && (end is null || moved + left == end + Step))
+                {
+                    end = moved + left;
+                }
+
+                return until.IsCompleted || (moved < end && Leadership.ArmCount > _arms);
+            }, () => $"What the test waits for did not end. The clock of the leadership moved by {moved}, and " +
+                $"{(end is null ? "no window began" : $"the window ends at {end}")}. {Describe()}");
             if (until.IsCompleted)
             {
                 return moved;

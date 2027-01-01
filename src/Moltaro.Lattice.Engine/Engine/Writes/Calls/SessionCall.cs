@@ -176,9 +176,9 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
             }
         }
 
-        // The run goes on here, unless the provider may have returned inside a callback of its token, which it would hold up,
+        // The caller goes on here, unless the provider may have returned inside a callback of its token, which it would hold up,
         // or has returned inside the call: the calls of a provider that always does would nest without an end.
-        if (_run is null || late || atOnce)
+        if (late || atOnce)
         {
             HandOver(result, failure);
         }
@@ -236,12 +236,15 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
                 return;
             }
 
-            givenUp = EndWait();
+            givenUp = EndWait(isSilence: true);
         }
 
         TellEnd(givenUp);
     }
 
+    // Nobody has asked the store when the bound cuts the call before it was made, so that is no silence. A call that had no
+    // thread for its whole attempt ends by the timer, and that is one: otherwise a master in a process without a free thread
+    // would answer from old data for longer than it promises.
     private void EndAtBound()
     {
         bool givenUp;
@@ -252,20 +255,24 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
                 return;
             }
 
-            givenUp = EndWait();
+            givenUp = EndWait(isSilence: _begun);
         }
 
         TellEnd(givenUp);
     }
 
-    // Under the lock: the attempt has ended, and the window begins, or the one more attempt has. True when the call is given
-    // up now.
-    private bool EndWait()
+    // Under the lock: the attempt has ended, and the window begins when the store was silent in it, or the one more attempt
+    // has. True when the call is given up now.
+    private bool EndWait(bool isSilence)
     {
         if (!_over)
         {
             _over = true;
-            _window?.Miss();
+            if (isSilence)
+            {
+                _window?.Miss();
+            }
+
             if (_begun && !OutlastsToken)
             {
                 _since = _progress.Time.GetTimestamp();
@@ -288,27 +295,55 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
         _bound = default;
     }
 
-    // After the lock. The token has fired when the caller goes on, whose next call may begin only then. What the provider does
-    // at its token runs on another thread, which it may block, as Npgsql does while it sends its cancel request.
+    // After the lock.
     private void TellEnd(bool givenUp)
     {
-        _ = EndTokenAsync();
-        if (!givenUp)
+        if (_begun)
         {
-            return;
+            FireToken();
         }
-
-        if (!_begun)
+        else
         {
             LetGo();
         }
 
-        // This is the thread of a timer or of whoever ended the bound.
-        HandOver(default!, FailureOfGivenUp());
+        if (givenUp)
+        {
+            // This is the thread of a timer or of whoever ended the bound.
+            HandOver(default!, FailureOfGivenUp());
+        }
     }
 
-    // What a callback of the provider throws reaches nobody, also not as an exception that nobody observed.
-    private async Task EndTokenAsync() => await _token.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    // The token has fired when this returns: the next call of the caller may begin only then. That waits for a thread that has
+    // started and not for what the provider does at its token.
+    private void FireToken()
+    {
+        if (!_token.IsCancellationRequested)
+        {
+            _ = EndTokenAsync();
+            SpinWait.SpinUntil(() => _token.IsCancellationRequested);
+        }
+    }
+
+    // On a thread of its own, since the provider may block it, as Npgsql does until its cancel request is answered: the pool is
+    // the application's too, and gives a new thread only after a while. What a callback throws reaches nobody, also not as an
+    // exception that nobody observed.
+    private async Task EndTokenAsync()
+    {
+        Task firing;
+        try
+        {
+            firing = Task.Factory.StartNew(_token.Cancel, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        catch (TaskSchedulerException)
+        {
+            // The system gives no thread, as in a process at its limit of them. The call has to end there too, so the pool runs
+            // the callbacks, and the token has fired at once.
+            firing = _token.CancelAsync();
+        }
+
+        await firing.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    }
 
     // As the provider tells a call that its token cut (ILatticePersistenceSession): one that changes the store may have taken
     // effect, unless it was never made.

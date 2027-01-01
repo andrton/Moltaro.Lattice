@@ -5,15 +5,14 @@ using Moltaro.Lattice.Schema;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 // One store, reopened by the same test. The engine waits for one session call at a time and makes the next beside it only
-// once its token has fired, except that it saves the base and reads the journal for it while other calls may run: those
-// calls have a flag of their own. The gate keeps the head, the journal, the receipts and the base whole.
+// once its token has fired. It saves the base and reads the journal for it while other calls may run: those calls are
+// counted apart, by the same rule. The gate keeps the head, the journal, the receipts and the base whole.
 // Hooks pause before a transaction, or before its answer, or simulate a lost response after commit.
 // The test only inspects the store between calls or while the engine is paused.
 internal sealed class ControlledProvider : ILatticePersistenceProvider, ILatticePersistenceSession
 {
     private readonly Lock _gate = new();
     private byte[]? _catalog;
-    private int _saving;
     private LatticePersistenceHead _head;
 
     // Under the gate: the number and the token of the last call, whether it is out, and how many are out in all. A call the
@@ -22,6 +21,12 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     private CancellationToken _lastToken;
     private bool _busy;
     private int _callsOut;
+
+    // The same of the calls for the base: a save, a move or a read of the journal.
+    private long _lastBaseCall;
+    private CancellationToken _lastBaseToken;
+    private bool _baseBusy;
+    private int _baseCallsOut;
 
     // Under the gate: a commit up to this number is decided. The store gave the leadership to a later call or a later open,
     // which it does only once the connection of every earlier commit has ended.
@@ -77,6 +82,18 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             lock (_gate)
             {
                 return _callsOut;
+            }
+        }
+    }
+
+    // The calls for the base that have not returned, those the engine has given up and the reads it has not left included.
+    public int BaseCallsOut
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _baseCallsOut;
             }
         }
     }
@@ -145,6 +162,21 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public Func<int, CancellationToken, Task>? Saving { get; set; }
     public Func<CancellationToken, Task>? Moving { get; set; }
     public Action? Moved { get; set; }
+
+    // Called once the save or the move stands in the store and before the engine has the answer.
+    public Func<CancellationToken, Task>? AnsweringSave { get; set; }
+    public Func<CancellationToken, Task>? AnsweringMove { get; set; }
+
+    // A save or a move that a hook holds past its token was on its way, and the store takes it late, unless the base was given
+    // to a later call or a later open. Without this it never arrives.
+    public bool TakesLateBaseCalls { get; init; }
+
+    // As above, also behind a later save: the rule that our store keeps and the engine does not need for a move
+    // (ILatticePersistenceSession.SaveBaseAsync).
+    public bool TakesLateMovesBehindASave { get; init; }
+
+    // What the engine has lent to the last save, as it was given. A test that looks for who holds it lets go of it here.
+    public (ReadOnlyMemory<long> Removed, ReadOnlyMemory<LatticeSavedRoot> Roots) LentToSave { get; set; }
 
     // Called with the generation through which receipts are removed, before they are; a failure removes none.
     public Func<long, CancellationToken, Task>? Removing { get; set; }
@@ -215,6 +247,20 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     // Under the gate: the store holds everything this session saw confirmed (ILatticePersistenceSession).
     private bool HoldsConfirmed => _held.Commits >= _confirmed.Commits && _held.Base >= _confirmed.Base;
 
+    // Under the gate, as a save or a move reaches the store.
+    private void ReachBase(long call, CancellationToken cancellationToken, bool behindALaterCall = false)
+    {
+        if (!TakesLateBaseCalls)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        if (call != _lastBaseCall && !behindALaterCall)
+        {
+            throw new IOException("The store gave the base to a later call before this one arrived.");
+        }
+    }
+
     // Under the gate, at each transaction of the base.
     private void CountBase()
     {
@@ -224,6 +270,18 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
 
         _held.Base++;
+    }
+
+    // At the answer to a save or a move. One that was given up changes nothing the session has seen confirmed.
+    private void ConfirmBase(long call, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (call == _lastBaseCall && !cancellationToken.IsCancellationRequested)
+            {
+                _confirmed.Base = _held.Base;
+            }
+        }
     }
 
     public async ValueTask<ILatticePersistenceSession> OpenAsync(
@@ -262,6 +320,8 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             _confirmed = _held;
             _decided = _lastCall;
             _busy = false;
+            _lastBaseCall++;
+            _baseBusy = false;
         }
 
         BaseImagesRead = 0;
@@ -409,7 +469,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public async IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
         ulong afterSequence, ulong throughSequence, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        EnterSaving();
+        var call = EnterBase(cancellationToken);
         try
         {
             List<LatticeJournalEntry> committed;
@@ -460,7 +520,7 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
         finally
         {
-            LeaveSaving();
+            LeaveBase(call);
         }
     }
 
@@ -494,9 +554,10 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public async ValueTask SaveBaseAsync(ReadOnlyMemory<long> removedRootIds, ReadOnlyMemory<LatticeSavedRoot> roots,
         Action reportProgress, CancellationToken cancellationToken)
     {
-        EnterSaving();
+        var call = EnterBase(cancellationToken);
         try
         {
+            LentToSave = (removedRootIds, roots);
             var removed = removedRootIds.ToArray();
             var saved = roots.ToArray().Select(root => root with
             {
@@ -509,9 +570,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                 await Saving(Saves.Count, cancellationToken);
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
             lock (_gate)
             {
+                ReachBase(call, cancellationToken);
                 CountBase();
                 foreach (var (key, row) in Base.ToList())
                 {
@@ -527,18 +588,24 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                 }
 
                 Saves.Add((removed, saved));
-                _confirmed.Base = _held.Base;
             }
+
+            if (AnsweringSave is not null)
+            {
+                await AnsweringSave(cancellationToken);
+            }
+
+            ConfirmBase(call, cancellationToken);
         }
         finally
         {
-            LeaveSaving();
+            LeaveBase(call);
         }
     }
 
     public async ValueTask MoveBaseAsync(ulong sequence, ReadOnlyMemory<byte> state, CancellationToken cancellationToken)
     {
-        EnterSaving();
+        var call = EnterBase(cancellationToken);
         try
         {
             var owned = state.ToArray();
@@ -547,9 +614,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
                 await Moving(cancellationToken);
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
             lock (_gate)
             {
+                ReachBase(call, cancellationToken, TakesLateMovesBehindASave);
                 if (sequence < _head.BaseSequence || sequence > _head.Sequence)
                 {
                     throw new LatticeException(LatticeErrorEnum.Unavailable, "The base position cannot move there.");
@@ -561,14 +628,16 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             }
 
             Moved?.Invoke();
-            lock (_gate)
+            if (AnsweringMove is not null)
             {
-                _confirmed.Base = _held.Base;
+                await AnsweringMove(cancellationToken);
             }
+
+            ConfirmBase(call, cancellationToken);
         }
         finally
         {
-            LeaveSaving();
+            LeaveBase(call);
         }
     }
 
@@ -646,7 +715,11 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         CancelledAtClose = cancellationToken.IsCancellationRequested;
         try
         {
-            Assert.Equal(0, Volatile.Read(ref _saving));
+            lock (_gate)
+            {
+                ExpectNoBaseCall("The session was closed");
+            }
+
             if (Releasing is not null)
             {
                 await Releasing(cancellationToken);
@@ -710,13 +783,42 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
         }
     }
 
-    private void EnterSaving()
+    // Returns the number of the call for the base.
+    private long EnterBase(CancellationToken cancellationToken)
     {
         Assert.False(Released);
-        Assert.Equal(0, Interlocked.Exchange(ref _saving, 1));
+        lock (_gate)
+        {
+            ExpectNoBaseCall("A call for the base was made");
+            _baseBusy = true;
+            _lastBaseToken = cancellationToken;
+            _baseCallsOut++;
+            return ++_lastBaseCall;
+        }
     }
 
-    private void LeaveSaving() => Volatile.Write(ref _saving, 0);
+    private void LeaveBase(long call)
+    {
+        lock (_gate)
+        {
+            _baseCallsOut--;
+            if (call == _lastBaseCall)
+            {
+                _baseBusy = false;
+                _lastBaseToken = default;
+            }
+        }
+    }
+
+    // Under the gate: the last call for the base has returned, or its token has fired.
+    private void ExpectNoBaseCall(string what)
+    {
+        if (_baseBusy && !_lastBaseToken.IsCancellationRequested)
+        {
+            CalledBesideAnother = true;
+            Assert.Fail($"{what} beside a call for the base whose token had not fired.");
+        }
+    }
 
     internal sealed record SavedRow(long RootId, byte[] Image);
 }

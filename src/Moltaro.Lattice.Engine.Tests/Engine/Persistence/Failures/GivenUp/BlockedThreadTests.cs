@@ -83,6 +83,37 @@ public sealed class BlockedThreadTests
         await stalled.GoesOnAsync(4, position: 4);
     }
 
+    // The pool is the application's too, and it gives a new thread only after a while. So a provider may block in the callback of
+    // its token, as long as its driver waits for the answer to a cancel request, and no work waits behind it.
+    [Fact]
+    public async Task The_token_of_a_call_given_up_fires_on_a_thread_that_is_not_one_of_the_pool()
+    {
+        await using var stalled = await OpenAsync();
+        await stalled.Insert(1).WaitAsync(Bound);
+        var commit = stalled.HoldNextCommit(arrived: true);
+        var question = stalled.HoldNextQuestion();
+        var write = stalled.Insert(2);
+
+        var ofTheCommit = FiresOnThePool(await commit.BegunAsync());
+        stalled.Move(Attempt);
+        Assert.False(await ofTheCommit.WaitAsync(Bound), "The token of the commit fired on a thread of the pool.");
+
+        var ofTheQuestion = FiresOnThePool(await question.BegunAsync());
+        stalled.Move(Attempt);
+        Assert.False(await ofTheQuestion.WaitAsync(Bound), "The token of the question fired on a thread of the pool.");
+
+        question.Return();
+        Assert.Equal(2UL, (await stalled.ResultAsync(write)).Position.Sequence);
+        await stalled.GoesOnAsync(3, position: 3);
+
+        static Task<bool> FiresOnThePool(CancellationToken token)
+        {
+            var fired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            token.Register(() => fired.SetResult(Thread.CurrentThread.IsThreadPoolThread));
+            return fired.Task;
+        }
+    }
+
     // The commit starts on the thread on which its run began, or on which the provider ended the commit before it. Nothing of
     // the master is left on that thread.
     [Theory]

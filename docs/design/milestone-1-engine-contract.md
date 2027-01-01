@@ -2425,7 +2425,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Master leadership | Taken at open; a second master on the same store is refused at once. The leadership number is checked in every transaction that changes the store; the leadership session every 5 s, configurable (`LeadershipCheckInterval`). A store remembers the last 1,000 leaderships that wrote something, the current one among them |
 | Retained operation outcomes of a MemoryOnly master | No limit of its own, by the owner's decision of 15 November 2026: counted in the instance budget; an unexpired outcome is never dropped, and a write is refused only when the budget cannot hold it |
 | Empty native reserve / compaction headroom | One 4-MiB segment / at most 64 KiB for retained relocation copies and the next destination, plus metadata |
-| Checkpoint saves | Up to 1,024 roots or 4 MiB of keys and rows, and 16,384 removals, in one save, each one transaction; between two saves, naps of 100 ms while the share of its work done, times 0.9 (PostgreSQL's `checkpoint_completion_target`), is at least the shares of `CheckpointAge` elapsed and of `CheckpointJournalBytes` written since it began; no pause behind that schedule, at a close or in a checkpoint a test starts; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge`; the failures in a row show in the local status |
+| Checkpoint saves | Up to 1,024 roots or 4 MiB of keys and rows, and 16,384 removals, in one save, each one transaction; between two saves, naps of 100 ms while the share of its work done, times 0.9 (PostgreSQL's `checkpoint_completion_target`), is at least the shares of `CheckpointAge` elapsed and of `CheckpointJournalBytes` written since it began; no pause behind that schedule, at a close or in a checkpoint a test starts; after a failed checkpoint a pause that doubles from 100 ms up to `CheckpointAge`; the failures in a row show in the local status; while the store has not returned from two calls of earlier checkpoints, each one that is due fails |
 | Checkpoint trigger / journal hard limit | A checkpoint starts after `CheckpointJournalBytes`, 64 MiB, of journal since the base position or `CheckpointAge`, 5 s, after the oldest change the base is missing. No hard limit by default, by the owner's decision of 15 November 2026. An application may set one, and appends beyond it are then refused; that setting is not built yet. Without one the time of a recovery grows with the journal not yet saved |
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
@@ -2537,7 +2537,8 @@ once with an error that names the reason. It does not wait, and nothing is taken
 from the master that holds the store. PostgreSQL releases the lock when the session
 ends, so a master that closed, or whose process died, frees the store without any action
 of the engine. A master that faulted closes its session as soon as the turn of the store in
-progress and the checkpoint in progress end, without waiting to be closed. The provider
+progress and the checkpoint in progress end, without waiting to be closed and for no call
+that was given up. The provider
 asks the server to end a session whose client went silent within about 11 seconds, by
 TCP keepalives and `tcp_user_timeout`, and pins the server settings its reasoning
 assumes ([hosting](../guide/hosting.md)).
@@ -2656,15 +2657,16 @@ write.
 - The silence of the store is a time of the master beside that deadline, and as long
   (`Writes.AttemptProgress.SilentSince`). It begins at the end of the first attempt without a word of the
   store since its last one, and goes on over the ends of recoveries and from one holder of the turn to the
-  next. Once it has lasted `PersistenceRecoveryTimeout` the master becomes Faulted, and who still waits is told
-  as at the deadline. A word of the store is the answer to a call under the turn that is still waited for: a
-  success, a definite rejection, or the answer to a confirmation of the leadership that the store does not
-  confirm. A report of progress before the end of its attempt ends the silence as a word does. Otherwise a lookup
-  that got no thread within its attempt, and so was never made, could end the master: a large commit behind it
-  goes out over the same connection, goes on for longer than this time and then loses that connection, and the
-  store would not be asked once more. A time in which nothing was asked does not count:
-  the silence ends when the turn falls free, and the next call, the check of the leadership at the latest, has a
-  whole attempt and the whole time after it.
+  next. A question that the end of its recovery cuts before it was made is no such attempt, since nobody has
+  asked the store. One that got no thread for its whole attempt is. Once the silence has lasted
+  `PersistenceRecoveryTimeout` the master becomes Faulted, and who still waits is told as at the deadline. A
+  word of the store is the answer to a call under the turn that is still waited for: a success, a definite
+  rejection, or the answer to a confirmation of the leadership that the store does not confirm. A report of
+  progress before the end of its attempt ends the silence as a word does. Otherwise a lookup that got no thread
+  within its attempt, and so was never made, could end the master: a large commit behind it goes out over the
+  same connection, goes on for longer than this time and then loses that connection, and the store would not be
+  asked once more. A time in which nothing was asked does not count: the silence ends when the turn falls free,
+  and the next call, the check of the leadership at the latest, has a whole attempt and the whole time after it.
 - The attempt of a call to the store ends once `PersistenceAttemptTimeout` passes without progress,
   which the provider reports for each stretch of a large commit or save it sent and each
   statement of it that the store completed. What then becomes of the call is said below (A call that
@@ -2697,10 +2699,11 @@ for the call or for the end of its attempt, whichever comes first.
   blocks the thread of a call while every other thread of the pool is busy, the callers of the group before it can
   hear their outcome late, once another thread takes them over. Nothing is lost or told twice.
 - A status, the rotation, the retirement and the check of the leadership have no such run. Their calls are made
-  on a thread of the pool, and what they do next runs on another one. So a provider that blocks holds up no thread
-  of the application.
-- At the end of the attempt the recovery begins, and only then the token of the call fires, on another
-  thread, since the driver can block in it.
+  on a thread of the pool, so a provider that blocks holds up no thread of the application. What follows, also the
+  code of the application behind a status, goes on where the provider returned, unless it returned at once or only
+  after the end of the attempt: then it goes on on another thread of the pool.
+- At the end of the attempt the recovery begins, and only then the token of the call fires, on a thread of its
+  own, since the driver can block in it.
 - A commit is given up at that moment. Its outcome is unknown, and the master asks for the leadership over
   a new connection while the commit may still be out. The three others are lent nothing, so the provider
   returns from them at their token; the engine waits for one more attempt at most and then gives them up too.
@@ -2725,9 +2728,19 @@ for the call or for the end of its attempt, whichever comes first.
   instance are freed. Each further send follows a confirmation of the leadership, so such commits do not pile
   up while the store is away.
 - Once the close has begun no question goes to the store, and the close waits for no call that was given up.
+  A call under the turn whose attempt then ends without an answer ends the store, also a lookup or a removal of
+  receipts that ends as cancelled. Nothing more is sent: the writes that waited behind it end with `Unavailable`,
+  and the last save of the base is left out.
 
-This does not hold yet for a save and a move of the base, the partitions of the journal, the reads of an open,
-the open and the close of a session: there the engine still waits until the provider returns.
+The calls of a checkpoint are given up in the same way: a save at the end of its attempt, a move of the base and
+a read of the journal one more attempt later. That fails the checkpoint and not the master. The roots, the
+removals and the IDs that a read has collected are lent to the call, and stay charged to the memory budget until
+the checkpoint and the call have let go. The close clears the budget, but what was lent stays in memory until the
+call returns. While two such calls are out no checkpoint starts
+([checkpoint and loading](checkpoint-and-load.md#checkpoint), 3 and 6).
+
+This does not hold yet for an open: one that fails still waits until the driver has returned from its last
+call. Nor does the engine give up the close of a session: it relies on a provider that returns at its token.
 
 **A store that answers and does not confirm.** The wait of the list before it, from the end of the first attempt
 that failed to its deadline, is a window (`Writes.StoreRecovery`), and one place decides how it ends
@@ -2959,7 +2972,10 @@ speed of a save to about its size in each round trip. Linux cuts it to `net.core
 212,992 bytes before 6.18: the silence is then shorter, and a save to a distant store slower.
 
 Npgsql ends a cancelled call by sending a cancel request to the server on a new connection, inside
-the token's callback and so on the thread that cancels the token, before it breaks the connection.
+the token's callback, before it breaks the connection. That callback runs on the thread that cancels the
+token. It also runs on a thread that comes to register on a token already cancelled, and Npgsql registers
+only after it has sent a command, and again for each row it has to wait for, on the thread that called it
+(`NpgsqlDataReader.NextResult` and `Read`).
 On a network gone silent that request waits for the connect `Timeout`, twice with GSS encryption at
 Prefer, after the lookup of the host name. Whoever ends the connection meanwhile waits for it as well. Over
 TLS the driver then says goodbye before it closes the socket, and behind a send that stalled that message
@@ -2981,23 +2997,47 @@ cannot be read before the recovery ends, as behind a long `VACUUM FULL`, the wri
 (`send_message_to_frontend` in `elog.c`).
 
 So the provider lets no caller wait for the driver where it can. The driver gets a token of its own for each
-command; the provider returns when the token of the call fires, cancels the driver on another thread, and ends
-the connection behind the caller. Two things still wait for the driver. A batch may carry what the engine lent,
-so a commit, a save and a move return only with it; a commit the engine gives up meanwhile. And an open and a
-close wait until their own connection has ended, so that the store is free once they return, or a moment later
-when only the end of the connection frees it. A close that cut the
-check of the leadership, a lookup or a removal waits for that connection as well, no longer than its own deadline.
-It does not wait for a commit that was given up and has not returned, so there the store may not be free yet:
-PostgreSQL frees it when it notices that the connection has ended. An open meanwhile says that another master owns
-the store and can be repeated. An open, a close and
-the maintenance of the base therefore end up to the time of the cancel request after their own deadlines, and
-over TLS possibly never
-([Q108](../work/open-questions.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)).
-The engine never cancels the token of a call to the session on a thread whose blocking stops other work: the
-token of a call under the turn is cancelled on a thread of the pool (`Writes.Calls.SessionCall`), and so is every
-other that the application, the close or the bound of an attempt cancels (`Writes.SessionCancellation`).
+call but a commit, on whose token nothing else hangs. When the token of the call fires, the caller first stops
+waiting for the driver. Only then, when it is no longer inside the driver, does the provider cancel the driver's
+token, on a thread of its own, and it ends the connection behind the caller, on another one. In the other order
+the caller could come to register on a cancelled token and wait for the cancel request itself. A read of the base
+or of the journal, which its caller takes row by row, returns so at each step and at its end, and a row that the
+driver holds already costs no change of thread.
 
-That request can also reach the server after the answer to its call, and cancels what the same server
+Two things still wait for the driver. A commit and a save carry what the engine lent, so they return only with it;
+the engine gives them up meanwhile. A commit, whose token is the driver's, can also hold the thread that called it
+until the cancel request has its answer: the engine waits for no such thread (`Writes.Calls.SessionCall`). And an
+open that fails waits until its own connection has ended, so that the store is free once it returns, or a moment
+later when only the end of the connection frees it. Such an open therefore ends up to the time of the cancel
+request after its own deadline, and over TLS possibly never
+([Q108](../work/open-questions.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)).
+
+A close waits for the connections of its session no longer than its own deadline: for the one it releases the
+store on, or the one on which it cut the check of the leadership, a lookup or a removal, and for those of the
+base. It does not wait for a commit or a save that was given up and has not returned. Beside such a commit the store
+may not be free yet: PostgreSQL frees it when it notices that the connection has ended. An open meanwhile says
+that another master owns the store and can be repeated. A save does not keep the store, but an open waits for its
+transaction as long as the server holds that.
+
+The engine never cancels the token of a call to the session on a thread whose blocking stops other work. That
+of a call under the turn or of a checkpoint is cancelled on a thread of its own (`Writes.Calls.SessionCall`) and
+not on one of the pool, which is the application's too and gets a new thread only after a while. The token of an
+open still is cancelled on one of the pool (`Writes.SessionCancellation`).
+
+Only a call that was given up costs threads of its own. On a network gone silent they are two at most that last,
+one for the connection that leads and one for that of the base, since no new connection comes as far as a
+statement: each until its cancel request ends, after twice the connect `Timeout`. A server that takes new
+connections and then answers neither a statement nor a cancel request holds one for each attempt that ends in
+that time: with the default times seven of the writes, a commit and the six questions of its recovery, and as
+many of the base at most. When the system gives no thread, as in a process at its limit of them, the token is
+cancelled and the connection ended on one of the pool instead: the call is given up all the same.
+
+Three waits can still hold a thread of the pool. One is that of a commit whose token fires just before the driver
+registers on it (above). In the two others the driver goes on by itself, where the provider cannot move it: it
+waits for the cancel request when the answer to its call comes meanwhile, and over TLS for its goodbye behind a
+send that stalled.
+
+A cancel request can also reach the server after the answer to its call, and cancels what the same server
 process runs then: a group that has not committed yet would be rolled back, and a commit that waits for
 a synchronous standby would stop waiting. So a call whose token has fired is over even when its answer
 arrives: a read ends as cancelled, a change is an unknown outcome, and the connection is dropped. An

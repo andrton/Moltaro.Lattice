@@ -103,6 +103,69 @@ public sealed class SilenceAfterAnAnswerTests
         stalled.ExpectOneCallAtATime();
     }
 
+    // The store has answered every question of a window, and the end of the window cuts the next one before it was made: nobody
+    // has asked the store, so it was not silent. The silence begins with the question of the check behind the window.
+    [Fact]
+    public async Task A_question_that_the_end_of_its_window_cut_before_it_was_made_begins_no_silence()
+    {
+        await using var stalled = await OpenAsync(checks: true);
+        await stalled.ResultAsync(stalled.Insert(1));
+        var commit = stalled.HoldNextCommit(arrived: false);
+        var write = stalled.Insert(2);
+        await commit.BegunAsync();
+        stalled.TakeStoreAway(answers: true);
+        commit.Fail(new LatticeException(LatticeErrorEnum.LeadershipLost, "The connection had ended before anything was sent."));
+        await stalled.PausesAsync();
+        stalled.Move(Interval);
+        await UntilATurnIsWaitedForAsync(stalled);
+        await stalled.PausesAsync();
+
+        var question = stalled.HoldNextCallBeforeItBegins();
+        stalled.SilenceStore();
+        stalled.Move(Recovery - Interval - Tick);
+        await question.ReachedAsync(write);
+        var asked = stalled.Asked;
+        stalled.Move(Tick);
+        await FailureAsync(write, LatticeErrorEnum.Unavailable, stalled.Ids[1]);
+
+        await stalled.AskedAsync(asked, "for the check behind the window");
+        stalled.Move(Attempt);
+        await LastsAsync(stalled, Recovery);
+        await stalled.FaultsAsync("an attempt and a recovery wait after the window");
+        stalled.ExpectOneCallAtATime();
+    }
+
+    // As in a process that has no free thread. The master does not know whether its store is there, so the time counts: it would
+    // otherwise answer from old data for longer than it promises.
+    [Fact]
+    public async Task A_question_that_had_no_thread_within_its_attempt_begins_the_silence()
+    {
+        await using var stalled = await OpenAsync();
+        await stalled.ResultAsync(stalled.Insert(1));
+        var commit = stalled.HoldNextCommit(arrived: false);
+        var write = stalled.Insert(2);
+        await commit.BegunAsync();
+        stalled.SilenceStore();
+        var answered = stalled.AnswerNextQuestion(leads: false);
+        stalled.Move(Attempt);
+        await answered.WaitAsync(Bound);
+        await stalled.PausesAsync();
+
+        var question = stalled.HoldNextCallBeforeItBegins();
+        stalled.Move(Step);
+        await question.ReachedAsync(write);
+        stalled.Move(Attempt);
+        await stalled.MoveInsideWindowAsync(Recovery - FirstSilentAttempt - Tick);
+        stalled.Move(Tick);
+        await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[1]);
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, stalled.Master.State);
+
+        await stalled.MoveInsideWindowAsync(FirstSilentAttempt - Tick);
+        stalled.Move(Tick);
+        await stalled.FaultsAsync("one recovery wait after the end of the attempt that had no thread");
+        stalled.ExpectOneCallAtATime();
+    }
+
     // Nobody writes, and the check of the leadership ends with its answer.
     [Fact]
     public async Task An_idle_master_whose_check_got_the_last_word_of_its_store_is_Faulted_40_seconds_after_it()

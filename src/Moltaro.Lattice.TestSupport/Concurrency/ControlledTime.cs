@@ -112,13 +112,13 @@ internal sealed class ControlledTime : TimeProvider
         }
     }
 
-    // What is left of the wait that was armed for exactly the time given, however far the clock has moved since; null while
-    // none is armed.
+    // What is left of the wait that was armed for exactly the time given, however far the clock has moved since, and of the
+    // last one to end when there are several; null while none is armed.
     public TimeSpan? LeftOf(TimeSpan dueTime)
     {
         lock (_gate)
         {
-            var wait = _timers.FirstOrDefault(timer => timer.Armed && timer.ArmedFor == dueTime);
+            var wait = _timers.Where(timer => timer.Armed && timer.ArmedFor == dueTime).MaxBy(timer => timer.DueAt);
             return wait is null ? null : TimeSpan.FromTicks(wait.DueAt - Volatile.Read(ref _timestamp));
         }
     }

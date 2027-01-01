@@ -163,7 +163,16 @@ public sealed class DefiniteRollbackTests(PostgreSqlDatabase database) : IClassF
             var counted = await StoreChange.BaseTransactionsAsync(reading, store) - transactions;
             Assert.True(await ProviderFailures.ConfirmAsync(session, token));
 
-            Assert.Equal("COMMIT", StoreChange.StatementOf(unknown));
+            if (change == "move" && !cut)
+            {
+                // It returns at its token, whatever the driver has read by then: its cause is the token alone.
+                Assert.Null(Assert.IsType<OperationCanceledException>(unknown.InnerException).InnerException);
+            }
+            else
+            {
+                Assert.Equal("COMMIT", StoreChange.StatementOf(unknown));
+            }
+
             Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, unknown.Error);
             Assert.Equal(0, stored);
 

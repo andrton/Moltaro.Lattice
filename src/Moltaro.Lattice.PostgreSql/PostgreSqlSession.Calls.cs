@@ -65,10 +65,12 @@ internal sealed partial class PostgreSqlSession
     }
 
     // Under _gate: the connection ends behind its call, once the driver is done with it.
-    private void LetGo(StoreConnection gone)
+    private void LetGo(StoreConnection gone) => _ending = Ending(_ending, gone);
+
+    private static Task Ending(Task before, StoreConnection gone)
     {
         var end = gone.DisposeAsync().AsTask();
-        _ending = _ending.IsCompleted ? end : Task.WhenAll(_ending, end);
+        return before.IsCompleted ? end : Task.WhenAll(before, end);
     }
 
     // The last step before a commit is sent, which notes it: from here on the store may hold it, whatever its call says.

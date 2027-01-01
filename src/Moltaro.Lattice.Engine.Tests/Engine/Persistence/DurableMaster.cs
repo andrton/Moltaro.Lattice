@@ -10,11 +10,14 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 
 internal static class DurableMaster
 {
+    // Without the background workers, unless checkpoints are asked for: each then starts by itself once so many bytes of
+    // journal or so old a change wait for it, the close makes one too, and both run on the clock given.
     public static async Task<EngineDatabase> OpenAsync(ControlledProvider provider,
         ControlledTime? time = null, Action<LatticeOperationId>? capture = null, TimeSpan? retention = null,
         TimeSpan? attempt = null, ControlledTime? leadership = null, TimeSpan? recovery = null, TimeSpan? interval = null,
-        long? limit = null, Action? waitingForTurn = null, Action? beforeStoreCall = null)
+        long? limit = null, Action? waitingForTurn = null, Action? beforeStoreCall = null, (long Bytes, TimeSpan Age)? checkpoints = null)
     {
+        var defaults = new LatticeDatabaseOptions();
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -26,6 +29,8 @@ internal static class DurableMaster
             PersistenceRecoveryTimeout = recovery ?? TimeSpan.FromSeconds(30),
             LeadershipCheckInterval = interval ?? TimeSpan.FromSeconds(5),
             MemoryLimit = limit,
+            CheckpointJournalBytes = checkpoints?.Bytes ?? defaults.CheckpointJournalBytes,
+            CheckpointAge = checkpoints?.Age ?? defaults.CheckpointAge,
         }, new EngineTestInputs
         {
             OperationTime = time,
@@ -36,7 +41,8 @@ internal static class DurableMaster
             LeadershipTime = leadership,
             WaitingForTurn = waitingForTurn,
             BeforeStoreCall = beforeStoreCall,
-            DisableBackgroundMaintenance = true,
+            CheckpointTime = checkpoints is null ? null : time,
+            DisableBackgroundMaintenance = checkpoints is null,
         });
 
         await master.OpenAsync().AsTask().WaitAsync(Bound);
@@ -55,10 +61,11 @@ internal static class DurableMaster
 
     // A Durable master, not opened, of four segments and one MiB whose arena keeps no empty segment, so that a
     // test can fill its budget; on the allocator given, with the attempt timeout given or the default, and with its
-    // checkpoints on the clock given or the system clock.
+    // checkpoints on the clock given or the system clock. With a worker they also start by themselves and at the close; the
+    // maintenance then waits for the close, since it would make room in the budget.
     public static EngineDatabase WithFourSegments(ControlledProvider provider, LatticeSchema? schema,
         Func<CancellationToken, Task>? beforeRemovals = null, NativeAllocator? allocator = null, TimeSpan? attempt = null,
-        ControlledTime? checkpointTime = null) =>
+        ControlledTime? checkpointTime = null, bool worker = false) =>
         EngineDatabase.Create(new LatticeDatabaseOptions
         {
             DatabaseName = TestOptions.DatabaseName,
@@ -70,7 +77,8 @@ internal static class DurableMaster
         {
             Arena = new ArenaOptions { MemoryLimit = (4L * Segment) + (1024 * 1024), ReservedSegments = 0 },
             Allocator = allocator ?? new NativeAllocator(),
-            DisableBackgroundMaintenance = true,
+            DisableBackgroundMaintenance = !worker,
+            BeforeMaintenanceWait = closing => closing.WaitHandle.WaitOne(),
             BeforeCheckpointRemovals = beforeRemovals,
             CheckpointTime = checkpointTime,
         });

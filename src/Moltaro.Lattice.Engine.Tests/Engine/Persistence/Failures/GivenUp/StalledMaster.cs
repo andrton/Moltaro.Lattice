@@ -16,6 +16,9 @@ internal sealed class StalledMaster : IAsyncDisposable
     // Covers every pause between two questions of the master.
     public static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
 
+    // The longest pause after a failed checkpoint, shorter than an attempt (LatticeDatabaseOptions.CheckpointAge).
+    public static readonly TimeSpan Age = TimeSpan.FromSeconds(3);
+
     private readonly List<StuckCall> _calls = [];
     private readonly List<HeldEngineCallback> _notBegun = [];
     private Action? _beforeNextCall;
@@ -36,12 +39,14 @@ internal sealed class StalledMaster : IAsyncDisposable
     public int Asked => Volatile.Read(ref _asked);
 
     // Without the check of its leadership, unless the test is about it, and then at the default interval or the one given.
+    // Without checkpoints, unless the test says from how many bytes of journal on one starts by itself.
     public static async Task<StalledMaster> OpenAsync(bool checks = false, ControlledProvider? provider = null, Action? beforeStoreCall = null,
-        TimeSpan? interval = null)
+        TimeSpan? interval = null, long? checkpointBytes = null)
     {
         var stalled = new StalledMaster(provider ?? new ControlledProvider());
         stalled._master = await DurableMaster.OpenAsync(stalled.Provider, stalled.Clock, stalled.Ids.Add, attempt: Attempt,
-            leadership: stalled.Clock, recovery: Recovery, interval: checks ? interval ?? Interval : TimeSpan.FromDays(1), beforeStoreCall: BeforeCall);
+            leadership: stalled.Clock, recovery: Recovery, interval: checks ? interval ?? Interval : TimeSpan.FromDays(1), beforeStoreCall: BeforeCall,
+            checkpoints: checkpointBytes is { } bytes ? (bytes, Age) : null);
         await stalled.WaitsAsync();
         return stalled;
 
@@ -152,6 +157,38 @@ internal sealed class StalledMaster : IAsyncDisposable
         return call;
     }
 
+    // The next call for the base of the kind given does not return. Each later one goes through.
+    public StuckCall HoldNextBaseCall(BaseCallKindEnum kind, bool ignoresToken = true, BlockedThreadEnum blocks = BlockedThreadEnum.None)
+    {
+        var call = Stuck($"a call for the base, {kind}", ignoresToken, blocks);
+        switch (kind)
+        {
+            case BaseCallKindEnum.Save:
+                Provider.Saving = (_, cancellationToken) => HoldAsync(cancellationToken);
+                break;
+
+            case BaseCallKindEnum.ArrivedSave:
+                Provider.AnsweringSave = HoldAsync;
+                break;
+
+            case BaseCallKindEnum.Move:
+                Provider.Moving = HoldAsync;
+                break;
+
+            default:
+                Provider.AnsweringMove = HoldAsync;
+                break;
+        }
+
+        return call;
+
+        Task HoldAsync(CancellationToken cancellationToken)
+        {
+            (Provider.Saving, Provider.AnsweringSave, Provider.Moving, Provider.AnsweringMove) = (null, null, null, null);
+            return call.HoldAsync(cancellationToken);
+        }
+    }
+
     // The next call has no thread until the test gives it one. If its attempt ends before, it is never made: the provider never
     // sees it, and the connection of the session stays as it is. Closing this lets it go on.
     public HeldEngineCallback HoldNextCallBeforeItBegins()
@@ -168,6 +205,9 @@ internal sealed class StalledMaster : IAsyncDisposable
         await commit.BegunAsync();
         Move(Attempt);
     }
+
+    // The provider returns from the call now, and the engine has heard it once this returns, as in RefuseAsync.
+    public static Task ReturnAsync(StuckCall call) => OwnThread.Run(call.Return);
 
     // The provider says now that the store rolled the commit back. The engine has heard it once this returns: on a thread with
     // nothing around it, all that follows from the end of the call runs inside Refuse.
@@ -266,6 +306,58 @@ internal sealed class StalledMaster : IAsyncDisposable
         Move(Attempt);
     }
 
+    // Passes the attempt of the call that is out, and the one more that the engine waits for a call to which nothing is lent,
+    // until the condition holds.
+    public Task PassAttemptsAsync(Func<bool> until, string failure) =>
+        PassAsync(Clock, Attempt, until, passed => $"{failure} after {passed} attempts. {Describe()}");
+
+    // Passes the time given until the condition holds: twice at most, and each time once a timer is armed for it.
+    public static async Task PassAsync(ControlledTime clock, TimeSpan time, Func<bool> until, Func<int, string> failure)
+    {
+        for (var passed = 0; passed < 2 && !until(); passed++)
+        {
+            await Eventually.HoldsAsync(() => until() || clock.HasTimerDueIn(time), () => failure(passed));
+            if (!until())
+            {
+                clock.Advance(time);
+                clock.DeliverDueTimers();
+            }
+        }
+
+        await Eventually.HoldsAsync(until, () => failure(2));
+    }
+
+    // Until so many checkpoints in a row have failed; none once one has succeeded.
+    public Task CheckpointFailuresAsync(int count, string when) =>
+        Eventually.HoldsAsync(() => Master.GetLocalStatus().CheckpointFailures == count,
+            () => $"{Master.GetLocalStatus().CheckpointFailures} checkpoints have failed in a row {when}, not {count}. {Describe()}");
+
+    // The call for the base is out, and its checkpoint fails for it as the one of the number given in a row.
+    public async Task FailCheckpointAsync(StuckCall call, int failures)
+    {
+        await call.BegunAsync();
+        await PassAttemptsAsync(() => Master.GetLocalStatus().CheckpointFailures == failures, $"The checkpoint did not fail beside {call.Name},");
+    }
+
+    // Passes the pause after so many failed checkpoints in a row: from 100 ms, doubled each time, up to the age.
+    public async Task PassCheckpointPauseAsync(int failures)
+    {
+        var pause = TimeSpan.FromMilliseconds(Math.Min(100 * Math.Pow(2, failures - 1), Age.TotalMilliseconds));
+        await Eventually.HoldsAsync(() => Clock.HasTimerDueIn(pause),
+            () => $"The master did not pause for {pause} after {failures} failed checkpoints. {Describe()}");
+        Move(pause);
+    }
+
+    // The store says that another master leads: this one ends at once, without an attempt or a window that has to pass.
+    public async Task LoseLeadershipAsync(long id)
+    {
+        LoseNextAnswer();
+        Provider.Confirming = _ => Task.FromResult(false);
+        var write = Insert(id);
+        await FaultsAsync("when it lost its leadership");
+        await Eventually.EndsAsync(write);
+    }
+
     public async Task FaultsAsync(string when)
     {
         await Eventually.HoldsAsync(() => Master.State == LatticeDatabaseStateEnum.Faulted, () => $"The master did not end {when}. {Describe()}");
@@ -338,7 +430,7 @@ internal sealed class StalledMaster : IAsyncDisposable
     private bool NothingUnderWay() => Master.UnderWay().UnderWay.Count == 0;
 
     private string Describe() =>
-        $"It is {Master.State}, was asked {Asked} times and {Provider.CallsOut} calls to the store are out. The clock: {Clock.Describe()}.";
+        $"It is {Master.State}, was asked {Asked} times and {Provider.CallsOut} calls to the store and {Provider.BaseCallsOut} for the base are out. The clock: {Clock.Describe()}.";
 
     private static LatticeException Failed(bool answers) => answers
         ? new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The store did not confirm.")

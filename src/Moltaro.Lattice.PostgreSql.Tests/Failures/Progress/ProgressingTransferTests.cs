@@ -267,13 +267,16 @@ public sealed class ProgressingTransferTests(PostgreSqlDatabase database) : ICla
             proxy.BytesPerSecond = null;
 
             // What a close calls last is the move of the base, or the save that failed before it. One that finds nothing to
-            // save calls neither: the move before it had come through, and only its reply was lost.
-            if (watched.Last is not { Failure: { } failure } failed)
+            // save calls neither: the move before it had come through, and only its reply was lost. A save that the close gave up
+            // at the end of its attempt returns later.
+            var last = watched.Last;
+            await (last?.Ended ?? Task.CompletedTask).WaitAsync(Transfer.Bound);
+            if (last is not { Failure: { } failure })
             {
                 break;
             }
 
-            var (began, silence) = failed.LongestSilence;
+            var (began, silence) = last.LongestSilence;
             var carried = proxy.ForwardedWithin(began, DefaultAttempt);
             var pathStood = silence >= DefaultAttempt && carried < Transfer.LargeGroupBytes;
             Assert.True(pathStood && attempt < TriesOfASave,

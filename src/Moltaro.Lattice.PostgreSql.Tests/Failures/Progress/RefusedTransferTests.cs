@@ -42,8 +42,9 @@ public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFi
 
         var refusal = await StoreRefusal.OfAsync(database.ConnectionString, "silent_commit", "commit");
         proxy.BytesPerSecond = BytesPerSecond;
-        await EndsInSilenceAsync(proxy, refusal, watched, () => batch.CommitAsync().AsTask());
+        var told = await EndedInSilenceAsync(proxy, refusal, watched, () => batch.CommitAsync().AsTask());
 
+        Assert.Equal(LatticeErrorEnum.Unavailable, Assert.IsType<LatticeException>(told).Error);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         await refusal.LiftAsync();
         Assert.True((await blobs.InsertAsync(Blob(blobs, 1, 1)).AsTask().WaitAsync(TestWait.Bound)).Changed);
@@ -66,8 +67,10 @@ public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFi
 
         var refusal = await StoreRefusal.OfAsync(database.ConnectionString, "silent_save", "save");
         proxy.BytesPerSecond = BytesPerSecond;
-        await EndsInSilenceAsync(proxy, refusal, watched, () => master.CheckpointAsync(TestContext.Current.CancellationToken));
+        var told = await EndedInSilenceAsync(proxy, refusal, watched, () => master.CheckpointAsync(TestContext.Current.CancellationToken));
 
+        // Unlike the commit: a late refusal decides the outcome of a write, and nobody waits for the outcome of a save.
+        Assert.Equal("The store did not answer within the attempt.", Assert.IsType<OperationCanceledException>(told).Message);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
         await refusal.LiftAsync();
         Assert.True((await blobs.InsertAsync(Blob(blobs, Values + 1, 1)).AsTask().WaitAsync(TestWait.Bound)).Changed);
@@ -121,8 +124,8 @@ public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFi
     }
 
     // The network goes silent at the moment the driver has read the refusal of the call, and is back once the call of the provider
-    // has ended: the engine may have given it up before, and then needs its store for the outcome.
-    private static async Task EndsInSilenceAsync(NetworkProxy proxy, StoreRefusal refusal, WatchedProvider watched, Func<Task> run)
+    // has ended: the engine may have given it up before, and then needs its store for the outcome. Returns how the run ended.
+    private static async Task<Exception?> EndedInSilenceAsync(NetworkProxy proxy, StoreRefusal refusal, WatchedProvider watched, Func<Task> run)
     {
         var silent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var running = refusal.WhenReadAsync(() =>
@@ -131,31 +134,26 @@ public sealed class RefusedTransferTests(PostgreSqlDatabase database) : IClassFi
             silent.SetResult();
         }, run);
         WatchedCall call;
+        Exception? ended;
         try
         {
             call = await watched.First.WaitAsync(TestWait.Bound);
             await silent.Task.WaitAsync(TestWait.Bound);
             await Task.WhenAny(call.Ended, Task.Delay(EndOfCall, TestContext.Current.CancellationToken));
             Assert.True(call.Ended.IsCompleted, $"The call had not ended {EndOfCall.TotalSeconds} s after the network went silent.");
-            Restore();
-            Assert.Equal(LatticeErrorEnum.Unavailable, await ErrorOfAsync(running));
         }
         finally
         {
-            Restore();
-            await Record.ExceptionAsync(() => running.WaitAsync(TestWait.Bound));
+            proxy.BytesPerSecond = null;
+            proxy.Restore();
+            ended = await Record.ExceptionAsync(() => running.WaitAsync(TestWait.Bound));
         }
 
         var sinceProgress = Stopwatch.GetElapsedTime(call.LastProgress, call.EndedAt);
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"The provider returned {(sinceProgress - DefaultAttempt).TotalSeconds:F1} s after the token fired, which is {DefaultAttempt.TotalSeconds} s after the last progress.");
         Assert.True(sinceProgress <= EndOfCall, $"The call ended {sinceProgress.TotalSeconds:F1} s after its last progress.");
-
-        void Restore()
-        {
-            proxy.BytesPerSecond = null;
-            proxy.Restore();
-        }
+        return ended;
     }
 
     private static WatchedProvider Watched(NetworkProxy proxy, string store)
