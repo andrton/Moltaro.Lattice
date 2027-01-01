@@ -31,7 +31,7 @@ public sealed class StoreRunTests
         Assert.False(held.HasContinued, "The call did not block its thread for as long as the test looked.");
     }
 
-    // Until a run finds that its start has become one method, or for three seconds where it never does, as in a Debug build. The
+    // Until a run finds that its start has become one method, or for three seconds where it never does, as it should be. The
     // runtime optimizes a method beside the runs and in two steps, each after some 30 calls and a pause: so a few runs at a time.
     private static async Task BeginRunsUntilOptimizedAsync()
     {
