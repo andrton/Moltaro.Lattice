@@ -94,7 +94,9 @@ These hold across the contract and the engine.
    changes, and editing a copy changes nothing until it is written. A read is coherent for
    one entity; several reads are not a snapshot.
 4. **One master executes writes; children follow.** Application code uses a master and a
-   child through the same interface and does not branch on the role.
+   child through the same interface and does not branch on the role. In the planned mode in which
+   the application's own tables hold the data, the application writes them on any node, and
+   the one master distributes what was committed.
 5. **Atomicity is explicit.** One write is atomic for one entity. Several writes are
    atomic only when they are submitted together as one write batch, which may address
    several entity types and stays inside one database. Separate calls are
@@ -102,7 +104,8 @@ These hold across the contract and the engine.
    nothing spans two databases or an external one.
 6. **Three identities stay separate.** A revision identifies one state of one entity, a
    position says how far the database history has been applied, an operation id identifies
-   a submitted write. None stands in for another.
+   a submitted write. None stands in for another. A change mark of the planned mode names a
+   transaction of the application's own database and is none of the three.
 7. **Never a stale or approximate success.** An operation that depends on a position waits
    for it or fails. An index search uses the named index or fails; it does not read
    everything instead. A requested mode is honored or refused, never quietly replaced.
