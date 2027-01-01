@@ -195,6 +195,40 @@ public sealed class GivenUpBaseTests(EncryptedServer encrypted)
         }, create: true);
     }
 
+    // The first row is there before the driver waits for it, and the token has fired meanwhile: the read ends between two steps
+    // of the driver, with the rest of the answer unread. The close waits for the connection of the read.
+    [PostgreSqlFact]
+    public async Task The_connection_of_a_read_whose_first_row_came_as_its_token_fired_ends_while_the_store_is_silent()
+    {
+        const string Store = "base_first_row";
+        var token = TestContext.Current.CancellationToken;
+        var server = await encrypted.StartedAsync();
+        await using var proxy = new NetworkProxy(server.ConnectionString);
+        var session = await Provider(proxy, tls: false, Store).OpenAsync(new byte[] { 1 }, AnyCatalog.Accepted, 0, token);
+        await CommitMarkedAsync(session, token);
+
+        // The first save opens the connection of the base.
+        await session.SaveBaseAsync(default, default, ProgressReports.Ignored, token);
+        proxy.HoldRepliesFrom(Mark);
+        proxy.HoldNext();
+        using var attempt = new CancellationTokenSource();
+
+        // What the proxy holds begins behind the first row.
+        var came = false;
+        using var firing = new TokenAfterSend($"Application Name={Store}", 1, attempt,
+            () => came = SpinWait.SpinUntil(() => proxy.HeldReplies == 1, TestWait.Bound));
+        var read = OwnThread.Run(() => session.ReadJournalAsync(0, 2, attempt.Token).GetAsyncEnumerator(CancellationToken.None).MoveNextAsync());
+        await Eventually.HoldsAsync(() => attempt.IsCancellationRequested,
+            "The token did not fire: the driver did not send the read on the thread of its caller.");
+        Assert.True(came, "The first row had not come when the token fired.");
+        SessionUse.ExpectCut("read of the journal", await Eventually.EndsAsync(read));
+        await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
+        await proxy.ReleaseNextAsync();
+
+        var closing = OwnThread.Run(() => session.CloseAsync(token));
+        Assert.Null(await Eventually.EndsAsync(closing));
+    }
+
     // The save returns only with the driver, but it gives its task back: the driver sends its cancel request on another thread,
     // also when the token has fired before the driver registers on it.
     [PostgreSqlTheory]
@@ -218,7 +252,7 @@ public sealed class GivenUpBaseTests(EncryptedServer encrypted)
             // Well before the server ends the held cancel request (authentication_timeout).
             await Task.WhenAny(begun, Task.Delay(TestWait.Bound / 2, token));
             Assert.True(begun.IsCompleted, "The driver held the thread on which the save was called.");
-            Assert.True(attempt.IsCancellationRequested, "The driver did not send the save.");
+            Assert.True(attempt.IsCancellationRequested, "The token did not fire: the driver did not send the save on the thread of its caller.");
             var save = await begun;
             await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
             Assert.False(save.IsCompleted, "The save returned while the driver still had what was lent for it.");

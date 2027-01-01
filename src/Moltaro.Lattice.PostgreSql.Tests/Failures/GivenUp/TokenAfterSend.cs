@@ -5,6 +5,7 @@ namespace Moltaro.Lattice.PostgreSql.Tests.Failures.GivenUp;
 // Fires a token on the thread of the caller when the driver has sent a command and not yet registered on its own token to wait
 // for the answer: there its metrics tell of the bytes (NpgsqlWriteBuffer.Flush and NpgsqlDataReader.NextResult in Npgsql
 // 10.0.3). What the firing starts on other threads waits until this is disposed, as on a machine that goes on with the caller.
+// When the driver sends on another thread the token does not fire, so a test asserts that it has.
 internal sealed class TokenAfterSend : IDisposable
 {
     private const string Commands = "db.client.operation.npgsql.executing";
@@ -21,6 +22,8 @@ internal sealed class TokenAfterSend : IDisposable
 
     // The commands that begin before the one that counts is sent; negative once it was.
     private int _before;
+
+    // The thread on which that one began.
     private int _caller;
 
     // The command of the number given, counted from now on over the connections whose connection string has the settings.
@@ -51,21 +54,20 @@ internal sealed class TokenAfterSend : IDisposable
 
     private void Began(int change, ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
-        if (change > 0 && IsWatched(tags))
+        if (change > 0 && IsWatched(tags) && Interlocked.Decrement(ref _before) == 0)
         {
-            Interlocked.Decrement(ref _before);
+            _caller = Environment.CurrentManagedThreadId;
         }
     }
 
     private void Wrote(ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
-        if (!IsWatched(tags) || Interlocked.CompareExchange(ref _before, -1, 0) != 0)
+        if (!IsWatched(tags) || Interlocked.CompareExchange(ref _before, -1, 0) != 0 || Environment.CurrentManagedThreadId != _caller)
         {
             return;
         }
 
         _beforehand?.Invoke();
-        _caller = Environment.CurrentManagedThreadId;
         _held.Value = _disposed.Task;
         _token.Cancel();
         _held.Value = null;

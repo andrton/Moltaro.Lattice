@@ -98,7 +98,8 @@ public sealed class SilentServerTests
         var silent = false;
         using var firing = new TokenAfterSend(server.Settings, command, attempt, () => silent = server.Silent.Wait(TestWait.Bound));
         var called = OwnThread.Run(() => CallAsync(session, call, attempt.Token));
-        await Eventually.HoldsAsync(() => attempt.IsCancellationRequested, "The driver did not send the call.");
+        await Eventually.HoldsAsync(() => attempt.IsCancellationRequested,
+            "The token did not fire: the driver did not send the call on the thread of its caller.");
         SessionUse.ExpectCut(call, await Eventually.EndsAsync(called));
         Assert.True(silent, "The server was not silent when the token fired.");
     }

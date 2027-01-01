@@ -178,9 +178,9 @@ internal sealed class StoreConnection : IAsyncDisposable
         }
     }
 
-    // Fires the token that the driver has of its own for a call, on a thread of the pool, once the caller waits for the driver
-    // no more. Npgsql sends its cancel request on the thread that fires a token, and also on one that registers on a token that
-    // has fired, as the caller's does while it is in the driver, and holds that thread until the request is answered. What the
+    // Fires the token that the driver has of its own for a call, on a thread of the pool, once the caller is out of the driver.
+    // Npgsql sends its cancel request on the thread that fires a token, and also on one that registers on a token that has
+    // fired, as the caller's does while it is in the driver, and holds that thread until the request is answered. What the
     // driver throws there reaches nobody, also not as an exception that nobody observed.
     public static async Task CancelAsync(CancellationTokenSource driving) =>
         await driving.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
