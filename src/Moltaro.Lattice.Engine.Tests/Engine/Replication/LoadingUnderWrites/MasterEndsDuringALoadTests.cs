@@ -1,6 +1,8 @@
+using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites.LoadingPeer;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.ChildSilence;
@@ -8,8 +10,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.LoadingUnderWrites;
 
-// A master that closes, or loses its leadership, while a child loads. The clock of delivery moves only when the test moves
-// it, so an end without a move has waited for nothing.
+// A master that closes, or faults and is not closed, while a child loads. The clock of delivery moves only when the test
+// moves it, so an end without a move has waited for nothing.
 public sealed class MasterEndsDuringALoadTests
 {
     private static readonly TimeSpan Timeout = BuildingChild.Timeout;
@@ -94,14 +96,14 @@ public sealed class MasterEndsDuringALoadTests
         await MasterServesAsync(nodes.Master, children: 0);
     }
 
-    // The child has everything that will ever come from this master. It is Ready with it, or was a moment before, and learns
-    // of the end when the master closes.
+    // The child has everything that will ever come from this master. It hears of the end at once, or after its build, for which
+    // the master gives it time.
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task A_child_that_builds_or_has_just_become_ready_when_the_leadership_of_its_master_ends_stays_until_the_master_closes(bool again, bool ready)
+    public async Task A_child_that_builds_or_has_just_become_ready_when_the_leadership_of_its_master_ends_has_every_change_and_learns_of_the_end_without_a_close(bool again, bool ready)
     {
         var store = new ControlledProvider();
         await using var nodes = await BuildingChild.OpenAsync(again, new BuildingSetup { Store = store });
@@ -112,19 +114,34 @@ public sealed class MasterEndsDuringALoadTests
             await nodes.FollowsAsync();
         }
 
+        nodes.Link.Refusing = true;
         await LoseTheLeadershipAsync(nodes.Master, store);
         if (!ready)
         {
-            Pass(nodes.Delivery, Timeout);
+            await Eventually.HoldsAsync(() => store.Released && nodes.Delivery.HasTimerDueIn(Timeout), "The Faulted master does not wait for its child.");
             nodes.Release();
         }
 
         await nodes.OpenedAsync();
-        await Eventually.HoldsAsync(() => Returning.FollowsAt(nodes.Child, last), () => $"The child is not at {last}: {Returning.Describe(nodes.Child)}.");
-        nodes.Link.Refusing = true;
-        await nodes.Master.CloseAsync().AsTask().WaitAsync(Bound);
         await Returning.AwayAsync(nodes.Child, LatticeStatusReasonEnum.MasterClosed);
         Assert.Equal((last, 1), (nodes.Child.Position, nodes.Loads));
+        Assert.Equal(LatticeDatabaseStateEnum.Faulted, nodes.Master.State);
+    }
+
+    // The child has built for a while when the master faults, and that time does not count.
+    [Fact]
+    public async Task A_fault_ends_a_child_that_goes_on_building_at_SlowPeerTimeout_from_the_fault_and_not_a_tick_before()
+    {
+        await using var nodes = await LoadingPeer.OpenAsync(durable: false);
+        await nodes.LoadAsync();
+        Pass(nodes.Delivery, TimeSpan.FromSeconds(7));
+
+        await MasterFault.FaultAsync(nodes.Master, id: 1_000);
+
+        await nodes.Delivery.AdvanceOnceArmedAsync(Timeout, Timeout - Tick);
+        Assert.Equal(1, ConnectionProbe.Count(nodes.Master));
+        Pass(nodes.Delivery, Tick);
+        await MasterServesAsync(nodes.Master, children: 0);
     }
 
     private static async Task LoseTheLeadershipAsync(EngineDatabase master, ControlledProvider store)
