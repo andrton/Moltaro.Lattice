@@ -1268,6 +1268,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 schema.Fingerprint,
                 _options,
                 _testInputs?.OperationTime ?? TimeProvider.System,
+                _testInputs?.BeforeForwardedReply,
                 _locks.ObserveUncertain,
                 Fault);
             var received = child

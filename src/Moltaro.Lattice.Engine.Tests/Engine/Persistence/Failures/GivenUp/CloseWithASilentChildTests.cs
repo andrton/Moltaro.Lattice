@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
-using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp.StalledMaster;
@@ -17,7 +16,7 @@ public sealed class CloseWithASilentChildTests
     public async Task A_Ready_master_gives_its_child_SlowPeerTimeout_before_its_store_OpenTimeout()
     {
         await using var stalled = await OpenBesideAMoveAsync();
-        using var child = await ConnectAsync(stalled.Master);
+        using var child = await SettledPeer.ConnectAsync(stalled.Master);
         var release = stalled.HoldClose();
         var closing = stalled.Master.CloseAsync().AsTask();
         var told = child.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.Closed);
@@ -37,7 +36,7 @@ public sealed class CloseWithASilentChildTests
     public async Task A_Faulted_master_gives_its_child_and_its_store_their_time_side_by_side()
     {
         await using var stalled = await OpenBesideAMoveAsync();
-        using var child = await ConnectAsync(stalled.Master);
+        using var child = await SettledPeer.ConnectAsync(stalled.Master);
         var release = stalled.HoldClose();
         await stalled.LoseLeadershipAsync(id: 2);
         var closing = stalled.Master.CloseAsync().AsTask();
@@ -58,18 +57,6 @@ public sealed class CloseWithASilentChildTests
         await stalled.ResultAsync(stalled.Insert(1));
         await move.BegunAsync();
         return stalled;
-    }
-
-    // A child that has everything, so that nothing but the close counts time against it.
-    private static async Task<Peer> ConnectAsync(EngineDatabase master)
-    {
-        var handshake = await Handshake.RecordSettledAsync(master);
-        var child = await Peer.ConnectAsync(master.ListenUri!);
-        await child.SendAsync(handshake.Hello);
-        await child.ReceiveUntilAsync(frame => frame.Kind == FrameKindEnum.LoadEnd);
-        await child.SendAppliedAsync(master.Position.Sequence);
-        await Acknowledged.FirstAsync(master);
-        return child;
     }
 
     private static string Waits(StalledMaster stalled, int attempts) =>

@@ -127,6 +127,9 @@ internal sealed partial class WriteCoordinator
     private readonly TimeSpan _admissionTimeout;
     private readonly Action<Task> _uncertainJoin;
 
+    // A test hook (EngineTestInputs).
+    private readonly Action<LatticeOperationId>? _beforeForwardedReply;
+
     private readonly CloseBarrier _barrier;
 
     private readonly PositionClock _clock;
@@ -189,6 +192,7 @@ internal sealed partial class WriteCoordinator
         LatticeFingerprint schemaFingerprint,
         LatticeDatabaseOptions options,
         TimeProvider operationTime,
+        Action<LatticeOperationId>? beforeForwardedReply,
         Action<Task> uncertainJoin,
         Action faultDatabase)
     {
@@ -212,6 +216,7 @@ internal sealed partial class WriteCoordinator
         SchemaFingerprint = schemaFingerprint;
         _capture = options.OperationSubmitting;
         _operationTime = operationTime;
+        _beforeForwardedReply = beforeForwardedReply;
         _uncertainJoin = uncertainJoin;
         if (options.Role == LatticeRoleEnum.Master && !durable)
         {
@@ -1468,6 +1473,7 @@ internal sealed partial class WriteCoordinator
         {
             if (write.Failure is { } refusal)
             {
+                _beforeForwardedReply?.Invoke(forwarded.Operation.Id);
                 forwarded.Refuse(refusal);
             }
         }

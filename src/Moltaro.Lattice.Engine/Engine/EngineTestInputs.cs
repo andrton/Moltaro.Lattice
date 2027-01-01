@@ -294,6 +294,11 @@ internal sealed class EngineTestInputs
 
     public Action<bool, Action>? AfterForwardedRegistration { get; init; }
 
+    // On a master, outside locks, on the thread that tells the outcome of the forwarded write of the ID given: after the
+    // hold of the lock of the writes that decided it, and before its reply is recorded. A success that the
+    // hold itself records does not come here; the answer of a repeat given from memory does.
+    public Action<LatticeOperationId>? BeforeForwardedReply { get; init; }
+
     // On the receiving task, outside all locks, before the delivery tail is given a sequence the child
     // acknowledged: once for each hold of the lock of the writes an acknowledgement takes.
     public Action<ulong>? BeforeMasterAcknowledgement { get; init; }
