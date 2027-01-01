@@ -99,14 +99,8 @@ public sealed class HangingCheckpointTests
         {
             var checkpoint = master.CheckpointAsync();
             await read.BegunAsync();
-            for (var attempts = 0; attempts < 2 && !checkpoint.IsCompleted; attempts++)
-            {
-                await Eventually.HoldsAsync(() => checkpoint.IsCompleted || clock.HasTimerDueIn(Attempt),
-                    () => $"The checkpoint waits for its read of the journal after {attempts} attempts. The clock: {clock.Describe()}.");
-                clock.Advance(Attempt);
-                clock.DeliverDueTimers();
-            }
-
+            await PassAsync(clock, Attempt, () => checkpoint.IsCompleted,
+                passed => $"The checkpoint waits for its read of the journal after {passed} attempts. The clock: {clock.Describe()}.");
             Assert.NotNull(await Eventually.EndsAsync(checkpoint));
             Assert.Equal((since, based), (master.UnlistedSince, provider.Head.BaseSequence));
             Assert.Equal(deleted.Count, RowsOf(provider, deleted));

@@ -308,18 +308,23 @@ internal sealed class StalledMaster : IAsyncDisposable
 
     // Passes the attempt of the call that is out, and the one more that the engine waits for a call to which nothing is lent,
     // until the condition holds.
-    public async Task PassAttemptsAsync(Func<bool> until, string failure)
+    public Task PassAttemptsAsync(Func<bool> until, string failure) =>
+        PassAsync(Clock, Attempt, until, passed => $"{failure} after {passed} attempts. {Describe()}");
+
+    // Passes the time given until the condition holds: twice at most, and each time once a timer is armed for it.
+    public static async Task PassAsync(ControlledTime clock, TimeSpan time, Func<bool> until, Func<int, string> failure)
     {
-        for (var attempts = 0; attempts < 2 && !until(); attempts++)
+        for (var passed = 0; passed < 2 && !until(); passed++)
         {
-            await Eventually.HoldsAsync(() => until() || Clock.HasTimerDueIn(Attempt), () => $"{failure} after {attempts} attempts. {Describe()}");
+            await Eventually.HoldsAsync(() => until() || clock.HasTimerDueIn(time), () => failure(passed));
             if (!until())
             {
-                Move(Attempt);
+                clock.Advance(time);
+                clock.DeliverDueTimers();
             }
         }
 
-        await Eventually.HoldsAsync(until, () => $"{failure} after 2 attempts. {Describe()}");
+        await Eventually.HoldsAsync(until, () => failure(2));
     }
 
     // Until so many checkpoints in a row have failed; none once one has succeeded.

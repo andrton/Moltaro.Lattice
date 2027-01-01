@@ -44,7 +44,9 @@ public sealed class CollectedIdsMemoryTests
             var whileReading = master.Budget.Charged - atFirst;
             Assert.True(whileReading >= Collected * sizeof(long), $"The read holds {Collected} IDs, and only {whileReading} bytes more are charged.");
 
-            await GiveUpAsync(checkpoint, clock);
+            await PassAsync(clock, Attempt, () => checkpoint.IsCompleted,
+                passed => $"The checkpoint waits for its read of the journal after {passed} attempts. The clock: {clock.Describe()}.");
+            Assert.NotNull(await Eventually.EndsAsync(checkpoint));
             var givenUp = master.Budget.Charged - before;
             Assert.True(givenUp >= Collected * sizeof(long), $"The read that was given up is still out, and only {givenUp} bytes of it are charged.");
 
@@ -58,17 +60,4 @@ public sealed class CollectedIdsMemoryTests
         }
     }
 
-    // Passes the attempt of the read and the one more that the engine waits for it.
-    private static async Task GiveUpAsync(Task checkpoint, ControlledTime clock)
-    {
-        for (var attempts = 0; attempts < 2 && !checkpoint.IsCompleted; attempts++)
-        {
-            await Eventually.HoldsAsync(() => checkpoint.IsCompleted || clock.HasTimerDueIn(Attempt),
-                () => $"The checkpoint waits for its read of the journal after {attempts} attempts. The clock: {clock.Describe()}.");
-            clock.Advance(Attempt);
-            clock.DeliverDueTimers();
-        }
-
-        Assert.NotNull(await Eventually.EndsAsync(checkpoint));
-    }
 }

@@ -1,4 +1,6 @@
+using Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.UnlistedDeletes;
 using Moltaro.Lattice.Engine.Writes;
+using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.UnlistedDeletes.UnlistedDeleteMaster;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp.StalledMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -80,6 +82,49 @@ public sealed class CloseBesideABaseCallTests
         await ExpectClosedAsync(stalled, callsOut: 1);
         await ReturnAsync(save);
         await ExpectStoredAsync(stalled, 1);
+    }
+
+    // The checkpoint reads from the journal the delete whose ID the full budget left no room for.
+    [Fact]
+    public async Task A_close_beside_a_read_of_the_journal_that_never_returns_ends_within_two_attempts_and_loses_no_delete()
+    {
+        const long Deleted = UnsavedChanges.PageIds + 1;
+        var provider = new ControlledProvider();
+        var clock = new ControlledTime();
+        await using var master = await UnlistedDeleteMaster.OpenAsync(provider, attempt: Attempt, time: clock, worker: true);
+        await FillThePageAsync(master, provider);
+        using (FillTheBudget(master))
+        {
+            await DeleteAsync(master, provider, Deleted, Deleted);
+        }
+
+        var before = (provider.Saves.Count, provider.Head.BaseSequence);
+        var read = new StuckCall("a read of the journal", ignoresToken: true, BlockedThreadEnum.None);
+        provider.Reading = cancellationToken =>
+        {
+            provider.Reading = null;
+            return read.HoldAsync(cancellationToken);
+        };
+        try
+        {
+            await PassAsync(clock, new LatticeDatabaseOptions().CheckpointAge, () => read.HasBegun,
+                _ => $"No checkpoint read the journal once the deletes had reached their age. The clock: {clock.Describe()}.");
+            var closing = master.CloseAsync().AsTask();
+            await PassAsync(clock, Attempt, () => closing.IsCompleted,
+                passed => $"The close waits for the read of the journal after {passed} attempts. The clock: {clock.Describe()}.");
+            await closing.WaitAsync(Bound);
+
+            Assert.Equal((1, 1), (provider.CloseCalls, provider.BaseCallsOut));
+            Assert.Equal(before, (provider.Saves.Count, provider.Head.BaseSequence));
+            await ReturnAsync(read);
+        }
+        finally
+        {
+            read.Return();
+        }
+
+        await using var reopened = await ReopenAsync(provider);
+        Assert.Equal(Stored - Deleted, StoredKeys(reopened).Length);
     }
 
     // The store has just said nothing to a commit, and a save would cost the close another attempt.

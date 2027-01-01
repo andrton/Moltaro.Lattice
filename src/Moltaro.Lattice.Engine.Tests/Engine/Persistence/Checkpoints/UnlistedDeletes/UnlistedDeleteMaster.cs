@@ -9,7 +9,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.UnlistedDeletes;
 
-// A Durable master whose checkpoints only the test starts, with a budget a test can fill
+// A Durable master whose checkpoints only the test starts, unless it asks for the worker, with a budget a test can fill
 // (DurableMaster.WithFourSegments). The tests store pieces 1 to Stored, save them in the base, and fill the page
 // of deleted IDs the master opened with by one write batch of deletes.
 internal static class UnlistedDeleteMaster
@@ -23,11 +23,11 @@ internal static class UnlistedDeleteMaster
     // batches of at most 4096 pieces, which the budget holds. The checkpoints run on the clock given, or the system's.
     public static async Task<EngineDatabase> OpenAsync(ControlledProvider provider,
         Func<CancellationToken, Task>? beforeRemovals = null, int stored = Stored, TimeSpan? attempt = null,
-        ControlledTime? time = null)
+        ControlledTime? time = null, bool worker = false)
     {
         const int PerBatch = 4096;
         var master = DurableMaster.WithFourSegments(provider, PieceSchema.Schema, beforeRemovals, attempt: attempt,
-            checkpointTime: time);
+            checkpointTime: time, worker: worker);
         try
         {
             await master.OpenAsync().AsTask().WaitAsync(Bound);

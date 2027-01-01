@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using Moltaro.Lattice.PostgreSql.Tests.Failures.Progress;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
@@ -5,9 +7,9 @@ using Npgsql;
 
 namespace Moltaro.Lattice.PostgreSql.Tests.Failures.GivenUp;
 
-// A save or a move of the base whose token has fired while the driver does not return. The session goes on with the base over
-// another connection, makes the next partition of the journal, learns nothing from the late return, and closes beside it
-// (ILatticePersistenceSession.SaveBaseAsync).
+// A save or a move of the base, or a read of the journal for it, whose token has fired while the driver does not return. The
+// session goes on with the base over another connection, makes the next partition of the journal, learns nothing from the late
+// return, and closes beside it (ILatticePersistenceSession.SaveBaseAsync).
 [Collection<EncryptedServerCollection>]
 public sealed class GivenUpBaseTests(EncryptedServer encrypted)
 {
@@ -103,6 +105,49 @@ public sealed class GivenUpBaseTests(EncryptedServer encrypted)
             await StoreChange.SendAsync(session, "save", Large, token);
         }, create: true);
         Assert.Equal(Large, await server.AskAsync<long>($"SELECT count(*) FROM {store}.base"));
+    }
+
+    // The driver waits for the first entry as it starts the command, and for a later one in a step of its own (StoreRows). The
+    // proxy holds the whole part of the answer with the text, 64 KiB at most, so so much comes between the first entry and it.
+    [PostgreSqlTheory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task A_read_of_the_journal_returns_at_its_token_whichever_entry_the_driver_waits_for_and_the_base_goes_on_beside_it(int entry)
+    {
+        const string Mark = "the answer is held from here on ";
+        const int Part = 64 * 1024;
+        var server = await encrypted.StartedAsync();
+        await using var proxy = new NetworkProxy(server.ConnectionString);
+        await ProviderWrites.InSessionAsync(Provider(proxy, tls: false, $"base_read_{entry}"), async (session, token) =>
+        {
+            await CommitAsync(session, 1, 1, token);
+            byte[] large = [.. new byte[Part], .. Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat(Mark, Part / Mark.Length)))];
+            var second = new LatticePersistenceDecision(ProviderWrites.Admission(2), new byte[] { 1 }, new ReadOnlySequence<byte>(large));
+            Assert.Equal(2UL, await session.CommitAsync(1, 1, new byte[] { 2 }, new[] { second }, ProgressReports.Ignored, token));
+
+            proxy.HoldRepliesFrom(entry == 1 ? ProviderWrites.Admission(1).OperationId.ToString() : Mark);
+            using var attempt = new CancellationTokenSource();
+            var entries = session.ReadJournalAsync(0, 2, attempt.Token).GetAsyncEnumerator(CancellationToken.None);
+            if (entry == 2)
+            {
+                Assert.True(await entries.MoveNextAsync().AsTask().WaitAsync(token));
+            }
+
+            var step = entries.MoveNextAsync().AsTask();
+            await Eventually.HoldsAsync(() => step.IsCompleted || proxy.HeldReplies == 1, "The entry did not come.");
+            proxy.HoldNext();
+            var firing = OwnThread.Run(attempt.Cancel);
+            await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
+
+            SessionUse.ExpectCut("read of the journal", await Eventually.EndsAsync(step));
+            await BesideAsync(() => StoreChange.SendAsync(session, "save", Small, token));
+            await BesideAsync(() => StoreChange.SendAsync(session, "move", Small, token));
+
+            proxy.ReleaseReplies();
+            await proxy.ReleaseNextAsync();
+            await firing;
+            await StoreChange.SendAsync(session, "save", Small, token);
+        }, create: true);
     }
 
     // No commit waits for the partition, but one that reaches it finds it only once it is made.
