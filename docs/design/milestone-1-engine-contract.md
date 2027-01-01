@@ -1119,9 +1119,9 @@ sooner.
 is submitted, and lets go only once its reply is recorded (Locks.MasterLockConnection,
 Writes.ForwardedOrigin). The connection ends its registrations first. So once none is left, every
 write it submitted has its reply recorded, and the sender sends all of them before Closed, because it
-reads the finish before it reads the replies (DeliverAsync). A write of which no reply could be
-recorded at all, for want of memory, lets go as well, and the connection is then reset without
-Closed (RecordedReplies.HasLostReply). A request that was not registered was never submitted. A reply
+reads the finish before it reads the replies (DeliverAsync). When no reply of a write can be recorded
+at all, for want of memory, the connection is reset at once, before the write lets go, and never says
+Closed (Writes.ForwardedOrigin.Tell). A request that was not registered was never submitted. A reply
 the receiver records itself after the sender has sent its last one, the refusal of a request that
 came too late, is not sent; its request was not executed.
 

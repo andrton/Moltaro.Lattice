@@ -56,8 +56,8 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
 
     public LockReplies? Locks { get; init; }
 
-    // A write let go although no reply of it could be recorded. Set before it lets go, and read once every write has.
-    public bool HasLostReply { get; set; }
+    // Ends the connection at once, outside the lock of the writes: what is left when a reply cannot be recorded.
+    public Action? Reset { get; init; }
 
     // For the tests of the engine: EngineTestInputs.BeforeReplyRecord.
     public Action? BeforeRecord { get; init; }

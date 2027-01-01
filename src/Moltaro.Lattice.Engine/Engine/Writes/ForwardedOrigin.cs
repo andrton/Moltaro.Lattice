@@ -98,28 +98,13 @@ internal sealed class ForwardedOrigin
         return _deadline.Token;
     }
 
-    // Outside the lock of the writes, before the write leaves the barrier of the close: records the
-    // refusal of the write as its reply (docs/design/write-path.md, "Forwarded writes"). A LatticeException as it
-    // is; the close of the master, which refused the write before it was executed, as Unavailable, not
-    // executed; its deadline, the only token a forwarded write has, as Unavailable, not executed; and any other
-    // exception, thrown before the dispatch for a defect of the child's validation, as Unavailable with its
-    // message.
+    // Outside the lock of the writes, before the write leaves the barrier of the close: records the refusal of the write as
+    // its reply (docs/design/write-path.md, "Forwarded writes") and lets go. Not in a finally: after a reset that failed as
+    // well the write stays registered, so that no end of the connection tells the child that it did not run.
     public void Refuse(Exception exception)
     {
-        try
-        {
-            Tell(RefusalOf(exception));
-        }
-        catch
-        {
-            // The child will hear nothing of this write, so the end of its connection may not speak for it either.
-            Replies.HasLostReply = true;
-            throw;
-        }
-        finally
-        {
-            ReleaseInput();
-        }
+        Tell(exception);
+        ReleaseInput();
     }
 
     // The write repeats one that stands: records the result of the first call as its reply. A result that cannot be recorded
@@ -139,9 +124,20 @@ internal sealed class ForwardedOrigin
     }
 
     // Outside the lock of the writes: records the failure as the one reply of the write. The write itself may go on, and
-    // what the request holds, its registration that covers the locks of the connection too, stays until ReleaseInput.
-    public void Tell(LatticeException failure) =>
-        Replies.Refuse(CorrelationId, ReplyCharge, failure, failure.IndexName is null ? null : IndexId);
+    // what the request holds, its registration that covers the locks of the connection too, stays until ReleaseInput. A
+    // reply that cannot be recorded ends the connection at once: its end in order would say that the write did not run.
+    public void Tell(Exception exception)
+    {
+        try
+        {
+            var failure = RefusalOf(exception);
+            Replies.Refuse(CorrelationId, ReplyCharge, failure, failure.IndexName is null ? null : IndexId);
+        }
+        catch (Exception)
+        {
+            Replies.Reset?.Invoke();
+        }
+    }
 
     // The write has ended: what the request charged is released, once, and its deadline runs no more.
     public void ReleaseInput()
@@ -158,7 +154,9 @@ internal sealed class ForwardedOrigin
         Attempt = null;
     }
 
-    // The reply that refuses a forwarded write for the exception that refused it (see Refuse).
+    // The reply that refuses a forwarded write for the exception that refused it: a LatticeException as it is; the close of
+    // the master and the deadline of the write, the only token it has, as Unavailable, not executed; any other, thrown
+    // before the dispatch for a defect of the child's validation, as Unavailable with its message.
     public static LatticeException RefusalOf(Exception exception) => exception switch
     {
         LatticeException refusal => refusal,

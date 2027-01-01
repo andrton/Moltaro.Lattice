@@ -104,7 +104,12 @@ internal sealed class ChildConnection
             testInputs?.SocketReceive);
         _locks = new MasterLockConnection(writes.Locks, writes.Clock, writes.Budget);
         _lockReplies = new LockReplies(capture.Tail, writes.Budget, testInputs?.BeforeMasterLockReply);
-        _replies = new RecordedReplies(capture.Tail, writes.Budget) { Locks = _lockReplies, BeforeRecord = testInputs?.BeforeReplyRecord };
+        _replies = new RecordedReplies(capture.Tail, writes.Budget)
+        {
+            Locks = _lockReplies,
+            Reset = Reset,
+            BeforeRecord = testInputs?.BeforeReplyRecord,
+        };
     }
 
     // The place of the connection in the order in which the listener accepted them, and the number the child of its Hello
@@ -131,8 +136,8 @@ internal sealed class ChildConnection
 
     private RequestReceiver? _requests;
 
-    // A claim revoked under the lock of the writes, or an expired deadline, ends the connection by reset,
-    // outside that lock.
+    // A claim revoked under the lock of the writes, an expired deadline, or a reply that could not be recorded
+    // ends the connection by reset, outside that lock.
     public void Reset() => End(inOrder: false);
 
     private void End(bool inOrder)
@@ -216,7 +221,7 @@ internal sealed class ChildConnection
     // The master ends (docs/design/milestone-1-engine-contract.md, "A connection on the master"): the connection takes no
     // more writes. Closed tells the child that a write without a reply did not run, so only once every write taken has its
     // reply recorded does the sender send what it owes, then Closed, and end its side in order. A connection that ends
-    // before that says nothing, nor does one with a write whose reply could not be recorded.
+    // before that, as one does whose reply could not be recorded, says nothing.
     public async Task FinishAsync()
     {
         _locks.End();
@@ -227,12 +232,6 @@ internal sealed class ChildConnection
         }
         catch (OperationCanceledException)
         {
-            return;
-        }
-
-        if (_replies.HasLostReply)
-        {
-            Reset();
             return;
         }
 
