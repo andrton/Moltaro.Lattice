@@ -95,8 +95,8 @@ children while it is still empty; here that would show an empty warehouse.
 ## When the master cannot read, and when it stops
 
 **It cannot read:** PostgreSQL is out of reach, or a reader fails. The master goes on answering reads with the last state it read, says so in
-its status, and tries again at every interval. A durable master stops in this case, because writes wait for it. Here none do. *This is the
-recommendation. The acceptance of S44 that was approved first says "stops after the recovery time". The owner decides.*
+its status, and tries again at every interval. A durable master stops in this case, because writes wait for it. Here none do. **The owner
+decided this on 1 January 2027,** in place of "stops after the recovery time" in the acceptance approved first, for these reasons:
 
 | | The master goes on | The master stops after 30 seconds |
 | --- | --- | --- |
