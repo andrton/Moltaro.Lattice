@@ -29,9 +29,9 @@ using Moltaro.Lattice.Measurements.Scenarios.Writes;
 // because raw output is never committed. Exit code 0 is a completed run, 2 a command line it does
 // not understand.
 //
-// The scenarios of an index over the members of a collection, index-members-*, also take the number of products, 50,000 when it
-// is left out, and index-members-batches after it the sizes of its batches, a fiftieth and a fifth of the products when left
-// out:
+// The scenarios of a catalog of products with indexes over the members of their collections, index-members-load, -search, -writes,
+// -batches and -reserve, also take the number of products, 50,000 when it is left out, and index-members-batches after it the
+// sizes of its batches, a fiftieth and a fifth of the products when left out:
 //
 //   dotnet run -c Release --project Moltaro.Lattice.Measurements -- index-members-batches development 50000 1000 10000
 //
@@ -209,6 +209,9 @@ IReadOnlyList<string>? results = scenario switch
     MembersWritesScenario.Name => MembersWritesScenario.Run(products),
     MembersBatchesScenario.Name => MembersBatchesScenario.Run(products, batches),
     MembersReserveScenario.Name => MembersReserveScenario.Run(products),
+    MembersConditionsScenario.Name => MembersConditionsScenario.Run(),
+    MembersRejectedScenario.Name => MembersRejectedScenario.Run(),
+    MembersLargeWritesScenario.Name => MembersLargeWritesScenario.Run(),
     ReadByUniqueKeyScenario.Name => ReadByUniqueKeyScenario.Run(),
     IndexReadByKeyScenario.Name => IndexReadByKeyScenario.Run(),
     IndexBuildScenario.Name => IndexBuildScenario.Run(),
@@ -233,7 +236,7 @@ IReadOnlyList<string>? results = scenario switch
 
 if (results is null)
 {
-    return Refuse($"There is no scenario {scenario}. Scenarios: {RootBytesScenario.Name}, {ReadByKeyScenario.Name}, {ViewByKeyScenario.Name}, {ReadByTextKeyScenario.Name}, {ReadByKeyThreadsScenario.Name}, {PrimaryIndexScenario.Name}, {EnumerateScenario.Name}, {WriteCallersScenario.Name}, {LargeWritesScenario.Name}, {ChildLoadScenario.Name}, {ChildUnderWritesScenario.Name}, {ChildReturnScenario.Name}, {ChildReloadScenario.Name}, {ChildReloadPressureScenario.Name}, {FollowingChildrenScenario.Name}, {FollowingChildrenScenario.DefaultLimitName}, {LargeWriteChildScenario.Name}, {ReadersBesideChildScenario.Name}, {ClockWaitersScenario.Name}, {ForwardingScenario.Name}, {ForwardingCostsScenario.Name}, {ForwardingHeldScenario.Name}, {QueuedBurstScenario.Name}, {DictionaryReadsScenario.Name}, {DictionaryWritesScenario.Name}, {DictionaryMemoryScenario.Name}, {DictionaryChildScenario.Name}, {IndexSearchScenario.Name}, {IndexSearchPartsScenario.Name}, {IndexSearchSetsScenario.Name}, {IndexSearchConditionsScenario.Name}, {IndexWritesScenario.Name}, {MembersLoadScenario.Name}, {MembersSearchScenario.Name}, {MembersWritesScenario.Name}, {MembersBatchesScenario.Name}, {MembersReserveScenario.Name}, {ReadByUniqueKeyScenario.Name}, {IndexReadByKeyScenario.Name}, {IndexBuildScenario.Name}, {IndexLongTextScenario.Name}, {IndexLeavesScenario.Name}, {UniqueWritesScenario.Name}, {BatchWritesScenario.Name}, {ReadsBesideBatchesScenario.Name}, {ReadsUnderLeadershipsScenario.Name}, {FullFormUsersScenario.Name}, {DurableReopenScenario.Name}, {DurableReopenGraphsScenario.Name}, {DurableWriteScenario.Name}, {DurableSizesScenario.CommitsName}, {DurableSizesScenario.SavesName}, {NestedIndexReadScenario.Name}, {NestedIndexReadScenario.CollectionName}, {MapLookupScenario.Name}, {ChurnScenario.Name}, {ChurnScenario.OffName}, {IdentityReadsScenario.Name}, {BudgetChurnScenario.Plan}, {BudgetChurnScenario.Preflight}, {BudgetChurnScenario.Control}, {BudgetChurnScenario.Tight}.");
+    return Refuse($"There is no scenario {scenario}. Scenarios: {RootBytesScenario.Name}, {ReadByKeyScenario.Name}, {ViewByKeyScenario.Name}, {ReadByTextKeyScenario.Name}, {ReadByKeyThreadsScenario.Name}, {PrimaryIndexScenario.Name}, {EnumerateScenario.Name}, {WriteCallersScenario.Name}, {LargeWritesScenario.Name}, {ChildLoadScenario.Name}, {ChildUnderWritesScenario.Name}, {ChildReturnScenario.Name}, {ChildReloadScenario.Name}, {ChildReloadPressureScenario.Name}, {FollowingChildrenScenario.Name}, {FollowingChildrenScenario.DefaultLimitName}, {LargeWriteChildScenario.Name}, {ReadersBesideChildScenario.Name}, {ClockWaitersScenario.Name}, {ForwardingScenario.Name}, {ForwardingCostsScenario.Name}, {ForwardingHeldScenario.Name}, {QueuedBurstScenario.Name}, {DictionaryReadsScenario.Name}, {DictionaryWritesScenario.Name}, {DictionaryMemoryScenario.Name}, {DictionaryChildScenario.Name}, {IndexSearchScenario.Name}, {IndexSearchPartsScenario.Name}, {IndexSearchSetsScenario.Name}, {IndexSearchConditionsScenario.Name}, {IndexWritesScenario.Name}, {MembersLoadScenario.Name}, {MembersSearchScenario.Name}, {MembersWritesScenario.Name}, {MembersBatchesScenario.Name}, {MembersReserveScenario.Name}, {MembersConditionsScenario.Name}, {MembersRejectedScenario.Name}, {MembersLargeWritesScenario.Name}, {ReadByUniqueKeyScenario.Name}, {IndexReadByKeyScenario.Name}, {IndexBuildScenario.Name}, {IndexLongTextScenario.Name}, {IndexLeavesScenario.Name}, {UniqueWritesScenario.Name}, {BatchWritesScenario.Name}, {ReadsBesideBatchesScenario.Name}, {ReadsUnderLeadershipsScenario.Name}, {FullFormUsersScenario.Name}, {DurableReopenScenario.Name}, {DurableReopenGraphsScenario.Name}, {DurableWriteScenario.Name}, {DurableSizesScenario.CommitsName}, {DurableSizesScenario.SavesName}, {NestedIndexReadScenario.Name}, {NestedIndexReadScenario.CollectionName}, {MapLookupScenario.Name}, {ChurnScenario.Name}, {ChurnScenario.OffName}, {IdentityReadsScenario.Name}, {BudgetChurnScenario.Plan}, {BudgetChurnScenario.Preflight}, {BudgetChurnScenario.Control}, {BudgetChurnScenario.Tight}.");
 }
 
 var finished = DateTimeOffset.UtcNow;
