@@ -583,7 +583,8 @@ that the store fails may leave it raised. A database that opens with data counts
 of the indexes and before it is ready, and the open fails for memory when the reserve does not fit.
 
 A raise while a delete still has blocks out adds the new blocks to those held and leaves the rest to come back as
-they do without a raise (`Arena.TryRaiseHeld`).
+they do without a raise (`Arena.TryRaiseHeld`). These blocks too can each keep a segment from being emptied, so after one
+entity with many members compaction may give less back until the database is opened again.
 
 A child keeps a reserve of its own for the single delete it forwards
 (`Headroom.ChildDeleteReserveBytes`): the estimate of one write and the payload of one
