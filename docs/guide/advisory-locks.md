@@ -121,10 +121,12 @@ The same choices exist for `TryAcquireSharedAsync`. Cancellation raises
   closed. If you could not stop it first, close it as soon as you can reach it, whether it
   is `Ready` or `Faulted` ([when PostgreSQL cannot be
   reached](hosting.md#when-postgresql-cannot-be-reached)). What such a holder writes
-  through the old master is not saved. Pass `LockLostToken` to every protected write:
-  without it, a write can run through the new master after the lock is gone. What the
-  holder does outside the database, such as sending an e-mail, can happen twice, so make
-  it safe to repeat.
+  through the old master once the new one has opened never reaches the new one. A write
+  it sent before that may be saved: after `IndeterminateOutcome`, do as
+  [after the loss of a lock](#after-the-loss-of-a-lock). Pass `LockLostToken` to every
+  protected write: without it, a write can run through the new master after the lock is
+  gone. What the holder does outside the database, such as sending an e-mail, can happen
+  twice, so make it safe to repeat.
 - A retry can stop waiting while the original write can still publish. In
   that case, even an unrelated edit can delay release if it used the same
   connection or was also submitted locally on the master.

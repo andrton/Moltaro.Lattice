@@ -49,7 +49,7 @@ When an open fails, the message of the exception says which of these causes it w
 | `InvalidConfiguration` or `Unavailable` | The master cannot listen at its `ListenUri`; the message says so. | See [where a master listens](#where-a-master-listens). |
 | `InvalidConfiguration` | The connection string, or the `PGOPTIONS` environment variable, sets a server setting the provider fixes. | Remove the setting there ([connection settings](#connection-settings)). |
 | `Unavailable` | Another master holds the store. | If that is the replacement you started, leave it running. Otherwise stop it first. If it is gone already, because its machine was lost for example, try again as [described below](#when-an-open-says-that-another-master-owns-the-store). |
-| `Unavailable` | The open did not finish within `OpenTimeout`; the message names that time. PostgreSQL stopped answering, or the database needs longer. | Check that PostgreSQL answers, then open again. If it does, raise `OpenTimeout`. |
+| `Unavailable` | The open did not finish within `OpenTimeout`; the message names that time. PostgreSQL stopped answering, or the database needs longer. | Check that PostgreSQL answers, then open again. If the open runs out of time again, raise `OpenTimeout`. |
 | `Unavailable` | PostgreSQL did not confirm a commit: a synchronous standby may be away. The inner exception can be the one that says so. | See [when the standby is away](#when-the-standby-is-away). |
 | `Unavailable` | The server is a standby that is not promoted. | Name every server in the connection string and ask for the primary, as described [below](#promoting-the-standby). Only if the primary is lost, promote the standby, in the order given there. |
 | `Unavailable` | The server could not be reached or refused the connection. | Read the driver's reason in `InnerException`, and check the connection string. |
@@ -183,9 +183,9 @@ maintenance, take it out of the list as described below.
 
 **What to do first.** Read `State` on the master.
 
-- **`Ready`:** leave it open. It connects again by itself. Reads go on and writes wait. With the `Reason`
-  `StoreNotConfirming`, PostgreSQL answers and does not confirm: see
-  [when the standby is away](#when-the-standby-is-away).
+- **`Ready`:** leave it open: it connects again by itself. Only if you started another master, close this one.
+  Reads go on and writes wait. With the `Reason` `StoreNotConfirming`, PostgreSQL answers and does not
+  confirm: see [when the standby is away](#when-the-standby-is-away).
 - **`Faulted`:** close it at once. By default that takes at most about 40 seconds ([Closing](#closing)); if it
   takes much longer, end the process. If another master has taken the store, leave that one running and do
   not open the store here again. Otherwise open it again once the server is back.
