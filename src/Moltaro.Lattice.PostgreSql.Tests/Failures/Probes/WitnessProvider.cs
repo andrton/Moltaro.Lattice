@@ -23,6 +23,9 @@ internal sealed class WitnessProvider(
     private readonly ConcurrentDictionary<LatticeOperationId, bool> _refused = new();
     private readonly ConcurrentQueue<Task> _firing = new();
 
+    // The call in whose flow the driver reads, also once the call has returned at its token and left the driver behind.
+    private readonly AsyncLocal<Call?> _reading = new();
+
     private int _looked;
     private int _unansweredLookups;
     private int _outlasted;
@@ -30,7 +33,8 @@ internal sealed class WitnessProvider(
     private int _baseChanges;
 
     // What saves and moves of the base that ended without a word may still change: the store may commit one of them until
-    // the next change of the base has succeeded. Used by one call of the base at a time.
+    // the next change of the base has succeeded. Used by one call of the base at a time: whoever asks for the next one waits
+    // first for a save that the engine gave up (RunningEndedAsync).
     private readonly HashSet<(string Key, string Hash)> _open = [];
 
     // What a call did against its word, in the order they ended.
@@ -54,14 +58,24 @@ internal sealed class WitnessProvider(
     // How many commits were cancelled before anything of them was sent.
     public int Unsent => Volatile.Read(ref _unsent);
 
-    // What the call of the name given may be told, when the driver has read a refusal meant for such a call and no call has
-    // been held to it yet; null otherwise.
-    public Func<string, LatticeErrorEnum[]?>? Refusal { get; set; }
+    // What a call of the name given may be told once the driver has read its refusal, and whether its token has fired; null for
+    // one that cannot be refused.
+    public Func<string, bool, LatticeErrorEnum[]?>? Refusal { get; set; }
 
     // How many saves and moves of the base have succeeded.
     public int BaseChanges => Volatile.Read(ref _baseChanges);
 
     private long Sent => sent();
+
+    // For whoever sees the driver throw a refusal inside itself, on that thread: the driver has read it for the call in whose
+    // flow it runs. One that has returned already is judged no more.
+    public void RefusalRead()
+    {
+        if (_reading.Value is { } call)
+        {
+            call.IsRefused = true;
+        }
+    }
 
     // Once every call that runs now has ended.
     public Task RunningEndedAsync() => Task.WhenAll(_running.Keys.Select(call => call.Ended.Task));
@@ -133,6 +147,7 @@ internal sealed class WitnessProvider(
     {
         using var call = new Call(name, reportProgress, token);
         _running.TryAdd(call, true);
+        _reading.Value = call;
         Exception? failure = null;
         try
         {
@@ -150,7 +165,7 @@ internal sealed class WitnessProvider(
             var silent = Stopwatch.GetElapsedTime(call.LastProgress);
             var told = failure is LatticeException { Error: var error } ? error.ToString() : failure?.GetType().Name ?? "ok";
             Ended.Enqueue($"{name} {told} {Stopwatch.GetElapsedTime(call.Began).TotalMilliseconds:F0} ms");
-            if (Refusal?.Invoke(name) is { } allowed && !(failure is LatticeException refused && allowed.Contains(refused.Error)))
+            if (call.IsRefused && Refusal?.Invoke(name, fired) is { } allowed && !(failure is LatticeException refused && allowed.Contains(refused.Error)))
             {
                 Violations.Enqueue($"The driver read the refusal of the {name}, which was told as {told}.");
             }
@@ -297,6 +312,7 @@ internal sealed class WitnessProvider(
     {
         private readonly CancellationTokenSource _source = CancellationTokenSource.CreateLinkedTokenSource(token);
         private long _lastProgress = Stopwatch.GetTimestamp();
+        private volatile bool _isRefused;
 
         public string Name { get; } = name;
 
@@ -305,6 +321,13 @@ internal sealed class WitnessProvider(
         public long LastProgress => Volatile.Read(ref _lastProgress);
 
         public CancellationToken Token => _source.Token;
+
+        // Whether the driver has read that the store refuses it.
+        public bool IsRefused
+        {
+            get => _isRefused;
+            set => _isRefused = value;
+        }
 
         public TaskCompletionSource Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
