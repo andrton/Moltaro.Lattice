@@ -394,6 +394,17 @@ internal sealed class StoreConnection : IAsyncDisposable
     }
 
     // For what the driver may block its thread in. The pool is the application's too, and gives a new thread only after a while.
-    private static Task OnOwnThreadAsync(Func<Task> blocking) =>
-        Task.Factory.StartNew(blocking, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+    private static Task OnOwnThreadAsync(Func<Task> blocking)
+    {
+        try
+        {
+            return Task.Factory.StartNew(blocking, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+        }
+        catch (TaskSchedulerException)
+        {
+            // The system gives no thread, as in a process at its limit of them. The driver's token has to fire and the connection,
+            // which can hold the store, has to end there too, so the pool does it.
+            return Task.Run(blocking);
+        }
+    }
 }

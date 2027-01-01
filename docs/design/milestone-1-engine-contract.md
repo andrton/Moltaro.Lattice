@@ -2661,12 +2661,12 @@ write.
   asked the store. One that got no thread for its whole attempt is. Once the silence has lasted
   `PersistenceRecoveryTimeout` the master becomes Faulted, and who still waits is told as at the deadline. A
   word of the store is the answer to a call under the turn that is still waited for: a success, a definite
-  rejection, or the answer to a confirmation of the leadership that the store does not confirm. A report of progress before the end of its attempt ends the silence as a word does. Otherwise a lookup
-  that got no thread within its attempt, and so was never made, could end the master: a large commit behind it
-  goes out over the same connection, goes on for longer than this time and then loses that connection, and the
-  store would not be asked once more. A time in which nothing was asked does not count:
-  the silence ends when the turn falls free, and the next call, the check of the leadership at the latest, has a
-  whole attempt and the whole time after it.
+  rejection, or the answer to a confirmation of the leadership that the store does not confirm. A report of
+  progress before the end of its attempt ends the silence as a word does. Otherwise a lookup that got no thread
+  within its attempt, and so was never made, could end the master: a large commit behind it goes out over the
+  same connection, goes on for longer than this time and then loses that connection, and the store would not be
+  asked once more. A time in which nothing was asked does not count: the silence ends when the turn falls free,
+  and the next call, the check of the leadership at the latest, has a whole attempt and the whole time after it.
 - The attempt of a call to the store ends once `PersistenceAttemptTimeout` passes without progress,
   which the provider reports for each stretch of a large commit or save it sent and each
   statement of it that the store completed. What then becomes of the call is said below (A call that
@@ -3022,12 +3022,15 @@ transaction as long as the server holds that.
 The engine never cancels the token of a call to the session on a thread whose blocking stops other work. That
 of a call under the turn or of a checkpoint is cancelled on a thread of its own (`Writes.Calls.SessionCall`) and
 not on one of the pool, which is the application's too and gets a new thread only after a while. The token of an
-open still is cancelled on one of the pool (`Writes.SessionCancellation`). Only a call that was given up costs threads of its own. On a network gone silent
-they are two at most that last, one for the connection that leads and one for that of the base, since no new
-connection comes as far as a statement: each until its cancel request ends, after twice the connect `Timeout`. A
-server that takes new connections and then answers neither a statement nor a cancel request holds one for each
-attempt that ends in that time: with the default times seven of the writes, a commit and the six questions of its
-recovery, and as many of the base at most.
+open still is cancelled on one of the pool (`Writes.SessionCancellation`).
+
+Only a call that was given up costs threads of its own. On a network gone silent they are two at most that last,
+one for the connection that leads and one for that of the base, since no new connection comes as far as a
+statement: each until its cancel request ends, after twice the connect `Timeout`. A server that takes new
+connections and then answers neither a statement nor a cancel request holds one for each attempt that ends in
+that time: with the default times seven of the writes, a commit and the six questions of its recovery, and as
+many of the base at most. When the system gives no thread, as in a process at its limit of them, the token is
+cancelled and the connection ended on one of the pool instead: the call is given up all the same.
 
 Three waits can still hold a thread of the pool. One is that of a commit whose token fires just before the driver
 registers on it (above). In the two others the driver goes on by itself, where the provider cannot move it: it
