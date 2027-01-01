@@ -176,9 +176,9 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
             }
         }
 
-        // The run goes on here, unless the provider may have returned inside a callback of its token, which it would hold up,
+        // The caller goes on here, unless the provider may have returned inside a callback of its token, which it would hold up,
         // or has returned inside the call: the calls of a provider that always does would nest without an end.
-        if (_run is null || late || atOnce)
+        if (late || atOnce)
         {
             HandOver(result, failure);
         }
