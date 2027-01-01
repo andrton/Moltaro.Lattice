@@ -1,6 +1,8 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Delivery;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
+using Moltaro.Lattice.Engine.Writes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -65,6 +67,93 @@ public sealed class RepliesBeforeTheEndTests
         await nodes.ExpectToldOfTheEndLastAsync();
     }
 
+    // The write is published, and the queue of the replies could not take its success. The master faults with it, and what
+    // it records in the place of the success is that the outcome is unknown.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_child_hears_that_the_outcome_of_its_write_is_unknown_before_the_end_of_the_master_that_could_not_record_its_success(bool durable)
+    {
+        await using var nodes = await HeldReplyNodes.OpenAsync(durable ? FaultKindEnum.ReplacedMaster : FaultKindEnum.FailedPublication);
+        await Returning.InsertAsync(nodes.Child, 1);
+        var writing = await nodes.HoldTheReplyAfterAFailedRecordAsync(child => Returning.InsertAsync(child, 2));
+
+        await nodes.Faulting.FaultedAsync();
+
+        await nodes.ExpectNotToldOfTheEndAsync(writing);
+        nodes.LetTheReplyGo();
+        await ErrorAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
+        await nodes.ExpectToldOfTheEndLastAsync();
+        Assert.Equal(durable ? 2 : 0, nodes.Faulting.Store.Journal.Count);
+    }
+
+    // The same for the result of a write that stands since its first call: the master stays Ready until something else ends it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_child_that_repeats_a_committed_write_hears_that_the_outcome_is_unknown_before_the_end_of_a_master_that_could_not_record_its_result(bool durable)
+    {
+        await using var nodes = await HeldReplyNodes.OpenAsync(durable ? FaultKindEnum.ReplacedMaster : FaultKindEnum.FailedPublication);
+        var first = await Returning.InsertAsync(nodes.Child, 1);
+        var repeating = await nodes.HoldTheReplyAfterAFailedRecordAsync(child =>
+            child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8), first.OperationId).AsTask());
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, nodes.Master.State);
+
+        await nodes.Faulting.FaultAsync(id: 2);
+
+        await nodes.ExpectNotToldOfTheEndAsync(repeating);
+        nodes.LetTheReplyGo();
+        await ErrorAsync(repeating, LatticeErrorEnum.IndeterminateOutcome);
+        await nodes.ExpectToldOfTheEndLastAsync();
+    }
+
+    // Nothing is left that could tell the child of its write, so the master may not say either that it did not run.
+    [Fact]
+    public async Task A_child_whose_reply_could_not_be_recorded_at_all_loses_a_Faulted_master_by_a_reset()
+    {
+        await using var nodes = await HeldReplyNodes.OpenAsync(FaultKindEnum.ReplacedMaster);
+        await Returning.InsertAsync(nodes.Child, 1);
+        var writing = await nodes.HoldTheReplyAsync(child => Returning.InsertAsync(child, 1));
+        await nodes.Faulting.FaultAsync(id: 2);
+        await nodes.ExpectNotToldOfTheEndAsync(writing);
+
+        nodes.LoseTheReply();
+
+        await ExpectLostWithTheReplyAsync(nodes, writing);
+    }
+
+    // The master reads no further request of its child while it owes a reply that the budget holds nothing for. One whose
+    // first record failed is owed until the one in its place is sent, and then no more.
+    [Fact]
+    public async Task A_reply_without_a_charge_whose_first_record_failed_is_owed_until_the_one_in_its_place_is_sent()
+    {
+        await using var faulting = new FaultingMaster(FaultKindEnum.FailedPublication);
+        var master = await faulting.OpenAsync();
+        var failing = true;
+        var replies = new RecordedReplies(master.Parts!.Delivery, master.Budget)
+        {
+            BeforeRecord = () =>
+            {
+                if (failing)
+                {
+                    failing = false;
+                    throw new OutOfMemoryException("The queue of the replies could not grow.");
+                }
+            },
+        };
+        replies.Owe();
+        Assert.Throws<OutOfMemoryException>(() => replies.Succeed(1, charge: 0, default));
+        Assert.False(replies.WhenAnswered().IsCompleted, "A reply that was not recorded counts as recorded.");
+
+        replies.Refuse(1, charge: 0, NotExecutedFailure.OfFault(), indexId: null);
+
+        Assert.True(replies.WhenAnswered().IsCompleted, "The reply recorded in the place of the first does not count as recorded.");
+        Assert.False(replies.WhenSent().IsCompleted, "A reply counts as sent before the sender has taken it.");
+        Assert.True(replies.TryTake(out var reply));
+        replies.Release(reply);
+        Assert.False(replies.OwesUncharged, "A reply is still owed once the only one was sent.");
+    }
+
     // A reply that stays away ends the connection without a word of the end, so the child does not know whether its write ran.
     [Theory]
     [InlineData(false)]
@@ -107,7 +196,7 @@ public sealed class RepliesBeforeTheEndTests
         Assert.Equal(LatticeDatabaseStateEnum.Faulted, nodes.Master.State);
     }
 
-    // The connection ends while the reply is held.
+    // The connection ends without the reply, which is still held or was lost.
     private static async Task ExpectLostWithTheReplyAsync(HeldReplyNodes nodes, Task writing)
     {
         await ErrorAsync(writing, LatticeErrorEnum.IndeterminateOutcome);

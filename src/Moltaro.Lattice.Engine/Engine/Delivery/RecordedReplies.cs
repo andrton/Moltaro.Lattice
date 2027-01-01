@@ -57,6 +57,9 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
 
     public LockReplies? Locks { get; init; }
 
+    // For the tests of the engine: EngineTestInputs.BeforeReplyRecord.
+    public Action? BeforeRecord { get; init; }
+
     // The charge of the reply of a request whose updates carry the count of commands given: its place, and an outcome
     // of one bit for each command.
     public static long ChargeOf(int commands) =>
@@ -194,6 +197,7 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
 
             if (!_ended)
             {
+                BeforeRecord?.Invoke();
                 _queue.Enqueue(reply);
                 return;
             }

@@ -300,6 +300,10 @@ internal sealed class EngineTestInputs
     // (ToldGroup.Tell); and the refusal of a request that the closed barrier or the memory keeps out.
     public Action? BeforeForwardedReply { get; init; }
 
+    // On a master, under the lock of the replies owed to one child, which is the last one taken, where its queue takes the
+    // next one: a test fails the record there, as a queue that cannot grow does.
+    public Action? BeforeReplyRecord { get; init; }
+
     // On the receiving task, outside all locks, before the delivery tail is given a sequence the child
     // acknowledged: once for each hold of the lock of the writes an acknowledgement takes.
     public Action<ulong>? BeforeMasterAcknowledgement { get; init; }

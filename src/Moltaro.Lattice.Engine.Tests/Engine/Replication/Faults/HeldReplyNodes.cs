@@ -19,6 +19,10 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
 
     private int _held;
 
+    private bool _failing;
+
+    private bool _lost;
+
     private EngineDatabase? _child;
 
     private EngineDatabase? _other;
@@ -66,6 +70,15 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
         return writing;
     }
 
+    // As above, once the record of the outcome itself has failed: what the master is about to record takes its place.
+    public async Task<Task<T>> HoldTheReplyAfterAFailedRecordAsync<T>(Func<EngineDatabase, Task<T>> write)
+    {
+        Volatile.Write(ref _failing, true);
+        var writing = write(Child);
+        await _reply.ReachedAsync(writing);
+        return writing;
+    }
+
     // The Faulted master ends the other child. The sender of the held connection then looks twice at what it has to send,
     // once for each sign of life, and the reply is still held when it has.
     public async Task ExpectNotToldOfTheEndAsync(Task writing)
@@ -93,6 +106,14 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
 
     public void LetTheReplyGo() => _reply.Release();
 
+    // The master cannot record the held reply either, and has no other to take its place.
+    public void LoseTheReply()
+    {
+        _lost = true;
+        Volatile.Write(ref _failing, true);
+        _reply.Release();
+    }
+
     // The child has every reply of its master and then its end, which the master tells once.
     public async Task ExpectToldOfTheEndLastAsync()
     {
@@ -119,6 +140,13 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
             await _link.DisposeAsync();
         }
 
+        // The write whose refusal was lost stays in the barrier of the close, which no test waits for then.
+        if (_lost)
+        {
+            _ = Master.DisposeAsync().AsTask();
+            return;
+        }
+
         await Faulting.DisposeAsync();
     }
 
@@ -136,6 +164,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
             SilenceTime = Silence,
             ChildSilenceTime = new StillTime(),
             BeforeForwardedReply = HoldOnceArmed,
+            BeforeReplyRecord = FailOnce,
             DisableBackgroundMaintenance = true,
         });
         _link = FrameRelay.Start(Master.ListenUri!);
@@ -149,6 +178,16 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
         {
             Interlocked.Increment(ref _held);
             _reply.Hold();
+        }
+    }
+
+    private void FailOnce()
+    {
+        if (Volatile.Read(ref _failing))
+        {
+            Volatile.Write(ref _failing, false);
+            Volatile.Write(ref _armed, true);
+            throw new OutOfMemoryException("The queue of the replies could not grow.");
         }
     }
 }

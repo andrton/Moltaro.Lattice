@@ -130,6 +130,41 @@ public sealed class ForwardedWritesAtAFaultTests
         }
     }
 
+    // Another master has the store, which therefore refused the write for good: this call did not run, and an earlier one may
+    // have under its ID. The same text stands when the store had rolled the write back and the master went on.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task At_a_fault_a_child_hears_of_the_write_that_a_taken_store_refused_that_this_call_did_not_run(bool repeat)
+    {
+        await using var faulting = new FaultingMaster(FaultKindEnum.ReplacedMaster);
+        var ids = new List<LatticeOperationId>();
+        var store = faulting.Store;
+        var master = await faulting.OpenAsync();
+        await using var child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(master.ListenUri!, submitting: ids.Add),
+            new EngineTestInputs { Time = TimeProvider.System });
+        LatticeOperationId repeatOf = default;
+        if (repeat)
+        {
+            store.Committing = _ => throw new LatticeException(LatticeErrorEnum.Unavailable, "The store rolled the write back.");
+            var earlier = Returning.InsertAsync(child, 1);
+            repeatOf = Assert.Single(ids);
+            await ExpectNotExecutedAsync(earlier, repeatOf);
+            Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+        }
+
+        store.Confirming = _ => Task.FromResult(false);
+        store.Committing = _ => throw new LatticeException(LatticeErrorEnum.LeadershipLost, "Another master has the store.");
+        var write = repeat
+            ? child.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8), repeatOf).AsTask()
+            : Returning.InsertAsync(child, 1);
+
+        await ExpectNotExecutedAsync(write, Assert.Single(ids));
+        await faulting.FaultedAsync();
+        await Returning.AwayAsync(child, LatticeStatusReasonEnum.MasterClosed);
+        Assert.Empty(store.Journal);
+    }
+
     private static Task AdmittedAsync(EngineDatabase master, int writes) =>
         Eventually.HoldsAsync(() => master.Counters.QueuedWrites == writes, () => $"The master has admitted {master.Counters.QueuedWrites} writes, not {writes}.");
 

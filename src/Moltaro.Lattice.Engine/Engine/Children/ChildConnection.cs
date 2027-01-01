@@ -104,7 +104,7 @@ internal sealed class ChildConnection
             testInputs?.SocketReceive);
         _locks = new MasterLockConnection(writes.Locks, writes.Clock, writes.Budget);
         _lockReplies = new LockReplies(capture.Tail, writes.Budget, testInputs?.BeforeMasterLockReply);
-        _replies = new RecordedReplies(capture.Tail, writes.Budget) { Locks = _lockReplies };
+        _replies = new RecordedReplies(capture.Tail, writes.Budget) { Locks = _lockReplies, BeforeRecord = testInputs?.BeforeReplyRecord };
     }
 
     // The place of the connection in the order in which the listener accepted them, and the number the child of its Hello
