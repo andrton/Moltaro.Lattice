@@ -991,6 +991,14 @@ internal sealed class EntityTable
                 if (keySize is not null || entrySize.Length > 0)
                 {
                     search.Progress ??= new WalkProgress(Keys);
+
+                    // The round begun again has to stop where this one did. It does not when it passes over the entity rejected
+                    // last, and the rooms of two entries, of which one is in segments, would replace each other for ever.
+                    if (default(TCopy) is IOverMembers && search.Progress.ReplacesRoomFor(entrySize))
+                    {
+                        rejected = default;
+                    }
+
                     search.MakeRoom(keySize, entrySize, cancellationToken, entityName, indexName);
                 }
             }
