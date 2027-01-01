@@ -117,10 +117,11 @@ a set of changed roots writes only what changed, which suits hot data changed no
    does **[E]**: once no write and no other call to the store runs, it saves what the base
    is missing, without pauses, so that the next open replays no journal. A checkpoint the
    close finds running goes on without its pauses, and then a last one saves what changed
-   after its position. That last one is not tried beside a store that has just been silent:
-   if the one in progress failed during the close, if the close ended a recovery or gave up
-   another call, or while two calls of earlier checkpoints are out. Its own
-   failure ends the close without an error: nothing is lost, since the position moves
+   after its position. If the close has to give up a commit, a lookup or a removal of receipts
+   meanwhile, it ends the checkpoint in progress too. The last one is not tried beside a store
+   that has just been silent: if the one in progress failed during the close, if the close
+   ended a recovery or gave up another call, or while two calls of earlier checkpoints are
+   out. Its own failure ends the close without an error: nothing is lost, since the position moves
    only after the last save and the journal behind it stays. It reads the arena after
    the close has refused new reads, under an entry into the protection of reads that only
    a fault refuses, and before the arena is freed. A master opened without background

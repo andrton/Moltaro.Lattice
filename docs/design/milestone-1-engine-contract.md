@@ -2698,8 +2698,9 @@ for the call or for the end of its attempt, whichever comes first.
   blocks the thread of a call while every other thread of the pool is busy, the callers of the group before it can
   hear their outcome late, once another thread takes them over. Nothing is lost or told twice.
 - A status, the rotation, the retirement and the check of the leadership have no such run. Their calls are made
-  on a thread of the pool, and what they do next runs on another one. So a provider that blocks holds up no thread
-  of the application.
+  on a thread of the pool, so a provider that blocks holds up no thread of the application. What follows, also the
+  code of the application behind a status, goes on where the provider returned, unless it returned at once or only
+  after the end of the attempt: then it goes on on another thread of the pool.
 - At the end of the attempt the recovery begins, and only then the token of the call fires, on another
   thread, since the driver can block in it.
 - A commit is given up at that moment. Its outcome is unknown, and the master asks for the leadership over

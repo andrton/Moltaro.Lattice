@@ -156,8 +156,8 @@ public sealed class CloseBesideABaseCallTests
         await ExpectStoredAsync(stalled, 1);
     }
 
-    // A lookup changes nothing, so the engine neither recovers after it nor faults: that of a repeat, and that of a status
-    // request alone.
+    // A lookup changes nothing, so the engine does not recover after it; given up during the close, it still ends the store: that
+    // of a repeat, and that of a status request alone.
     [Theory]
     [InlineData(StoreCallKindEnum.RepeatLookup)]
     [InlineData(StoreCallKindEnum.StatusLookup)]

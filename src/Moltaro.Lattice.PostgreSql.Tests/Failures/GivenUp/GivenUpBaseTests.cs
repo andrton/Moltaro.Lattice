@@ -139,6 +139,10 @@ public sealed class GivenUpBaseTests(EncryptedServer encrypted)
             var firing = OwnThread.Run(attempt.Cancel);
             await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
 
+            // Well before the minute after which the server ends the held cancel request (authentication_timeout): the driver may
+            // let go of the read then.
+            await Task.WhenAny(step, Task.Delay(TestWait.Bound / 2, token));
+            Assert.True(step.IsCompleted, "The read did not return at its token.");
             SessionUse.ExpectCut("read of the journal", await Eventually.EndsAsync(step));
             await BesideAsync(() => StoreChange.SendAsync(session, "save", Small, token));
             await BesideAsync(() => StoreChange.SendAsync(session, "move", Small, token));
