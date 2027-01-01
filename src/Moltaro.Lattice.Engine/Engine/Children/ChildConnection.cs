@@ -811,17 +811,7 @@ internal sealed class ChildConnection
         var body = new OutgoingMessage();
         if (reply.StatusId.IsValid)
         {
-            LatticeOperationStatus status;
-            try
-            {
-                status = await _writes.Coordinator.StatusAsync(reply.StatusId, cancellationToken).ConfigureAwait(false);
-            }
-            catch (ObjectDisposedException)
-            {
-                // A graceful close drains the queue after the master stops accepting reads.
-                status = new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
-            }
-
+            var status = await StatusAsync(reply.StatusId, cancellationToken).ConfigureAwait(false);
             ForwardEncoding.WriteStatus(body, reply.StatusId, status);
         }
         else if (reply.Refusal is { } refusal)
@@ -835,6 +825,25 @@ internal sealed class ChildConnection
 
         body.Complete();
         return body;
+    }
+
+    // What the master can say of an operation: Unknown while it still opens and once it is faulted or closed, when it looks
+    // nothing up.
+    private async ValueTask<LatticeOperationStatus> StatusAsync(LatticeOperationId id, CancellationToken cancellationToken)
+    {
+        if (_writes.Lifecycle.Read().State == LatticeDatabaseStateEnum.Ready)
+        {
+            try
+            {
+                return await _writes.Coordinator.StatusAsync(id, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception) when (_writes.Lifecycle.Read().HasEnded && !cancellationToken.IsCancellationRequested)
+            {
+                // It has ended since.
+            }
+        }
+
+        return new LatticeOperationStatus(LatticeOperationStateEnum.Unknown);
     }
 
     // The payload of the reply of a write that succeeded: its announced length and its body.
