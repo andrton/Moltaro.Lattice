@@ -1116,13 +1116,14 @@ send or history deadline, or the silence of the child, can end the connection
 sooner.
 
 **Why Closed is true when it is sent.** A forwarded write is registered with its connection before it
-is submitted, and lets go only once its reply is recorded, or in the same hold of the lock of the
-writes (Locks.MasterLockConnection, Writes.ForwardedOrigin). The connection ends its registrations
-first. So once none is left, every write it submitted has its reply recorded, and the sender sends all
-of them before Closed, because it reads the finish before it reads the replies (DeliverAsync). A
-request that was not registered was never submitted. A reply the receiver records itself after the
-sender has sent its last one, the refusal of a request that came too late, is not sent; its request
-was not executed.
+is submitted, and lets go only once its reply is recorded (Locks.MasterLockConnection,
+Writes.ForwardedOrigin). The connection ends its registrations first. So once none is left, every
+write it submitted has its reply recorded, and the sender sends all of them before Closed, because it
+reads the finish before it reads the replies (DeliverAsync). A write of which no reply could be
+recorded at all, for want of memory, lets go as well, and the connection is then reset without
+Closed (RecordedReplies.HasLostReply). A request that was not registered was never submitted. A reply
+the receiver records itself after the sender has sent its last one, the refusal of a request that
+came too late, is not sent; its request was not executed.
 
 At a close the drained barrier has ended every write already. At a fault the connection waits for
 them, and the wait ends: a write that may be in the store gets an indeterminate outcome, the others

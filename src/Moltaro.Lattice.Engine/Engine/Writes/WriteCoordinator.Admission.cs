@@ -194,7 +194,12 @@ internal sealed partial class WriteCoordinator
                 throw failure;
             }
 
-            if (forwarded is null && answer.Updates.Count != 0)
+            if (forwarded is not null)
+            {
+                _beforeForwardedReply?.Invoke();
+                forwarded.Replay(answer);
+            }
+            else if (answer.Updates.Count != 0)
             {
                 updates ??= UpdateReplies.Of(submission.Members!);
                 updates!.Apply(answer.Updates.Bits);
@@ -206,15 +211,6 @@ internal sealed partial class WriteCoordinator
             // it, unless it is the application's own exception from OperationSubmitting, left as it is (DurableAttempt.Complete).
             var stamp = ReferenceEquals(failure, answer.Transient) ? default : id;
             return await RefuseBeforeAdmission(forwarded, scope, stamp, failure).ConfigureAwait(false);
-        }
-
-        if (forwarded is not null)
-        {
-            _beforeForwardedReply?.Invoke();
-
-            // Recorded first: once the request lets go, its connection may tell the child that what has no reply did not run.
-            forwarded.Replies.Replay(forwarded.CorrelationId, forwarded.ReplyCharge, answer.Result, answer.Updates);
-            forwarded.ReleaseInput();
         }
 
         scope.Dispose();

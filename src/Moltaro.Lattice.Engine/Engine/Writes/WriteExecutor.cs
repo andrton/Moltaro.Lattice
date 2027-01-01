@@ -668,15 +668,13 @@ internal sealed class WriteExecutor
         _changes.PublishPositionAndAfter(changes, sequence, publishesPosition: true);
 
         // The reply of a write a child forwarded, before its transaction is appended, so that the child
-        // takes the reply first (Delivery.RecordedReplies). Its roots are in the arena now, so what the
-        // request charged is released before its reply can be sent. That it lets go of its connection first shows
-        // nowhere: both fall into one hold of the lock of the writes, before the mark of a fault or the end of the
-        // barrier, and a connection finishes only after one of the two.
+        // takes the reply first (Delivery.RecordedReplies). Its roots are in the arena, so the request is
+        // released here as well, but not before its reply is recorded (ForwardedOrigin).
         if (write.Forwarded is { } forwarded)
         {
-            forwarded.ReleaseInput();
             var result = new LatticeWriteResult(_clock.At(sequence), prepared.ChangesEntity).WithOperation(write.OperationId);
             forwarded.Replies.Succeed(forwarded.CorrelationId, forwarded.ReplyCharge, result, write.Updates);
+            forwarded.ReleaseInput();
         }
 
         if (delivers)

@@ -31,8 +31,8 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
         }
     }
 
-    // After End: completes once every write that registered has let go, which it does only after its reply is recorded
-    // (Writes.ForwardedOrigin).
+    // After End: completes once every write that registered has let go, which it does only after its reply is recorded, or
+    // after the mark that it has none (Writes.ForwardedOrigin).
     public Task Settlement => _ended!;
 
     public bool TryRegister(ForwardedOrigin origin)

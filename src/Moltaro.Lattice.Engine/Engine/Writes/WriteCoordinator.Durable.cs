@@ -635,13 +635,7 @@ internal sealed partial class WriteCoordinator
             }
         }
 
-        if (write.Forwarded is { } forwarded)
-        {
-            // It may let go before its reply is recorded, as in WriteExecutor.PublishOne.
-            forwarded.ReleaseInput();
-            forwarded.Replies.Replay(forwarded.CorrelationId, forwarded.ReplyCharge, answer.Result, answer.Updates);
-        }
-
+        write.Forwarded?.Replay(answer);
         DecideSuccess(write, answer.Result, ref hold);
     }
 

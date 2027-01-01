@@ -5,7 +5,8 @@ using Moltaro.Lattice.Storage.Budgeting;
 namespace Moltaro.Lattice.Engine.Writes;
 
 // A forwarded request owns its input charge and memory deadline until publication,
-// refusal or replay. It records the reply on its original connection even after loss.
+// refusal or replay. It records the reply on its original connection even after loss, and only then lets go of that
+// connection, which tells its child at the end that what has no reply did not run (Children.ChildConnection.FinishAsync).
 // A joined attempt can outlive the input (docs/design/write-path.md).
 internal sealed class ForwardedOrigin
 {
@@ -109,10 +110,32 @@ internal sealed class ForwardedOrigin
         {
             Tell(RefusalOf(exception));
         }
+        catch
+        {
+            // The child will hear nothing of this write, so the end of its connection may not speak for it either.
+            Replies.HasLostReply = true;
+            throw;
+        }
         finally
         {
             ReleaseInput();
         }
+    }
+
+    // The write repeats one that stands: records the result of the first call as its reply. A result that cannot be recorded
+    // leaves the child with an unknown outcome, which the caller then records as the refusal (Refuse).
+    public void Replay(in OperationAnswer answer)
+    {
+        try
+        {
+            Replies.Replay(CorrelationId, ReplyCharge, answer.Result, answer.Updates);
+        }
+        catch (Exception failure)
+        {
+            throw new LatticeException(LatticeErrorEnum.IndeterminateOutcome, "The master could not record the result of the write.", failure);
+        }
+
+        ReleaseInput();
     }
 
     // Outside the lock of the writes: records the failure as the one reply of the write. The write itself may go on, and

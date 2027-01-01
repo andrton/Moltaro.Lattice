@@ -216,7 +216,7 @@ internal sealed class ChildConnection
     // The master ends (docs/design/milestone-1-engine-contract.md, "A connection on the master"): the connection takes no
     // more writes. Closed tells the child that a write without a reply did not run, so only once every write taken has its
     // reply recorded does the sender send what it owes, then Closed, and end its side in order. A connection that ends
-    // before that says nothing.
+    // before that says nothing, nor does one with a write whose reply could not be recorded.
     public async Task FinishAsync()
     {
         _locks.End();
@@ -227,6 +227,12 @@ internal sealed class ChildConnection
         }
         catch (OperationCanceledException)
         {
+            return;
+        }
+
+        if (_replies.HasLostReply)
+        {
+            Reset();
             return;
         }
 
