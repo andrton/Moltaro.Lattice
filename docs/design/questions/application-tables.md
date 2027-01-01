@@ -1,7 +1,7 @@
 # The application's tables as the source of the data
 
-**Proposed on 1 January 2027, for the owner's approval with the
-[new order of the plan](../../work/epic-1/decisions.md#the-new-order-of-1-january-2027).** Nothing of it is built. The
+**Proposed on 1 January 2027; its place in the plan was approved by the owner on the same day
+([the new order](../../work/epic-1/decisions.md#the-new-order-of-1-january-2027)).** Nothing of it is built. The
 [guide](../../guide/application-tables.md) explains it to the person who uses it, with the example of a warehouse; this
 page holds the mechanism and its reasons. Names in the code are provisional until the contracts of
 [S44](../../work/epic-1/sprints/s44.md) and [S45](../../work/epic-1/sprints/s45.md).
@@ -37,12 +37,11 @@ are not needed now, as long as both of its queries leave out the same ones.
    never hears of a transaction that rolled back. The master also looks by itself at an interval,
    for the case that a notification was lost with its connection.
 2. In one `REPEATABLE READ` transaction the master reads all marks it can see and, through the
-   readers, the rows they name.
+   readers, the rows they name. A key that returns no row is a deleted entity.
 3. It publishes the result as one write batch.
 4. It then deletes those marks.
 
-**Why all marks at once, from one snapshot.** What is published is then a state the database really
-had. A reader never sees one half of a transaction.
+**Why all marks at once, from one snapshot.** What is published in one step is then a state the database really had.
 
 **Why marks are deleted and not followed by number.** Two transactions can take the numbers 7 and 8
 and commit in the order 8, 7. A master that remembers "read up to 8" never looks at 7 again, and
@@ -51,35 +50,65 @@ the copy stays wrong. With a queue, a mark counts until it is deleted, whenever 
 **Why deletion comes last.** If the master stops between steps 3 and 4, the rows are read once more
 and give the same state.
 
-**At the start** the master takes its leadership, reads the marks and all the tables in one
-snapshot, builds the indexes, deletes those marks and only then accepts children. A MemoryOnly
-master accepts children while it is still empty; here that would show an empty warehouse.
-
 **Large changes.** One mark can name many keys, as a stock document of 200 lines needs. An import that changes most
-of a table marks the whole entity type instead.
+of a table marks the whole entity type instead. The master then reads all of it and also removes what is gone.
+
+## One connection, and what its loss means
+
+The master reads, deletes marks and answers waits on **one connection**, which holds a session advisory lock of
+PostgreSQL for these tables. While that connection lives nobody else has the lock, so nobody else deletes marks. A
+second master is refused.
+
+When the connection ends, the master takes the lock on a new one and **reads all tables again**, as if every entity type
+were marked. Its children stay connected and receive the differences. If another master has the lock, or PostgreSQL stays out of reach
+for the recovery time, it stops, as a durable master does.
+
+One rule so covers every gap. Another master may have come, deleted marks and gone. PostgreSQL may have failed over to a
+standby that had not received the last commits. In both cases the marks do not tell what was missed, and the tables do.
+
+**At the start** the master does the same and accepts children only afterwards. A MemoryOnly master accepts
+children while it is still empty; here that would show an empty warehouse.
+
+## How a wait is answered
+
+`MarkAsync` returns the number of the mark and the ID of its transaction. A child asks its master, and the master asks
+PostgreSQL, on its one connection, first for the state of the transaction (`pg_xact_status`) and then for the mark:
+
+| The transaction | The mark | The answer |
+| --- | --- | --- |
+| Committed | Is there | Once it is applied, the position of the master |
+| Committed | Is gone | It was applied: the position of the master |
+| Rolled back | | An error: nothing was saved |
+| Still running | | An error: wait after the commit, not before it |
+| So old that PostgreSQL has forgotten it | Is gone | As for a committed one |
+
+The node then waits for that position, as a child does today. The order of the two questions matters: asked the other
+way round, a commit between them looks like a mark that was applied. What the function returns is taken from the
+documentation of PostgreSQL 18 and not yet tried.
 
 ## What is guaranteed
 
 1. After `WaitForMarkAsync` every read on that node sees the change, or a later state.
 2. After a commit the change reaches the memory as long as a master runs or starts again, whatever
    became of the process that committed.
-3. The copy is always a state the tables had, never a mixture. Across several reads there is no
-   snapshot, as today.
+3. What the master publishes is always a state the tables had. Across several reads there is no snapshot, as today.
 4. The copy can be behind, on any node. What must not rest on old data is calculated in PostgreSQL, or under an
-   [advisory lock](../../guide/advisory-locks.md) with a version check in the `UPDATE`.
+   [advisory lock](../../guide/advisory-locks.md) with a version check in the `UPDATE`. The version covers every row the
+   calculation read, also those it does not change: an old row that is only read fails no check. A posting that is refused by
+   the version calculates again in PostgreSQL and marks the rows, so that a forgotten mark cannot refuse it for ever.
 
-It is **not** guaranteed that a change made without a mark is ever seen before the master restarts.
+It is **not** guaranteed that a change made without a mark is seen before the master reads its table again.
 
-## When the master cannot go on
+**A committed row that does not fit** the schema, a unique index or the memory stops the master, which names the
+entity. It cannot refuse what is committed, and it must not go on with a copy it knows to be wrong.
 
-- **PostgreSQL is out of reach.** The master stops after a bounded time, as a durable master does, because it can no
-  longer know what changed.
-- **A second master opens on the same tables.** It is refused. Without that rule each would delete marks the other has
-  not read.
-- **A committed row does not fit** the schema, a unique index or the memory. The master stops and names the entity. It
-  cannot refuse what is committed, and it must not go on with a copy it knows to be wrong.
+**A restart of the master** begins a new history, so every child loads the copy again, and its reads wait or fail for that
+time, as [today](../../guide/replication.md#when-a-child-loads-again). S44 measures how long that is. If it is too long for an
+application that never stops reading, the owner decides what to do about it, with the figure.
 
 ## What it changes in accepted decisions
+
+S44 amends these records together with its contract.
 
 - **[Q09.3](../../decisions/external-transactions.md).** Lattice still takes part in no transaction:
   the application owns it, commits it and only adds a row of ours. What falls is the sentence that
@@ -95,30 +124,18 @@ It is **not** guaranteed that a change made without a mark is ever seen before t
 
 **A model.** On 1 January 2027 a small model of the stock example was searched through every order of events, with two
 nodes that calculate from memory and up to two failures: a lost lock, a node that dies, a master that restarts.
+Without lock and version a balance is wrong without any failure. With the lock alone one lost lock is enough. With the
+version, with or without the lock, none is ever wrong. A refusal from an old memory can be wrong, which is why the guide asks to
+look at the table first.
 
-| Protection | Result |
-| --- | --- |
-| Neither lock nor version | A wrong balance without any failure |
-| The lock alone | Right without a failure; one lost lock gives a wrong balance |
-| The version alone | Never a wrong balance; more calculations are repeated |
-| Lock and version | Never a wrong balance, a negative one, a copy that stays old or a caller that waits for ever |
+**A prototype.** [ApplicationTables](../../../src/Prototypes/ApplicationTables/README.md#results-of-1-january-2027) does the same on the real
+engine and a real PostgreSQL. In a minute with 198 ended connections and 24 replaced masters, 35,460 movements were saved and every
+balance equalled the sum of its entries. Without the version check 15 of 16 balances were wrong.
 
-It also found that a refusal from an old memory can be wrong, which is why the guide asks to compare the version first.
-
-**A prototype.** [ApplicationTables](../../../src/Prototypes/ApplicationTables/README.md) does the same on the real engine and
-a real PostgreSQL. In short runs of 3 and 4 seconds with two callers, at the moment of a commit the other node was behind in
-all 221 cases, and after a grant of the lock in none of 275. With lost locks, ended connections and a replaced master every
-balance equalled the sum of its entries. The long runs and the measurements are still to come.
-
-Both check the design, not an implementation.
+Neither covers a second master, a row that is read and not changed, or a change without a mark. Both check the design,
+not an implementation.
 
 ## Not included
 
 Saving through Lattice into the tables. Following tables without marks, through logical replication. Databases other than
 PostgreSQL. Joins: what is read together is loaded as one entity.
-
-## To be measured
-
-The time from a commit until the node that waits sees it. The time a master needs to load 50,000
-and 500,000 rows. How many marks a second the master follows while reads go on. No figure is
-promised before.

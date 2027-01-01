@@ -1,7 +1,8 @@
 # Requirements
 
 Levels are those of the [work README](../README.md). In this epic **Release** does not mean
-"later": a Release requirement is part of the acceptance of this epic. The level only says
+"later": a Release requirement is part of the acceptance of this epic, except what names a sprint of
+[Epic 3](../epic-3/README.md) since 1 January 2027. The level only says
 that the sprints before it can be developed and tested without it.
 
 "Today" is the state on 14 November 2026: **works** in the placeholder, **contract** when

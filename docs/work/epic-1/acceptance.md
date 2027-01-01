@@ -1,14 +1,14 @@
 # Acceptance
 
 **Changed on 1 January 2027** with the [new order of the plan](decisions.md#the-new-order-of-1-january-2027). What a
-sprint of [Epic 3](../epic-3/README.md) closes is accepted there: restore, migration, diagnostics, the load gates
-G2 to G6 and the condition of a batch. Their rows stay in the tables below, so that nothing is lost.
+sprint of [Epic 3](../epic-3/README.md) closes is accepted there: restore (Q09.4), migration, diagnostics, the load targets
+and gates (Q10.1, G2 to G7) and the condition of a batch. Their rows stay in the tables below, so that nothing is lost.
 
 The epic is done when all of the following hold.
 
 **Behavior.**
 
-1. Every requirement above is delivered. No entry point of an accepted feature throws
+1. Every [requirement](requirements.md) that has a sprint of this epic is delivered as far as that sprint goes. No entry point of an accepted feature throws
    `NotSupportedException`, and no test of `Moltaro.Lattice.Tests` is skipped.
 2. The tests that were written ahead — the skipped tests of `IndexTests`,
    `UniqueIndexTests` and `WriteBatchTests` — pass with their assertions unchanged. So do
@@ -20,7 +20,6 @@ The epic is done when all of the following hold.
 3. The placeholder is gone. The samples run to the end against the engine, and the code in
    `README.md` compiles.
 4. Nothing that Epic 2 needs from the core is missing: its [R1, R2, R7 and R13](https://github.com/andrton/Moltaro.Lattice/blob/b26e0ee4e45f28effb1dd74c241d63134aac1624/docs/work/epic-2/README.md#what-the-package-needs-from-the-database).
-
 5. An application keeps its own PostgreSQL tables in memory on every node, and the stock test of [S45](sprints/s45.md)
    holds: whatever is stopped at whatever moment, every balance equals the sum of its entries and every copy
    equals the tables.
@@ -38,8 +37,8 @@ is closed by one sprint; the sprints listed as contributing deliver their part e
 | Q09.4 Restore | Restore into an isolated target; a damaged or incompatible target is refused; children reload on the new history | [S36](../epic-3/sprints/s36.md), Epic 3 | S27 |
 | Q10.1 Targets | The same data in an optimized managed reference; the ordinary and the burst profile; no prototype timing reused | [S41](../epic-3/sprints/s41.md), Epic 3 | S25, S40 |
 | Q13 Writes and retry | Typed, by-name and remote submission agree; cancellation, an unknown outcome and a repeat never apply an effect twice | S35 | S20, S26, S28–S29 |
-| Q14 Bounded resources | Each budget exhausted in a test; protected readers drain; nothing queued runs after its cancellation; no unbounded wait | [S39](../epic-3/sprints/s39.md), Epic 3 | S08, S09, S10–S11, S14–S15, S17, S21–S22, S24, S26, S29, S33–S34 |
-| Q16 Layout and formats | Binary round trips for every type; malformed input refused before use; ownership and reference counts audited | [S37](../epic-3/sprints/s37.md), Epic 3 | S05, S10–S11, S13, S18, S19, S29 |
+| Q14 Bounded resources | Each budget exhausted in a test; protected readers drain; nothing queued runs after its cancellation; no unbounded wait | S42 | S08, S09, S10–S11, S14–S15, S17, S21–S22, S24, S26, S29, S33–S34 |
+| Q16 Layout and formats | Binary round trips for every type; malformed input refused before use; ownership and reference counts audited | S42 | S05, S10–S11, S13, S18, S19, S29 |
 | Q17 Lifetime and compaction | Churn with a constant live set, including deletes and reinserts. Move data referenced by indexes and preserve primary and secondary search results. Retained memory stabilizes. | S23 | S04, S13 |
 
 **Numeric gates.** The targets are those of the

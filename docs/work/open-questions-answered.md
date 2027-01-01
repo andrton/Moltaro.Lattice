@@ -24,7 +24,7 @@ entry is written and answered is in [how the register is used](open-questions.md
 | **Answers** | Add such a condition to `ILatticeWriteBatch`: a change of the public contract, the wire format and the journal of requests, for every application whose entities depend on each other. Or leave it: an application takes an [advisory lock](../guide/advisory-locks.md) around both operations. The planner of Epic 2 recommends to decide it before the first release, because it changes the protocol, and does not need it for its own acceptance. |
 | **Until when** | Before [S35](epic-1/sprints/s35.md), which verifies batches across a cluster. The planner of Epic 1 brings it to the owner no later than the contract of [S25Q](epic-1/sprints/s25q.md); a condition the owner accepts gets a sprint of its own between the two. Placed on 21 December 2026. |
 | **Decides** | The owner, with the planner of Epic 1. |
-| **Answered** | By the owner on 30 December 2026: a batch takes such a condition. [S34C](epic-3/sprints/s34c.md) adds it, between S25Q and S35. The rule is in the [document model](../decisions/document-model.md#atomic-writebatch-within-one-database). |
+| **Answered** | By the owner on 30 December 2026: a batch takes such a condition. [S34C](epic-3/sprints/s34c.md) adds it, in Epic 3 since 1 January 2027. The rule is in the [document model](../decisions/document-model.md#atomic-writebatch-within-one-database). |
 
 ### Q85. Equality over a wide secondary index
 

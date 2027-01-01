@@ -14,15 +14,15 @@ settled inside a sprint.
 
 ## The new order of 1 January 2027
 
-**Proposed.** It is in force when the owner merges it.
+Approved by the owner on 1 January 2027.
 
-**What happened.** The owner wanted to use Lattice for a product catalog and a warehouse. The documents and
-the balances of a warehouse must be saved in one transaction of the application's own PostgreSQL tables. Lattice
-takes no part in such a transaction, and the plan led to restore, schema migration and load gates: to a complete
-store for data that nobody was about to put into it. In the owner's words, we build it and have nowhere to use it.
+**Why.** Applications that need Lattice most keep their data in PostgreSQL tables of their own. A stock document and
+the balances it changes, for example, have to be saved in one transaction there. Lattice takes no part in such a transaction, and the
+plan led on to restore, schema migration and load gates: to a complete store for data that no application was about to
+put into it.
 
-**What he asked for.** Finish what S34 began. Put next what the catalog and the warehouse need, the search by
-characteristics and barcodes included. Move the rest to Epic 3.
+**What changes.** What S34 began is finished. Then comes what such an application needs, the search by the members of a
+collection included. The rest moves to Epic 3.
 
 | Sprint | Where | Reason |
 | --- | --- | --- |
@@ -36,8 +36,9 @@ characteristics and barcodes included. Move the rest to Epic 3.
 | [S39](../epic-3/sprints/s39.md) | Epic 3 | The local status exists; S45 adds how far a copy is behind |
 | [S40](../epic-3/sprints/s40.md), [S41](../epic-3/sprints/s41.md) | Epic 3 | Gates for a durable master. S43 to S45 measure what they add |
 
-**What it costs.** The milestone ends without restore and migration for data that Lattice stores.
-[S42](sprints/s42.md) has to say that openly. No guarantee of the engine changes.
+**What it costs.** The milestone ends without restore, migration and proven load targets for data that Lattice stores, and
+its formats are not final yet: a new version may refuse what an older one saved. [S42](sprints/s42.md) says so openly. The two general audits, of bounded
+resources (Q14) and of formats (Q16), stay in this epic and close in S42. No guarantee of the engine changes.
 
 ## The review of 21 December 2026
 
