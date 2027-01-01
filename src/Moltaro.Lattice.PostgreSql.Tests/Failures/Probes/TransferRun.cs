@@ -150,7 +150,9 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
         await _provider.RunningEndedAsync();
         await _provider.TokensFiredAsync();
         await JudgeCallsAsync();
-        Seen["calls looked for"] = Seen.GetValueOrDefault("calls looked for") + _provider.Looked;
+        Count("calls looked for", _provider.Looked);
+        Count("moves refused before their token fired", _provider.MovesRefused);
+        Count("moves refused and ended by their token", _provider.MovesRefusedAtToken);
     }
 
     private async Task JudgeCallsAsync()
@@ -675,7 +677,7 @@ internal sealed class TransferRun(string direct, int seed, bool logging)
 
     private void Note(string step) => Steps.Add($"{_clock.Elapsed.TotalSeconds:F1} s: {step}");
 
-    private void Count(string what) => Seen[what] = Seen.GetValueOrDefault(what) + 1;
+    private void Count(string what, int times = 1) => Seen[what] = Seen.GetValueOrDefault(what) + times;
 
     private static LatticeRecord Blob(ILatticeSet blobs, long id, int seed, int bytes) =>
         new(blobs.EntityType) { ["Id"] = id, ["Data"] = Data(seed, bytes) };

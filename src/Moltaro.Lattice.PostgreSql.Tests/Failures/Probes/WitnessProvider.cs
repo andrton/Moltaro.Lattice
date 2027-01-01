@@ -31,6 +31,8 @@ internal sealed class WitnessProvider(
     private int _outlasted;
     private int _unsent;
     private int _baseChanges;
+    private int _movesRefused;
+    private int _movesRefusedAtToken;
 
     // What saves and moves of the base that ended without a word may still change: the store may commit one of them until
     // the next change of the base has succeeded. Used by one call of the base at a time: whoever asks for the next one waits
@@ -64,6 +66,12 @@ internal sealed class WitnessProvider(
 
     // How many saves and moves of the base have succeeded.
     public int BaseChanges => Volatile.Read(ref _baseChanges);
+
+    // How many moves of the base ended with their refusal read, before their token had fired and after it. The second ones may be
+    // told either way, so a search that meets no first one shows nothing of a refused move.
+    public int MovesRefused => Volatile.Read(ref _movesRefused);
+
+    public int MovesRefusedAtToken => Volatile.Read(ref _movesRefusedAtToken);
 
     private long Sent => sent();
 
@@ -169,6 +177,11 @@ internal sealed class WitnessProvider(
             var silent = Stopwatch.GetElapsedTime(call.LastProgress);
             var told = failure is LatticeException { Error: var error } ? error.ToString() : failure?.GetType().Name ?? "ok";
             Ended.Enqueue($"{name} {told} {Stopwatch.GetElapsedTime(call.Began).TotalMilliseconds:F0} ms");
+            if (call.IsRefused && name.StartsWith("move", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref fired ? ref _movesRefusedAtToken : ref _movesRefused);
+            }
+
             if (call.IsRefused && Refusal?.Invoke(name, fired) is { } allowed && !(failure is LatticeException refused && allowed.Contains(refused.Error)))
             {
                 Violations.Enqueue($"The driver read the refusal of the {name}, which was told as {told}.");
