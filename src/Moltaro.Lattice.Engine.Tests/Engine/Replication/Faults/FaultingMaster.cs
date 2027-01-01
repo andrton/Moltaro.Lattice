@@ -19,6 +19,8 @@ internal sealed class FaultingMaster(FaultKindEnum kind) : IAsyncDisposable
 
     private EngineDatabase? _master;
 
+    private Task _delivering = Task.CompletedTask;
+
     // Of a Durable master.
     public ControlledProvider Store { get; } = new();
 
@@ -71,7 +73,12 @@ internal sealed class FaultingMaster(FaultKindEnum kind) : IAsyncDisposable
                 break;
             case FaultKindEnum.ReplacedMaster:
                 Store.Confirming = _ => Task.FromResult(false);
-                await Leadership.AdvanceOnceArmedAsync(CheckInterval, CheckInterval);
+                await Eventually.HoldsAsync(() => Leadership.HasTimerDueIn(CheckInterval), "The master does not wait for its next check of the leadership.");
+                Leadership.Advance(CheckInterval);
+
+                // Not on the thread of the test: when the store answers at once, the thread that delivers the timer carries out
+                // the fault itself, and stands in whatever the test holds of it.
+                _delivering = OwnThread.Run(Leadership.DeliverDueTimers);
                 break;
             default:
                 await MasterFault.FaultAsync(_master!, id);
@@ -117,6 +124,9 @@ internal sealed class FaultingMaster(FaultKindEnum kind) : IAsyncDisposable
         {
             Assert.Null(await Eventually.EndsAsync(_master.DisposeAsync().AsTask(), "the close of the master"));
         }
+
+        // Nothing else sees a timer whose callback failed.
+        Assert.Null(await Eventually.EndsAsync(_delivering));
     }
 
     private async Task LoseTheStoreAsync(long id)
