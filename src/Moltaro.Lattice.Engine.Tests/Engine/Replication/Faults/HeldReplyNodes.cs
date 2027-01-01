@@ -15,13 +15,12 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
 {
     private readonly HeldEngineCallback _reply = new();
 
+    // What is about to be recorded in the place of the reply that failed is held.
+    private readonly FailingRecord _record;
+
     private bool _armed;
 
     private int _held;
-
-    private bool _failing;
-
-    private bool _lost;
 
     private EngineDatabase? _child;
 
@@ -29,7 +28,11 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
 
     private FrameRelay? _link;
 
-    private HeldReplyNodes(FaultKindEnum kind) => Faulting = new FaultingMaster(kind);
+    private HeldReplyNodes(FaultKindEnum kind)
+    {
+        Faulting = new FaultingMaster(kind);
+        _record = new FailingRecord(failed: () => Volatile.Write(ref _armed, true));
+    }
 
     public FaultingMaster Faulting { get; }
 
@@ -73,7 +76,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
     // As above, once the record of the outcome itself has failed: what the master is about to record takes its place.
     public async Task<Task<T>> HoldTheReplyAfterAFailedRecordAsync<T>(Func<EngineDatabase, Task<T>> write)
     {
-        Volatile.Write(ref _failing, true);
+        _record.FailNext();
         var writing = write(Child);
         await _reply.ReachedAsync(writing);
         return writing;
@@ -109,8 +112,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
     // The master cannot record the held reply either, and has no other to take its place.
     public void LoseTheReply()
     {
-        _lost = true;
-        Volatile.Write(ref _failing, true);
+        _record.FailNext();
         _reply.Release();
     }
 
@@ -140,13 +142,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
             await _link.DisposeAsync();
         }
 
-        // The write whose refusal was lost stays in the barrier of the close, which no test waits for then.
-        if (_lost)
-        {
-            _ = Master.DisposeAsync().AsTask();
-            return;
-        }
-
+        // Also after a lost reply: its write has left the barrier, and the close of the master ends.
         await Faulting.DisposeAsync();
     }
 
@@ -164,7 +160,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
             SilenceTime = Silence,
             ChildSilenceTime = new StillTime(),
             BeforeForwardedReply = HoldOnceArmed,
-            BeforeReplyRecord = FailOnce,
+            BeforeReplyRecord = _record.BeforeRecord,
             DisableBackgroundMaintenance = true,
         });
         _link = FrameRelay.Start(Master.ListenUri!);
@@ -178,16 +174,6 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
         {
             Interlocked.Increment(ref _held);
             _reply.Hold();
-        }
-    }
-
-    private void FailOnce()
-    {
-        if (Volatile.Read(ref _failing))
-        {
-            Volatile.Write(ref _failing, false);
-            Volatile.Write(ref _armed, true);
-            throw new OutOfMemoryException("The queue of the replies could not grow.");
         }
     }
 }

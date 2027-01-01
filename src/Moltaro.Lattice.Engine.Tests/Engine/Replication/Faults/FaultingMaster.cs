@@ -115,7 +115,7 @@ internal sealed class FaultingMaster(FaultKindEnum kind) : IAsyncDisposable
     {
         if (_master is not null)
         {
-            await _master.DisposeAsync().AsTask().WaitAsync(Bound);
+            Assert.Null(await Eventually.EndsAsync(_master.DisposeAsync().AsTask(), "the close of the master"));
         }
     }
 

@@ -122,6 +122,37 @@ public sealed class RepliesBeforeTheEndTests
         await ExpectLostWithTheReplyAsync(nodes, writing);
     }
 
+    // No end of this master will come to tell the child of its write. The run of the store that could not tell it goes on with
+    // the next one, and the write holds up the close no more.
+    [Fact]
+    public async Task A_child_whose_refusal_a_Ready_master_could_not_record_loses_its_connection_comes_back_by_itself_and_has_its_next_write_stored()
+    {
+        var record = new FailingRecord();
+        await using var faulting = new FaultingMaster(FaultKindEnum.ReplacedMaster);
+        var master = await faulting.OpenAsync(new EngineTestInputs
+        {
+            Time = TimeProvider.System,
+            OperationTime = faulting.Operations,
+            LeadershipTime = faulting.Leadership,
+            BeforeReplyRecord = record.BeforeRecord,
+            DisableBackgroundMaintenance = true,
+        });
+        await using var link = ReturningLink.Start(master.ListenUri!);
+        await using var child = await Returning.OpenChildAsync(link, Returning.ReturningByItself());
+        await Returning.InsertAsync(child, 1);
+
+        record.FailNext();
+        var refused = Returning.InsertAsync(child, 1);
+
+        var failure = Assert.IsType<LatticeException>(await Eventually.EndsAsync(refused));
+        Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, failure.Error);
+        await Returning.BackAsync(child, link, pass: 2);
+        var next = Returning.InsertAsync(child, 2);
+        Assert.Null(await Eventually.EndsAsync(next));
+        Assert.Contains((await next).OperationId, faulting.Store.Journal.Select(entry => entry.OperationId));
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
+    }
+
     // The master reads no further request of its child while it owes a reply that the budget holds nothing for. One whose
     // first record failed is owed until the one in its place is sent, and then no more.
     [Fact]
@@ -129,18 +160,9 @@ public sealed class RepliesBeforeTheEndTests
     {
         await using var faulting = new FaultingMaster(FaultKindEnum.FailedPublication);
         var master = await faulting.OpenAsync();
-        var failing = true;
-        var replies = new RecordedReplies(master.Parts!.Delivery, master.Budget)
-        {
-            BeforeRecord = () =>
-            {
-                if (failing)
-                {
-                    failing = false;
-                    throw new OutOfMemoryException("The queue of the replies could not grow.");
-                }
-            },
-        };
+        var record = new FailingRecord();
+        var replies = new RecordedReplies(master.Parts!.Delivery, master.Budget) { BeforeRecord = record.BeforeRecord };
+        record.FailNext();
         replies.Owe();
         Assert.Throws<OutOfMemoryException>(() => replies.Succeed(1, charge: 0, default));
         Assert.False(replies.WhenAnswered().IsCompleted, "A reply that was not recorded counts as recorded.");
