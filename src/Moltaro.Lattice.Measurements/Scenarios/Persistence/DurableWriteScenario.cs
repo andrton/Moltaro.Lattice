@@ -31,12 +31,7 @@ internal static class DurableWriteScenario
 
     public static async Task<IReadOnlyList<string>> RunAsync()
     {
-        var connectionString = Environment.GetEnvironmentVariable("LATTICE_MEASURE_POSTGRES");
-
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            throw new InvalidOperationException($"{Name} needs LATTICE_MEASURE_POSTGRES, a connection string to a disposable database.");
-        }
+        var connectionString = ConnectionString(Name);
 
         var schema = LatticeSchema.Compile(ReferenceFixture.ScalarSchemaJson(unique: false));
         var users = ReferenceFixture.Generate(schema).Where(record => record.EntityType.Name == "User").Take(WarmUp + Timed).ToList();
@@ -50,6 +45,25 @@ internal static class DurableWriteScenario
         report.AddRange(await SeriesAsync(connectionString, schema, users, "Durable insert beside a caller of GetOperationStatusAsync", null, polled: true));
 
         return report;
+    }
+
+    // The disposable database a scenario writes to, which the caller of the program names.
+    internal static string ConnectionString(string scenario)
+    {
+        var connectionString = Environment.GetEnvironmentVariable("LATTICE_MEASURE_POSTGRES");
+
+        return string.IsNullOrWhiteSpace(connectionString)
+            ? throw new InvalidOperationException($"{scenario} needs LATTICE_MEASURE_POSTGRES, a connection string to a disposable database.")
+            : connectionString;
+    }
+
+    // Drops the PostgreSQL schema of a series.
+    internal static async Task DropAsync(string connectionString, string store)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var drop = new NpgsqlCommand($"DROP SCHEMA IF EXISTS \"{store}\" CASCADE", connection);
+        await drop.ExecuteNonQueryAsync();
     }
 
     private static async Task<IReadOnlyList<string>> SeriesAsync(string connectionString, LatticeSchema schema,
@@ -110,10 +124,7 @@ internal static class DurableWriteScenario
         }
         finally
         {
-            await using var connection = new NpgsqlConnection(connectionString);
-            await connection.OpenAsync();
-            await using var drop = new NpgsqlCommand($"DROP SCHEMA IF EXISTS \"{store}\" CASCADE", connection);
-            await drop.ExecuteNonQueryAsync();
+            await DropAsync(connectionString, store);
         }
     }
 
@@ -139,9 +150,9 @@ internal static class DurableWriteScenario
         $"p99 {Microseconds(Percentile(sorted, 0.99))}, max {Microseconds(sorted[^1])}";
 
     // The nearest-rank percentile of sorted times.
-    private static long Percentile(long[] sorted, double fraction) =>
+    internal static long Percentile(long[] sorted, double fraction) =>
         sorted[Math.Max(0, (int)Math.Ceiling(fraction * sorted.Length) - 1)];
 
-    private static string Microseconds(long ticks) =>
+    internal static string Microseconds(long ticks) =>
         $"{(ticks * 1_000_000.0 / Stopwatch.Frequency).ToString("F1", CultureInfo.InvariantCulture)} µs";
 }

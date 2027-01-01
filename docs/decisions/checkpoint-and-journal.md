@@ -302,6 +302,13 @@ never assume rollback or blindly repeat already-applied operations. Preserve the
 single-applier invariant even across connection recovery. This is separate from
 retrying a caller's mutation, whose ambiguity is already covered by Q09.1.
 
+**Clarified on 1 January 2027.** To resolve an attempt does not mean to wait for its
+reply. One from which the store does not return is given up, and the next may begin. The
+store then decides between the two: before the next one changes anything, what the earlier
+one writes into the base and its position has either committed or can no longer commit.
+What it did is read from the store or saved again, never assumed. A store that cannot
+refuse one that arrives late does not meet this.
+
 Keep the accepted hard-limit behavior: explicitly refuse an append that would exceed
 the logically retained-journal budget. Successful application creates cleanup
 eligibility only when required consumers release the covered history. Failure cannot
@@ -366,7 +373,9 @@ recovery guarantee. The existing prototype stops its experiment on a worker fail
 rollback/reopen checks do not implement or validate continued admission and automatic
 retries. Production failure handling is implemented: a failed checkpoint is retried after a pause
 that doubles up to `CheckpointAge` without faulting the master, and a failed publication after a
-confirmed commit faults it.
+confirmed commit faults it. A save of the base from which the store does not return is given up and is
+such a failure, and while two calls given up are still out no checkpoint starts, so the journal grows
+until one of them returns ([checkpoint and loading](../design/checkpoint-and-load.md#checkpoint), 3).
 
 ### PostgreSQL saved-unit baseline — 256 bytes accepted for v1
 

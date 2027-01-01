@@ -83,11 +83,12 @@ internal sealed class DurableRecovery
     // or an entry.
     public static Task<RecoveryReport> RecoverAsync(ILatticePersistenceSession session, DatabaseParts parts, UnsavedChanges unsaved,
         CancellationToken end, TimeSpan rest, TimeProvider time) =>
-        ProviderCall.MakeAsync(token => RunAsync(session, parts, unsaved, token), end, rest, time);
+        ProviderCall.MakeAsync(call => RunAsync(session, parts, unsaved, call), end, rest, time);
 
     private static async Task<RecoveryReport> RunAsync(ILatticePersistenceSession session, DatabaseParts parts,
-        UnsavedChanges unsaved, CancellationToken cancellationToken)
+        UnsavedChanges unsaved, CancellationTokenSource call)
     {
+        var cancellationToken = call.Token;
         var head = session.HeadAtOpen;
         var tables = parts.Tables.InSchemaOrder;
         var state = BaseState.Read(head, session.Catalog.Span, tables);
@@ -112,7 +113,7 @@ internal sealed class DurableRecovery
                 }
             }
 
-            await using (var runs = new BaseRuns(session, parts.Arena.Budget, cancellationToken))
+            await using (var runs = new BaseRuns(session, parts.Arena.Budget, call))
             {
                 while (await runs.NextAsync(cancellationToken).ConfigureAwait(false) is { } run)
                 {

@@ -18,6 +18,19 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Left by S34E, 1 January 2027
+
+- **B29, open; a test, not a refactoring.** No test fails without the counting of a new maintenance connection
+  (`PostgreSqlSession.CountConnectionAsync`): the count that each transaction of the base asks for already decides between two of them
+  ([checkpoint and loading](../design/checkpoint-and-load.md#checkpoint), 4). By reading, the counting gives three other things. It waits
+  for a transaction still open, it learns the count when a reply was lost, and it gives the session a confirmed transaction that lies
+  behind every earlier one, which a synchronous standby needs. Wanted: one short test that shows the second or the third.
+- **B30, open; tests, not a refactoring.** The breaker named five of his classes as worth keeping; no fault stands behind them:
+  `LateCountProbes` and `LateBehindACountProbes` (a save given up that arrives late, against the count of the next
+  one), the commands of `TokenAtAnyMomentProbes` (a token at any moment of every call), `CloseBesideALookupProbes` and
+  `OpenBehindAnOpenTransactionProbes`. They are on the branch `probes/s34e-part2-breaker`. Whether a test of the product has
+  them already was not looked into. Wanted: the shortest case of each as a test, or the name of the test that has it. The branch goes then.
+
 ## Left by S25Q, 31 December 2026
 
 - **B28, open, for the architect's review at the end of stage 7.** One separator rule for every split between two keys,

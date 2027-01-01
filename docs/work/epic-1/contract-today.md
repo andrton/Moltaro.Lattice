@@ -144,8 +144,10 @@ standby that it requires among them. A master takes its store back over a new co
 confirmed a commit that changes nothing: a server in recovery refuses it, and an old primary beside the promoted one cannot confirm it
 while it requires a standby and has none. While no such standby confirms, writes end with `IndeterminateOutcome` or
 `Unavailable`, and no master opens the store. The running master stays Ready and serves reads with the reason `StoreNotConfirming`,
-settles what is in doubt once the store confirms, and goes on by itself. One that cannot reach its store at all becomes Faulted
-after `PersistenceRecoveryTimeout`. From S14 every declared secondary
+settles what is in doubt once the store confirms, and goes on by itself. One whose store is silent becomes Faulted
+`PersistenceRecoveryTimeout` after the first attempt without an answer: by default 35 to 45 seconds after the last answer.
+Since [S34E](sprints/s34e.md) that holds whatever the driver does: the engine gives up a call that does not return, a commit, a
+save of the base, an open or a close among them, and keeps what a commit or a save was lent until the driver returns. From S14 every declared secondary
 index is a copy-on-write B+tree of the engine's own in the arena: its published nodes
 never change and a reader takes no lock; the entries of a write are installed in the hold
 that publishes its root, the upkeep of every index of a type in one place

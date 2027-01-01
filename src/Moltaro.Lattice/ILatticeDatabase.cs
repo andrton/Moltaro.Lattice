@@ -230,7 +230,8 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// fails, times out or is cancelled releases the instance's resources. Only the end of the
     /// provider's connection may come after cancellation or expiry. The connection executes no
     /// work for the instance any more. Until the store has noticed its end, an open that follows
-    /// can report <see cref="LatticeErrorEnum.Unavailable"/>: try it again.
+    /// can report <see cref="LatticeErrorEnum.Unavailable"/>: try it again. The provider's
+    /// documentation says for how long.
     /// </para>
     /// </remarks>
     /// <param name="cancellationToken">

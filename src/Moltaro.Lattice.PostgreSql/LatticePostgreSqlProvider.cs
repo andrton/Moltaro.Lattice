@@ -52,9 +52,10 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     /// The master waits no longer than that for a commit, a lookup of outcomes, a removal of old ones, a
     /// check of its leadership or a call for the base, whatever Npgsql does, over TLS as well. Npgsql can
     /// go on with the call behind it. A commit and a save of the base keep the memory they were sent from
-    /// until Npgsql is done: over TLS about 16 minutes on Linux when the network has gone silent. A close
-    /// waits for neither. It releases the leadership within
-    /// <see cref="LatticeDatabaseOptions.OpenTimeout"/>, or reports that it could not.
+    /// until Npgsql is done: over TLS about 16 minutes on Linux when the network has gone silent, and
+    /// possibly until the process ends when the server process has stopped. A close waits for neither. It
+    /// releases the leadership within <see cref="LatticeDatabaseOptions.OpenTimeout"/>, or reports that it
+    /// could not.
     /// </para>
     /// <para>
     /// An open does not wait for Npgsql either once <see cref="LatticeDatabaseOptions.OpenTimeout"/> has
@@ -64,7 +65,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     /// <c>Prefer</c>, its default, since Npgsql then tries again without GSS encryption, and a host name
     /// is looked up first. Over TLS the end of the connection can also wait for data that stalled on its
     /// way, as above. Until the server has noticed the end, another open can report that another master
-    /// owns the store: try it again.
+    /// owns the store: try it again, for about half a minute with the default settings.
     /// </para>
     /// <para>
     /// Keep TLS on all the same, since without it nothing protects the data on its way or proves which
