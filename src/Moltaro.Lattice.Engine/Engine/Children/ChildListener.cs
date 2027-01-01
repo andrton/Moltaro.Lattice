@@ -8,8 +8,8 @@ namespace Moltaro.Lattice.Engine.Children;
 
 // Where a master accepts its children: a task for each socket it listens at (ListenSockets), and one ChildConnection
 // with a task of its own for every node that connects (docs/design/milestone-1-engine-contract.md, "The listener of a
-// master"). It authenticates nobody. One lock protects the connections, the other begins the stop; each is taken alone,
-// and no I/O and no await happens under either.
+// master"). It authenticates nobody. One lock protects the connections and the stop; it is taken alone, and no I/O and no
+// await happens under it.
 internal sealed class ChildListener
 {
     // Between two attempts to accept at a socket that failed. A connection that comes meanwhile waits in the queue of
@@ -44,9 +44,8 @@ internal sealed class ChildListener
     private readonly Dictionary<ChildConnection, Task> _connections = [];
     private long _lastNumber;
 
-    // Under its own lock: the one stop, since when it runs and its task (StopAsync). Senders read the start under their own
-    // deadline gate, without a lock of the listener, and no connection is added once it stops.
-    private readonly Lock _stopLock = new();
+    // The one stop, since when it runs and its task (StopAsync). Senders read the start under their own deadline gate,
+    // without the lock of the listener.
     private long _graceStart;
     private volatile bool _stopping;
     private Task? _stopped;
@@ -123,7 +122,7 @@ internal sealed class ChildListener
             _ = _aborting.CancelAsync();
         }
 
-        lock (_stopLock)
+        lock (_lock)
         {
             if (_stopped is null)
             {
