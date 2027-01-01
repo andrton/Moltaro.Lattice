@@ -16,7 +16,8 @@ namespace Moltaro.Lattice.Storage.Ordered;
 //
 // An entry, in this order:
 // - the identity of the entity: the RootHandle of its root entry, 8 bytes in the byte order of the
-//   machine. One root entry contributes one entry to each index, so an entry is unique by its key and
+//   machine. One root entry contributes one entry to an index over its fields, and one for each different key
+//   to an index over the members of a collection (Members), so an entry is unique by its key and
 //   its identity, and the entries of one key are a run ordered by identity;
 // - the null bitmap: one bit per nullable field, shared by every part of a composite reference;
 // - the parts, in the order of the index. A part of a fixed-width type is the bytes its root stores
@@ -86,9 +87,10 @@ internal sealed class IndexLayout
 
     private readonly EntryPart[] _parts;
 
-    private IndexLayout(LatticeIndex index, EntryPart[] parts, int nullBitmapBytes, int fixedEntryBytes, int widestEntryBytes, int nodeBytes, int leastSeparators, LatticeStringEncodingEnum encoding)
+    private IndexLayout(LatticeIndex index, MemberPlace? members, EntryPart[] parts, int nullBitmapBytes, int fixedEntryBytes, int widestEntryBytes, int nodeBytes, int leastSeparators, LatticeStringEncodingEnum encoding)
     {
         Index = index;
+        Members = members;
         _parts = parts;
         NullBitmapBytes = nullBitmapBytes;
         FixedEntryBytes = fixedEntryBytes;
@@ -100,6 +102,10 @@ internal sealed class IndexLayout
 
     // The index the layout was compiled for.
     public LatticeIndex Index { get; }
+
+    // The collection the index goes through, which gives a root an entry for each different key of its members; null for an
+    // index over the fields alone, which gives it one.
+    public MemberPlace? Members { get; }
 
     // The scalar parts of an entry in index order, expanding each composite reference in key order.
     public ReadOnlySpan<EntryPart> Parts => _parts;
@@ -135,7 +141,7 @@ internal sealed class IndexLayout
 
     // Compiles the layout of a declared index of the entity type whose root layout is given. The parts
     // come from the root layout: the stored type, width and place of the field each path leads to, a field
-    // of the entity type or one inside an owned value. An index whose
+    // of the entity type or one inside an owned value, or a value in the entry of a collection. An index whose
     // LeastEntriesPerNode widest entries do not fit the largest block, Arena.MaxBlockSize, is refused with
     // LatticeException, InvalidSchema, naming the index, before any data is admitted, as RootLayout refuses
     // a fixed part beyond one block: a rule of the schema language, which LatticeIndex states with the
@@ -145,18 +151,21 @@ internal sealed class IndexLayout
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(root);
 
-        var count = index.Parts.Sum(part => part.Field.Declaration.Target?.PrimaryKey.Count ?? 1);
+        var count = index.Parts.Sum(part => part.Declaration.Target?.PrimaryKey.Count ?? 1);
         var parts = new EntryPart[count];
         var next = 0;
         var nullable = 0;
         var fixedBytes = 0;
         var texts = 0;
 
-        void Add(in StoredField stored, int nullBit, int fieldPosition, int keyPart)
+        // Every part over members goes through one collection (LatticeIndexPart).
+        var members = index.CollectionPart is { } through ? MembersOf(root, through) : null;
+
+        void Add(in StoredField stored, LatticeValueDeclaration declaration, int nullBit, int fieldPosition, int keyPart)
         {
             if (stored.Type == StoredTypeEnum.String)
             {
-                parts[next++] = new EntryPart(0, nullBit, fieldPosition, keyPart, stored.Field.Declaration.TextComparison, stored);
+                parts[next++] = new EntryPart(0, nullBit, fieldPosition, keyPart, declaration.TextComparison, stored);
                 texts++;
             }
             else
@@ -171,17 +180,20 @@ internal sealed class IndexLayout
             var part = index.Parts[fieldPosition];
             // Nullability belongs to the field, including absence of a containing owned value.
             var nullBit = part.CanBeNull ? nullable++ : EntryPart.NoNullBit;
-            if (part.Field.Declaration.ScalarType == LatticeFieldTypeEnum.Reference)
+            var (structure, position) = part.CollectionStep < 0
+                ? (root.Structure, root.PositionOf(part.Path))
+                : (members!.Entry, members.Entry.PositionOfMember(part));
+            if (part.Declaration.ScalarType == LatticeFieldTypeEnum.Reference)
             {
-                var fields = root.Structure.ReferenceParts(root.PositionOf(part.Path));
+                var fields = structure.ReferenceParts(position);
                 for (var keyPart = 0; keyPart < fields.Length; keyPart++)
                 {
-                    Add(fields[keyPart], nullBit, fieldPosition, keyPart);
+                    Add(fields[keyPart], fields[keyPart].Field.Declaration, nullBit, fieldPosition, keyPart);
                 }
             }
             else
             {
-                Add(root.StoredFieldOf(part.Path), nullBit, fieldPosition, keyPart: -1);
+                Add(structure.Place(position), part.Declaration, nullBit, fieldPosition, keyPart: -1);
             }
         }
 
@@ -205,7 +217,16 @@ internal sealed class IndexLayout
         var nodeBytes = inner + BlockHeader.Size <= SmallestNodeBytes ? SmallestNodeBytes : Arena.BlockSizeFor((int)inner);
         var leastSeparators = (nodeBytes - BlockHeader.Size - NodeHeader.Size - ChildBytes) / (ChildBytes + offset + widestEntryBytes);
 
-        return new IndexLayout(index, parts, nullBitmapBytes, texts > 0 ? 0 : fixedEntryBytes, widestEntryBytes, nodeBytes, leastSeparators, root.StringEncoding);
+        return new IndexLayout(index, members, parts, nullBitmapBytes, texts > 0 ? 0 : fixedEntryBytes, widestEntryBytes, nodeBytes, leastSeparators, root.StringEncoding);
+    }
+
+    // The collection that part goes through, by the path up to it, since a field of an owned type stands at every position of
+    // the type: the Lines of Home and the Lines of Work.
+    private static MemberPlace MembersOf(RootLayout root, LatticeIndexPart part)
+    {
+        var position = root.PositionOf([.. part.Path.Take(part.CollectionStep + 1)]);
+
+        return new MemberPlace(root.Structure.Place(position), root.Structure.ElementOf(position));
     }
 
     // The identity an entry begins with.
@@ -487,11 +508,11 @@ internal sealed class IndexLayout
             }
             else if (part.KeyPart < 0)
             {
-                values[field] = part.IsText ? TextOf(arena, value) : ScalarOf(part.Stored.Field, value);
+                values[field] = part.IsText ? TextOf(arena, value) : ScalarOf(Index.Parts[field].Declaration, value);
             }
             else
             {
-                parts ??= new LatticeKeyPart[Index.Parts[field].Field.Declaration.Target!.PrimaryKey.Count];
+                parts ??= new LatticeKeyPart[Index.Parts[field].Declaration.Target!.PrimaryKey.Count];
                 parts[part.KeyPart] = part.IsText ? TextOf(arena, value) : StoredScalars.ReadKeyPart(value, part.Stored);
                 if (part.KeyPart == parts.Length - 1)
                 {
@@ -567,7 +588,7 @@ internal sealed class IndexLayout
         return text.ToString();
     }
 
-    private static object ScalarOf(LatticeField field, ReadOnlySpan<byte> value) => field.Declaration.ScalarType switch
+    private static object ScalarOf(LatticeValueDeclaration declaration, ReadOnlySpan<byte> value) => declaration.ScalarType switch
     {
         LatticeFieldTypeEnum.Boolean => StoredScalars.ReadBoolean(value),
         LatticeFieldTypeEnum.Int8 => (sbyte)StoredScalars.ReadInteger(value),

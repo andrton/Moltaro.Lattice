@@ -74,9 +74,7 @@ internal sealed class RootLayout
                 $"The index {overMembers.Name} of the entity type {entityType.Name} covers the members of a collection, which the engine does not build yet.");
         }
 
-        // The places that are part of an index, by their paths: a field of the entity type, or a field inside
-        // an owned value of it.
-        var indexed = entityType.Indexes.SelectMany(index => index.Parts).Select(part => part.Path).ToList();
+        var indexed = entityType.Indexes.SelectMany(index => index.Parts).ToList();
         var requiredFields = new byte[BitBytes(entityType.Fields.Count)];
 
         foreach (var field in entityType.Fields)

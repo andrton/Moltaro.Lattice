@@ -146,6 +146,9 @@ internal sealed class EntityTable
     // Those over the fields, one entry for each entity; each stands at its place in Indexes.
     public ReadOnlySpan<SecondaryIndex> PlainIndexes => _plainIndexes;
 
+    // Those over the members of a collection, an entry for each different key of an entity.
+    public ReadOnlySpan<SecondaryIndex> MemberIndexes => _indexes.AsSpan(_plainIndexes.Length);
+
     // Whether one of the secondary indexes is unique, so that a write that sets a value of it is checked
     // (Entities.ChangePublisher.TryReserve).
     public bool HasUniqueIndex { get; }

@@ -995,6 +995,11 @@ internal sealed partial class WriteCoordinator
         _waitingEntities.ReportHeld(held);
         _receipts?.ReportHeld(held);
         _store?.Unsaved.ReportHeld(held);
+
+        foreach (var prepared in PreparedNow)
+        {
+            ChangePublisher.ReportMembers(prepared.Changes, held);
+        }
     }
 
     // Under the lock, for the tests (EngineDatabase.UnderWay).

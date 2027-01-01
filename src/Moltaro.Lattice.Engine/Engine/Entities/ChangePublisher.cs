@@ -20,7 +20,8 @@ namespace Moltaro.Lattice.Engine.Entities;
 // loads they wait, and it builds them once before the node is ready (DeferIndexes, BuildIndexes). What a
 // change does to each index is decided once, by the reservation, from the two roots, which stay as they
 // are until the change is published or given back, and recorded with the change
-// (PreparedChange.IndexChanges). The callers keep the standing reserve of each index (TopUp,
+// (PreparedChange.IndexChanges); an index over the members of a collection takes the same steps beside them
+// (ChangePublisher.Members.cs). The callers keep the standing reserve of each index (TopUp,
 // GiveBackReserves). docs/design/ordered-index.md, "The entries of one write", "The reservation" and "The
 // standing reserve", says how and why.
 //
@@ -45,7 +46,7 @@ namespace Moltaro.Lattice.Engine.Entities;
 // Project Developers (see THIRD-PARTY-NOTICES.md). EntityTable, whose reads they pair with, describes the
 // protocol, and docs/design/arena-protocol.md, "The stamp of a root entry", says what differs from the
 // source. The rest of the type is the engine's own.
-internal sealed class ChangePublisher
+internal sealed partial class ChangePublisher
 {
     // The most entries of the managed room of one publication that a node keeps for the next: the scratch of a
     // reservation of several changes here, and the list of the changes and the set of the keys of a transaction
@@ -98,6 +99,7 @@ internal sealed class ChangePublisher
         _retired = retired;
         _clock = clock;
         _tables = tables;
+        _overMembers = tables.InSchemaOrder.Any(table => !table.MemberIndexes.IsEmpty);
     }
 
     // Under the lock of the writes, at the end of the preparation of the changes of one publication, once
@@ -128,7 +130,9 @@ internal sealed class ChangePublisher
             return ReservationEnum.Reserved;
         }
 
-        return TryReserveWithIndexes(changes, checksUnique, out taken, claims);
+        return _overMembers
+            ? TryReserveWithMembers(changes, checksUnique, out taken, claims)
+            : TryReserveWithIndexes(changes, checksUnique, out taken, claims);
     }
 
     // The decision, the check and the reservation of the changes of one publication, in three steps in one
@@ -661,6 +665,11 @@ internal sealed class ChangePublisher
                 }
             }
         }
+
+        if (_overMembers)
+        {
+            TopUpMembers(changes);
+        }
     }
 
     // What the change of the entity itself uses: room in the primary index for an insert, a place in the
@@ -687,6 +696,11 @@ internal sealed class ChangePublisher
         var tables = TablesOf(changes);
 
         ReleaseIndexes(changes, tables, tables.Length, 0);
+
+        if (_overMembers)
+        {
+            WithdrawMembers(changes, tables);
+        }
 
         for (var index = changes.Length - 1; index >= 0; index--)
         {
@@ -841,6 +855,11 @@ internal sealed class ChangePublisher
             }
         }
 
+        if (_overMembers)
+        {
+            ReleaseMembers(changes);
+        }
+
         // A scratch grown past KeptRoom, by this publication or by a reservation refused since the last one, is
         // let go, so that the next publication starts with new scratch; what every publication pays for it is
         // the test of the lengths of the two arrays.
@@ -913,6 +932,11 @@ internal sealed class ChangePublisher
                 indexes[index].InstallNew(decided, change.Handle, change.Root);
             }
         }
+
+        if (change.Members is not null)
+        {
+            InstallMembers(change);
+        }
     }
 
     // The old entries of a change in the indexes it changes, after the position and before the root they
@@ -929,6 +953,11 @@ internal sealed class ChangePublisher
             {
                 indexes[index].RemoveOld(decided, change.Handle, change.Replaced, change.Root);
             }
+        }
+
+        if (change.Members is not null)
+        {
+            RemoveMembers(change);
         }
     }
 

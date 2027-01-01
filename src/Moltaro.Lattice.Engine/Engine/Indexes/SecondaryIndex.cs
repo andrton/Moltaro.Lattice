@@ -14,7 +14,8 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // each index its type declares. A single-field index has one part and a composite one several, in the
 // order the schema declares; a part may be null, and a null is a value of the index like any other.
 //
-// The key of a root. Every state of a root contributes one entry to the index, made from its stored
+// The key of a root. Every state of a root contributes one entry to an index over its fields, and one for each different key
+// of its members to an index over the members of a collection (SecondaryIndex.Members.cs), made from its stored
 // values (IndexLayout.WriteEntry), under the identity of its root entry. An entry is a hint: a search
 // reads the root of each entry of its run and returns the entity only if the current state of the root
 // has the key it looks for (HasKey). So a reader never finds an entity under a key the entity no longer
@@ -59,7 +60,7 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // The end of a load. A search the application keeps refers to its index for as long as it is kept, so the index lets go
 // of its data once its load has ended (LetGo). What a step reads before the protection of reads refuses it stays: the
 // layout and the protection.
-internal sealed class SecondaryIndex
+internal sealed partial class SecondaryIndex
 {
     private readonly RootLayout _roots;
 
@@ -81,6 +82,7 @@ internal sealed class SecondaryIndex
         Layout = layout;
         Tree = tree;
         IsUnique = definition.IsUnique;
+        IsOverMembers = layout.Members is not null;
     }
 
     // The index as the schema declares it.
@@ -155,12 +157,23 @@ internal sealed class SecondaryIndex
     // For a condition of a search, inside the protection of reads: whether a search of this index by one of the keys finds the
     // root, its entry lying between the ends of that key. The entry is written under the identity it has: under none it would
     // equal the end before every entry of a key. The entries of the keys lie apart and in their order, so halves find the one.
-    // Allocates nothing, and the scratch is not zeroed, as in HasKeyOf.
+    // For an index over members one of them is enough. Allocates nothing, and the scratch is not zeroed, as in HasKeyOf.
     [SkipLocalsInit]
     public bool HasOneOf(in RootReader root, RootHandle identity, ref IndexKeys keys)
     {
+        if (IsOverMembers)
+        {
+            return HasMemberWithOneOf(root, identity, ref keys);
+        }
+
         Span<byte> written = stackalloc byte[Layout.WidestEntryBytes];
-        var entry = written[..Layout.WriteEntry(root, identity, written)];
+
+        return LiesInOneOf(written[..Layout.WriteEntry(root, identity, written)], ref keys);
+    }
+
+    // Whether the entry lies between the ends of one of the keys, by halves (HasOneOf).
+    private bool LiesInOneOf(ReadOnlySpan<byte> entry, ref IndexKeys keys)
+    {
         var (first, last) = (0, keys.Count - 1);
 
         while (first <= last)
@@ -256,28 +269,51 @@ internal sealed class SecondaryIndex
     // Under the lock of the writes, once a node has loaded and before it is ready, on an index no change has
     // kept: builds its tree from the live roots of its entity type in the table given, count of them
     // (OrderedTree.Build). BudgetRefusedException when the budget cannot hold their sorted entries or the arena
-    // the nodes. An index of no root stays empty.
+    // the nodes. An index of no root, and one over members of which no root has any, stays empty.
     public void Build(RootTable roots, uint typeId, int count)
     {
-        if (count == 0)
+        var capacity = IsOverMembers ? CountMembers(roots, typeId) : count;
+
+        if (capacity == 0)
         {
             return;
         }
 
-        using var entries = new SortedEntries(_arena.Budget, Layout, count);
+        using var entries = new SortedEntries(_arena.Budget, Layout, capacity);
 
-        for (var slot = 0u; slot < (uint)roots.SlotExtent; slot++)
+        foreach (var (handle, root) in LiveRoots(roots, typeId))
         {
-            ref readonly var root = ref roots.EntryOfSlot(slot);
-
-            if (root.State == RootStateEnum.Live && root.TypeId == typeId)
+            if (IsOverMembers)
             {
-                entries.Add(new RootReader(_arena, _roots, root.Root), new RootHandle(root.Generation, slot));
+                AddMembers(entries, handle, root);
+            }
+            else
+            {
+                entries.Add(new RootReader(_arena, _roots, root), handle);
             }
         }
 
         entries.Sort(_order);
+
+        if (IsOverMembers)
+        {
+            entries.LeaveOutRepeated(_order);
+        }
+
         Tree.Build(entries);
+    }
+
+    private static IEnumerable<(RootHandle Handle, ArenaAddress Root)> LiveRoots(RootTable roots, uint typeId)
+    {
+        for (var slot = 0u; slot < (uint)roots.SlotExtent; slot++)
+        {
+            var entry = roots.EntryOfSlot(slot);
+
+            if (entry.State == RootStateEnum.Live && entry.TypeId == typeId)
+            {
+                yield return (new RootHandle(entry.Generation, slot), entry.Root);
+            }
+        }
     }
 
     // Under the lock of the writes, in the hold that prepares changes: reserves what the inserts and the

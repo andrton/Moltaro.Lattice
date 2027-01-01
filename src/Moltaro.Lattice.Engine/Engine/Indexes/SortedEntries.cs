@@ -31,7 +31,7 @@ internal sealed class SortedEntries : IDisposable
 
     private int _used;
 
-    // Room for the entries of the layout of at most capacity roots, at least one.
+    // Room for at most capacity entries of the layout, at least one.
     public SortedEntries(MemoryBudget budget, IndexLayout layout, int capacity)
     {
         _budget = budget;
@@ -63,8 +63,9 @@ internal sealed class SortedEntries : IDisposable
         return _pieces[entry.Piece].AsSpan(entry.Start, entry.Length);
     }
 
-    // Writes the entry the root contributes, under the identity given (IndexLayout.WriteEntry).
-    public void Add(in RootReader root, RootHandle identity)
+    // Writes the entry the source contributes, under the identity given (IndexLayout.WriteEntry).
+    public void Add<TSource>(in TSource source, RootHandle identity)
+        where TSource : struct, IKeySource, allows ref struct
     {
         if (_piece < 0 || _pieceBytes - _used < _layout.WidestEntryBytes)
         {
@@ -73,7 +74,7 @@ internal sealed class SortedEntries : IDisposable
             _used = 0;
         }
 
-        var length = _layout.WriteEntry(root, identity, _pieces[_piece].AsSpan(_used));
+        var length = _layout.WriteEntry(source, identity, _pieces[_piece].AsSpan(_used));
 
         _places[_count++] = new Place(_piece, _used, length);
         _used += length;
@@ -96,6 +97,23 @@ internal sealed class SortedEntries : IDisposable
                 return;
             }
         }
+    }
+
+    // Once sorted: of entries of one key and one identity, which equal members of an entity make, one stays.
+    public void LeaveOutRepeated(IndexOrder order)
+    {
+        var byOrder = new ByOrder(order, _pieces);
+        var kept = 1;
+
+        for (var place = 1; place < _count; place++)
+        {
+            if (byOrder.Compare(_places[kept - 1], _places[place]) != 0)
+            {
+                _places[kept++] = _places[place];
+            }
+        }
+
+        _count = kept;
     }
 
     public void Dispose()
