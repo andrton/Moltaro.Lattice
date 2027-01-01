@@ -186,7 +186,7 @@ internal sealed partial class EngineDatabase
 
     // Under the state lock, after a fault: a Durable master that is Ready lets its store go as soon as the turn in
     // progress and the checkpoint in progress end, without waiting for the close, so that another master can open the
-    // store at once.
+    // store at once. A call that was given up is not waited for.
     private void ReleaseAfterFault()
     {
         if (_persistenceSession is not { } session)
@@ -199,8 +199,8 @@ internal sealed partial class EngineDatabase
         var checkpoint = _checkpoint!;
         _releasing = InstanceWorker.Start(async () =>
         {
-            await store.EndAsync().ConfigureAwait(false);
-            await checkpoint.StopAsync().ConfigureAwait(false);
+            // Side by side: each waits for a call of its own to end or to be given up.
+            await Task.WhenAll(store.EndAsync(), checkpoint.StopAsync()).ConfigureAwait(false);
             await CloseSessionAsync(session).ConfigureAwait(false);
         });
     }

@@ -151,11 +151,11 @@ internal sealed class Checkpoint
         }
     }
 
-    // The shutdown checkpoint of PostgreSQL: at a graceful close, once the worker has ended and no write and no
-    // maintenance runs any more, saves what the base is still missing, without pauses, so that the next open
-    // replays no journal. Not after a checkpoint that failed during the close, so that a store that fails costs
-    // the close one attempt. A failure loses nothing: the journal after the old position stays, and the close
-    // does not fail for it.
+    // The shutdown checkpoint of PostgreSQL: at a graceful close, once the worker has ended and no write, no
+    // maintenance and no other call to the store runs any more, saves what the base is still missing, without pauses,
+    // so that the next open replays no journal. Not after a checkpoint that failed during the close, so that a store
+    // that fails costs the close one attempt. A failure loses nothing: the journal after the old position stays, and
+    // the close does not fail for it.
     public async Task SaveAtCloseAsync()
     {
         if (_failedAtClose)
@@ -173,8 +173,8 @@ internal sealed class Checkpoint
         }
     }
 
-    // After a fault: ends the checkpoint in progress and returns once it has ended. None starts after the fault
-    // (CheckpointAsync), so the checkpoint calls the session no more.
+    // After a fault: ends the checkpoint in progress and returns once it has ended, its call given up if the provider does
+    // not return. None starts after the fault (CheckpointAsync), so the checkpoint calls the session no more.
     public async Task StopAsync()
     {
         await _stop.CancelAsync().ConfigureAwait(false);

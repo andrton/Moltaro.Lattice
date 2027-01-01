@@ -465,8 +465,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     //    placement, which the barrier refuses.
     // 5. Close the child's barrier only now, so application of the master's changes can continue
     //    until the child is Closed. For either role, wait for the operations inside the barrier to end.
-    // 6. On a Durable master the checkpoint in progress ends, and a last one saves what the base is missing
-    //    (Persistence.Checkpoint.SaveAtCloseAsync). Join a listener already aborted by a storage fault, or
+    // 6. On a Durable master the checkpoint in progress ends, then its other work on the store, and a last checkpoint
+    //    saves what the base is missing, unless the store had ended (Persistence.Checkpoint.SaveAtCloseAsync). A call
+    //    that was given up is not waited for. Join a listener already aborted by a storage fault, or
     //    stop it after step 5. The open of a master is an operation while it starts its listener, and an
     //    orderly finish first sends the child every reply of its admitted writes.
     // 7. The open of a child ends, then its following with a load in progress, whose own memory that load
@@ -644,14 +645,12 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
 
         // The checkpoint reads the arena and calls the session: it ends before either is let go. The
-        // worker finishes the checkpoint in progress; then, with no write left, the close saves what the
-        // base is still missing (Persistence.Checkpoint.SaveAtCloseAsync).
+        // worker finishes the checkpoint in progress.
         try
         {
             if (checkpointing is not null)
             {
                 await checkpointing.ConfigureAwait(false);
-                await checkpoint!.SaveAtCloseAsync().ConfigureAwait(false);
             }
         }
         catch (Exception exception)
@@ -666,9 +665,11 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             await watching.ConfigureAwait(false);
         }
 
-        if (store is not null)
+        // With no write left, the close saves what the base is still missing. A store that had ended has just left a call
+        // without an answer: a save would cost the close another attempt, and the journal keeps what the base misses.
+        if (store is not null && await store.EndAsync().ConfigureAwait(false) && checkpointing is not null)
         {
-            await store.EndAsync().ConfigureAwait(false);
+            await checkpoint!.SaveAtCloseAsync().ConfigureAwait(false);
         }
 
         try

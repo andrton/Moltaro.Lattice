@@ -109,12 +109,14 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     public bool IsInUse => _turn.IsHeld;
 
     // After a fault or at the close: once the turn in progress has ended, ends the store, so that no turn sends anything
-    // to the session any more.
-    public async Task EndAsync()
+    // to the session any more. False when it had ended already.
+    public async Task<bool> EndAsync()
     {
         await _turn.EnterAsync(clock: null, CancellationToken.None).ConfigureAwait(false);
+        var endsNow = !_ended;
         _ended = true;
         _turn.Leave();
+        return endsNow;
     }
 
     public CancellationTokenSource Deadline() => new(timeout, time);

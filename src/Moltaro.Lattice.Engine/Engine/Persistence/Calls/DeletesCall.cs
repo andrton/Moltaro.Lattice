@@ -7,8 +7,8 @@ namespace Moltaro.Lattice.Engine.Persistence.Calls;
 // One read of the journal, of the entries after the position given through the last: adds the IDs of the roots they deleted to
 // the removals of the batch. The whole enumeration runs inside the call, with no change of thread for an entry, and the call
 // leaves it, also when nobody waits for it any more. An entry that does not open or lies past the interval fails the call.
-internal sealed class DeletesCall(ILatticePersistenceSession session, CallsOut callsOut, CheckpointBatch batch, int schemaVersion, ulong after,
-    ulong last) : CheckpointCall(session, callsOut, batch)
+internal sealed class DeletesCall(ILatticePersistenceSession session, CallsOut callsOut, CheckpointBatch batch, int schemaVersion,
+    ulong after, ulong last) : CheckpointCall(session, callsOut, batch)
 {
     protected override async ValueTask SendAsync(CancellationToken cancellationToken)
     {
