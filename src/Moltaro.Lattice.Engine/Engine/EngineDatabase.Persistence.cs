@@ -26,8 +26,8 @@ internal sealed partial class EngineDatabase
     // close waits for before it closes the session. Set under the state lock with the session.
     private Task? _watching;
 
-    // After a fault of a Durable master that was Ready: the release of its store (ReleaseAfterFault), which owns the
-    // session from then on; the close waits for it in place of closing the session. Set under the state lock.
+    // After a fault of a Durable master: the release of its store (ReleaseAfterFault), which owns the session from then on;
+    // the close waits for it in place of closing the session. Set under the state lock.
     private Task? _releasing;
 
     // Since when this instance ends, by the clock of the delivery: its close or its fault, whichever came first. Set once
@@ -106,6 +106,12 @@ internal sealed partial class EngineDatabase
                 _watching = InstanceWorker.Start(parts.Coordinator.WatchStoreAsync);
 
                 session = null;
+
+                // A child can write before this: a fault that found no store set has left its release to this look.
+                if (_lifecycle.Read().IsFaulted)
+                {
+                    ReleaseAfterFault();
+                }
             }
         }
         catch (BudgetRefusedException exception)
@@ -214,9 +220,9 @@ internal sealed partial class EngineDatabase
             $"The durable store gave leaderships that break the rule of {nameof(LatticePersistenceHead)}.{nameof(LatticePersistenceHead.Leaderships)}.");
     }
 
-    // Under the state lock, after a fault: a Durable master that is Ready lets its store go as soon as the turn in
-    // progress and the checkpoint in progress end, without waiting for the close, so that another master can open the
-    // store at once. A call that was given up is not waited for.
+    // Under the state lock, after a fault: a Durable master lets its store go as soon as the turn in progress and the
+    // checkpoint in progress end, without waiting for the close, so that another master can open the store at once. A call
+    // that was given up is not waited for. Nothing happens before the open has set the store, which looks for itself then.
     private void ReleaseAfterFault()
     {
         if (_persistenceSession is not { } session)
