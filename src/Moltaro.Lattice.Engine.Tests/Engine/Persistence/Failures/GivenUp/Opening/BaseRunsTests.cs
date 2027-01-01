@@ -32,6 +32,26 @@ public sealed class BaseRunsTests
         Assert.Equal((0, 0L), (open.Provider.CallsOut, budget.Charged));
     }
 
+    // A provider can hold the thread that fires its token although its read has returned. The open would then end by its time and
+    // not tell why the recovery failed.
+    [Fact]
+    public async Task The_runs_of_the_base_do_not_wait_for_a_callback_of_the_provider_at_its_token()
+    {
+        await using var open = await StalledOpen.OfAStoreAsync();
+        var row = open.Hold(OpenStepEnum.FirstRow);
+        var runs = new BaseRuns(open.Provider, new MemoryBudget(), new CancellationTokenSource());
+        var token = await row.BegunAsync();
+        using var callback = new HeldEngineCallback();
+        _ = token.Register(callback.Hold);
+
+        var disposing = runs.DisposeAsync().AsTask();
+        await callback.ReachedAsync();
+        await StalledMaster.ReturnAsync(row);
+
+        Assert.Null(await Eventually.EndsAsync(disposing));
+        Assert.False(callback.HasContinued, "The disposal waited until the callback of the provider had returned.");
+    }
+
     // Once the token of the recovery has fired, the open may close the session, also while the thread that fires it stands still. A
     // provider can refuse a call beside a read whose token has not fired.
     [Fact]
