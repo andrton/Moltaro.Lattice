@@ -317,8 +317,7 @@ internal sealed class ForwardedCall
             : null;
     }
 
-    public static LatticeException NotExecuted() =>
-        new(LatticeErrorEnum.Unavailable, "The connection to the master ended. The write was not executed.");
+    public static LatticeException NotExecuted() => NotExecutedFailure.Because("The connection to the master ended.");
 
     public static LatticeException Unknown() =>
         new(LatticeErrorEnum.IndeterminateOutcome, "The master may have received the write. Check its outcome before submitting another write.");

@@ -253,7 +253,7 @@ internal sealed partial class WriteCoordinator
 
             if (_lifecycle.Read().IsFaulted)
             {
-                throw InstanceLifecycle.FaultedRefusal();
+                throw NotExecutedFailure.OfFault();
             }
 
             cancellationToken.ThrowIfCancellationRequested();

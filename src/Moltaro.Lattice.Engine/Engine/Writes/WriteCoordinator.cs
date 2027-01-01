@@ -448,7 +448,7 @@ internal sealed partial class WriteCoordinator
 
         if (_lifecycle.Read().IsFaulted)
         {
-            DecideFailure(write, InstanceLifecycle.FaultedRefusal(), ref hold);
+            DecideFailure(write, NotExecutedFailure.OfFault(), ref hold);
 
             return;
         }
@@ -1289,7 +1289,7 @@ internal sealed partial class WriteCoordinator
     // Under the lock, after a fault: the writes made ready start, and end with Unavailable (Start). If retirement is
     // uncertain, abandon the prepared storage to the final disposal of the arena instead of walking it to give it back.
     private void RejectUndispatched(ref Hold hold) =>
-        RejectUndispatched(InstanceLifecycle.FaultedRefusal, InstanceLifecycle.FaultedRefusal,
+        RejectUndispatched(NotExecutedFailure.OfFault, NotExecutedFailure.OfFault,
             giveBack: !_lifecycle.Read().RetirementUncertain, ref hold);
 
     // Under the lock: nothing here was dispatched. Refuses the writes that wait for the store or for memory, those that

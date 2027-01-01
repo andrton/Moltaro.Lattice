@@ -328,8 +328,7 @@ internal sealed class Forwarder
             Limit = LatticeLimitEnum.Memory,
         };
 
-    private static LatticeException NoMaster() =>
-        new(LatticeErrorEnum.Unavailable, "This child has no connection to its master: the write was not executed.");
+    private static LatticeException NoMaster() => NotExecutedFailure.Because("This child has no connection to its master.");
 
     // A refusal before anything is queued, as the task of the call: cancelled for its token, failed otherwise.
     private static ValueTask<LatticeWriteResult> Refused(Exception exception, CancellationToken cancellationToken) =>

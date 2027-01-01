@@ -16,7 +16,7 @@ internal static class NotConfirmingFailure
     // For a call whose ID an earlier call may have used: its receipt could not be looked up.
     public static LatticeException OfRepeat(Exception? answer) =>
         new(LatticeErrorEnum.Unavailable,
-            $"{Cause} This call was not executed, but an earlier call may have run under its ID. Send it again under the same ID to learn it. {LookAt}", answer);
+            $"{Cause} {NotExecutedFailure.ThisCall} Send it again under the same ID to learn it. {LookAt}", answer);
 
     // For the caller of a write that was sent.
     public static LatticeException OfSentWrite(Exception? answer) =>

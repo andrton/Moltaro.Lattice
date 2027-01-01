@@ -139,7 +139,7 @@ internal sealed class ForwardedOrigin
     public static LatticeException RefusalOf(Exception exception) => exception switch
     {
         LatticeException refusal => refusal,
-        ObjectDisposedException => new LatticeException(LatticeErrorEnum.Unavailable, "The master was closing and did not execute the write."),
+        ObjectDisposedException => NotExecutedFailure.Because("The master was closing."),
         OperationCanceledException => DeadlinePassed(),
         _ => new LatticeException(LatticeErrorEnum.Unavailable, exception.Message),
     };

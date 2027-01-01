@@ -518,7 +518,9 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
             return new OperationCanceledException(token);
         }
 
-        return error is NotConfirmedException ? NotConfirmingFailure.OfRepeat(error.InnerException) : StorageFailure(error, dispatched: false);
+        return error is NotConfirmedException
+            ? NotConfirmingFailure.OfRepeat(error.InnerException)
+            : NotExecutedFailure.Because("The provider could not complete the lookup of the ID.", error);
     }
 
     // Before storage dispatch a failure has no effect. Once a mutation was

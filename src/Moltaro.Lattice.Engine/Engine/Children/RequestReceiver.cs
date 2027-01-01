@@ -607,7 +607,7 @@ internal sealed class RequestReceiver : IDisposable
         var state = _writes.Lifecycle.Read();
 
         _replies.Owe();
-        _replies.Refuse(correlationId, charge: 0, state.HasEnded ? ForwardedOrigin.RefusalOf(state.ReadRefusal()) : memory, indexId: null);
+        _replies.Refuse(correlationId, charge: 0, state.HasEnded ? ForwardedOrigin.RefusalOf(NotExecutedFailure.OfEnd(state)) : memory, indexId: null);
     }
 
     private static UpdateInput? UpdateOf(EntityTable table, WriteKindEnum kind, ref SequenceReader<byte> reader)
