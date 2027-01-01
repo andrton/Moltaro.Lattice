@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Allocation;
+using Moltaro.Lattice.TestSupport.Concurrency;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.UnlistedDeletes.UnlistedDeleteMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
@@ -10,8 +11,9 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.Breaker;
 
 // The deadline of an attempt of a checkpoint on the store (SessionCall) is a timer on the checkpoint's clock, and the
 // call has a source of cancellation whose token the store is given. Once the attempt has ended nothing holds them: the
-// timer is disposed, so the clock holds no more timers than before, and the call and its source are garbage. The clock records each timer armed for the attempt timeout, which nothing
-// else of a checkpoint arms, and the test store each token it is given, by weak reference.
+// timer is disposed, so the clock holds no more timers than before, and the call and its source are garbage. The clock
+// records each timer armed for the attempt timeout, which nothing else of a checkpoint arms, and the test store each
+// token it is given, by weak reference.
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class AttemptDeadlineRetentionProbes
 {
@@ -37,16 +39,23 @@ public sealed class AttemptDeadlineRetentionProbes
 
         await CheckpointsAsync(master, provider);
 
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-
         Assert.True(time.Armed >= 2 * Rounds, $"Only {time.Armed} timers of an attempt were armed.");
         Assert.True(given.Count >= 2 * Rounds, $"The store was given only {given.Count} tokens.");
         Assert.Equal(0, time.Undisposed);
         Assert.Equal(liveBefore, controlledTime?.LiveTimers);
-        Assert.Equal(0, time.Reachable());
-        Assert.Equal(0, given.Count(source => source.IsAlive));
+
+        // The last call gives its outcome on a thread of its own, and the test has gone on there, with that call below it on the
+        // stack. After the yield that stack ends.
+        await Task.Yield();
+        await Eventually.HoldsAsync(
+            () =>
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                return time.Reachable() == 0 && given.All(source => !source.IsAlive);
+            },
+            () => $"{time.Reachable()} timers and calls and {given.Count(source => source.IsAlive)} sources of cancellation are still reachable.");
     }
 
     // A read of the journal with four entries, then rounds of a replace and a delete, each saved by a checkpoint: each
