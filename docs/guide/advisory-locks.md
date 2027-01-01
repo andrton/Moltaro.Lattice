@@ -111,10 +111,17 @@ The same choices exist for `TryAcquireSharedAsync`. Cancellation raises
   long as you need while this node is open and, on a child, stays
   [connected to its master](#when-the-child-that-holds-a-lock-goes-silent).
   Cancelling the acquisition token after success leaves the lock held. Always
-  dispose the handle. Closing or faulting the master or detecting a lost
-  connection signals `LockLostToken`. Stop protected work when signalled.
+  dispose the handle. `LockLostToken` is signalled when the instance you took the
+  lock on closes or becomes Faulted, and on a child when the connection to its
+  master ends. Stop protected work when signalled.
   Cancellation cannot undo an operation already sent. A child that connects
   again does not get its locks back.
+- If you start another master while the old one still runs, both can grant the same
+  name until the old one has stopped, and a holder on a child of the old master is
+  not told before that master is closed. So
+  [close a Faulted master at once](hosting.md#when-postgresql-cannot-be-reached).
+  What such a holder writes to the database through the old master fails. Only what it
+  does outside the database, such as sending an e-mail, can happen twice.
 - A retry can stop waiting while the original write can still publish. In
   that case, even an unrelated edit can delay release if it used the same
   connection or was also submitted locally on the master.
