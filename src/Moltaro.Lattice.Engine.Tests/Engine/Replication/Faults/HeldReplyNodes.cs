@@ -96,16 +96,22 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
         await Eventually.HoldsAsync(() => IsToldOfTheEnd || ConnectionProbe.Count(Master) == 1, "The Faulted master did not end the connection of its other child.");
         for (var look = 0; look < 2; look++)
         {
-            await Eventually.HoldsAsync(() => IsToldOfTheEnd || Silence.HasTimerDueIn(MasterSilence.DefaultInterval),
-                "The master does not wait before its next sign of life.");
-            ExpectNotToldOfTheEnd();
             var sent = Sent.Count;
-            Silence.Advance(MasterSilence.DefaultInterval);
-            Silence.DeliverDueTimers();
-            await Eventually.HoldsAsync(() => Sent.Count > sent, "The master gave no sign of life.");
+            await Eventually.HoldsAsync(() =>
+            {
+                // Once more while no sign comes: a sender that has just sent a reply still has the timer of the wait before it,
+                // and one that arms its next timer after the clock was moved waits for a time the clock has not reached.
+                if (Sent.Count == sent && Silence.HasTimerDueIn(MasterSilence.DefaultInterval))
+                {
+                    Silence.Advance(MasterSilence.DefaultInterval);
+                    Silence.DeliverDueTimers();
+                }
+
+                return IsToldOfTheEnd || Sent.Count > sent;
+            }, "The master gave no sign of life.");
+            ExpectNotToldOfTheEnd();
         }
 
-        ExpectNotToldOfTheEnd();
         Assert.False((reply ?? _reply).HasContinued, "The reply was recorded before the test let it go.");
         Assert.False(writing.IsCompleted, "The write ended before its reply was recorded.");
     }
