@@ -966,9 +966,10 @@ connection at once, also when the orderly stop has begun.
 
 The stop ends the connections, waits until each accept has ended and only then closes the
 sockets, so the address is free for another master although a Faulted one is not closed.
-Closed under an accept that has just taken a connection, a listening socket of Windows can leave that connection open with nobody to serve it: 39 of 125 connections in a
-probe that made them at that moment, and none when the accept ended first. The child would
-wait for its answer until its OpenTimeout.
+Closed under an accept that has just taken a connection, a listening socket of Windows can
+leave that connection open with nobody to serve it: 39 of 125 connections in a probe that made them at
+that moment, and none when the accept ended first. The child would wait for its answer until its
+OpenTimeout.
 
 **The reserve of descriptors.** Connections that say nothing leave the last quarter of the
 descriptors of the process free, because the .NET runtime ends a process that has none left.
