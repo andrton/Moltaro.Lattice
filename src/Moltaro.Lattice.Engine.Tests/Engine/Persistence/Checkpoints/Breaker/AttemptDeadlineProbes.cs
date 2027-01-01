@@ -155,9 +155,11 @@ public sealed class AttemptDeadlineProbes
             await master.CloseAsync().AsTask().WaitAsync(Bound);
             var closed = Stopwatch.GetElapsedTime(start);
 
+            // Each against the deadline and not against the other: the save is given up when its token fires, and what hangs on
+            // the token runs on another thread, so the close can be ahead of it.
             var cancelled = Stopwatch.GetElapsedTime(start, await hold.Cancelled.WaitAsync(Bound));
             Assert.InRange(cancelled, Attempt - TimerTick, Bound);
-            Assert.InRange(closed, cancelled, Bound);
+            Assert.InRange(closed, Attempt - TimerTick, Bound);
         }
         finally
         {
