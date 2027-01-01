@@ -96,13 +96,12 @@ internal sealed class StoreConnection : IAsyncDisposable
     }
 
     // Sends a batch, whose statements return no row, in one round trip, and with reportProgress reports each statement that
-    // completed (ReadEachAsync). It returns with the driver, which may still read what the engine lent for it.
-    public async ValueTask ExecuteAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
+    // completed (ReadEachAsync). It returns with the driver, which may still read what the engine lent for it. The driver gets
+    // the token itself: a caller that has anything else on its token gives a DriverToken.
+    public ValueTask ExecuteAsync(NpgsqlBatch batch, Action? reportProgress, CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
         batch.Connection = _driver;
-        using var driving = new DriverToken(token);
-        await EndAsync(ReadEachAsync(batch, reportProgress, driving.Token), token).ConfigureAwait(false);
+        return EndAsync(ReadEachAsync(batch, reportProgress, token), token);
     }
 
     // Reads the whole answer of a statement (ReadAsync), with the token that read is given.

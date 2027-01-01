@@ -2989,8 +2989,8 @@ cannot be read before the recovery ends, as behind a long `VACUUM FULL`, the wri
 (`send_message_to_frontend` in `elog.c`).
 
 So the provider lets no caller wait for the driver where it can. The driver gets a token of its own for each
-command; the provider returns when the token of the call fires, cancels the driver on another thread, and ends
-the connection behind the caller. A read of the base or of the journal, which its caller takes row by row, returns
+call but a commit, on whose token nothing else hangs; the provider returns when the token of the call fires,
+cancels the driver on another thread, and ends the connection behind the caller. A read of the base or of the journal, which its caller takes row by row, returns
 so at each step, and a row that the driver holds already costs no change of thread. Two things still wait for the
 driver. A commit and a save carry what the engine lent, so they return only with it; the engine gives them up
 meanwhile. And an open that fails waits until its own connection has ended, so that the store is free once it

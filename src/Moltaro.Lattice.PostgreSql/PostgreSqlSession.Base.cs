@@ -131,7 +131,11 @@ internal sealed partial class PostgreSqlSession
         }
 
         batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
-        var sent = SendAsync(maintenance, batch, largeProgress, cancellationToken).AsTask();
+
+        // The look behind the count that the save read (Count). The turn ends at the same token, so the driver has its own.
+        cancellationToken.ThrowIfCancellationRequested();
+        using var driving = new DriverToken(cancellationToken);
+        var sent = SendAsync(maintenance, batch, largeProgress, driving.Token).AsTask();
         await EndOfBaseAsync(sent, maintenance, batch, leader, "The save of the PostgreSQL base failed.", cancellationToken).ConfigureAwait(false);
     }
 

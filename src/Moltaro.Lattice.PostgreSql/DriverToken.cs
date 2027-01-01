@@ -1,8 +1,9 @@
 namespace Moltaro.Lattice.PostgreSql;
 
-// The token that the driver gets for one call in place of the caller's. Npgsql sends its cancel request on the thread that
-// fires its token, and holds that thread until the request is answered. So this one fires on a thread of the pool, once the
-// caller's has, and nothing else that hangs on the caller's token waits for the driver.
+// The token that the driver gets for one call in place of the caller's, when something else hangs on that: a wait that ends at
+// the token, or the end of a turn of the maintenance connection. Npgsql sends its cancel request on the thread that fires its
+// token, and holds that thread until the request is answered. So this one fires on a thread of the pool, once the caller's
+// has. A commit needs none: only the driver hangs on its token.
 internal sealed class DriverToken : IDisposable
 {
     // Never disposed: it has no timer and no link, and the driver may use the token after the call was given up.
