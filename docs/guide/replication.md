@@ -407,9 +407,11 @@ and its reads wait and then fail as during a load. A child with `ReloadFailed` h
 If a child stays `Ready` and `Disconnected` with `MasterClosed`, `ConnectionLost`, `MasterTimeout`,
 `WriteTimeout` or `Unknown`, it has not got a usable answer from a master since. The reason says how
 the connection ended, not why the child is not back. A write or a lock request on the child tells you that: it
-fails with `Unavailable`, and the `InnerException` is what the last attempt to reach a master failed with. There
-is none until an attempt has failed. [This table](hosting.md#when-a-child-cannot-reach-its-master) says what to do
-about each. Check also that the master is `Ready`. If it is, compare the versions of Lattice on both nodes: a
+fails with `Unavailable`, and if the last attempt did not reach a master, the `InnerException` is its failure.
+[This table](hosting.md#when-a-child-cannot-reach-its-master) says what to do about it; an
+`OperationCanceledException` means that no answer came, as `TimedOut` does. If a master answered and refused
+the child, there is no such failure, and the `Reason` of the status says why. Check also that the master is
+`Ready`. If it is, compare the versions of Lattice on both nodes: a
 master of a very different version cannot read what the child asks, and hangs up without an answer.
 
 ### How often a child tries
