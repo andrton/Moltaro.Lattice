@@ -1,6 +1,7 @@
 using System.Buffers;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
+using Moltaro.Lattice.Engine.Persistence.Calls;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
@@ -317,7 +318,7 @@ internal sealed class Checkpoint
         }
         finally
         {
-            batch?.Dispose();
+            batch?.LetGo();
         }
     }
 
@@ -329,56 +330,48 @@ internal sealed class Checkpoint
     private async Task<int> RemoveUnlistedAsync(CheckpointBatch batch, ulong since, ulong through,
         CheckpointSchedule schedule, CancellationToken cancellationToken)
     {
-        long[] ids = [];
         var total = 0;
-        try
+        for (var after = since - 1; after < through;)
         {
-            for (var after = since - 1; after < through;)
+            var last = through - after > PositionsPerRead ? after + PositionsPerRead : through;
+            var next = after + 1;
+            batch.ClearRemovals();
+            using (var deadline = Deadline(cancellationToken))
             {
-                var last = through - after > PositionsPerRead ? after + PositionsPerRead : through;
-                var count = 0;
-                var next = after + 1;
-                using (var deadline = Deadline(cancellationToken))
+                await foreach (var entry in _session.ReadJournalAsync(after, last, deadline.Token).ConfigureAwait(false))
                 {
-                    await foreach (var entry in _session.ReadJournalAsync(after, last, deadline.Token).ConfigureAwait(false))
+                    if (entry.Sequence != next || next > last || !Journal.TryOpen(entry, _parts.Schema.Version, out _, out var effects, out var effectCount))
                     {
-                        if (entry.Sequence != next || next > last || !Journal.TryOpen(entry, _parts.Schema.Version, out _, out var effects, out var effectCount))
-                        {
-                            throw DurableRecovery.Damaged();
-                        }
-
-                        AddDeletes(batch.Budget, effects, effectCount, ref ids, ref count);
-                        next++;
-                        deadline.Report();
+                        throw DurableRecovery.Damaged();
                     }
-                }
 
-                if (next != last + 1)
-                {
-                    throw DurableRecovery.Damaged();
+                    AddDeletes(batch, effects, effectCount);
+                    next++;
+                    deadline.Report();
                 }
-
-                batch.LeaveOut([ids.AsMemory(0, count)]);
-                for (var offset = 0; offset < count; offset += RemovalsPerSave)
-                {
-                    var removals = ids.AsMemory(offset, Math.Min(RemovalsPerSave, count - offset));
-                    await SaveAsync(batch, removals, withRoots: false, schedule, cancellationToken).ConfigureAwait(false);
-                }
-
-                total += count;
-                after = last;
             }
 
-            return total;
+            if (next != last + 1)
+            {
+                throw DurableRecovery.Damaged();
+            }
+
+            batch.LeaveOut([batch.Removals]);
+            for (var offset = 0; offset < batch.Removals.Length; offset += RemovalsPerSave)
+            {
+                var removals = batch.Removals[offset..Math.Min(offset + RemovalsPerSave, batch.Removals.Length)];
+                await SaveAsync(batch, removals, withRoots: false, schedule, cancellationToken).ConfigureAwait(false);
+            }
+
+            total += batch.Removals.Length;
+            after = last;
         }
-        finally
-        {
-            batch.Budget.Release(ids);
-        }
+
+        batch.StartRemovals(0);
+        return total;
     }
 
-    private static void AddDeletes(MemoryBudget budget, ReadOnlySequence<byte> effects, int effectCount, ref long[] ids,
-        ref int count)
+    private static void AddDeletes(CheckpointBatch batch, ReadOnlySequence<byte> effects, int effectCount)
     {
         var input = new SequenceReader<byte>(effects);
         for (var index = 0; index < effectCount; index++)
@@ -390,12 +383,7 @@ internal sealed class Checkpoint
 
             if (effect.Kind == ChangeKindEnum.Delete)
             {
-                if (count == ids.Length)
-                {
-                    budget.Grow(ref ids, Math.Max(16, 2 * ids.Length));
-                }
-
-                ids[count++] = effect.RootId;
+                batch.AddRemoval(effect.RootId);
             }
         }
     }
@@ -420,41 +408,33 @@ internal sealed class Checkpoint
     private async Task RemoveAsync(CheckpointBatch batch, List<ReadOnlyMemory<long>> removals, int count,
         CheckpointSchedule schedule, CancellationToken cancellationToken)
     {
-        var chunk = count == 0 ? [] : batch.Budget.Allocate<long>(Math.Min(count, RemovalsPerSave));
-        try
+        var room = Math.Min(count, RemovalsPerSave);
+        var piece = 0;
+        var offset = 0;
+        do
         {
-            var piece = 0;
-            var offset = 0;
-            do
+            batch.StartRemovals(room);
+            while (batch.Removals.Length < room && piece < removals.Count)
             {
-                var filled = 0;
-                while (filled < chunk.Length && piece < removals.Count)
+                var source = removals[piece].Span[offset..];
+                var length = Math.Min(source.Length, room - batch.Removals.Length);
+                batch.AddRemovals(source[..length]);
+                offset += length;
+                if (offset == removals[piece].Length)
                 {
-                    var source = removals[piece].Span[offset..];
-                    var length = Math.Min(source.Length, chunk.Length - filled);
-                    source[..length].CopyTo(chunk.AsSpan(filled));
-                    filled += length;
-                    offset += length;
-                    if (offset == removals[piece].Length)
-                    {
-                        piece++;
-                        offset = 0;
-                    }
+                    piece++;
+                    offset = 0;
                 }
-
-                if (filled == 0 && batch.Count == 0)
-                {
-                    return;
-                }
-
-                await SaveAsync(batch, chunk.AsMemory(0, filled), withRoots: true, schedule, cancellationToken).ConfigureAwait(false);
             }
-            while (piece < removals.Count);
+
+            if (batch.Removals.IsEmpty && batch.Count == 0)
+            {
+                return;
+            }
+
+            await SaveAsync(batch, batch.Removals, withRoots: true, schedule, cancellationToken).ConfigureAwait(false);
         }
-        finally
-        {
-            batch.Budget.Release(chunk);
-        }
+        while (piece < removals.Count);
     }
 
     // One save of the provider, with the roots the batch holds or without them, after a pause while the checkpoint
@@ -467,12 +447,8 @@ internal sealed class Checkpoint
             await schedule.PauseWhileOnScheduleAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        using (var deadline = Deadline(cancellationToken))
-        {
-            var roots = withRoots ? batch.Take() : ReadOnlyMemory<LatticeSavedRoot>.Empty;
-            await _session.SaveBaseAsync(removals, roots, deadline.Report, deadline.Token).ConfigureAwait(false);
-        }
-
+        var roots = withRoots ? batch.Take() : ReadOnlyMemory<LatticeSavedRoot>.Empty;
+        await CallAsync(new SaveCall(_session, batch, removals, roots), cancellationToken).ConfigureAwait(false);
         if (withRoots)
         {
             batch.Saved();
@@ -519,6 +495,11 @@ internal sealed class Checkpoint
         batch.Seal();
         return true;
     }
+
+    // One attempt on the store, which the caller's token ends too. A call that was given up fails the checkpoint, which then
+    // lets go of its batch and never uses it again.
+    private Task CallAsync(CheckpointCall call, CancellationToken cancellationToken) =>
+        call.StartAsync(_timeout, _progress, window: null, cancellationToken, run: null, before: null);
 
     // One attempt on the store, which the caller's token ends too.
     private AttemptDeadline Deadline(CancellationToken cancellationToken) => new(_timeout, _progress, cancellationToken);

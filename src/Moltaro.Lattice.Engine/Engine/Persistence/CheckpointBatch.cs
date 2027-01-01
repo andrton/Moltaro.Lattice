@@ -6,11 +6,11 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Persistence;
 
-// The roots of one save of a checkpoint, copied out of the arena: the saved form of the key of each and
-// its row (SavedRow), in the pieces of one buffer, and what the checkpoint has saved so far. Everything it
-// holds is charged to the budget until it is disposed; the buffer and the arrays serve every save of the
-// checkpoint. Only the task of the checkpoint uses it.
-internal sealed class CheckpointBatch : IDisposable
+// What one save of a checkpoint carries, and what the checkpoint has saved so far: the roots, copied out of the arena as the
+// saved form of the key of each and its row (SavedRow) in the pieces of one buffer, and the IDs of the roots removed. It
+// serves every save of the checkpoint. One at a time uses it: the task of the checkpoint, or the call it is lent to, which can
+// outlast the checkpoint. What it holds is charged to the budget until both have let go.
+internal sealed class CheckpointBatch
 {
     // The most roots of one save, and about the most bytes of their keys and rows: one save is one transaction
     // of the provider, which a commit of the journal may wait beside. A reopen reads the base in runs of the
@@ -37,6 +37,13 @@ internal sealed class CheckpointBatch : IDisposable
 
     private long _rowStart;
 
+    private long[] _removals = [];
+
+    private int _removalCount;
+
+    // The checkpoint and the calls from which the provider has not returned. No lock.
+    private int _holders = 1;
+
     public CheckpointBatch(MemoryBudget budget, int roots)
     {
         Budget = budget;
@@ -53,12 +60,12 @@ internal sealed class CheckpointBatch : IDisposable
         catch
         {
             // A refused array gives back the arrays made before it.
-            Dispose();
+            LetGo();
             throw;
         }
     }
 
-    public MemoryBudget Budget { get; }
+    private MemoryBudget Budget { get; }
 
     // The roots copied and not saved yet.
     public int Count { get; private set; }
@@ -69,6 +76,61 @@ internal sealed class CheckpointBatch : IDisposable
     public int Saves { get; private set; }
 
     public long Roots { get; private set; }
+
+    // The IDs to remove, valid until the next of them are added.
+    public ReadOnlyMemory<long> Removals => _removals.AsMemory(0, _removalCount);
+
+    public void Lend() => Interlocked.Increment(ref _holders);
+
+    // Once by each holder.
+    public void LetGo()
+    {
+        if (Interlocked.Decrement(ref _holders) != 0)
+        {
+            return;
+        }
+
+        _buffer.Dispose();
+        Budget.Release(_roots);
+        Budget.Release(_starts);
+        Budget.Release(_ends);
+        Budget.Release(_removals);
+        ReleaseLongKeys();
+        _digest.Dispose();
+    }
+
+    // Empties the removals and keeps their room.
+    public void ClearRemovals() => _removalCount = 0;
+
+    // Empties the removals and makes room for exactly so many; what a large read took goes back.
+    public void StartRemovals(int room)
+    {
+        _removalCount = 0;
+        if (_removals.Length != room)
+        {
+            Budget.Release(_removals);
+            _removals = [];
+            _removals = Budget.Allocate<long>(room);
+        }
+    }
+
+    // Within the room made for them.
+    public void AddRemovals(ReadOnlySpan<long> rootIds)
+    {
+        rootIds.CopyTo(_removals.AsSpan(_removalCount));
+        _removalCount += rootIds.Length;
+    }
+
+    // Makes room when there is none.
+    public void AddRemoval(long rootId)
+    {
+        if (_removalCount == _removals.Length)
+        {
+            Budget.Grow(ref _removals, Math.Max(16, 2 * _removals.Length));
+        }
+
+        _removals[_removalCount++] = rootId;
+    }
 
     // Inside the protection of reads, with the root live: copies its key and its row, but the digest.
     public void Add(EntityTable table, long rootId, ulong lastMutation, uint memberMark, ArenaAddress root, Arena arena)
@@ -184,16 +246,6 @@ internal sealed class CheckpointBatch : IDisposable
 
     // Once the provider saved removals without the roots of the batch, which it keeps.
     public void SavedRemovals() => Saves++;
-
-    public void Dispose()
-    {
-        _buffer.Dispose();
-        Budget.Release(_roots);
-        Budget.Release(_starts);
-        Budget.Release(_ends);
-        ReleaseLongKeys();
-        _digest.Dispose();
-    }
 
     private void ReleaseLongKeys()
     {
