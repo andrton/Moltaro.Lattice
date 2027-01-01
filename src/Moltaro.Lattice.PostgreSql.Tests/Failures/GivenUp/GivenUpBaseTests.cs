@@ -50,7 +50,9 @@ public sealed class GivenUpBaseTests(EncryptedServer encrypted)
 
     // The store confirms the call, and its answer comes once the next connection of the base has counted itself. One more on the
     // count for it, and the store would hold less than the session believes to have seen confirmed: the next check of the
-    // leadership would end a healthy master.
+    // leadership would end a healthy master. Two looks at the token keep the answer from being counted, in
+    // StoreConnection.EndAsync and in PostgreSqlSession.Counted, and this fails only without both: no test can have the token
+    // fire between them.
     [PostgreSqlTheory]
     [InlineData("save", Small, false)]
     [InlineData("save", Small, true)]
