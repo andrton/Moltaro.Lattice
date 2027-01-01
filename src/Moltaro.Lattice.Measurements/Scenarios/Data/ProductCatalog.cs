@@ -43,13 +43,16 @@ internal sealed class ProductCatalog
 
     private const ulong ChangeSeed = 45;
 
-    public ProductCatalog(int count) => Products = [.. Enumerable.Range(0, count).Select(At)];
+    public ProductCatalog(int count) => Products = ProductsFrom(0, count);
 
     // 20,000 different words of 4 to 11 letters, a to z.
     public static IReadOnlyList<string> Vocabulary { get; } = Words(20_000);
 
     // The product at a place has the place plus one as its Id.
     public CatalogProduct[] Products { get; }
+
+    // The products at so many places from the one given on, which may lie beyond those of a catalog.
+    public static CatalogProduct[] ProductsFrom(int place, int count) => [.. Enumerable.Range(place, count).Select(At)];
 
     public static LatticeSchema Schema(bool indexed)
     {
