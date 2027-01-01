@@ -21,7 +21,9 @@ namespace Moltaro.Lattice.Schema.Serialization;
 //     key field count, then the field ids in key order,
 //     field count, per field: id, name, declaration,
 //     index count, per index: id, name, unique mark, part count,
-//       per part: step count, the field ids of the steps from the field of the entity type,
+//       per part: step count, the steps from the field of the entity type, each a field id, or
+//         0, which no field has, and a byte for the word after the field of a collection
+//         (CollectionMemberEnum),
 //     has-version mark [, name of the version field].
 //   A declaration: type (byte), nullable mark, comparison (byte, 0 when the type has none),
 //     string storage (byte, 0 when the type has none), has-enum mark [, enum type name], and
@@ -243,10 +245,15 @@ internal static class SchemaBinaryFormat
                 writer.Write(index.Parts.Count);
                 foreach (var part in index.Parts)
                 {
-                    writer.Write(part.Path.Count);
-                    foreach (var step in part.Path)
+                    var steps = part.Steps();
+                    writer.Write(steps.Length);
+                    foreach (var step in steps)
                     {
-                        writer.Write(step.Id);
+                        writer.Write(step.FieldId);
+                        if (!step.IsField)
+                        {
+                            writer.Write((byte)step.Member);
+                        }
                     }
                 }
             }
@@ -369,9 +376,23 @@ internal static class SchemaBinaryFormat
         var id = reader.ReadInt32();
         var name = ReadText(reader);
         var isUnique = ReadMark(reader);
-        var parts = ReadList(reader, partReader => ReadList(partReader, stepReader => stepReader.ReadInt32()));
+        var parts = ReadList(reader, partReader => ReadList(partReader, ReadStep));
 
         return new IndexDraft(id, name, parts, isUnique);
+    }
+
+    private static IndexStep ReadStep(BinaryReader reader)
+    {
+        var fieldId = reader.ReadInt32();
+        if (fieldId != 0)
+        {
+            return IndexStep.OfField(fieldId);
+        }
+
+        var member = (CollectionMemberEnum)reader.ReadByte();
+        return member is CollectionMemberEnum.Element or CollectionMemberEnum.Key or CollectionMemberEnum.Value
+            ? IndexStep.OfMember(member)
+            : throw Damaged();
     }
 
     // The writer gives a String both of its policies and every other type neither, so a

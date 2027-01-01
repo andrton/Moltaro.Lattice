@@ -919,6 +919,13 @@ public sealed class LatticeDatabaseOptions
     /// it waits. The number of waiting writes has no limit of its own.
     /// </para>
     /// <para>
+    /// An index over the members of a collection takes memory for every member that comes or goes, and a
+    /// batch takes it for all its entities at once: submit an import that is refused for memory in smaller
+    /// batches. For a single delete, which is not refused for memory, the engine keeps a reserve inside the
+    /// budget. It grows with the most members one entity has in an index, and the write that raises it may
+    /// be refused itself.
+    /// </para>
+    /// <para>
     /// A value set smaller than 4 MiB (4,194,304 bytes) is refused by <see cref="Validate"/>.
     /// A standard native segment takes 4 MiB before its managed backing is counted.
     /// A budget of exactly 4 MiB therefore cannot fund a standard segment and its backing.

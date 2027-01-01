@@ -225,12 +225,25 @@ internal static class SchemaJsonReader
         return new IndexDraft(id, name, parts, isUnique);
     }
 
-    // A part is one field identity, or a list of identities from a field of the entity type
-    // down to the indexed field. One identity is the path of that field alone.
-    private static IReadOnlyList<int> ReadPart(JsonElement part, string place) =>
+    // A part is one field identity, or a list of steps from a field of the entity type
+    // down to the indexed value. One identity is the path of that field alone.
+    private static IReadOnlyList<IndexStep> ReadPart(JsonElement part, string place) =>
         part.ValueKind == JsonValueKind.Array
-            ? ReadList(part, "Fields", place, (step, _) => Int32(step, "Fields", place))
-            : [Int32(part, "Fields", place)];
+            ? ReadList(part, "Fields", place, (step, _) => ReadStep(step, place))
+            : [IndexStep.OfField(Int32(part, "Fields", place))];
+
+    // A step is a field identity, or a word that names the members of the collection before it. Whether
+    // the word fits that field is checked with the rest of the path (Compilation.IndexBuilder).
+    private static IndexStep ReadStep(JsonElement step, string place) =>
+        step.ValueKind != JsonValueKind.String
+            ? IndexStep.OfField(Int32(step, "Fields", place))
+            : step.GetString() switch
+            {
+                nameof(CollectionMemberEnum.Element) => IndexStep.OfMember(CollectionMemberEnum.Element),
+                nameof(CollectionMemberEnum.Key) => IndexStep.OfMember(CollectionMemberEnum.Key),
+                nameof(CollectionMemberEnum.Value) => IndexStep.OfMember(CollectionMemberEnum.Value),
+                var word => throw SchemaBuilder.Invalid($"{place} has the step \"{SchemaBuilder.Shown(word)}\" in a path of \"Fields\"; a step is a field identity, or \"Element\", \"Key\" or \"Value\" after the field of a collection."),
+            };
 
     // Names a declaration in a message by its name, with the name of what it belongs to, or
     // by its position when it has no name.
