@@ -86,8 +86,8 @@ internal static class CatalogSample
         }
     }
 
-    // Steel screws of 4 mm. The values of one key belong to one characteristic: the diameter is 4, and not the length of
-    // something whose diameter is another. The material is another characteristic, so it is a condition of its own.
+    // Steel screws of 4 mm. The values of one key belong to one characteristic: a screw with a diameter of 6 and a length of
+    // 4 is not found. The material is another characteristic, so it is a condition of its own.
     private static void FindByCharacteristics(ILatticeSet<Product> products)
     {
         var steel = products.Index("ByText").Condition(IndexKey.Equal(Material, "steel"));

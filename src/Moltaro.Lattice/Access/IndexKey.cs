@@ -67,9 +67,9 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// A value may be <see langword="null"/> exactly where a value of that part of the index can
 /// be null: the indexed field is nullable, or a step of the path of the part is a nullable
-/// owned value, which is absent in such an entity, see <see cref="Schema.LatticeIndexPart"/>. Of the
-/// members of a collection, the member, the indexed value and an owned value between the two count; that
-/// the collection, or an owned value before it, can be absent does not.
+/// owned value, which is absent in such an entity, see <see cref="Schema.LatticeIndexPart"/>. For a part
+/// that goes into a collection, the member, the indexed value or an owned value between the two has to be
+/// nullable. It does not matter whether the collection, or an owned value before it, can be absent.
 /// <see langword="null"/> for any other part is an <see cref="ArgumentException"/>. A
 /// <see langword="null"/> that has a type, a <see cref="Nullable{T}"/> without a value or a null
 /// <see cref="string"/>, is accepted only where a value of that type would be. A null given as
