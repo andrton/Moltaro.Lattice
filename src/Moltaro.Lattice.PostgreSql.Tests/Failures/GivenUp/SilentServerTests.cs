@@ -109,6 +109,69 @@ public sealed class SilentServerTests
         return await server.IsAskedToCancelAsync();
     });
 
+    // The thread that sends the cancel request waits until that is answered. The pool is the application's too, and it gives a
+    // new thread only after a while, so that its timers and every other call would wait as well.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task The_cancel_request_of_a_call_given_up_holds_a_thread_that_is_not_one_of_the_pool(bool encrypted) => PlayAsync(encrypted, async server =>
+    {
+        // Over TLS the driver comes no further than to ask for that.
+        const int CancelRequest = 16;
+        const int TlsRequest = 8;
+        var (session, _) = await SessionAsync(server);
+        server.FallSilentAt("SELECT");
+        var onThePool = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var metrics = new DriverMetrics(server.Settings, _ => { }, bytes =>
+        {
+            if (bytes is CancelRequest or TlsRequest)
+            {
+                onThePool.TrySetResult(Thread.CurrentThread.IsThreadPoolThread);
+            }
+        });
+        using var attempt = new CancellationTokenSource();
+        var called = CallAsync(session, "lookup", attempt.Token);
+        await server.Silent.WaitAsync(TestWait.Bound, Token);
+        await attempt.CancelAsync();
+        SessionUse.ExpectCut("lookup", await Eventually.EndsAsync(called));
+        if (!await server.IsAskedToCancelAsync())
+        {
+            return false;
+        }
+
+        Assert.False(await onThePool.Task.WaitAsync(TestWait.Bound, Token), "The cancel request holds a thread of the pool.");
+        return true;
+    });
+
+    // The driver holds whoever ends a connection until its cancel request is answered. Here the token fires as the last of the
+    // answer is read, so that the connection says goodbye to its server.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_connection_of_a_call_given_up_is_ended_on_a_thread_that_is_not_one_of_the_pool(bool encrypted)
+    {
+        const int Goodbye = 5;
+        await using var server = new SilentServer(encrypted);
+        var (session, _) = await SessionAsync(server);
+        using var attempt = new CancellationTokenSource();
+        var onThePool = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var metrics = new DriverMetrics(server.Settings, change =>
+        {
+            if (change < 0)
+            {
+                attempt.Cancel();
+            }
+        }, bytes =>
+        {
+            if (bytes == Goodbye)
+            {
+                onThePool.TrySetResult(Thread.CurrentThread.IsThreadPoolThread);
+            }
+        });
+        SessionUse.ExpectCut("lookup", await Eventually.EndsAsync(CallAsync(session, "lookup", attempt.Token)));
+        Assert.False(await onThePool.Task.WaitAsync(TestWait.Bound, Token), "The end of the connection ran on a thread of the pool.");
+    }
+
     // The driver is still sending the commit. Over TLS it does not return before the system gives the connection up.
     [Theory]
     [InlineData(false)]
