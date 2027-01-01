@@ -95,6 +95,9 @@ public sealed class RepliesBeforeTheEndTests
         await nodes.Faulting.FaultAsync(id: 3);
         await nodes.NextReply.ReachedAsync(second);
 
+        // The end of the connection settles which writes it waits for, so it has begun before either reply goes.
+        await nodes.ExpectNotToldOfTheEndAsync(first);
+
         if (inOrder)
         {
             nodes.LetTheReplyGo();
