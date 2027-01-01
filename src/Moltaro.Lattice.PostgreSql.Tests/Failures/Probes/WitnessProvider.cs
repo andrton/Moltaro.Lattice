@@ -68,12 +68,16 @@ internal sealed class WitnessProvider(
     private long Sent => sent();
 
     // For whoever sees the driver throw a refusal inside itself, on that thread: the driver has read it for the call in whose
-    // flow it runs. One that has returned already is judged no more.
+    // flow it runs. One that has returned already is judged no more. A refusal outside every call would be held to none.
     public void RefusalRead()
     {
         if (_reading.Value is { } call)
         {
             call.IsRefused = true;
+        }
+        else
+        {
+            Violations.Enqueue("The driver read a refusal outside the flow of every call.");
         }
     }
 
