@@ -117,12 +117,14 @@ public sealed class MembersUnderCompactionTests
     [InlineData("Region")]
     public async Task Entries_and_searches_are_what_they_were_once_compaction_has_moved_what_deletes_left_sparse(string type)
     {
+        // So many that blocks of one size take several regions: compaction moves a block only into another region of its size.
+        const int Shelves = 480;
         var moved = 0L;
-        var data = new ShelfData(ShelfAccess.Of(type), seed: 3, shelves: 240);
+        var data = new ShelfData(ShelfAccess.Of(type), seed: 3, Shelves);
         await using var database = await EngineMaster.OpenAsync(data.Schema, Inputs(observe: turn => moved += turn.SlotBytes));
         await ShelfWrites.InsertAsync(database, data);
 
-        while (data.Shelves.Count > 60)
+        while (data.Shelves.Count > Shelves / 4)
         {
             await database.Set("Shelf").DeleteAsync(data.Remove().Id);
         }
