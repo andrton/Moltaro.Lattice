@@ -356,7 +356,7 @@ internal sealed class FollowingLoop
         // The time to connect passed. A load is cancelled by a close alone.
         OperationCanceledException when !accepted => LatticeStatusReasonEnum.ConnectionLost,
 
-        // The master said in the catch-up that it closes (Follower.CatchUpAsync). What else ends a load as Unavailable is its
+        // The master said in the catch-up that it ends (Follower.CatchUpAsync). What else ends a load as Unavailable is its
         // memory.
         LatticeException { Error: LatticeErrorEnum.Unavailable } => LatticeStatusReasonEnum.MasterClosed,
 

@@ -119,7 +119,9 @@ public enum LatticeErrorEnum
     /// </para>
     /// <para>
     /// A child that has lost its master reports every write and lock request so until it is
-    /// connected again. It connects by itself, and goes on serving its reads meanwhile. Two reasons of
+    /// connected again. It connects by itself, and goes on serving its reads meanwhile. When its last
+    /// attempt to reach a master has failed, the <see cref="Exception.InnerException"/> of this error is
+    /// that failure. Two reasons of
     /// <see cref="ILatticeDatabase.GetLocalStatus"/> need you: with
     /// <see cref="LatticeStatusReasonEnum.MasterRefused"/>, let the child reach the right master, and
     /// with <see cref="LatticeStatusReasonEnum.SchemaChanged"/>, close the child and open a new one.
