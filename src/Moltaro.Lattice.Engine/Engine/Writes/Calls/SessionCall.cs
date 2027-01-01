@@ -314,7 +314,6 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
         }
     }
 
-
     // As the provider tells a call that its token cut (ILatticePersistenceSession): one that changes the store may have taken
     // effect, unless it was never made.
     private Exception FailureOfGivenUp()

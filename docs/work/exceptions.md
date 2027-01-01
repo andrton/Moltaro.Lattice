@@ -103,17 +103,17 @@ replaced by another rule is reworded in `AGENTS.md` and is not recorded here.
 | **Since** | Epic 1, sprint S25K |
 | **Until** | Revisit if changing composite references require allocation-free secondary search construction |
 
-### X9. Cancellation during PostgreSQL connection negotiation
+### X9. The PostgreSQL connection of an open that was ended
 
 | | |
 | --- | --- |
 | **Rule** | A failed or cancelled open releases all resources before returning |
-| **Departure** | Only before a PostgreSQL connection is acquired, a cancelled negotiation can retain its driver socket until negotiation finishes or the finite driver timeout expires |
-| **Why** | Npgsql 10.0.3 [waits for the initial reply](https://github.com/npgsql/npgsql/blob/d3768398c17877b3a916c3c4d87e8e11698991fc/src/Npgsql/Internal/NpgsqlConnector.cs#L938-L941) without forwarding cancellation and [refuses close while connecting](https://github.com/npgsql/npgsql/blob/d3768398c17877b3a916c3c4d87e8e11698991fc/src/Npgsql/NpgsqlConnection.cs#L716-L718) |
-| **Kept small by** | Stop waiting on cancellation, observe the unfinished driver task and dispose any late connection. No store command, leadership, automatic retry or change to encryption. Reject an infinite connection timeout. Acquired sessions still release before return |
-| **Approved** | By the owner, 14 December 2026 |
-| **Since** | Epic 1, sprint S27 |
-| **Until** | Remove the special disposal path once the driver cancels the initial exchange promptly. Verify with the silent and late reply tests on a driver upgrade |
+| **Departure** | An open that was cancelled, by its caller or by a close of the instance, or that ran out of its `OpenTimeout`, can return while its one connection still ends behind it. While the connection is being negotiated that lasts at most the connect `Timeout` of the driver, 15 s by default. Later, on a path gone silent, it lasts up to twice that `Timeout`, 30 s by default, over TLS and without, and the time the system takes to look up the host name. Over TLS it lasts longer when a send has stalled because the system's buffer for it is full: until the system gives the connection up, about 16 minutes on Linux with a silent network, and with a server process that had stopped it had not ended after 20. An open sends so much only when it creates a store with a very large schema. Until PostgreSQL has noticed the end, another open can hear that another master owns the store, and can be repeated |
+| **Why** | Npgsql 10.0.3 [waits for the initial reply](https://github.com/npgsql/npgsql/blob/d3768398c17877b3a916c3c4d87e8e11698991fc/src/Npgsql/Internal/NpgsqlConnector.cs#L938-L941) without forwarding cancellation and [refuses close while connecting](https://github.com/npgsql/npgsql/blob/d3768398c17877b3a916c3c4d87e8e11698991fc/src/Npgsql/NpgsqlConnection.cs#L716-L718). Later it ends a connection only once the cancel request for its last command has ended, and over TLS once its goodbye has been sent ([engine contract](../design/milestone-1-engine-contract.md), "How a failure of the store ends"). An open that waited for that would not end at its deadline |
+| **Kept small by** | Every other open that fails releases the store before it returns. Behind an open that was ended only its connection ends: the driver may send its request to cancel the last command, and no command of the open follows. A connection still being negotiated has run none and takes no leadership. A commit already on its way can still take effect. It leaves a new leadership number, and in a new store its empty tables, and no data of an application. Only the server process of that connection could execute it, and while that process lives nobody else can lead. No automatic retry and no change to encryption. An infinite connect `Timeout` is refused |
+| **Approved** | The first wording, for the negotiation alone, by the owner, 14 December 2026. Widened by the planner, 1 January 2027, and reported to the owner |
+| **Since** | Epic 1, sprint S27; for a connection that has the store, sprint S34E |
+| **Until** | Until the driver ends a connection promptly once a call on it is cancelled, in the initial exchange and later. Verify with the silent and late reply tests on a driver upgrade |
 
 ## Approved, not in force yet
 

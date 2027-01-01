@@ -2757,11 +2757,16 @@ writes, the building of the indexes above all, is finished first.
 | The same, ended by the caller or by a close of the instance | twice `PersistenceAttemptTimeout` | 10 s |
 | Close, with no other call out | `OpenTimeout` and `PersistenceAttemptTimeout` | 35 s |
 | Close, beside another call that does not return | `OpenTimeout` and twice `PersistenceAttemptTimeout` | 40 s |
+| The same of a Ready master with a child that does not end its side | `SlowPeerTimeout`, `OpenTimeout` and twice `PersistenceAttemptTimeout` | 70 s |
 
 - The release waits after its token for one `PersistenceAttemptTimeout`, but for no more than what is left of
   two since the instance began to end, by its close or by a fault, whichever came first. So the calls before it
-  and the release together take no more than the last row says. A release that was given up is reported as one that
-  the store did not confirm, and the native memory goes all the same.
+  and the release together take no more than `OpenTimeout` and those two. A release that was given up is reported as
+  one that the store did not confirm, and the native memory goes all the same.
+- A Ready master releases its store only after its children have ended or their one `SlowPeerTimeout` has passed.
+  Otherwise the next master could grant an advisory lock that a child which does not know of the close still believes
+  to hold. A Faulted master has been releasing its store since its fault, when another master may lead already. There
+  the two times pass side by side, so a child adds nothing to the 40 s by default.
 - A recovery that was given up can come to the lock of the writes when the arena is gone
   ([checkpoint and loading](checkpoint-and-load.md#checkpoint)). It gives its memory charge back when the
   provider returns; the close has cleared the budget by then.
@@ -3093,7 +3098,8 @@ so that a test can move one and leave the other.
 - The end of the silence also ends a confirmation in progress. Any other call then has the bound of its attempt.
 - The 1 s is the longest pause before a question. The store answers that it does not confirm, and only the
   attempt after the pause ends without a word: 1 + 5 + 30 s. After an answer in the last seconds of a recovery it
-  is less, because the next recovery then has no answer and its end makes the master Faulted.
+  is less: the next recovery begins at once, before its first pause, has no answer, and its end makes the master
+  Faulted.
 - While a synchronous standby is away PostgreSQL answers a question at once and holds back the commit that
   belongs to it. If it falls silent then, the provider says that the store does not confirm only at the end of
   that attempt, 5 s after PostgreSQL last said anything. So a master with a group whose callers were told is

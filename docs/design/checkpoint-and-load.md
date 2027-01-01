@@ -151,7 +151,8 @@ Ready, so no caller and no child sees a part of it, and a failed recovery discar
 whole arena. An open whose provider does not return from a read gives the recovery up, and
 the arena goes while the recovery may still run. The arena is freed under the lock of the
 writes, and only after the token of the recovery has fired. So the recovery looks at that
-token first, each time it holds the lock. The position is saved with a state
+token first in each hold of the lock that reaches the arena or the position. The hold that
+sizes the tables reaches managed memory alone. The position is saved with a state
 that names the layout version, the fingerprint of the catalog, the last stored root ID
 and the root count of each entity type at P: a base saved for another catalog or by
 another layout fails recovery too, and the counts size the primary tables before the

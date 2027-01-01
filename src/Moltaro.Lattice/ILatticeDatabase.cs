@@ -496,7 +496,9 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// a fresh <see cref="LatticeDatabaseOptions.OpenTimeout"/> budget. If the store does not answer, the
     /// close leaves the save out and ends within that budget and twice
     /// <see cref="LatticeDatabaseOptions.PersistenceAttemptTimeout"/>, counted from the call or from the
-    /// moment the store fell silent if that was later. A caller's cancellation token ends only that
+    /// moment the store fell silent if that was later. Children that do not answer can add one
+    /// <see cref="LatticeDatabaseOptions.SlowPeerTimeout"/> for all of them together, since a master ends
+    /// their connections before it releases its leadership. A caller's cancellation token ends only that
     /// caller's wait, with <see cref="OperationCanceledException"/>, and the close goes on. The
     /// synchronous <see cref="IDisposable.Dispose"/> blocks its thread until the close has completed.
     /// </para>

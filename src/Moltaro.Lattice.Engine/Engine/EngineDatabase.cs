@@ -475,7 +475,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // 8. The reads that entered before the mark leave: after the network, whose copies of roots read
     //    inside the protection and leave it once their connections end.
     // 9. Under the lock of the writes drain retirements if safe, and free the entire arena.
-    //    No read and no write can reach it any more.
+    //    No read and no write can reach it any more. A recovery that its open gave up can still come to that lock, and
+    //    looks first whether it was ended (Persistence.DurableRecovery).
     // 10. The parts of the database are let go of, so that an instance kept alive holds none of them.
     // 11. The close completes, with the first failure of a step when one failed: every step runs
     //     whatever became of the one before.
@@ -727,8 +728,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 }
 
                 // The barrier has drained every counted operation, the network has stopped, and the
-                // reads have left. Nothing can contend for the writes lock here. Close takes the lock
-                // anyway so that the rule for changing the arena still holds.
+                // reads have left. Only a recovery that its open gave up can still come to this lock.
                 lock (_writes)
                 {
                     var freeing = FreeLoad(parts);

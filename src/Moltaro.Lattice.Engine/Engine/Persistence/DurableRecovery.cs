@@ -19,7 +19,7 @@ namespace Moltaro.Lattice.Engine.Persistence;
 // one publication per entry (docs/design/checkpoint-and-load.md, "Checkpoint", and milestone-1-engine-contract.md,
 // "Independent base, journal and recovery"). Each placement and publication is under the lock of the writes, and everything
 // placed is checked and reserved first. A recovery that was given up can come to that lock once the arena was freed under
-// it, so each hold looks at the token first.
+// it, so each hold that reaches the arena or the clock looks at the token first.
 internal sealed class DurableRecovery
 {
     private static readonly IEqualityComparer<(long Id, RootHandle Handle)> ById =
