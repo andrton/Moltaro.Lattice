@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Writes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp.StalledMaster;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
@@ -110,13 +111,64 @@ public sealed class CloseBesideABaseCallTests
         await ExpectStoredAsync(stalled, 1);
     }
 
-    // A call of the turn is out and is given up by the close. A save that begins all the same ends by its token.
-    private static async Task ExpectNoSaveAtCloseAsync(StalledMaster stalled)
+    // A lookup changes nothing, so the engine neither recovers after it nor faults: that of a repeat, and that of a status
+    // request alone.
+    [Theory]
+    [InlineData(StoreCallKindEnum.RepeatLookup)]
+    [InlineData(StoreCallKindEnum.StatusLookup)]
+    public async Task A_close_that_gave_up_a_lookup_does_not_save_the_base(StoreCallKindEnum kind)
+    {
+        await using var stalled = await OpenAsync(checkpointBytes: long.MaxValue);
+        await stalled.ResultAsync(stalled.Insert(1));
+        var lookup = stalled.HoldNextLookup(kind.ToString());
+        Task caller = kind == StoreCallKindEnum.RepeatLookup
+            ? stalled.Pieces.InsertAsync(PieceSchema.Of(1, 4), stalled.Ids[0]).AsTask()
+            : stalled.Master.GetOperationStatusAsync(stalled.Ids[0]).AsTask();
+        await lookup.BegunAsync();
+
+        await ExpectNoSaveAtCloseAsync(stalled);
+        await Eventually.EndsAsync(caller);
+        await ExpectStoredAsync(stalled, 1);
+    }
+
+    // The provider ends the removal by its token, certain that it removed nothing. The receipt expires by UTC, which brings no
+    // checkpoint nearer.
+    [Fact]
+    public async Task A_close_during_which_a_removal_of_receipts_was_cut_does_not_save_the_base()
+    {
+        await using var stalled = await OpenAsync(checkpointBytes: long.MaxValue);
+        await stalled.ResultAsync(stalled.Insert(1));
+        stalled.Clock.AdjustUtc(new LatticeDatabaseOptions().OperationRetention + (3 * WriteCoordinator.GenerationDuration));
+        var removal = stalled.Stuck("a removal of receipts", ignoresToken: false);
+        stalled.Provider.Removing = (_, cancellationToken) => removal.HoldAsync(cancellationToken);
+        var retirement = stalled.Master.RetireReceiptsAsync();
+        await removal.BegunAsync();
+
+        await ExpectNoSaveAtCloseAsync(stalled, returnsAtToken: true);
+        await Eventually.EndsAsync(retirement);
+        await ExpectStoredAsync(stalled, 1);
+    }
+
+    // A call of the turn is out, and its attempt ends during the close. A save that begins all the same ends by its token.
+    private static async Task ExpectNoSaveAtCloseAsync(StalledMaster stalled, bool returnsAtToken = false)
     {
         var save = stalled.HoldNextBaseCall(BaseCallKindEnum.Save, ignoresToken: false);
-        await CloseAsync(stalled);
-        Assert.False(save.HasBegun, "The close began a save after it had given up another call to the store.");
-        Assert.Equal(1, stalled.Provider.CallsOut);
+        var closing = stalled.Master.CloseAsync().AsTask();
+        var decided = () => save.HasBegun || closing.IsCompleted;
+        if (returnsAtToken)
+        {
+            // Its attempt alone: with one more the engine could give the call up before it hears the provider.
+            stalled.Move(Attempt);
+            await Eventually.HoldsAsync(decided, "The close waits although the call has returned.");
+        }
+        else
+        {
+            await stalled.PassAttemptsAsync(decided, "The close waits for the call");
+        }
+
+        Assert.False(save.HasBegun, "The close began a save after another call to the store had ended without an answer.");
+        await closing.WaitAsync(Bound);
+        Assert.Equal(returnsAtToken ? 0 : 1, stalled.Provider.CallsOut);
         Assert.Equal(0, stalled.Provider.BaseCallsOut);
     }
 
