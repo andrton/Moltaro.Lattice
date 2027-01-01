@@ -1215,8 +1215,9 @@ the entry and the member share it.
 5. **The reverse is no mirror.** The first matching entry of an entity from one end is not the last from the
    other, so the two directions may return the same entities in orders that do not mirror each other.
 6. **A condition** accepts an entity when one of its members gives an entry between the two ends of its key. The
-   ends are written once for an entity, then each member is compared until one fits. Of a set of values each
-   member finds its own by halving.
+   ends are written once for an entity, then the entry of each member is compared until one fits. A key that gives
+   every field one value has no need of ends: it is written once and compared with each member where it lies, with
+   no entry written. Of a set of values each member finds its own by halving.
 7. **The place of an index in its entity type.** The indexes over fields stand first, in the order of
    their declaration, and those over members after them (`EntityTable.PlainIndexes`,
    `EntityTable.MemberIndexes`). The masks of a write count the former alone ("The entries of one
