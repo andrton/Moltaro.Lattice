@@ -397,7 +397,7 @@ The master keeps one shared history until the remaining children confirm
 application. For each child, including one loading, `PendingDeliveryByteLimit`
 bounds the encoded bytes beyond its one largest unconfirmed transaction.
 `SlowPeerTimeout` limits the age of the oldest such transaction, a stalled
-send and the time all connections get to finish together during shutdown.
+send and the time all connections get to finish together when the master closes or faults.
 The age counts from the moment a loading child is ready, and the time in which
 the master does not read a child is left out of it.
 A child that crosses a bound loses its claim, connected or not. See
