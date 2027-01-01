@@ -244,6 +244,9 @@ internal sealed partial class EngineDatabase
             var index = table.Indexes[table.PlaceOf(declaredIndex)];
             var values = new object?[entityType.FieldsByOrdinal.Length];
 
+            // An entity has an entry for each of its members in an index over them, and is read once.
+            var entities = new Dictionary<RootHandle, object?>();
+
             foreach (var (level, entries, runLength) in index.Tree.Nodes())
             {
                 var items = new List<(object?[] Key, object? Entity)>(entries.Count);
@@ -257,10 +260,14 @@ internal sealed partial class EngineDatabase
 
                     if (level == 0)
                     {
-                        var root = parts.Roots.Entry(IndexLayout.IdentityOf(entry)).Root;
+                        var identity = IndexLayout.IdentityOf(entry);
 
-                        RootValues.Read(new RootReader(parts.Arena, table.Layout, root), entityType, values);
-                        entity = FieldValues.KeyOfValues(entityType, values);
+                        if (!entities.TryGetValue(identity, out entity))
+                        {
+                            RootValues.Read(new RootReader(parts.Arena, table.Layout, parts.Roots.Entry(identity).Root), entityType, values);
+                            entity = FieldValues.KeyOfValues(entityType, values);
+                            entities.Add(identity, entity);
+                        }
                     }
 
                     items.Add((key, entity));
