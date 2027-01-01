@@ -20,12 +20,10 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // of every node it publishes and replaces, its used bytes and the run length of a leaf (Added, Removed); a
 // leaf that a run continues may split at the insert point once its run length reaches RunThreshold, at
 // least the leaf credit, as the proof of the bound needs. Once a preparation has touched the index it also
-// keeps the standing reserve, but not after a reservation made with the reserve for one delete open: the next
-// publication of the pool, or the next withdrawal of any of its changes, gives back every node above the bound
-// of the changes still waiting, and from then on the pool keeps the standing reserve again. Only a single
-// delete is prepared while the reserve is open, so that is the publication or the withdrawal of the delete,
-// and the nodes it took from the blocks the arena holds for it and did not use go back to them
-// (Storage.Arena.HoldNodeBlocks), so that no other write takes them. A publication takes its nodes from
+// keeps the standing reserve, but not from a single delete reserved with the reserve for one delete open: each
+// of its publications, one for each entry it removes, and its withdrawal give back every node above the bound
+// of the changes still waiting, so that what it took from the blocks the arena holds for it and did not use
+// goes back to them and no other write takes it (Storage.Arena.HoldNodeBlocks). A publication takes its nodes from
 // the pool and allocates nothing; a reservation that is refused, or meets an OutOfMemoryException, leaves the
 // pool as it was. A Debug build asserts after every change that the pool holds the lesser bound and no more
 // than the larger of it and the reserve (AssertReserved).
@@ -92,9 +90,10 @@ internal sealed class NodePool
 
     private long _reserve;
 
-    // Whether a reservation was made while the reserve for one delete was open on this thread, and the pool
-    // has published or withdrawn no change since (see the class).
-    private bool _reservedForOneDelete;
+    // The removes still waiting of a single delete reserved with the reserve for one delete open (see the class). They are
+    // the next the pool publishes: the delete is prepared while nothing else waits, and writes are published in the order
+    // of their preparation.
+    private int _removesOfOneDelete;
 
     // For the tests of the engine (exception X3, docs/work/exceptions.md): whether the next growth of the
     // arrays of the levels fails in place of its last allocation (ArmLevelsFault).
@@ -197,7 +196,11 @@ internal sealed class NodePool
                         MoveBase();
                     }
 
-                    _reservedForOneDelete |= _arena.Budget.IsReserveOpen;
+                    if (_arena.Budget.IsReserveOpen)
+                    {
+                        Debug.Assert(_inserts == 0 && _removes == removes, $"The delete that takes the reserve is not alone in the index {_layout.Index.Name}.");
+                        _removesOfOneDelete = removes;
+                    }
 
                     AssertReserved();
 
@@ -245,7 +248,10 @@ internal sealed class NodePool
         _removes -= removes;
         _ledger.ChargedInserts -= inserts;
         _ledger.ChargedRemoves -= removes;
-        _reservedForOneDelete = false;
+
+        // The delete may go, or a write prepared after it. Its removes are never counted short so; counted long, they cost
+        // the next publications the standing reserve, which a later preparation tops up.
+        _removesOfOneDelete = Math.Min(_removesOfOneDelete, _removes);
         Trim(keepsReserve: false);
     }
 
@@ -309,8 +315,8 @@ internal sealed class NodePool
 
     // The end of a publication, which retired the nodes counted and left the tree of the height and the room
     // of its root given: the places they took are used, and what is above the larger of the bound of the
-    // changes still waiting and the standing reserve goes back; after the publication of a single delete
-    // reserved with the reserve for one delete open, what is above that bound alone (see the class).
+    // changes still waiting and the standing reserve goes back; for a remove of a single delete reserved with
+    // the reserve for one delete open, what is above that bound alone (see the class).
     public void AfterPublication(int retired, int height, int room)
     {
         _places -= retired;
@@ -318,8 +324,12 @@ internal sealed class NodePool
         _height = height;
         _room = room;
         _reserve = StandingReserve(height, room);
-        Trim(keepsReserve: !_reservedForOneDelete);
-        _reservedForOneDelete = false;
+        Trim(keepsReserve: _removesOfOneDelete == 0);
+
+        if (_removesOfOneDelete != 0)
+        {
+            _removesOfOneDelete--;
+        }
     }
 
     // Before the build of the tree (OrderedTree.Build): room for the progress of the levels given.

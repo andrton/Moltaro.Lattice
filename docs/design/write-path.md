@@ -648,14 +648,14 @@ notification that captures the hold and runs after the caller unlocks.
 The reserve for one delete is whole again once the delete that took it has completed, which
 releases its estimate, and what it retired is freed after the reads, which gives the arena
 back its blocks. The nodes the pools of the delete took and did not use go back to the held
-blocks, never into a standing reserve: after a reservation made with the reserve open, the
-next publication of a pool, or the next withdrawal of any of its changes, gives back every
-node above the bound of the changes still waiting (`Indexes.NodePool`), and only the delete
-is prepared while the reserve is open, so that is its own publication or withdrawal. A ring
-of the queue of what is retired that grew on the bytes lent goes back to its length once a
-drain empties the queue. A later delete that needs the reserve waits for the delete and the
-reads in its own resolution: step 1 for the delete, step 3 for the reads, before the drain
-of its last try. While a delete has the reserve, the charge of the budget and its peak may
+blocks, never into a standing reserve: each publication of the delete, one for each entry it
+removes from an index, and its withdrawal give back every node above the bound of the changes
+still waiting (`Indexes.NodePool`). The delete is prepared while nothing else waits, and writes
+are published in the order of their preparation, so those are the next publications of a
+pool. A ring of the queue of what is retired that grew on the bytes lent goes back to its
+length once a drain empties the queue. A later delete that needs the reserve waits for the
+delete and the reads in its own resolution: step 1 for the delete, step 3 for the reads,
+before the drain of its last try. While a delete has the reserve, the charge of the budget and its peak may
 read above the limit by the bytes of the reserve at most; what the structures hold stays
 within the limit.
 

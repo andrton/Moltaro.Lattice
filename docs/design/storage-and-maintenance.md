@@ -540,10 +540,10 @@ resolution of a single delete takes ([the refusal](write-path.md#the-refusal)):
   reserve is open on its thread and the class has no free slot, before any region or
   segment, and it is then prepared for that delete. The nodes the pools of the delete took
   and did not use go back to them, never into a standing reserve, so no other write takes
-  them: after a reservation made with the reserve open, the next publication of a pool, or
-  the next withdrawal of any of its changes, gives back every node above the bound of the
-  changes still waiting (`Indexes.NodePool`). Only the delete is prepared while the reserve
-  is open, so that is its own publication or withdrawal.
+  them: each publication of the delete, one for each entry it removes from an index, and its
+  withdrawal give back every node above the bound of the changes still waiting
+  (`Indexes.NodePool`). The delete is prepared while nothing else waits, and writes are
+  published in the order of their preparation, so those are the next publications of a pool.
 
   A held block holds no data, but it is a prepared block and counts among the index nodes
   of its segment, so compaction never moves it and never evacuates its segment, as it
