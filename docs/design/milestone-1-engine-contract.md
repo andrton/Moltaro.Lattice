@@ -2748,7 +2748,8 @@ One that does not is waited for a little longer and then given up. The first com
 the driver, is given up at once.
 
 `OpenTimeout` bounds what an open waits for from the store. Work of the engine itself under the lock of the
-writes, the building of the indexes above all, is finished first.
+writes, the building of the indexes above all, is finished first. The times below count on a free thread of the
+process: while its thread pool has none, an open or a close can end as much later.
 
 | With a provider that does not return at its token | Ends within | By default |
 | --- | --- | --- |

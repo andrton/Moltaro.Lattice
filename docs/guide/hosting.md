@@ -210,9 +210,9 @@ On a network gone silent, these times follow:
 | A master that was replaced stops answering | within about 40 seconds of the last answer of PostgreSQL | `LeadershipCheckInterval` and the two above |
 | The same, if [a standby was away](#when-the-standby-is-away) when the network went silent | within about 45 seconds | the same and one more attempt |
 
-A large write can take longer, while PostgreSQL keeps taking it, and puts off the other two with it. A
-longer `PersistenceRecoveryTimeout` rides out longer outages. Callers then wait longer before they learn
-of one, and a master that was replaced can answer with old data for longer.
+A large write can take longer, while PostgreSQL or the network still takes some of it, and puts off the
+other two with it. A longer `PersistenceRecoveryTimeout` rides out longer outages. Callers then wait longer
+before they learn of one, and a master that was replaced can answer with old data for longer.
 
 If the network comes back only briefly, the master may not notice it. By default that is a return of less than
 about six seconds: `PersistenceAttemptTimeout` and a pause of a second. Two outages with less than that between
