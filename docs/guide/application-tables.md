@@ -33,8 +33,8 @@ The code on this page is a sketch. `ILatticeSource`, `MarkAsync` and `WaitForMar
 do. `database` is the open Lattice database, `balances` is its set of stock balances, and `changes` is the planned
 object that writes marks.
 
-**A schema for Lattice.** It says which fields an entity has, which is one object in memory, and by which indexes
-you search. It is [written in code](schema.md) and is not a schema of PostgreSQL.
+**A schema for Lattice.** An entity is one object in memory. The schema says which fields it has and by which indexes
+you search. It is a [JSON description](schema.md), not a schema of PostgreSQL.
 
 **A reader for each kind of row.** It says how to get the data out of your tables. Only the master calls it.
 
@@ -140,9 +140,12 @@ connection to the master broke, and goes on without noticing:
 So the memory does not have to be perfect, **as long as the version covers everything you calculated from**. An old
 number in memory then costs a second calculation and never puts a wrong number into your table. If the calculation
 also reads rows that it does not change, keep one version for everything the lock covers, here for the product: every
-change to any of its rows raises it, and every posting checks it.
+change to any of its rows raises it, and every posting checks it. Read that version first and the rows after it. The
+other way round, a change that arrives between the two reads gives you an old row with the new version, and the
+check passes.
 
-**The second try calculates in PostgreSQL,** the first of the two ways, and marks the rows. If the memory is wrong because
+**The second try calculates in PostgreSQL,** the first of the two ways. It raises the version like every change, and marks
+every row it read. If the memory is wrong because
 somebody forgot a mark, trying again from memory would fail every time.
 
 **Before you refuse, look at the table.** A refusal writes nothing, so no version stops it. Suppose somebody received
@@ -209,10 +212,11 @@ Use something else when:
 | Your process dies before the commit | Nothing was saved. Do it again |
 | It dies after the commit | It was saved, the mark with it. The master applies it |
 | `CommitAsync` fails, for example because the connection broke | It was saved or it was not. Look for the document in your table before you repeat it |
+| `WaitForMarkAsync` says that the mark is not known | PostgreSQL failed over to another server meanwhile. Look for the document in your table |
 | `WaitForMarkAsync` runs out of time | It was saved, and only the memory is late. **Do not repeat the operation.** Whoever gets the lock next may still see the old balance; the version check protects the table |
 | PostgreSQL is out of reach | You cannot save. Reads go on at first. After a limited time the master stops, because it can no longer know what changed. Open it again when PostgreSQL is back |
 | The master is down | The other nodes go on answering reads with what they have, which may be old. Writing in PostgreSQL works, and the marks wait for the master. No lock of Lattice is given, so nothing that calculates from memory starts |
-| The master starts again | It reads your tables first and serves the nodes after that. Each of them then loads the copy again, and for that time [its reads wait or fail](replication.md#when-a-child-loads-again). In the prototype that took about one second for 100,000 small rows |
+| The master starts again | It reads your tables first and serves the nodes after that. Each of them then loads the copy again, and for that time [its reads wait or fail](replication.md#when-a-child-loads-again). The linked page has measured times |
 | A committed row does not fit the schema you declared for Lattice | The master stops and names the row. It does not go on with a copy it knows to be wrong. Correct the row in your table, then open the master again |
 
 ## Why it is built this way

@@ -51,12 +51,13 @@ A rented ARM64 machine with 16 cores and PostgreSQL 18 in a container on the sam
 | 30 s with faults, without the version check | 17,604 | 15 of 16 balances wrong, as expected |
 
 The measurement with 50,000 products in two places. On two cores PostgreSQL, the master and both nodes share them. Every caller starts
-again at once, so these are limits and not the load of 15 people.
+again at once, so these are limits and not the load of 15 people. Times are the median and then the p99 of a whole movement, from
+asking for the lock until the saving node shows it. With two runs, the first pair belongs to the first run.
 
 | | 16 cores | 2 cores, two runs |
 | --- | --- | --- |
 | The master loads 100,000 rows | 2.5 s | 2.8 s, 2.7 s |
-| One caller: a movement, median and p99 | 3.6 ms, 4.4 ms | 3.5 and 4.9 ms, 3.7 and 7.3 ms |
+| One caller | 264 a second; 3.6 ms, 4.4 ms | 263 and 240 a second; 3.5 and 4.9 ms, 3.7 and 7.3 ms |
 | 15 callers, any product | 632 a second; 23 ms, 28 ms | 677 and 638 a second; 22 and 30 ms, 23 and 31 ms |
 | 15 callers, one and the same product | 268 a second; 56 ms, 61 ms | 273 and 260 a second; 54 and 66 ms, 56 and 69 ms |
 | 15 callers while two threads read memory without a pause | 654 a second; 2.0 million reads a second | 484 and 488 a second; 1.0 million reads a second |

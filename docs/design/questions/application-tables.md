@@ -61,7 +61,8 @@ second master is refused.
 
 When the connection ends, the master takes the lock on a new one and **reads all tables again**, as if every entity type
 were marked. Its children stay connected and receive the differences. If another master has the lock, or PostgreSQL stays out of reach
-for the recovery time, it stops, as a durable master does.
+for the recovery time, it stops, as a durable master does. Its own old connection, whose end PostgreSQL may not have noticed
+yet, is not another master: it is ended, as a durable master does today.
 
 One rule so covers every gap. Another master may have come, deleted marks and gone. PostgreSQL may have failed over to a
 standby that had not received the last commits. In both cases the marks do not tell what was missed, and the tables do.
@@ -71,8 +72,9 @@ children while it is still empty; here that would show an empty warehouse.
 
 ## How a wait is answered
 
-`MarkAsync` returns the number of the mark and the ID of its transaction. A child asks its master, and the master asks
-PostgreSQL, on its one connection, first for the state of the transaction (`pg_xact_status`) and then for the mark:
+`MarkAsync` returns the number of the mark, the ID of its transaction and the timeline of PostgreSQL, which changes with every
+failover. A child asks its master, and the master asks PostgreSQL, on its one connection, first for the state of the transaction
+(`pg_xact_status`) and then, in a statement of its own, for the mark:
 
 | The transaction | The mark | The answer |
 | --- | --- | --- |
@@ -81,10 +83,13 @@ PostgreSQL, on its one connection, first for the state of the transaction (`pg_x
 | Rolled back | | An error: nothing was saved |
 | Still running | | An error: wait after the commit, not before it |
 | So old that PostgreSQL has forgotten it | Is gone | As for a committed one |
+| Of another timeline | Is gone | An error: not known, look in your table. The failover may have lost the transaction, and another one may have its ID now |
 
 The node then waits for that position, as a child does today. The order of the two questions matters: asked the other
-way round, a commit between them looks like a mark that was applied. What the function returns is taken from the
-documentation of PostgreSQL 18 and not yet tried.
+way round, or from one snapshot, a commit between them looks like a mark that was applied. After a new connection no wait is
+answered until the tables read over it are published: another master may have removed the mark of a change that this one
+does not have yet. What the function returns is taken from the documentation of PostgreSQL 18 and not yet tried; how the
+timeline is read is left to S45.
 
 ## What is guaranteed
 
@@ -94,7 +99,8 @@ documentation of PostgreSQL 18 and not yet tried.
 3. What the master publishes is always a state the tables had. Across several reads there is no snapshot, as today.
 4. The copy can be behind, on any node. What must not rest on old data is calculated in PostgreSQL, or under an
    [advisory lock](../../guide/advisory-locks.md) with a version check in the `UPDATE`. The version covers every row the
-   calculation read, also those it does not change: an old row that is only read fails no check. A posting that is refused by
+   calculation read, also those it does not change: an old row that is only read fails no check. It is
+   read before those rows, because several reads are no snapshot. A posting that is refused by
    the version calculates again in PostgreSQL and marks the rows, so that a forgotten mark cannot refuse it for ever.
 
 It is **not** guaranteed that a change made without a mark is seen before the master reads its table again.
