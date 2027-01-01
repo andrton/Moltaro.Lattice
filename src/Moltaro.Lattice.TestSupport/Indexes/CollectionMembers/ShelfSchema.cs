@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Indexes.EveryType;
+using Xunit;
 
 namespace Moltaro.Lattice.TestSupport.Indexes.CollectionMembers;
 
@@ -14,6 +15,10 @@ internal static class ShelfSchema
     // The values a member can have: those of every field of EveryEntity itself that can be without one.
     public static IReadOnlyList<EveryField> MemberTypes { get; } =
         [.. EveryField.All.Where(field => field.Nullable && !field.Name.StartsWith("Home.", StringComparison.Ordinal))];
+
+    // Every member type with an encoding, and those that hold a text with both: for a test over every type that a run
+    // without seeds of its own makes once.
+    public static TheoryData<string, string> MemberTypesInEncodings { get; } = InEncodings();
 
     public static IReadOnlyList<ShelfIndex> IndexesOf(EveryField member)
     {
@@ -81,6 +86,28 @@ internal static class ShelfSchema
               ]
             }
             """);
+    }
+
+    private static TheoryData<string, string> InEncodings()
+    {
+        var data = new TheoryData<string, string>();
+
+        foreach (var (place, member) in MemberTypes.Index())
+        {
+            var holdsText = member.Name is "Exact" or "Folded" or "Region" or "Depot";
+
+            if (holdsText || place % 2 == 0)
+            {
+                data.Add(member.Name, "Utf8");
+            }
+
+            if (holdsText || place % 2 != 0)
+            {
+                data.Add(member.Name, "Utf16");
+            }
+        }
+
+        return data;
     }
 
     private static ShelfIndex Of(string name, IReadOnlyList<EveryField> fields, Func<ShelfRow, IEnumerable<object?[]>> keysOf) =>

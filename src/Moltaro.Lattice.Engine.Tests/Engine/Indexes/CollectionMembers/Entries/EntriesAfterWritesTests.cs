@@ -7,7 +7,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.CollectionMembers.Entries;
 
 // After any writes, one by one, as partial updates and in batches, an index over members holds exactly one entry for each
 // different key of each entity, a fresh build of the same entities holds the same, and every block of the arena has its owner
-// (docs/design/ordered-index.md). Over every type a member can have and every form of a collection.
+// (docs/design/ordered-index.md). Over every type a member can have, in a List, a Set and a Map and inside owned values;
+// collections of several chunks are in MembersInSeveralChunksTests.
 // LATTICE_MEMBER_SEEDS gives the seeds of each type in a long run and LATTICE_MEMBER_FIRST_SEED the first of them.
 public sealed class EntriesAfterWritesTests
 {
@@ -21,16 +22,13 @@ public sealed class EntriesAfterWritesTests
 
     private static readonly int FirstSeed = LongRun.Number("LATTICE_MEMBER_FIRST_SEED", 1);
 
-    public static TheoryData<string> MemberTypes => [.. ShelfSchema.MemberTypes.Select(member => member.Name)];
-
     [Theory(Skip = SkipReason.MemberIndexes)]
-    [MemberData(nameof(MemberTypes))]
-    public async Task Index_holds_one_entry_for_each_different_key_of_each_entity_after_any_writes_and_a_fresh_build_holds_the_same(string type)
+    [MemberData(nameof(ShelfSchema.MemberTypesInEncodings), MemberType = typeof(ShelfSchema))]
+    public async Task Index_holds_one_entry_for_each_different_key_of_each_entity_after_any_writes_and_a_fresh_build_holds_the_same(string type, string encoding)
     {
         foreach (var seed in Enumerable.Range(FirstSeed, Seeds))
         {
-            // Every other type is in the other encoding.
-            var data = new ShelfData(ShelfAccess.Of(type), (2 * seed) + (type.Length % 2), Shelves);
+            var data = new ShelfData(ShelfAccess.Of(type), seed, Shelves, encoding);
             var provider = new ControlledProvider();
 
             await using (var master = await provider.OpenJournalOnlyAsync(data.Schema))

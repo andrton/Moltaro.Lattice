@@ -21,13 +21,14 @@ internal sealed class ShelfData
 
     private long _nextId = 1;
 
-    public ShelfData(ShelfAccess access, int seed, int shelves)
+    // Without an encoding the seed gives one: UTF-8 when it is even, UTF-16 when it is odd.
+    public ShelfData(ShelfAccess access, int seed, int shelves, string? encoding = null)
     {
         _random = new Random(seed);
         _searches = new EverySearchMaker(_random, field => field.Pool);
         Access = access;
         Seed = seed;
-        Encoding = seed % 2 == 0 ? "Utf8" : "Utf16";
+        Encoding = encoding ?? (seed % 2 == 0 ? "Utf8" : "Utf16");
         Schema = access.Compile(Encoding);
 
         for (var shelf = 0; shelf < shelves; shelf++)

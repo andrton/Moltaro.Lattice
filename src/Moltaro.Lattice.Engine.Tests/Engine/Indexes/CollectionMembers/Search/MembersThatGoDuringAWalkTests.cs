@@ -60,18 +60,20 @@ public sealed class MembersThatGoDuringAWalkTests
         await using var database = await EngineMaster.OpenAsync(ShelfAccess.Of("Int64").Compile("Utf8"));
         var shelves = database.Set<Shelf<long, long?>>();
         var written = false;
+        var taken = false;
 
         await shelves.InsertAsync(Of(Changed, before));
         await shelves.InsertAsync(Of(Beside, [7]));
         database.ArmReadSwitch(_ =>
         {
-            OwnThread.Run(() => shelves.ReplaceAsync(Of(Changed, after))).Wait(TestWait.Bound);
-            written = true;
+            taken = true;
+            written = OwnThread.Run(() => shelves.ReplaceAsync(Of(Changed, after))).Wait(TestWait.Bound);
         });
 
         var found = search(shelves);
 
-        Assert.True(written, "The search took no root.");
+        Assert.True(taken, "The search took no root.");
+        Assert.True(written, $"The replace did not end within {TestWait.Bound} beside the search.");
 
         return found.Select(shelf => shelf.Id);
     }

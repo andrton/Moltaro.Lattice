@@ -27,7 +27,8 @@ public sealed class DeleteOfManyMembersTests
         ReservedSegments = 0,
     };
 
-    public static TheoryData<bool, string> Cases => new MatrixTheoryData<bool, string>([true, false], ["as written", "after a recovery", "after the tree has grown"]);
+    public static TheoryData<bool, string> Cases => new MatrixTheoryData<bool, string>(
+        [true, false], ["as written", "after an update that made it large", "after a recovery", "after the tree has grown"]);
 
     [Theory(Skip = SkipReason.MemberIndexes)]
     [MemberData(nameof(Cases))]
@@ -38,9 +39,9 @@ public sealed class DeleteOfManyMembersTests
         var database = opened;
 
         // Two of them, so that the second delete shows the reserve whole again.
-        await InsertAsync(1, CodesOf(1));
+        await InsertLargeAsync(1);
         var height = IndexContents.Of(opened, "Coded", "ByCode").Height;
-        await InsertAsync(2, CodesOf(2));
+        await InsertLargeAsync(2);
 
         if (moment == "after a recovery")
         {
@@ -62,26 +63,88 @@ public sealed class DeleteOfManyMembersTests
 
         for (var id = 1L; id <= 2; id++)
         {
-            database.DrainRetired();
-            await FullArena.FillUntilRefusedAsync(database, id * 100_000, FullArena.TagLength, fewerThan: 8_000);
-            Assert.Equal(0, database.Counters.Arena.FreeRegions);
-            using var holder = HeldInventory.LeaveAbout(database, HeldInventory.UnitEstimate(1) - 8, out _);
-
-            var deleted = await database.Set("Coded").DeleteAsync(id).AsTask().WaitAsync(Bound);
-
-            Assert.True(deleted.Changed);
-            Assert.Null(database.Set("Coded").Get(id));
-            Assert.DoesNotContain(id, CodedSchema.FoundByCode(database, IndexKey.In<long>([.. CodesOf(id).Distinct()])));
+            await ExpectDeletedWhenFullAsync(database, id, CodesOf(id, allDifferent));
         }
 
         OwnershipAudit.Expect(database);
 
-        Task InsertAsync(long id, IEnumerable<long> codes) =>
-            database.Set("Coded").InsertAsync(CodedSchema.RecordOf(database, id, codes)).AsTask().WaitAsync(Bound);
+        async Task InsertLargeAsync(long id)
+        {
+            if (moment != "after an update that made it large")
+            {
+                await InsertAsync(id, CodesOf(id, allDifferent));
+                return;
+            }
 
-        // All different ones lie far apart, so that other entries come between them.
-        IEnumerable<long> CodesOf(long id) => Enumerable.Range(1, Members).Select(member => allDifferent ? (member * 2_000L) + id : id);
+            await InsertAsync(id, [id]);
+            var update = database.Set("Coded").CreateUpdate(id);
+            update.Assign("Codes", CodesOf(id, allDifferent));
+            await update.CommitAsync().AsTask().WaitAsync(Bound);
+        }
+
+        Task InsertAsync(long id, IEnumerable<long> codes) =>
+            database.Set("Coded").InsertAsync(CodedSchema.RecordOf(database, id, codes, words: ["word"])).AsTask().WaitAsync(Bound);
     }
+
+    // There is room for what the write stores, as its codes in the List that no index covers show, and none for the larger
+    // reserve. Codes equal to those of the entity change no entry, and the reserve counts them all the same.
+    [Theory(Skip = SkipReason.MemberIndexes)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Write_refused_because_its_larger_reserve_does_not_fit_leaves_the_one_the_next_delete_needs(bool allDifferent)
+    {
+        const int Few = 100;
+        const int Room = 8 * Region;
+        await using var database = await OpenAsync(new ControlledProvider(), first: true);
+        var coded = database.Set("Coded");
+        List<long> few = [.. CodesOf(1, allDifferent).Take(Few)];
+        List<long> many = [.. few, .. CodesOf(allDifferent ? 2 : 1, allDifferent)];
+
+        foreach (var id in new[] { 1L, 2L })
+        {
+            await coded.InsertAsync(CodedSchema.RecordOf(database, id, few, words: ["word"]));
+        }
+
+        var (headroom, blocks) = (database.InspectHeld().Headroom, database.HeldNodeBlocks());
+
+        using (HeldInventory.LeaveAbout(database, Room, out _))
+        {
+            await coded.ReplaceAsync(CodedSchema.RecordOf(database, 2, few, words: ["word"], others: many)).AsTask().WaitAsync(Bound);
+            await coded.ReplaceAsync(CodedSchema.RecordOf(database, 2, few, words: ["word"])).AsTask().WaitAsync(Bound);
+            database.DrainRetired();
+
+            await FullArena.ExpectRefusedAsync(coded.ReplaceAsync(CodedSchema.RecordOf(database, 2, many, words: ["word"])).AsTask());
+            await FullArena.ExpectRefusedAsync(coded.InsertAsync(CodedSchema.RecordOf(database, 3, many, words: ["word"])).AsTask());
+        }
+
+        Assert.Equal(headroom, database.InspectHeld().Headroom);
+        Assert.Equal(blocks, database.HeldNodeBlocks());
+
+        foreach (var id in new[] { 1L, 2L })
+        {
+            await ExpectDeletedWhenFullAsync(database, id, few);
+        }
+
+        OwnershipAudit.Expect(database);
+    }
+
+    private static async Task ExpectDeletedWhenFullAsync(EngineDatabase database, long id, IEnumerable<long> codes)
+    {
+        database.DrainRetired();
+        await FullArena.FillUntilRefusedAsync(database, id * 100_000, FullArena.TagLength, fewerThan: 8_000);
+        Assert.Equal(0, database.Counters.Arena.FreeRegions);
+        using var holder = HeldInventory.LeaveAbout(database, HeldInventory.UnitEstimate(1) - 8, out _);
+
+        var deleted = await database.Set("Coded").DeleteAsync(id).AsTask().WaitAsync(Bound);
+
+        Assert.True(deleted.Changed);
+        Assert.Null(database.Set("Coded").Get(id));
+        Assert.DoesNotContain(id, CodedSchema.FoundByCode(database, IndexKey.In<long>([.. codes.Distinct()])));
+    }
+
+    // All different ones lie far apart, so that other entries come between them.
+    private static IEnumerable<long> CodesOf(long id, bool allDifferent) =>
+        Enumerable.Range(1, Members).Select(member => allDifferent ? (member * 2_000L) + id : id);
 
     private static async Task<EngineDatabase> OpenAsync(ControlledProvider provider, bool first)
     {

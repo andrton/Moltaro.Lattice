@@ -3,9 +3,10 @@ using Moltaro.Lattice.TestSupport.Lanes;
 
 namespace Moltaro.Lattice.Tests.Indexes.CollectionMembers.Search;
 
-// Random searches of indexes over members, over every type a member can have and every form of a collection, give what the
-// model of an index gives over the same entities (IndexModel), by name and through a class, in both directions and page by
-// page, first as the inserts left the indexes and then after changes.
+// Random searches of indexes over members, over every type a member can have, in a List, a Set and a Map and inside owned
+// values, give what the model of an index gives over the same entities (IndexModel), by name and through a class, in both
+// directions and page by page, first as the inserts left the indexes and then after changes. A collection has up to 40
+// members here; the forms of larger ones are in ManyMembersTests.
 // LATTICE_MEMBER_SEEDS gives the seeds of each type in a long run and LATTICE_MEMBER_FIRST_SEED the first of them; a failure
 // names its seed.
 public sealed class MembersAgainstTheModelTests(ITestOutputHelper output)
@@ -18,19 +19,16 @@ public sealed class MembersAgainstTheModelTests(ITestOutputHelper output)
 
     private static readonly int FirstSeed = LongRun.Number("LATTICE_MEMBER_FIRST_SEED", 1);
 
-    public static TheoryData<string> MemberTypes => [.. ShelfSchema.MemberTypes.Select(member => member.Name)];
-
     [Theory(Skip = SkipReason.MemberIndexes)]
-    [MemberData(nameof(MemberTypes))]
-    public async Task Searches_by_a_value_a_set_and_a_range_with_up_to_three_conditions_find_what_the_model_does(string type)
+    [MemberData(nameof(ShelfSchema.MemberTypesInEncodings), MemberType = typeof(ShelfSchema))]
+    public async Task Searches_by_a_value_a_set_and_a_range_with_up_to_three_conditions_find_what_the_model_does(string type, string encoding)
     {
         var kept = 0;
         var told = 0;
 
         foreach (var seed in Enumerable.Range(FirstSeed, Seeds))
         {
-            // Every other type is in the other encoding.
-            var data = new ShelfData(ShelfAccess.Of(type), (2 * seed) + (type.Length % 2), Shelves);
+            var data = new ShelfData(ShelfAccess.Of(type), seed, Shelves, encoding);
             await using var database = await TestDatabases.OpenMasterAsync(data.Schema);
 
             await ShelfWrites.InsertAsync(database, data);

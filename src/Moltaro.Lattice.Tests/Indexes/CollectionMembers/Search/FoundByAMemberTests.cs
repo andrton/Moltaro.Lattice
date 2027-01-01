@@ -154,7 +154,7 @@ public sealed class FoundByAMemberTests
         Assert.Equal(ids, database.Set<Product>().Index(index).Find(key, new LatticeFindOptions { Reverse = true }).Items.Select(product => product.Id).Order());
     }
 
-    // A steel screw, a steel bolt and a screw of zinc, each written once by name and once through its class.
+    // A steel screw and a steel bolt, written through their class, and a screw of zinc, written by name.
     private static async Task<ILatticeDatabase> OpenAsync()
     {
         var database = await TestDatabases.OpenMasterAsync(CatalogSchema.Schema);

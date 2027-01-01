@@ -8,14 +8,14 @@ internal sealed record ShelfIndex(EveryIndex Index, Func<ShelfRow, IEnumerable<o
 {
     public string Name => Index.Name;
 
-    // The entries of the shelf: each different key once.
+    // The entries of the shelf: each different key once, in the order of the index.
     public IEnumerable<ModelEntry> EntriesOf(ShelfRow shelf)
     {
         var entries = new List<ModelEntry>();
 
-        foreach (var key in KeysOf(shelf))
+        foreach (var key in KeysOf(shelf).Order(Comparer<object?[]>.Create((left, right) => Index.Model.CompareKeys(left, right))))
         {
-            if (entries.TrueForAll(entry => Index.Model.CompareKeys(entry.Key, key) != 0))
+            if (entries.Count == 0 || Index.Model.CompareKeys(entries[^1].Key, key) != 0)
             {
                 entries.Add(new ModelEntry(shelf.Id, key));
             }

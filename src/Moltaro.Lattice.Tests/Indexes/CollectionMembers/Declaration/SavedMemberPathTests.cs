@@ -36,7 +36,7 @@ public sealed class SavedMemberPathTests
 
     // The forms of the two schemas differ in the byte of the word alone.
     [Fact]
-    public void Saved_word_that_names_nothing_is_refused_as_damaged()
+    public void Saved_word_that_names_nothing_or_does_not_fit_its_collection_is_refused_as_an_invalid_schema()
     {
         var ofKeys = Save(MemberIndex.Compile("[ [7, 'Key'] ]"));
         var ofValues = Save(MemberIndex.Compile("[ [7, 'Value'] ]"));
