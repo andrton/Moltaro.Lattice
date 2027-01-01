@@ -28,7 +28,7 @@ public sealed class ManyMembersTests
             Assert.Equal([Large], byMember.Find(IndexKey.Equal(member)).Select(shelf => shelf.Id));
         }
 
-        Assert.Empty(byMember.Find(IndexKey.Equal(First + count)));
+        Assert.Equal([After], byMember.Find(IndexKey.Equal(First + count)).Select(shelf => shelf.Id));
         Assert.Equal([Large], byMember.Find(members).Select(shelf => shelf.Id));
         Assert.Equal([Large], byMember.Find(IndexKey.In<long>([First + count - 1, First, First + (count / 2)])).Select(shelf => shelf.Id));
         Assert.Equal([Before, Large, After], byMember.Find(IndexKey.All).Select(shelf => shelf.Id));

@@ -17,7 +17,8 @@ public sealed class MembersThatGoDuringAWalkTests
         { "all", [5, 9], [9], [Beside, Changed], [Changed, Beside] },
         { "all", [5, 9], [5], [Changed, Beside], [Beside, Changed] },
         { "0 to 10", [5, 9, 20], [20], [Beside], [Beside] },
-        { "0 to 10", [5], [5, 9], [Changed, Beside], [Beside, Changed] },
+        // In reverse too: before its first match the walk has no place to go on from, so it begins again and meets the new member 9.
+        { "0 to 10", [5], [5, 9], [Changed, Beside], [Changed, Beside] },
         { "5 and 9", [5, 9], [9], [Changed], [Changed] },
         { "5", [5, 9], [9], [], [] },
     };

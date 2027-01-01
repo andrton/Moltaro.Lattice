@@ -31,7 +31,6 @@ public sealed class FoundAfterAWriteTests
     {
         await using var database = await OpenAsync(Screw(1, "a", "b"), Screw(2, "c"));
         var products = database.Set<Product>();
-        var characteristic = database.Schema.OwnedTypes.Single();
 
         await UpdateAsync(products, 1, update =>
         {
@@ -39,7 +38,7 @@ public sealed class FoundAfterAWriteTests
             update.SetRemove("Barcodes", "a");
             update.MapSet("Prices", "EUR", 12m);
             update.MapSet("Prices", "USD", 14m);
-            update.ListAppend("Characteristics", new LatticeOwnedValue(characteristic) { ["Feature"] = Length, ["Number"] = 30m });
+            update.ListAppend("Characteristics", new Characteristic { Feature = Length, Number = 30 });
         });
 
         ExpectFound(products, "ByBarcode", IndexKey.Equal("a"), []);
