@@ -86,7 +86,7 @@ public sealed class RepliesBeforeTheEndTests
         {
             Advance(nodes.Delivery, ReplicationNodes.BeyondTheBound - Tick);
             nodes.ExpectNotToldOfTheEnd();
-            Assert.Equal(1, ConnectionProbe.Count(nodes.Master));
+            ConnectionProbe.ExpectOneStands(nodes.Master);
             Advance(nodes.Delivery, Tick);
         }
 

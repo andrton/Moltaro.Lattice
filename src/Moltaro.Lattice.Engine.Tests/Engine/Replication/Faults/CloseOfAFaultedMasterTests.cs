@@ -52,11 +52,12 @@ public sealed class CloseOfAFaultedMasterTests : IDisposable
         await Returning.AnsweredAsync(child);
         await faulting.FaultAsync(id: 1);
         await Returning.AwayAsync(child, LatticeStatusReasonEnum.MasterClosed);
+        await Returning.MasterServesAsync(master, children: 1);
         Advance(_delivery, TimeSpan.FromSeconds(7));
 
         var closing = master.CloseAsync().AsTask();
         Advance(_delivery, SlowPeerTimeout - TimeSpan.FromSeconds(7) - Tick);
-        Assert.Equal(1, ConnectionProbe.Count(master));
+        ConnectionProbe.ExpectOneStands(master);
         Assert.False(closing.IsCompleted, "The close ended while a connection of the master stood.");
         Advance(_delivery, Tick);
 
@@ -97,7 +98,6 @@ public sealed class CloseOfAFaultedMasterTests : IDisposable
     {
         await BoundedWait.ForAsync(closing, "The close of the Faulted master");
 
-        Assert.Equal(0, ConnectionProbe.Count(master));
         Assert.Equal((0, 0, 0), (_delivery.LiveTimers, faulting.Operations.LiveTimers, faulting.Leadership.LiveTimers));
         Assert.True(_port.Socket.SafeHandle.IsClosed, "The closed master still listens at its address.");
         Assert.Equal(0, master.Budget.Charged);

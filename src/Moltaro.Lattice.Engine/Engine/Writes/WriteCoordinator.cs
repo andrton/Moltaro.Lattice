@@ -128,7 +128,7 @@ internal sealed partial class WriteCoordinator
     private readonly Action<Task> _uncertainJoin;
 
     // A test hook (EngineTestInputs).
-    private readonly Action<LatticeOperationId>? _beforeForwardedReply;
+    private readonly Action? _beforeForwardedReply;
 
     private readonly CloseBarrier _barrier;
 
@@ -192,7 +192,7 @@ internal sealed partial class WriteCoordinator
         LatticeFingerprint schemaFingerprint,
         LatticeDatabaseOptions options,
         TimeProvider operationTime,
-        Action<LatticeOperationId>? beforeForwardedReply,
+        Action? beforeForwardedReply,
         Action<Task> uncertainJoin,
         Action faultDatabase)
     {
@@ -1473,7 +1473,7 @@ internal sealed partial class WriteCoordinator
         {
             if (write.Failure is { } refusal)
             {
-                _beforeForwardedReply?.Invoke(forwarded.Operation.Id);
+                _beforeForwardedReply?.Invoke();
                 forwarded.Refuse(refusal);
             }
         }

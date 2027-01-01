@@ -211,7 +211,7 @@ internal sealed partial class WriteCoordinator
         if (forwarded is not null)
         {
             forwarded.ReleaseInput();
-            _beforeForwardedReply?.Invoke(id);
+            _beforeForwardedReply?.Invoke();
             forwarded.Replies.Replay(forwarded.CorrelationId, forwarded.ReplyCharge, answer.Result, answer.Updates);
         }
 
@@ -344,7 +344,7 @@ internal sealed partial class WriteCoordinator
         {
             if (failure is not null)
             {
-                _beforeForwardedReply?.Invoke(forwarded.Operation.Id);
+                _beforeForwardedReply?.Invoke();
                 forwarded.Refuse(failure);
             }
 

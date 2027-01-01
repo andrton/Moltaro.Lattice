@@ -29,9 +29,10 @@ public sealed class ConnectionsAtAFaultTests
 
         await faulting.StoreReleasedAsync();
         await Returning.AwayAsync(child, LatticeStatusReasonEnum.MasterClosed);
+        await Returning.MasterServesAsync(master, children: 1);
         await Eventually.HoldsAsync(() => delivery.HasTimerDueIn(SlowPeerTimeout), "The Faulted master gives the silent child no time to end.");
         Advance(delivery, SlowPeerTimeout - Tick);
-        Assert.Equal(1, ConnectionProbe.Count(master));
+        ConnectionProbe.ExpectOneStands(master);
         Advance(delivery, Tick);
         await ConnectionProbe.NoneAsync(master);
     }
@@ -52,7 +53,7 @@ public sealed class ConnectionsAtAFaultTests
         await waiting.SendAsync(handshake.Hello);
         await TurnMaster.WaitingAsync(master, 1);
         using var silent = await hellos.ConnectAsync(master);
-        Assert.Equal(3, ConnectionProbe.Count(master));
+        await Returning.MasterServesAsync(master, children: 3);
 
         await faulting.FaultAsync(id: 1_000);
 

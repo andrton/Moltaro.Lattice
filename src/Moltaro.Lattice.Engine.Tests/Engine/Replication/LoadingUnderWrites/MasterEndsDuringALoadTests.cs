@@ -118,7 +118,7 @@ public sealed class MasterEndsDuringALoadTests
         await LoseTheLeadershipAsync(nodes.Master, store);
         if (!ready)
         {
-            await Eventually.HoldsAsync(() => store.Released && nodes.Delivery.HasTimerDueIn(Timeout), "The Faulted master does not wait for its child.");
+            await Eventually.HoldsAsync(() => store.Released && ConnectionProbe.Drains(nodes.Master), "The Faulted master does not wait for its child.");
             nodes.Release();
         }
 
@@ -139,7 +139,7 @@ public sealed class MasterEndsDuringALoadTests
         await MasterFault.FaultAsync(nodes.Master, id: 1_000);
 
         await nodes.Delivery.AdvanceOnceArmedAsync(Timeout, Timeout - Tick);
-        Assert.Equal(1, ConnectionProbe.Count(nodes.Master));
+        ConnectionProbe.ExpectOneStands(nodes.Master);
         Pass(nodes.Delivery, Tick);
         await MasterServesAsync(nodes.Master, children: 0);
     }

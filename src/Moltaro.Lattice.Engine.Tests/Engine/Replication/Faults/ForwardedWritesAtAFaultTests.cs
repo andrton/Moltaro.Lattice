@@ -4,7 +4,6 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
-using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Faults;
@@ -114,7 +113,7 @@ public sealed class ForwardedWritesAtAFaultTests
         await ExpectNotExecutedAsync(incoming, incomingId);
         foreach (var write in local)
         {
-            await ErrorAsync(write, LatticeErrorEnum.Unavailable);
+            ExpectNotExecuted(await Assert.ThrowsAsync<LatticeException>(() => write.WaitAsync(Bound)));
         }
 
         Assert.Equal([confirmedId, (await own).OperationId, sentId], store.Journal.Select(entry => entry.OperationId));
@@ -134,10 +133,13 @@ public sealed class ForwardedWritesAtAFaultTests
     private static Task AdmittedAsync(EngineDatabase master, int writes) =>
         Eventually.HoldsAsync(() => master.Counters.QueuedWrites == writes, () => $"The master has admitted {master.Counters.QueuedWrites} writes, not {writes}.");
 
+    private static async Task ExpectNotExecutedAsync(Task write, LatticeOperationId id) =>
+        ExpectNotExecuted(await DurableMaster.FailureAsync(write, LatticeErrorEnum.Unavailable, id));
+
     // One text for the master and the child, which do not know whether an earlier call had the ID.
-    private static async Task ExpectNotExecutedAsync(Task write, LatticeOperationId id)
+    private static void ExpectNotExecuted(LatticeException failure)
     {
-        var failure = await DurableMaster.FailureAsync(write, LatticeErrorEnum.Unavailable, id);
+        Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
         Assert.Contains("This call was not executed", failure.Message, StringComparison.Ordinal);
         Assert.Contains("an earlier call may have run under its ID", failure.Message, StringComparison.Ordinal);
     }

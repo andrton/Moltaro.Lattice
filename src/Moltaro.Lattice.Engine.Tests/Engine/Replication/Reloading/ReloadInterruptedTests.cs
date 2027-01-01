@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Engine.Writes;
@@ -241,7 +242,7 @@ public sealed class ReloadInterruptedTests
         first.ArmFault(EngineFaultPointEnum.BeforePublication);
         await ErrorAsync(ReloadSchema.WriteNoteAsync(first, 1), LatticeErrorEnum.IndeterminateOutcome);
 
-        await MasterServesAsync(first, 0);
+        await Eventually.HoldsAsync(() => ConnectionProbe.Count(first) == 0, () => "The Faulted master goes on with the load of its child.", Bound / 2);
         held.Release();
         nodes.Link.Refusing = false;
         EntryReads.ExpectRound("get by class", 7, await reading.WaitAsync(Bound));

@@ -135,7 +135,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
             DeliveryTime = Delivery,
             SilenceTime = Silence,
             ChildSilenceTime = new StillTime(),
-            BeforeForwardedReply = _ => HoldOnceArmed(),
+            BeforeForwardedReply = HoldOnceArmed,
             DisableBackgroundMaintenance = true,
         });
         _link = FrameRelay.Start(Master.ListenUri!);
