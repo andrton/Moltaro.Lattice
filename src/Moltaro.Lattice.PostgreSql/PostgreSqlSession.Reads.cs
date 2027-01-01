@@ -68,8 +68,8 @@ internal sealed partial class PostgreSqlSession
     }
 
     // The read of the open, before the first commit, runs on the connection of the leader. A later read is one
-    // for the base, which may run while commits do (ILatticePersistenceSession): it runs on the maintenance
-    // connection, under _maintaining.
+    // for the base, which may run while commits do (ILatticePersistenceSession): it is a turn of the maintenance
+    // connection.
     public async IAsyncEnumerable<LatticeJournalEntry> ReadJournalAsync(
         ulong afterSequence, ulong throughSequence, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -85,36 +85,29 @@ internal sealed partial class PostgreSqlSession
             yield break;
         }
 
-        await _maintaining.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        using var turn = await MaintainAsync(cancellationToken).ConfigureAwait(false);
+        var maintenance = await turn.ConnectAsync().ConfigureAwait(false);
+        await foreach (var entry in ReadEntriesAsync(maintenance, afterSequence, throughSequence, cancellationToken)
+            .ConfigureAwait(false))
         {
-            var maintenance = await MaintenanceAsync(cancellationToken).ConfigureAwait(false);
-            await foreach (var entry in ReadEntriesAsync(maintenance, afterSequence, throughSequence, cancellationToken)
-                .ConfigureAwait(false))
-            {
-                yield return entry;
-            }
-        }
-        finally
-        {
-            _maintaining.Release();
+            yield return entry;
         }
     }
 
     private async IAsyncEnumerable<LatticeJournalEntry> ReadEntriesAsync(StoreConnection source,
         ulong afterSequence, ulong throughSequence, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await using var select = new NpgsqlCommand($"""
+        var select = new NpgsqlCommand($"""
             SELECT sequence, ordinal, operation_id, length, effects
             FROM {schema}.journal
             WHERE sequence > $1 AND sequence <= $2 ORDER BY sequence, ordinal
             """);
         select.Parameters.AddWithValue((decimal)afterSequence);
         select.Parameters.AddWithValue((decimal)throughSequence);
-        NpgsqlDataReader reader;
+        StoreRows rows;
         try
         {
-            reader = await source.StartReadAsync(select, cancellationToken).ConfigureAwait(false);
+            rows = await source.StartReadAsync(select, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -122,7 +115,7 @@ internal sealed partial class PostgreSqlSession
             throw Unavailable("Could not open the PostgreSQL journal.", error);
         }
 
-        try
+        await using (rows.ConfigureAwait(false))
         {
             // The caller consumes one entry before advancing. ReadAsync buffers
             // each row with cancellation, so GetBytes needs no synchronous I/O.
@@ -135,7 +128,7 @@ internal sealed partial class PostgreSqlSession
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    if (!await rows.ReadAsync().ConfigureAwait(false))
                     {
                         if (position != throughSequence)
                         {
@@ -145,7 +138,7 @@ internal sealed partial class PostgreSqlSession
                         yield break;
                     }
 
-                    entry = await ReadEntryAsync(reader, checked(++position), buffer, cancellationToken).ConfigureAwait(false);
+                    entry = await rows.StepAsync(ReadEntryAsync(rows.Reader, checked(++position), buffer, rows.Driving)).ConfigureAwait(false);
                 }
                 catch (Exception error) when (error is not LatticeException)
                 {
@@ -155,10 +148,6 @@ internal sealed partial class PostgreSqlSession
 
                 yield return entry;
             }
-        }
-        finally
-        {
-            await source.FinishReadAsync(reader, cancellationToken).ConfigureAwait(false);
         }
     }
 
