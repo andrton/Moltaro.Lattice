@@ -2,6 +2,7 @@ using Moltaro.Lattice.Engine.Child.Following;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
+using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
@@ -9,8 +10,8 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;
 
-// A reload that is interrupted at any of its moments: the connection is lost, the master closes and another one takes its
-// place, or the child itself is closed.
+// A reload that is interrupted at any of its moments: the connection is lost, the master closes or faults and another
+// one takes its place, or the child itself is closed.
 public sealed class ReloadInterruptedTests
 {
     // The old load is untouched, and stays so while no master can be reached.
@@ -222,6 +223,30 @@ public sealed class ReloadInterruptedTests
         var round = EntryReads.OneRound("get by class", await reading.WaitAsync(Bound));
         Assert.Contains(round, (ReloadMomentEnum)moment >= ReloadMomentEnum.Marked ? [2L, 7L] : new[] { 1L });
         await nodes.ReloadedAsync();
+    }
+
+    // Nobody closes the master. The child reads nothing while the master sends it more than the sockets take, so only the
+    // fault can have ended the connection.
+    [Fact]
+    public async Task A_child_whose_master_faults_in_the_base_of_a_reload_ends_with_the_database_of_the_next_master()
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync(new ReloadSetup { Data = 256 * 1024 });
+        var first = nodes.Master;
+        using var held = await nodes.ReloadUntilAsync(ReloadMomentEnum.Loading);
+        var reading = new EntryReads(nodes.Child).Begin("get by class");
+        await nodes.WaitingAsync([reading]);
+        nodes.TakeOver(await nodes.OpenMasterAsync(round: 7), round: 7, cut: false);
+        Assert.Equal(1, first.Counters.ActiveCaptures);
+
+        first.ArmFault(EngineFaultPointEnum.BeforePublication);
+        await ErrorAsync(ReloadSchema.WriteNoteAsync(first, 1), LatticeErrorEnum.IndeterminateOutcome);
+
+        await MasterServesAsync(first, 0);
+        held.Release();
+        nodes.Link.Refusing = false;
+        EntryReads.ExpectRound("get by class", 7, await reading.WaitAsync(Bound));
+        await nodes.ReloadedAsync();
+        Assert.Equal(LatticeDatabaseStateEnum.Faulted, first.State);
     }
 
     // The close ends every wait of the reload and of those who wait for it, each as a close ends it at any time, and gives
