@@ -20,8 +20,8 @@ is a separate Q01 contract and does not reopen external transaction participatio
 
 ### Amendment: the application's own tables as the source
 
-**Proposed on 1 January 2027; it takes effect when the owner approves the contract of
-[S44](../work/epic-1/sprints/s44.md#the-contract).** Option A stands for data that Lattice
+**Accepted by the owner on 1 January 2027 with the contract of
+[S44](../work/epic-1/sprints/s44.md#the-contract); not built yet.** Option A stands for data that Lattice
 stores. For data that lives in the application's own PostgreSQL tables a master can keep a
 copy of them in memory. The application owns the transaction and commits it. In it, it adds a
 row that says what changed, and the master reads the changed rows after the commit. So the

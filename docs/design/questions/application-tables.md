@@ -1,7 +1,7 @@
 # The application's tables as the source of the data
 
-**Proposed on 1 January 2027; its place in the plan was approved by the owner on the same day
-([the new order](../../work/epic-1/decisions.md#the-new-order-of-1-january-2027)).** Nothing of it is built. The
+**Accepted by the owner on 1 January 2027,** with its place in the plan ([the new order](../../work/epic-1/decisions.md#the-new-order-of-1-january-2027))
+and its contract. Nothing of it is built. The
 [guide](../../guide/application-tables.md) explains it to the person who uses it, with the example of a warehouse; this
 page holds the mechanism and its reasons. Names and signatures are in the contracts of [S44](../../work/epic-1/sprints/s44.md#the-contract) and [S45](../../work/epic-1/sprints/s45.md#the-contract).
 

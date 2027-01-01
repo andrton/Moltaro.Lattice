@@ -32,8 +32,8 @@ independent of that service and driver.
 
 ### Amendment: a third mode, the application's tables
 
-**Proposed on 1 January 2027; it takes effect when the owner approves the contract of
-[S44](../work/epic-1/sprints/s44.md#the-contract).** Beside Durable and MemoryOnly a master can open in the
+**Accepted by the owner on 1 January 2027 with the contract of
+[S44](../work/epic-1/sprints/s44.md#the-contract); not built yet.** Beside Durable and MemoryOnly a master can open in the
 mode ApplicationTables. The application's own PostgreSQL tables then hold the data, and Lattice saves nothing. The
 master loads them at the open, before it accepts a child, and follows what the application marks as changed.
 It refuses ordinary writes, because data has one way in. Like the others, the mode is chosen explicitly, holds for the
