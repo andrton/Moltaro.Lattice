@@ -113,7 +113,8 @@ matches, for its own key and for every condition.
   members are not looked at again. So an entity whose thousand members all match costs a thousand lookups and not a
   thousand times a thousand members.
 - An entity that a condition rejected is not remembered, since a write may make it match before the search ends. Its
-  members are looked at again at each further match.
+  conditions are asked again at each further match, before its members are looked at, and once only for matches that
+  follow each other while the entity does not change.
 - A condition prepares its key once for an entity, however many members the entity has.
 
 The index with the fewest matches therefore still comes first. Of two alike, search the one over the longer collection.

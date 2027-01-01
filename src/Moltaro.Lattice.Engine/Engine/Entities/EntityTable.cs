@@ -744,6 +744,12 @@ internal sealed class EntityTable
         var firstHash = 0u;
         var firstWords = (First: 0L, Second: 0L);
 
+        // Of a search over members, the state its conditions rejected last, which they reject at the entries that follow too.
+        // Without it, and with the members looked at before the conditions, 13 searches that rejected an entity of 20,000
+        // members took two and a half minutes, and with 4,000 members 6 s (Release, a CI runner).
+        var rejected = default(RootHandle);
+        var rejectedStamp = MutationInProgress;
+
         sequence = 0;
         next = search.Place;
 
@@ -817,16 +823,16 @@ internal sealed class EntityTable
 
                         var reader = new RootReader(_arena, Layout, root);
 
-                        // The walk meets an entity at each of its members the search finds. One returned before is asked
-                        // for first: it is passed over without a look at its members.
+                        // The walk meets an entity at each of its members the search finds. One just rejected and not written
+                        // since, or returned before, is passed over without a look at its members.
                         if (default(TCopy) is IOverMembers)
                         {
-                            if (search.Progress is { } met && met.Returned.Contains(Keys.StoredHash(reader), reader))
+                            if (stamp == rejectedStamp && identity == rejected)
                             {
                                 continue;
                             }
 
-                            if (!index.HasMemberWithKeyOf(reader, entry))
+                            if (search.Progress is { } met && met.Returned.Contains(Keys.StoredHash(reader), reader))
                             {
                                 continue;
                             }
@@ -841,6 +847,18 @@ internal sealed class EntityTable
                         // answers and drops: a call of the copy of a class is not inlined, since all classes share its code (JIT
                         // listing of Step over ClassCopy: no byte more than without the test, 274 more when every copy is asked).
                         if (default(TCopy) is IHasConditions && !copy.Accepts(reader, identity))
+                        {
+                            if (default(TCopy) is IOverMembers)
+                            {
+                                rejected = identity;
+                                rejectedStamp = stamp;
+                            }
+
+                            continue;
+                        }
+
+                        // After the conditions: the members can be many, and an entity rejected is met at each of them.
+                        if (default(TCopy) is IOverMembers && !index.HasMemberWithKeyOf(reader, entry))
                         {
                             continue;
                         }

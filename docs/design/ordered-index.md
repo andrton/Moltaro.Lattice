@@ -1201,11 +1201,14 @@ the entry and the member share it.
 4. **A search** meets an entity at each of its matching entries, and returns it at the first. So it
    remembers from the first entity it returns or passes over by Offset, since the next entry may be one
    of the same entity; a key that gives every field meets an entity once at most and remembers as any
-   search does. The step asks first whether an entity was returned, before it looks at the members; then
-   whether a member of the current root has the key of the very entry it stands at, and not merely one
-   the search looks for, so that the entity comes at the place of a key it has; then the conditions. It
-   is compiled apart for such an index (`Engine/Entities/MemberCopy.cs`), chosen by one test when a step
-   begins, so the step over an index over fields is what it was.
+   search does. The step asks first whether an entity was returned; then the conditions; and last, since
+   the members can be many, whether one of the current root has the key of the very entry it stands at, and
+   not merely one the search looks for, so that the entity comes at the place of a key it has. An entity
+   the conditions rejected is not remembered, since a write may make it match, and they are asked again
+   at each further entry of it. Within a step they are asked once for entries that follow each other while
+   the stamp of the entity stays the same, so a run of them costs one look at
+   its members. The step is compiled apart for such an index (`Engine/Entities/MemberCopy.cs`), chosen by one
+   test when it begins, so the step over an index over fields is what it was.
 5. **The reverse is no mirror.** The first matching entry of an entity from one end is not the last from the
    other, so the two directions may return the same entities in orders that do not mirror each other.
 6. **A condition** accepts an entity when one of its members gives an entry between the two ends of its key. The
