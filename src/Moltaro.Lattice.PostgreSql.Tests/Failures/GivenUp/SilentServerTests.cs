@@ -141,7 +141,8 @@ public sealed class SilentServerTests
     });
 
     // Once more when the run says that no cancel request reached its server. Windows refuses one connect in a round of its ports
-    // (SystemPort), the driver does not ask again for that of a cancel request, and ends the connection of the call at once.
+    // (SystemPort), the driver does not ask again for that of a cancel request, and ends the connection of the call at once. No
+    // other system does, so there the provider lost the request or ended the connection too early.
     private static async Task PlayAsync(bool encrypted, Func<SilentServer, Task<bool>> run)
     {
         await using (var server = new SilentServer(encrypted))
@@ -152,6 +153,7 @@ public sealed class SilentServerTests
             }
         }
 
+        Assert.True(OperatingSystem.IsWindows(), "No cancel request reached the server.");
         TestContext.Current.TestOutputHelper?.WriteLine("No cancel request reached the server: the call is made once more.");
         await using var another = new SilentServer(encrypted);
         Assert.True(await run(another), "No cancel request reached the server, also not when the call was made once more.");
