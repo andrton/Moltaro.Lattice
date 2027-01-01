@@ -45,11 +45,12 @@ public sealed class EndsOfAConditionTests
         Assert.Equal(Shelves, written);
     }
 
-    // No other entity has an element between those of one. A step walks 256 entries in one round.
+    // No other entity has an element between those of one. A search that has 256 entries behind it without a match begins again
+    // at the first, once: so the matches of both lie within them, or those of the first alone are more.
     [Theory]
     [InlineData(2, false)]
-    [InlineData(200, false)]
-    [InlineData(200, true)]
+    [InlineData(120, false)]
+    [InlineData(120, true)]
     [InlineData(600, false)]
     [InlineData(600, true)]
     public async Task Condition_is_asked_once_for_an_entity_it_rejects_at_matches_that_follow_each_other(int matches, bool reverse)
