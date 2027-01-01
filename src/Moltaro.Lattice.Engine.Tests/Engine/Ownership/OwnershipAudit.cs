@@ -89,9 +89,12 @@ internal static class OwnershipAudit
 
                 foreach (var key in contents.KeysInNodes)
                 {
-                    for (var place = 0; place < key.Length; place++)
+                    foreach (var part in layout.Parts)
                     {
-                        if (!layout.Parts[place].IsText || key[place] is not string text || encoding.GetByteCount(text) <= IndexLayout.TextCopyLimit)
+                        // An entry has a part for each part of the key of a reference.
+                        var value = key[part.FieldPosition];
+
+                        if (!part.IsText || (value is PrimaryKey referred ? referred.Get<string>(part.KeyPart) : value) is not string text || encoding.GetByteCount(text) <= IndexLayout.TextCopyLimit)
                         {
                             continue;
                         }
