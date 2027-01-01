@@ -141,14 +141,14 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
         {
             var store = $"replaced_{bytes}_{tls}_{run}".ToLowerInvariant();
             await using var path = await SilentPath.OfAsync(encrypted, tls);
-            await using var master = await OpenAsync(path.ConnectionString, store);
+            await using var master = await OpenAsync(path.ConnectionString, store, path);
             try
             {
                 await PutAsync(master, 1, 1);
                 var process = await path.LeaderAsync(store);
 
                 // From before the cut, so that a late command makes the time look longer and never shorter.
-                var watch = Stopwatch.StartNew();
+                var begin = path.Now;
                 await path.CutAsync();
                 var write = bytes == 0 ? Task.CompletedTask : PutAsync(master, 2, bytes);
                 var behind = bytes == 0 ? Task.CompletedTask : PutAsync(master, 3, 1);
@@ -157,17 +157,29 @@ public sealed class SilentPathProbes(EncryptedServer encrypted)
                 await path.NoticeAsync(process);
                 await using var second = await OpenAsync(path.Beside, store);
                 await PutAsync(second, 1, 2);
-                var taken = watch.Elapsed;
+                var taken = path.Now - begin;
 
                 var time = Defaults.PersistenceAttemptTimeout + Defaults.PersistenceRecoveryTimeout + (bytes == 0 ? Defaults.LeadershipCheckInterval : TimeSpan.Zero);
                 await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted, "The replaced master still answers.");
-                var faulted = watch.Elapsed;
+                var (answer, question) = path.LastHeard(path.Now);
+                var faulted = path.Now - begin;
+                var sinceQuestion = begin + faulted - question;
                 Assert.Throws<LatticeException>(() => master.Set("Blob").Get(1L));
                 await Eventually.EndsAsync(write);
                 await Eventually.EndsAsync(behind);
                 var closing = Stopwatch.StartNew();
                 await Eventually.EndsAsync(OwnThread.Run(() => master.CloseAsync()));
-                Tell($"{store}: another master led after {taken.TotalSeconds:F1} s, Faulted after {faulted.TotalSeconds:F1} s, closed in {closing.Elapsed.TotalSeconds:F1} s");
+                Tell($"{store}: another master led after {taken.TotalSeconds:F1} s, Faulted after {faulted.TotalSeconds:F1} s, "
+                    + $"{(begin + faulted - answer).TotalSeconds:F1} after the last answer and {sinceQuestion.TotalSeconds:F1} after the first question without one, "
+                    + $"closed in {closing.Elapsed.TotalSeconds:F1} s");
+                if (sinceQuestion > Promised + TimeSpan.FromSeconds(1))
+                {
+                    foreach (var line in path.HistorySince(begin))
+                    {
+                        Tell($"{store} at {line}");
+                    }
+                }
+
                 Assert.InRange(faulted, TimeSpan.Zero, time + Slack);
                 Assert.InRange(closing.Elapsed, TimeSpan.Zero, Defaults.OpenTimeout + (2 * Defaults.PersistenceAttemptTimeout) + Slack);
             }
