@@ -148,6 +148,38 @@ public sealed class SilenceAfterAnAnswerTests
         await stalled.FaultsAsync("45 seconds after its store last said anything");
     }
 
+    // As above, for a master that told its writes: their window ends in between.
+    [Fact]
+    public async Task A_master_that_told_its_writes_and_whose_store_fell_silent_while_it_waited_for_its_standby_is_Faulted_41_seconds_after_it()
+    {
+        await using var stalled = await OpenAsync();
+        Assert.Equal(TimeSpan.FromSeconds(41), Attempt + FirstSilentAttempt + Recovery);
+        await stalled.ResultAsync(stalled.Insert(1));
+        var commit = stalled.HoldNextCommit(arrived: false);
+        var write = stalled.Insert(2);
+        await commit.BegunAsync();
+        stalled.SilenceStore();
+        var question = stalled.HoldNextQuestion();
+        stalled.Move(Attempt);
+        await question.BegunAsync();
+        stalled.Move(Attempt);
+        Doubt(question);
+        await stalled.PausesAsync();
+        stalled.Move(Step);
+        await stalled.AskedAsync(0, "after its pause");
+        stalled.Move(Attempt);
+
+        await stalled.MoveInsideWindowAsync(Recovery - Attempt - FirstSilentAttempt - Tick);
+        Assert.False(write.IsCompleted);
+        stalled.Move(Tick);
+        await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, stalled.Ids[1]);
+
+        await stalled.MoveInsideWindowAsync(Attempt + FirstSilentAttempt - Tick);
+        stalled.Move(Tick);
+        await stalled.FaultsAsync("41 seconds after its store last said anything");
+        stalled.ExpectOneCallAtATime();
+    }
+
     // The last answer comes a moment before the end of a window, and the silence begins inside the next one. That window has no
     // answer, and it ends the master before the silence would.
     [Fact]
@@ -195,6 +227,7 @@ public sealed class SilenceAfterAnAnswerTests
         Assert.False(token.IsCancellationRequested);
         stalled.Move(Tick);
         await Eventually.HoldsAsync(() => token.IsCancellationRequested, "The end of the silence did not end the attempt of the question.");
+        Assert.True(stalled.Clock.HasTimerDueIn(Attempt), "The engine does not wait one more attempt for the question.");
 
         stalled.Move(Attempt - Tick);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, stalled.Master.State);
