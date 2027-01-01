@@ -25,9 +25,8 @@ public sealed class SilentServerTests
     [InlineData("confirmation", true)]
     [InlineData("taking back", false)]
     [InlineData("taking back", true)]
-    public async Task A_call_to_which_nothing_is_lent_returns_when_its_token_fires_and_its_connection_is_used_by_no_other(string call, bool encrypted)
+    public Task A_call_to_which_nothing_is_lent_returns_when_its_token_fires_and_its_connection_is_used_by_no_other(string call, bool encrypted) => PlayAsync(encrypted, async server =>
     {
-        await using var server = new SilentServer(encrypted);
         var (session, connection) = await SessionAsync(server);
         if (call == "taking back")
         {
@@ -44,13 +43,18 @@ public sealed class SilentServerTests
         await server.Silent.WaitAsync(TestWait.Bound, Token);
         Assert.False(called.IsCompleted, "The call ended before its token fired.");
 
-        // The driver sends its cancel request on the thread that fires the token, and holds it.
+        // On a thread of its own, which a cancel request sent from there would hold.
         var firing = OwnThread.Run(attempt.Cancel);
         SessionUse.ExpectCut(call, await Eventually.EndsAsync(called));
 
         // It answers at once: no statement goes over the connection of the call given up.
         var lookup = OwnThread.Run(() => session.FindReceiptAsync(ProviderWrites.Admission(1).OperationId, Token));
         Assert.Equal(LatticeErrorEnum.LeadershipLost, Assert.IsType<LatticeException>(await Eventually.EndsAsync(lookup)).Error);
+
+        if (!await server.IsAskedToCancelAsync())
+        {
+            return false;
+        }
 
         // The driver keeps the connection of the call, which may hold the store: the close waits for it as long as its own token
         // allows. It gives its task back once it waits.
@@ -61,7 +65,8 @@ public sealed class SilentServerTests
         Assert.IsAssignableFrom<OperationCanceledException>(await Eventually.EndsAsync(closing));
         await server.DisposeAsync();
         await Eventually.EndsAsync(firing);
-    }
+        return true;
+    });
 
     // The driver sends a command and only then registers on its token, on the thread of the caller. One that has fired by then
     // has it send its cancel request there, and hold the caller until that is answered.
@@ -76,9 +81,8 @@ public sealed class SilentServerTests
     [InlineData("taking back", true)]
     [InlineData("read of the journal", false)]
     [InlineData("read of the journal", true)]
-    public async Task A_call_whose_token_fires_when_the_driver_has_sent_it_and_does_not_wait_for_the_answer_yet_returns_at_once(string call, bool encrypted)
+    public Task A_call_whose_token_fires_when_the_driver_has_sent_it_and_does_not_wait_for_the_answer_yet_returns_at_once(string call, bool encrypted) => PlayAsync(encrypted, async server =>
     {
-        await using var server = new SilentServer(encrypted);
         var (session, connection) = await SessionAsync(server);
         var command = 1;
         if (call == "taking back")
@@ -102,15 +106,15 @@ public sealed class SilentServerTests
             "The token did not fire: the driver did not send the call on the thread of its caller.");
         SessionUse.ExpectCut(call, await Eventually.EndsAsync(called));
         Assert.True(silent, "The server was not silent when the token fired.");
-    }
+        return await server.IsAskedToCancelAsync();
+    });
 
     // The driver is still sending the commit. Over TLS it does not return before the system gives the connection up.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_close_of_a_session_does_not_wait_for_a_commit_that_was_given_up(bool encrypted)
+    public Task A_close_of_a_session_does_not_wait_for_a_commit_that_was_given_up(bool encrypted) => PlayAsync(encrypted, async server =>
     {
-        await using var server = new SilentServer(encrypted);
         var (session, _) = await SessionAsync(server);
         server.FallSilentAt("BEGIN");
         using var attempt = new CancellationTokenSource();
@@ -119,6 +123,10 @@ public sealed class SilentServerTests
         await server.Silent.WaitAsync(TestWait.Bound, Token);
         var firing = OwnThread.Run(attempt.Cancel);
         await Eventually.HoldsAsync(() => attempt.IsCancellationRequested, "The token did not fire.");
+        if (!await server.IsAskedToCancelAsync())
+        {
+            return false;
+        }
 
         // On a thread of its own: the driver holds whoever ends its connection until the cancel request has its answer.
         var closing = OwnThread.Run(() => session.CloseAsync(Token));
@@ -129,6 +137,24 @@ public sealed class SilentServerTests
 
         // It may have reached the server for all that the session knows.
         Assert.Equal(LatticeErrorEnum.IndeterminateOutcome, Assert.IsType<LatticeException>(await Eventually.EndsAsync(commit)).Error);
+        return true;
+    });
+
+    // Once more when the run says that no cancel request reached its server. Windows refuses one connect in a round of its ports
+    // (SystemPort), the driver does not ask again for that of a cancel request, and ends the connection of the call at once.
+    private static async Task PlayAsync(bool encrypted, Func<SilentServer, Task<bool>> run)
+    {
+        await using (var server = new SilentServer(encrypted))
+        {
+            if (await run(server))
+            {
+                return;
+            }
+        }
+
+        TestContext.Current.TestOutputHelper?.WriteLine("No cancel request reached the server: the call is made once more.");
+        await using var another = new SilentServer(encrypted);
+        Assert.True(await run(another), "No cancel request reached the server, also not when the call was made once more.");
     }
 
     // A session that leads, as an open would give it.
