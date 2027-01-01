@@ -242,7 +242,7 @@ performance losses documented without opening a separate investigation.
 - [S34T · One clock, an address of its own and a settled state for every test](sprints/s34t.md)
 - [S25Q · Several values and several indexes in one search](sprints/s25q.md)
 - [S34E · A call to the store that does not return](sprints/s34e.md)
-- S34F · A Faulted master ends the connections of its children
+- [S34F · A Faulted master ends the connections of its children](sprints/s34f.md)
 
 ## Stage 8. The application's own tables
 
