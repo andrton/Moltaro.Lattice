@@ -83,6 +83,10 @@ matter, you have two tools:
 
 ## Two people take the same goods
 
+**A calculation that saves nothing just reads the memory.** What is available, which batches to take, what to order: it
+needs no lock and no version, because a slightly old answer does no harm and is right a moment later. This
+section is about the other kind, a calculation whose result you save.
+
 Ten relays lie on a shelf. Node 1 is asked to issue seven, and node 2 is asked to issue five. Only one of
 them can succeed. There are two ways to be sure of that.
 
