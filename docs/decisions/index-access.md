@@ -96,6 +96,15 @@ several indexes ([how they work](../design/ordered-index.md#conditions-on-severa
   says "absent" only when at some moment during it no entity had the value.
 - A key may give a value to every field of its index, however many the index has.
 
+**Members of a collection, the beginning of a text and a count, approved by the owner on 1 January 2027.** Not built yet.
+The contract is written out in [S43](../work/epic-1/sprints/s43.md#the-contract).
+
+- The path of an index part may go through one List, Set or Map. The entity is then found by each of its members, and
+  comes once. The fields of one key are compared within one member.
+- An entity without a member is not in such an index. Such an index cannot be unique.
+- A key may ask for the texts that begin with a given one, on any index. It is asked for by name, `StartsWith`, and is no pattern.
+- The entities that match a key and its conditions can be counted without a copy.
+
 An index on (Section, Name) supports Section equality plus a Name range. It does not
 give an efficient Name-only lookup: declare another index or explicitly enumerate
 in application code. Do not silently present a whole-index/table scan as a selective
@@ -119,8 +128,8 @@ native addresses to application code.
 **Added by the owner on 14 November 2026:** a declared index may name a field inside an
 owned value. A part of the index key is then a path from a field of the entity type
 through owned values to the indexed field. A path never goes through a List, a Map or a
-Set: indexes over the members of a collection stay outside this milestone. (The owner brought them
-into it on 1 January 2027: [S43](../work/epic-1/sprints/s43.md), whose contract amends this record.) When an owned
+Set: indexes over the members of a collection stay outside this milestone. (Amended on 1 January 2027:
+the owner brought them into it, [as above](#selected-explicit-declared-index-access).) When an owned
 value on the path is absent the component is null and follows the accepted rules for a
 null component, including the exemption from a [Unique](unique-indexes.md) index.
 

@@ -294,7 +294,7 @@ and S34F: it changes how a master opens, as S34E does.
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Done on 31 December 2026. [Record](sprints/s25q.md#record) |
 | [S34E](sprints/s34e.md) | A call to the store that does not return ([Q108](../open-questions.md)) | Full, critical | In progress |
 | S34F | A Faulted master ends the connections of its children ([Q111](../open-questions.md#q111-does-a-faulted-master-keep-its-children-connected)); a child says why it has no master ([Q109](../open-questions.md#q109-should-a-child-say-why-it-has-no-master)) | To be set by its brief | Not started. The planner writes its brief |
-| [S43](sprints/s43.md) | An entity is found by a member of its collection; text that begins with; a count of matches | Full, critical | Not started. May run beside S34E and S34F. Its contract goes to the owner after its study |
+| [S43](sprints/s43.md) | An entity is found by a member of its collection; text that begins with; a count of matches | Full, critical | In progress, beside S34E and S34F. The owner approved its contract on 1 January 2027 |
 | [S44](sprints/s44.md) | A master keeps the application's tables in memory and follows their changes | Full, critical | Not started. Its contract goes to the owner after its study |
 | [S45](sprints/s45.md) | A caller waits until its own change is in memory | Full, critical | Not started. Its contract is approved with that of S44 |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
