@@ -32,8 +32,9 @@ master that stays Ready while that standby is away ([S34D](sprints/s34d.md#recor
 conditions on several indexes, with reads by the full key of a unique index ([S25Q](sprints/s25q.md#record)).
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. Next is
-[S34E](sprints/s34e.md), which the planner placed first for a fault found on 31 December 2026, then
-[S34C](sprints/s34c.md), which the owner added on 30 December 2026.
+[S34E](sprints/s34e.md), which the planner placed first for a fault found on 31 December 2026, then S34F, which the
+planner added on 1 January 2027 for what S34E found, and [S34C](sprints/s34c.md), which the owner added on
+30 December 2026.
 
 ## Goal
 
@@ -147,7 +148,7 @@ S01 ground
                                              └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
                                                  └─ S29 fast start, one durable transaction, saved base, recovery under failure
                                                      └─ S33 bounded delivery ── S34A advisory locks ── S33R ── S33D ── S33F review fixes, receipt cleanup, simpler contract ── S33G encoding refusals ── S33H database name ── S33FL load failures ── S33FR
-                                                         └─ S33C documents, release workflow ── S33S waits with an end ── S33E reads that end ── S34B deadlines ── S34L listener ── S34 reconnect ── S34D synchronous standby ── S34T test causes ── S25Q several values and indexes ── S34E a store call that hangs ── S34C conditions of a batch ── S35 cluster
+                                                         └─ S33C documents, release workflow ── S33S waits with an end ── S33E reads that end ── S34B deadlines ── S34L listener ── S34 reconnect ── S34D synchronous standby ── S34T test causes ── S25Q several values and indexes ── S34E a store call that hangs ── S34F children of a Faulted master ── S34C conditions of a batch ── S35 cluster
                                                              └─ S36 restore ── S37 offline migration
                                                                  └─ S39 ── S40 ── S41 ── S42
 ```
@@ -273,6 +274,7 @@ Why this order:
 | [S34T](sprints/s34t.md) | One clock, an address of its own and a settled state for every test | Refactoring | Done on 30 December 2026. [Record](sprints/s34t.md#record) |
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Done on 31 December 2026. [Record](sprints/s25q.md#record) |
 | [S34E](sprints/s34e.md) | A call to the store that does not return ([Q108](../open-questions.md)) | Full, critical | In progress |
+| S34F | A Faulted master ends the connections of its children ([Q111](../open-questions.md#q111-does-a-faulted-master-keep-its-children-connected)); a child says why it has no master ([Q109](../open-questions.md#q109-should-a-child-say-why-it-has-no-master)) | To be set by its brief | Not started. The planner writes its brief |
 | [S34C](sprints/s34c.md) | A write batch checks an entity it does not change ([Q103](../open-questions-answered.md)) | Full, critical | Not started. Its contract goes to the owner after its study |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
 | [S36](sprints/s36.md) | Restore and a new history | Full | Not started |

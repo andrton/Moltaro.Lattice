@@ -208,8 +208,8 @@ The owner approved the [S27 contract](sprints/s27.md#public-contract-for-review)
 journal. Keep serial preparation and prioritize startup, reads and
 delivery to children in [S29](sprints/s29.md). S33 and S34 cover bounded
 delivery and reconnect. S25Q then adds both query features, S34E gives a
-call to the store that hangs an end, and S34C adds the conditions of a batch,
-before final verification. Keep the two historical
+call to the store that hangs an end, S34F ends the connections of a Faulted master,
+and S34C adds the conditions of a batch, before final verification. Keep the two historical
 performance losses documented without opening a separate investigation.
 
 - Before a measured change, pin the parent, candidate and second parent build,
@@ -242,6 +242,7 @@ performance losses documented without opening a separate investigation.
 - [S34T · One clock, an address of its own and a settled state for every test](sprints/s34t.md)
 - [S25Q · Several values and several indexes in one search](sprints/s25q.md)
 - [S34E · A call to the store that does not return](sprints/s34e.md)
+- S34F · A Faulted master ends the connections of its children
 - [S34C · A write batch checks an entity it does not change](sprints/s34c.md)
 - [S35 · Cluster verification](sprints/s35.md)
 - [S36 · Restore and a new history](sprints/s36.md)
