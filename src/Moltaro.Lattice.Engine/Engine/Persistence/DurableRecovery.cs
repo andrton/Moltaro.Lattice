@@ -18,8 +18,8 @@ namespace Moltaro.Lattice.Engine.Persistence;
 // The recovery of a Durable master at its open, into its only arena: the saved base in runs (BaseRuns), then the journal,
 // one publication per entry (docs/design/checkpoint-and-load.md, "Checkpoint", and milestone-1-engine-contract.md,
 // "Independent base, journal and recovery"). Each placement and publication is under the lock of the writes, and everything
-// placed is checked and reserved first. A recovery that was given up can come to that lock once the arena was freed under
-// it, so each hold that reaches the arena or the clock looks at the token first.
+// placed is checked and reserved first. A recovery that was given up can come to that lock once the close has let go of the
+// data, so it reaches the data only in a hold, and each hold looks at the token first.
 internal sealed class DurableRecovery
 {
     private static readonly IEqualityComparer<(long Id, RootHandle Handle)> ById =
@@ -92,7 +92,6 @@ internal sealed class DurableRecovery
         var tables = parts.Tables.InSchemaOrder;
         var state = BaseState.Read(head, session.Catalog.Span, tables);
         var recovery = new DurableRecovery(parts, unsaved, state?.LastRootId ?? 0);
-        parts.Publisher.DeferIndexes();
 
         // Receipts may expire before the journal is retired. Check each ID
         // against the whole tail in one pass. This temporarily charges one
@@ -103,9 +102,14 @@ internal sealed class DurableRecovery
         var journalBytes = 0L;
         try
         {
-            if (state is not null)
+            lock (parts.Writes)
             {
-                ChildLoad.PresizeIndexes(tables, parts.Roots, parts.Writes, state.Counts, parts.Arena.Budget);
+                cancellationToken.ThrowIfCancellationRequested();
+                parts.Publisher.DeferIndexes();
+                if (state is not null)
+                {
+                    ChildLoad.PresizeIndexes(tables, parts.Roots, parts.Writes, state.Counts, parts.Arena.Budget);
+                }
             }
 
             await using (var runs = new BaseRuns(session, parts.Arena.Budget, cancellationToken))
@@ -162,16 +166,15 @@ internal sealed class DurableRecovery
                 journalBytes += entry.Effects.Length;
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            if (parts.Clock.Sequence != head.Sequence || recovery._lastRootId != head.LastRootId || recovery._missing.Count != 0 ||
-                !recovery.HasEveryRoot(state))
-            {
-                throw Damaged();
-            }
-
             lock (parts.Writes)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (parts.Clock.Sequence != head.Sequence || recovery._lastRootId != head.LastRootId || recovery._missing.Count != 0 ||
+                    !recovery.HasEveryRoot(state))
+                {
+                    throw Damaged();
+                }
+
                 parts.Publisher.BuildIndexes();
             }
 
