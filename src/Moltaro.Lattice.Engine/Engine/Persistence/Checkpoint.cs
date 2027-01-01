@@ -1,13 +1,10 @@
-using System.Buffers;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Persistence.Calls;
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Engine.Writes;
-using Moltaro.Lattice.Engine.Writes.Journaling;
 using Moltaro.Lattice.Replication;
-using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Persistence;
 
@@ -288,11 +285,7 @@ internal sealed class Checkpoint
             await RemoveAsync(batch, removals, removed, schedule, cancellationToken).ConfigureAwait(false);
             saved = true;
 
-            using (var deadline = Deadline(cancellationToken))
-            {
-                await _session.MoveBaseAsync(position, state, deadline.Token).ConfigureAwait(false);
-            }
-
+            await CallAsync(new MoveCall(_session, position, state), cancellationToken).ConfigureAwait(false);
             lock (_parts.Writes)
             {
                 _store.Unsaved.Forget(removed);
@@ -324,9 +317,8 @@ internal sealed class Checkpoint
 
     // Removes the rows of the deletes in the journal from the position given through the other, read PositionsPerRead
     // positions at a time and saved before the next read begins: a provider may read the journal and save the base on
-    // one connection. The deadline of a read detects a stall, so each entry reports progress. The roots of the batch wait,
-    // so that no save stores a row this checkpoint removes. An entry that does not open or lies past the interval
-    // fails the checkpoint. Returns the IDs read.
+    // one connection. The roots of the batch wait, so that no save stores a row this checkpoint removes. Returns the number
+    // of the IDs read.
     private async Task<int> RemoveUnlistedAsync(CheckpointBatch batch, ulong since, ulong through,
         CheckpointSchedule schedule, CancellationToken cancellationToken)
     {
@@ -334,28 +326,8 @@ internal sealed class Checkpoint
         for (var after = since - 1; after < through;)
         {
             var last = through - after > PositionsPerRead ? after + PositionsPerRead : through;
-            var next = after + 1;
             batch.ClearRemovals();
-            using (var deadline = Deadline(cancellationToken))
-            {
-                await foreach (var entry in _session.ReadJournalAsync(after, last, deadline.Token).ConfigureAwait(false))
-                {
-                    if (entry.Sequence != next || next > last || !Journal.TryOpen(entry, _parts.Schema.Version, out _, out var effects, out var effectCount))
-                    {
-                        throw DurableRecovery.Damaged();
-                    }
-
-                    AddDeletes(batch, effects, effectCount);
-                    next++;
-                    deadline.Report();
-                }
-            }
-
-            if (next != last + 1)
-            {
-                throw DurableRecovery.Damaged();
-            }
-
+            await CallAsync(new DeletesCall(_session, batch, _parts.Schema.Version, after, last), cancellationToken).ConfigureAwait(false);
             batch.LeaveOut([batch.Removals]);
             for (var offset = 0; offset < batch.Removals.Length; offset += RemovalsPerSave)
             {
@@ -369,23 +341,6 @@ internal sealed class Checkpoint
 
         batch.StartRemovals(0);
         return total;
-    }
-
-    private static void AddDeletes(CheckpointBatch batch, ReadOnlySequence<byte> effects, int effectCount)
-    {
-        var input = new SequenceReader<byte>(effects);
-        for (var index = 0; index < effectCount; index++)
-        {
-            if (!Journal.TryReadEffect(ref input, out var effect))
-            {
-                throw DurableRecovery.Damaged();
-            }
-
-            if (effect.Kind == ChangeKindEnum.Delete)
-            {
-                batch.AddRemoval(effect.RootId);
-            }
-        }
     }
 
     // Copies every root of the slots given changed since the base, and saves each full batch. The share of
@@ -500,7 +455,4 @@ internal sealed class Checkpoint
     // lets go of its batch and never uses it again.
     private Task CallAsync(CheckpointCall call, CancellationToken cancellationToken) =>
         call.StartAsync(_timeout, _progress, window: null, cancellationToken, run: null, before: null);
-
-    // One attempt on the store, which the caller's token ends too.
-    private AttemptDeadline Deadline(CancellationToken cancellationToken) => new(_timeout, _progress, cancellationToken);
 }

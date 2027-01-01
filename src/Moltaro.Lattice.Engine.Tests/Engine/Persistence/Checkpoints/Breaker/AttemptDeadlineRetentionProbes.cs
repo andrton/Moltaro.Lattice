@@ -8,10 +8,9 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.Breaker;
 
-// The deadline of an attempt of a checkpoint on the store (Checkpoint.AttemptDeadline) is a timer on the checkpoint's
-// clock and two sources of cancellation, one per attempt. Once the attempt has ended nothing holds them: the timer is
-// disposed, so the clock holds no more timers than before, and the sources, the one whose token the store is given and
-// the one the timer cancels, are garbage. The clock records each timer armed for the attempt timeout, which nothing
+// The deadline of an attempt of a checkpoint on the store (SessionCall) is a timer on the checkpoint's clock, and the
+// call has a source of cancellation whose token the store is given. Once the attempt has ended nothing holds them: the
+// timer is disposed, so the clock holds no more timers than before, and the call and its source are garbage. The clock records each timer armed for the attempt timeout, which nothing
 // else of a checkpoint arms, and the test store each token it is given, by weak reference.
 [Collection<ForcedGarbageCollectionCollection>]
 public sealed class AttemptDeadlineRetentionProbes
