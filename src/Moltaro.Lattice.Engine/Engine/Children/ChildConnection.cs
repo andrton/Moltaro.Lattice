@@ -571,14 +571,14 @@ internal sealed class ChildConnection
             _connection.SuspendSendDeadline();
         }
 
-        // Ending stops both tasks. The wait of the sender for more ends with it and with the close of the
+        // Ending stops both tasks. The wait of the sender for more ends with it and with the end of the
         // master (_finishing), which does not stop the sender: it then finishes what it owes the child.
         using var waitEnds = CancellationTokenSource.CreateLinkedTokenSource(_ending.Token, _finishing.Token);
         var sending = DeliverAsync(cursor, waitEnds.Token, _ending.Token);
         var receiving = ReceiveAsync(cursor, applied, _ending.Token);
         var first = await Task.WhenAny(sending, receiving).ConfigureAwait(false);
 
-        // The sender of a closing master sends Closed, ends its side in order and leaves the receiver to
+        // The sender of a master that ends sends Closed, ends its side in order and leaves the receiver to
         // wait for the child's end; any other end of either task ends the other.
         var senderFinished = ReferenceEquals(first, sending) && sending.IsCompletedSuccessfully;
 
@@ -611,7 +611,7 @@ internal sealed class ChildConnection
     // (docs/design/milestone-1-engine-contract.md, "A connection on the master"). It collects the frames of
     // transactions that are there already and sends them together, as many as the buffer of the frames to
     // send holds (MakeRoomAsync), so that a small transaction does not cost a send of its own while others
-    // wait. At the close of the master, once nothing is left, it sends Closed, ends its sending side and
+    // wait. At the end of the master, once nothing is left, it sends Closed, ends its sending side and
     // returns. The wait for more ends with waitEnds, the sends with the token.
     private async Task DeliverAsync(DeliveryCursor cursor, CancellationToken waitEnds, CancellationToken cancellationToken)
     {
@@ -884,7 +884,7 @@ internal sealed class ChildConnection
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            // The master closes: the sender finishes what it owes the child.
+            // The master ends: the sender finishes what it owes the child.
         }
     }
 

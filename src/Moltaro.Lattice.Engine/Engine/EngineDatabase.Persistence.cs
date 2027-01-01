@@ -134,10 +134,8 @@ internal sealed partial class EngineDatabase
         {
             if (session is not null)
             {
-                if (_listener is not null)
-                {
-                    _aborting = _listener.StopAsync(abort: true);
-                }
+                // The close of this open joins it.
+                _ = _listener?.StopAsync(abort: true);
 
                 // Even if timer delivery or close notification is delayed, discard
                 // immediately once the deadline or close has been observed.

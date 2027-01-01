@@ -104,7 +104,7 @@ internal sealed class RequestReceiver : IDisposable
 
     // Takes one WriteRequest frame (docs/design/milestone-1-engine-contract.md, "The requests of a child on the
     // master"). A request behind an uncharged reply, and a piece the budget cannot hold, are waited for before the next
-    // frame is read, until their bound (WaitWithinBoundAsync) or the close of the master (finishing), which give the
+    // frame is read, until their bound (WaitWithinBoundAsync) or the end of the master (finishing), which give the
     // request up; a status request or a single delete received whole in that frame needs no piece and is read in place.
     // A request that is not whole when the time of its call is up ends the reading, whatever the master did with it
     // meanwhile. ValidationFailed for a request that is not valid; OperationCanceledException once the connection ends
@@ -298,7 +298,7 @@ internal sealed class RequestReceiver : IDisposable
     }
 
     // The one wait of a request while the reading pauses, for a piece or for the outcome of the request before it: true
-    // once the wait given has ended, false at the close of the master or at the bound
+    // once the wait given has ended, false at the end of the master or at the bound
     // (docs/design/milestone-1-engine-contract.md, "A pause of the reading"). OperationCanceledException once the
     // connection ends or the child departs.
     private async Task<bool> WaitWithinBoundAsync(Func<ForwardedDeadline, CancellationToken, Task> wait, TimeSpan timeLeft,
@@ -331,7 +331,7 @@ internal sealed class RequestReceiver : IDisposable
         }
         catch (Exception exception) when ((exception is OperationCanceledException or TimeoutException) && !ending.IsCancellationRequested && !departed.IsCancellationRequested)
         {
-            // The bound passed or the master closes: the request is given up.
+            // The bound passed or the master ends: the request is given up.
         }
         finally
         {
