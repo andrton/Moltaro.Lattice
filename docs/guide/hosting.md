@@ -123,9 +123,13 @@ base and then removes the journal the base covers. It starts once 64 MiB of jour
 written since the last save (`CheckpointJournalBytes`) or five seconds after the first change
 that is not saved yet (`CheckpointAge`). Lower either to shorten a reopen after a crash
 during heavy writes, at the cost of more writing to PostgreSQL. A save that fails is tried
-again later and never stops the master. If the driver does not let go of two calls of earlier
-saves, no new save starts until it lets go of one. `CheckpointFailures` goes on counting
-meanwhile and the journal grows, so that the next open takes longer.
+again later. It loses nothing and never stops the master.
+
+After a network fault a save can stay stuck in the database driver. While two are stuck, the
+master starts no new one: `CheckpointFailures` goes on counting and the journal grows. If writes
+succeed again and the count still grows after a few minutes, close the master and open the store
+again. No confirmed write is lost. The open then replays the longer journal; if it does not finish
+within `OpenTimeout`, raise that.
 
 **Closing saves the rest.** A durable master's close first saves the entities that changed
 since its last background save, so that the next open loads the saved base and replays no
@@ -133,10 +137,9 @@ journal. That makes the close as long as writing them to PostgreSQL takes: littl
 ordinary use, longer after a bulk import that wrote faster than the background save could
 follow. Cancelling the `CloseAsync` token stops only your wait, not the save. If the save
 fails, or the process ends before it finished, nothing is lost: the next open replays the
-journal instead. If PostgreSQL does not answer at the close, the master closes without that
-save, and the next open takes longer. `CloseAsync` then throws `Unavailable`, because the master
-could not release the store: it is closed all the same. With the default timeouts the close ends at
-most about 40 seconds after you called it, or after PostgreSQL stopped answering if that was later.
+journal instead. If PostgreSQL does not answer at the close, the master leaves that save out, and
+the next open takes longer. [Closing](#closing) says how long such a close takes and what its
+exception means.
 
 **When storage fails.** A successful write has both a committed PostgreSQL transaction and a
 published result in memory. The master commits each group of writes, with the outcomes of
@@ -188,12 +191,13 @@ Read `State` before you do anything. Only a Faulted master has to be closed. If 
 and does not confirm, writes end with the same two errors and the master stays `Ready`: leave it
 open and see [when the standby is away](#when-the-standby-is-away).
 
-Close a Faulted master at once. If the close has not ended after a few minutes, end the process. If
-another master has taken the store, because you started a replacement, leave that one running and do not
-open the store here again. Otherwise open it again once the server is back. If the open says that another
-master owns the store, PostgreSQL may not have noticed yet that an old connection is gone: try again for
-about half a minute. If the error stays, end the process of every earlier master of this store, a Faulted
-one too, and try again. If it still stays, see [when the standby is away](#when-the-standby-is-away).
+Close a Faulted master at once. By default that takes at most about 40 seconds ([Closing](#closing)). If
+it takes much longer, end the process. If another master has taken the store, because you started a
+replacement, leave that one running and do not open the store here again. Otherwise open it again once the
+server is back. If the open says that another master owns the store, PostgreSQL may not have noticed yet
+that an old connection is gone: try again for about half a minute. If the error stays, end the process of
+every earlier master of this store, a Faulted one too, and try again. If it still stays, see
+[when the standby is away](#when-the-standby-is-away).
 
 Once a master has the store again, this one or the replacement, send a write that ended with
 `IndeterminateOutcome` there again with `repeatOf`: the same request with its ID, never as a new write,
@@ -658,6 +662,11 @@ The child connects again by itself. When the master kept too little for it, it
 [loads the database again](replication.md#when-a-child-loads-again). If this
 repeats, raise the master's `MemoryLimit`.
 
+After a network fault the memory in use can stay higher. A write or a save that is stuck in the
+database driver keeps what it was sending, even after the close, until the driver lets go: after about
+16 minutes on Linux if the network is silent, in other cases perhaps only when the process ends. If you
+need that memory sooner, restart the process.
+
 See the [memory limit sample](../../src/Moltaro.Lattice.Samples/Limits/MemoryLimitSample.cs).
 
 ## Closing
@@ -670,7 +679,15 @@ memory.
 
 If `CloseAsync` of a durable master throws `LatticeException` with `Unavailable`, PostgreSQL did not
 confirm that it freed the store, for example because the network was down: nothing is lost and the
-instance is closed, so log the exception and go on.
+instance is closed, so log the exception and go on. If you open the store again at once, the open can
+say that another master owns it, also after a close that did not throw: try again for about half a
+minute.
+
+**How long a close takes.** While PostgreSQL answers, as long as the last save takes: little after
+ordinary use, longer after a bulk import. If PostgreSQL does not answer, the close leaves that save out
+and ends within `OpenTimeout` and twice `PersistenceAttemptTimeout` together, 40 seconds by default. That
+time counts from your call, or from the moment PostgreSQL stopped answering if that was later. No
+confirmed write is lost either way.
 
 Closing a MemoryOnly master loses its data and its write outcomes.
 
@@ -731,7 +748,7 @@ sealed class Report(
 
 **Stopping takes as long as the close.** The host gives all its services together
 `HostOptions.ShutdownTimeout`, 30 seconds by default, to stop. A durable master's close can
-take longer, after a bulk import for example ([closing saves the rest](#keeping-data-in-postgresql)).
+take longer, for example after a bulk import, or when PostgreSQL does not answer ([closing](#closing)).
 Past the timeout the host reports the stop as failed and `app.Run()` throws, but the
 container's disposal of the database still waits for the whole close, so the process does
 not end before it. It ends sooner only if a supervisor kills it: `docker stop` waits 10
