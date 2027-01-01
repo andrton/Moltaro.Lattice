@@ -252,7 +252,10 @@ the replay holds for a fuzzy base, whose newer rows the skip rule accounts for.
 - Statements on the second connection wait for a lock at most one second: a save or a
   move that gives up fails and the checkpoint is tried again; a removal or a creation
   that gives up is tried again after a later move or commit. Only if creations failed for
-  the whole lead, 131,072 commits, would a commit find no partition and fail.
+  the whole lead, 131,072 commits, would a commit find no partition and fail. The master goes on
+  asking for it: once a minute it commits a state of its own, which needs no partition, and the
+  creation is tried again after that commit. So writes are taken again at most about a minute after
+  the partition can be created.
 - Each use of the second connection is a turn, one at a time. A turn ends with its call or, when
   the call is given up, at its token. The connection goes with such a call, and the next turn
   opens one of its own, whose count shuts out what the call can still do. So a call that the
