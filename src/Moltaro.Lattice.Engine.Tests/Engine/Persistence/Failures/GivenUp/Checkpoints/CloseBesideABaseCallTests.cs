@@ -107,8 +107,12 @@ public sealed class CloseBesideABaseCallTests
         };
         try
         {
-            await PassAsync(clock, new LatticeDatabaseOptions().CheckpointAge, () => read.HasBegun,
-                _ => $"No checkpoint read the journal once the deletes had reached their age. The clock: {clock.Describe()}.");
+            // Once and no further: the attempt of the read lasts as long, and would end before the read has begun.
+            var age = new LatticeDatabaseOptions().CheckpointAge;
+            await Eventually.HoldsAsync(() => clock.HasTimerDueIn(age), () => $"No checkpoint waits for the age of the deletes. The clock: {clock.Describe()}.");
+            clock.Advance(age);
+            clock.DeliverDueTimers();
+            await read.BegunAsync();
             var closing = master.CloseAsync().AsTask();
             await PassAsync(clock, Attempt, () => closing.IsCompleted,
                 passed => $"The close waits for the read of the journal after {passed} attempts. The clock: {clock.Describe()}.");
