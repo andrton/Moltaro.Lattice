@@ -1204,9 +1204,10 @@ child's value is two thirds of the master's or less, as the defaults of 20 s and
   heard its master until then and learns of its loss up to its whole timeout
   after the lock may have gone on.
 - The master ends the connection sooner than by silence: for a change left
-  unconfirmed for its `SlowPeerTimeout`, because its system gave up a send, or
-  for more history than its `PendingDeliveryByteLimit`, as a burst of writes
-  right after the cut leaves even for a healthy child.
+  unconfirmed for its `SlowPeerTimeout`, because its system gave up a send, for
+  a reply it had no memory to record, or for more history than its
+  `PendingDeliveryByteLimit`, as a burst of writes right after the cut leaves
+  even for a healthy child.
 - The master stops, faults or is replaced. Its locks end with it, and the next
   master can grant them as soon as it is open.
 

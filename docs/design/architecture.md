@@ -419,7 +419,8 @@ advances a store-local leadership number, half of it random. Each transaction th
 store checks this number. The master checks its session every `LeadershipCheckInterval` (five seconds by default). A master whose
 session ended takes the store back while the number is still its own and waits for a store that does not
 confirm; otherwise it faults and has to be reopened. A faulted master closes its session as soon as the turn of the store and the checkpoint in progress
-end, so that a replacement can open the store at once. MemoryOnly
+end, so that a replacement can open the store at once. Beside that, a master that faults ends the connections of its
+children as a close does, so that each hears of it and looks for the next master. MemoryOnly
 masters each own an independent database.
 The replication port is
 protected by the deployment, not by the engine: it must be reachable only from the
