@@ -197,28 +197,25 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     }
 
     // The store of an open that failed is free when the open returns, as after a close, while the connection still answers.
-    // Its transaction ends first: it may hold the row of the leadership. Once the open is cancelled or out of time,
-    // dropping the connection frees the store a moment later.
+    // Its transaction ends first: it may hold the row of the leadership. Once the open is cancelled or out of time, the
+    // connection ends behind it, which the driver can hold up on a silent path, and the store is free when the server notices.
     private static async Task ReleaseAsync(StoreConnection connection, CancellationToken cancellationToken)
     {
-        await using (connection.ConfigureAwait(false))
+        try
         {
-            if (!connection.IsOpen)
-            {
-                return;
-            }
-
-            try
+            if (connection.IsOpen)
             {
                 var rollback = new NpgsqlCommand("ROLLBACK");
                 await connection.ExecuteAsync(rollback, cancellationToken).ConfigureAwait(false);
                 await connection.UnlockAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception)
-            {
-                // The caller gets the failure of the open.
-            }
         }
+        catch (Exception)
+        {
+            // The caller gets the failure of the open.
+        }
+
+        await connection.DisposeAsync().AsTask().WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     private async Task<PostgreSqlSession> AcquireAsync(StoreConnection connection, ReadOnlyMemory<byte>? initialCatalog,
