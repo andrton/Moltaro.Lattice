@@ -102,7 +102,8 @@ recommendation. The acceptance of S44 that was approved first says "stops after 
 | --- | --- | --- |
 | PostgreSQL restarts or fails over, for a minute or for an hour | Reads go on everywhere. Nobody can save meanwhile, so the copy misses at most what was committed after the last look. Afterwards the master catches up by itself | The reads of the master's own node fail until somebody opens it again. Then every other node loads its copy again, and its reads wait or fail for that time |
 | A reader fails, as after a renamed column | People go on saving, and **every** entity type stands still, not only the one with the column, because a look publishes all or nothing | The same outage as above, until the reader is corrected |
-| The master alone is cut off from PostgreSQL, and another one is opened | PostgreSQL gives the lock to the new one. The old one cannot learn of it. Its children stay with it, show stock that gets older, and it grants the same advisory locks as the new one, **until somebody closes it** | The same, for 30 seconds at most |
+| The master alone is cut off from PostgreSQL, and another one is opened | PostgreSQL gives the lock to the new one. The old one cannot learn of it. Its children stay with it, show stock that gets older, and it grants the same advisory locks as the new one, **until somebody closes it** | Its own reads and its locks end after 30 seconds. Its children still show old stock until somebody closes it |
+| The master alone is cut off, and nobody opens another one | People go on saving, every wait runs out of time, and the stock on all nodes gets older until the connection is back | The same on the children. The reads of the master's own node fail |
 
 In no case a wrong number gets into the tables as long as a posting calculates in PostgreSQL or checks the version. What can be wrong without a limit is what
 people read. So every node, a child too, shows from when its data is (`SourceReadAtUtc`), and an application can refuse to serve what is too old.
@@ -145,7 +146,7 @@ its disk, it can give the same ID to another transaction. So a caller waits only
    the tables no longer have it, and the copy follows them.
 2. After a commit the change reaches the memory as long as a master runs or starts again, whatever
    became of the process that committed.
-3. What the master publishes is always a state the tables had, as long as every change is marked. Across several reads there is no snapshot, as today.
+3. What the master publishes is always a state the tables had, as long as every change is marked and no view is pointed at another table during a look. Across several reads there is no snapshot, as today.
 4. The copy can be behind, on any node. What must not rest on old data is calculated in PostgreSQL, or under an
    [advisory lock](../../guide/advisory-locks.md) with a version check in the `UPDATE`. The version covers every row the
    calculation read, also those it does not change: an old row that is only read fails no check. It is
@@ -192,7 +193,8 @@ Server, which also hands out keys and has the current rows read in one snapshot.
 
 **On PostgreSQL 18.7 and 14.25,** with an ordinary role: a table of 5 rows showed 0 to an older snapshot after a change of a column's type, a
 `TRUNCATE`, also of a partition, a replacement by a new table of the same name, a swap by renaming and a swap of partitions. The check of step 3 found each of
-them, did not find a view that was pointed elsewhere, and stayed quiet beside `VACUUM`, `ANALYZE`, a new index and a new column. The answers of
+them, did not find a view that was pointed elsewhere, and stayed quiet beside `VACUUM`, `ANALYZE` and a new column. It
+also reports a new index, which costs one more look and does no harm. The answers of
 `pg_visible_in_snapshot` and `pg_xact_status` are as the table above says, for a prepared transaction and inside a savepoint too.
 
 Neither the model nor the prototype covers a second master, a row that is read and not changed, or a change without a mark. All of this checks the design,
