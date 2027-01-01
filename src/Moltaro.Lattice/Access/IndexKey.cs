@@ -24,8 +24,8 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// On an index over the members of a collection, see <see cref="Schema.LatticeIndexPart"/>, an entity
 /// matches when one of its members does: all values of a key that are given for members are compared with
-/// the same member. What two different members have to meet is a key and a condition. No key finds an
-/// entity without members, <see cref="All"/> included.
+/// the same member. To ask for two different members, give one in the key and the other as a condition.
+/// No key finds an entity without members, <see cref="All"/> included.
 /// </para>
 /// <para>
 /// <c>Equal</c> gives values to up to four leading fields, and <see cref="ThenEqual{T}"/> to one field

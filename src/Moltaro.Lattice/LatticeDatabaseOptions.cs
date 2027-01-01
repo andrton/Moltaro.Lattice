@@ -923,7 +923,9 @@ public sealed class LatticeDatabaseOptions
     /// batch takes it for all its entities at once: submit an import that is refused for memory in smaller
     /// batches. For a single delete, which is not refused for memory, the engine keeps a reserve inside the
     /// budget. It grows with the most members one entity has in an index, and the write that raises it may
-    /// be refused itself.
+    /// be refused itself. The reserve does not fall until the database is opened again, also when the
+    /// entity is deleted, or when the write that raised the reserve was cancelled or failed. A write
+    /// refused for memory does not raise it.
     /// </para>
     /// <para>
     /// A value set smaller than 4 MiB (4,194,304 bytes) is refused by <see cref="Validate"/>.
