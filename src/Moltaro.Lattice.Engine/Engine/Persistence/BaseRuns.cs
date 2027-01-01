@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Moltaro.Lattice.Engine.Writes.Calls;
 using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Persistence;
@@ -24,7 +25,7 @@ internal sealed class BaseRuns : IAsyncDisposable
 
     // Starts to read the base of the session; BudgetRefusedException when the budget cannot hold the runs. The provider gets
     // the token of the call of the recovery itself: one linked to it would fire only after it, and the session could be closed
-    // between the two (Writes.Calls.CallToken).
+    // between the two (CallToken).
     public BaseRuns(ILatticePersistenceSession session, MemoryBudget budget, CancellationTokenSource call)
     {
         _call = call;
@@ -70,8 +71,7 @@ internal sealed class BaseRuns : IAsyncDisposable
         // with the same token.
         if (!_reading.IsCompleted)
         {
-            // What a callback of the provider throws at the token reaches nobody, and the reader is waited for all the same.
-            await _call.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            CallToken.Fire(_call);
         }
 
         await _reading.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
