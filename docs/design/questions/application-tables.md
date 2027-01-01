@@ -169,6 +169,8 @@ S44 amends these records together with its contract.
 - **[Q09.3](../../decisions/external-transactions.md#the-applications-own-tables-as-the-source).** Lattice still takes part in no transaction:
   the application owns it, commits it and only adds a row of ours. What falls is the sentence that
   there is no built-in outbox.
+- **The [engine contract](../milestone-1-engine-contract.md)** says that a full Save always replaces without looking whether anything changed. That stays for the writes of
+  an application. In this mode the master drops an equal entity before the write.
 - **Principle 4, one master executes writes.** In this mode PostgreSQL decides the writes and the
   master distributes them. In the other modes the principle stands.
 - **[Persistence modes](../../decisions/persistence-modes.md#a-third-mode-the-applications-tables).** A third one beside Durable and
