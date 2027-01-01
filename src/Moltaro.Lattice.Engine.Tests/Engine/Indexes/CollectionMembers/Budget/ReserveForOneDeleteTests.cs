@@ -166,7 +166,7 @@ public sealed class ReserveForOneDeleteTests
         }
 
         Assert.NotNull(coded.Get(2L));
-        Assert.True(refusals > Many * NodePool.NodesOfOneRemove / 16, $"The insert fitted after {refusals} steps of {Step} bytes, less than the blocks of its reserve.");
+        Assert.True(ReserveOf(database).Blocks >= NodePool.NodesOfOneRemove * Many, $"{ReserveOf(database).Blocks} blocks are held for a delete that removes up to {Many} entries.");
         Assert.True(ReserveOf(database).Headroom > before.Headroom, "The insert raised no reserve.");
 
         Task InsertAsync() =>

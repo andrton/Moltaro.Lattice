@@ -86,15 +86,15 @@ public sealed class DeleteOfManyMembersTests
             database.Set("Coded").InsertAsync(CodedSchema.RecordOf(database, id, codes, words: ["word"])).AsTask().WaitAsync(Bound);
     }
 
-    // There is room for what the write stores, as its codes in the List that no index covers show, and none for the larger
-    // reserve. Codes equal to those of the entity change no entry, and the reserve counts them all the same.
+    // There is room for what the write stores, as a batch of as many new entries shows, and none for the larger reserve beside
+    // it. Codes equal to those of the entity change no entry, and the reserve counts them all the same.
     [Theory(Skip = SkipReason.MemberIndexes)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Write_refused_because_its_larger_reserve_does_not_fit_leaves_the_one_the_next_delete_needs(bool allDifferent)
     {
         const int Few = 100;
-        const int Room = 8 * Region;
+        const int Room = 32 * Region;
         await using var database = await OpenAsync(new ControlledProvider(), first: true);
         var coded = database.Set("Coded");
         List<long> few = [.. CodesOf(1, allDifferent).Take(Few)];
@@ -105,13 +105,15 @@ public sealed class DeleteOfManyMembersTests
             await coded.InsertAsync(CodedSchema.RecordOf(database, id, few, words: ["word"]));
         }
 
-        var (headroom, blocks) = (database.InspectHeld().Headroom, database.HeldNodeBlocks());
+        long headroom;
+        List<(int BlockSize, int Held)> blocks;
 
         using (HeldInventory.LeaveAbout(database, Room, out _))
         {
-            await coded.ReplaceAsync(CodedSchema.RecordOf(database, 2, few, words: ["word"], others: many)).AsTask().WaitAsync(Bound);
-            await coded.ReplaceAsync(CodedSchema.RecordOf(database, 2, few, words: ["word"])).AsTask().WaitAsync(Bound);
-            database.DrainRetired();
+            await InsertInABatchAndDeleteAsync(Enumerable.Range(10, Members / Few).Select(id => (long)id).ToList());
+
+            // So many inserts may have added a level, which raises the reserve too.
+            (headroom, blocks) = (database.InspectHeld().Headroom, database.HeldNodeBlocks());
 
             await FullArena.ExpectRefusedAsync(coded.ReplaceAsync(CodedSchema.RecordOf(database, 2, many, words: ["word"])).AsTask());
             await FullArena.ExpectRefusedAsync(coded.InsertAsync(CodedSchema.RecordOf(database, 3, many, words: ["word"])).AsTask());
@@ -126,6 +128,26 @@ public sealed class DeleteOfManyMembersTests
         }
 
         OwnershipAudit.Expect(database);
+
+        async Task InsertInABatchAndDeleteAsync(List<long> ids)
+        {
+            using (var batch = database.CreateWriteBatch())
+            {
+                foreach (var id in ids)
+                {
+                    batch.Insert(CodedSchema.RecordOf(database, id, CodesOf(id, allDifferent: true).Take(Few), words: ["word"]));
+                }
+
+                await batch.CommitAsync().AsTask().WaitAsync(Bound);
+            }
+
+            foreach (var id in ids)
+            {
+                await coded.DeleteAsync(id).AsTask().WaitAsync(Bound);
+            }
+
+            database.DrainRetired();
+        }
     }
 
     private static async Task ExpectDeletedWhenFullAsync(EngineDatabase database, long id, IEnumerable<long> codes)
