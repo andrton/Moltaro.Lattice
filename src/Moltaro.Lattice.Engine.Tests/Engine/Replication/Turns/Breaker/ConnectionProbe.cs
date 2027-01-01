@@ -72,7 +72,7 @@ internal static class ConnectionProbe
     }
 
     // Whether the close of the master drains the connections of the listener: it tells each to finish
-    // (ChildConnection.Finish) once it has armed the bound of the drain (ChildListener.StopAsync).
+    // (ChildConnection.FinishAsync) once it has armed the bound of the drain (ChildListener.StopAsync).
     public static bool Drains(EngineDatabase master) =>
         Connections(master).All(connection => ((CancellationTokenSource)typeof(ChildConnection).GetField("_finishing", Private)!.GetValue(connection)!).IsCancellationRequested);
 

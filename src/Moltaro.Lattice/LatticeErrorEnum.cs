@@ -110,8 +110,8 @@ public enum LatticeErrorEnum
     /// <para>
     /// For a write through a child this means the master could not have executed it.
     /// For example, the child had no connection, the write expired in the queue, only
-    /// part of the request could have arrived, or the master confirmed on shutdown that
-    /// it did not execute the write. Lattice does not resubmit it.
+    /// part of the request could have arrived, or the master confirmed, when it closed or
+    /// became Faulted, that it did not execute the write. Lattice does not resubmit it.
     /// </para>
     /// <para>
     /// A child whose memory budget or root slots cannot hold its initial load reports this
@@ -120,9 +120,9 @@ public enum LatticeErrorEnum
     /// <para>
     /// A child that has lost its master reports every write and lock request so until it is
     /// connected again. It connects by itself, and goes on serving its reads meanwhile. When its last
-    /// attempt to reach a master has failed, the <see cref="Exception.InnerException"/> of this error is
-    /// that failure. Two reasons of
-    /// <see cref="ILatticeDatabase.GetLocalStatus"/> need you: with
+    /// attempt got no valid answer from a master, the <see cref="Exception.InnerException"/> of this
+    /// error says why. When a master answered and refused the child, there is none, and
+    /// <see cref="ILatticeDatabase.GetLocalStatus"/> gives the reason. Two of its reasons need you: with
     /// <see cref="LatticeStatusReasonEnum.MasterRefused"/>, let the child reach the right master, and
     /// with <see cref="LatticeStatusReasonEnum.SchemaChanged"/>, close the child and open a new one.
     /// </para>
