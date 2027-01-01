@@ -22,7 +22,7 @@ namespace Moltaro.Lattice.Engine.Entities;
 // Plain fields, not readonly: the record of a write on a master writes its change in place, one field at a
 // time, where the change lies (Writes.PreparedWrite.WriteChange), and lets go of its references alone
 // (Writes.PreparedWrite.LetGo), so that a write neither builds the change elsewhere and copies it nor
-// clears more than it must. Nothing changes a field after the preparation.
+// clears more than it must. Nothing changes a field after the preparation, but Members, when its memory goes back.
 internal struct PreparedChange
 {
     // The last bit of a mask, which every index at place 63 or above shares (IndexChanges).

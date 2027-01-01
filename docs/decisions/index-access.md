@@ -115,7 +115,8 @@ matches, for its own key and for every condition.
 - An entity that a condition rejected is not remembered, since a write may make it match before the search ends. Its
   conditions are asked again at each further match, before its members are looked at, and once only for matches that
   follow each other while the entity does not change.
-- A condition prepares its key once for an entity, however many members the entity has.
+- A condition with one key or a range prepares it once for an entity, however many members the entity has. Of a set of
+  values each member finds its own by halving.
 
 The index with the fewest matches therefore still comes first. Of two alike, search the one over the longer collection.
 

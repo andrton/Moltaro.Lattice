@@ -352,6 +352,10 @@ make a million entries. A write changes only the entries of members that came or
 stands beside them, such as `Kind` above, changes every entry of the product in that index. A search looks through the
 members of each product it meets until one matches.
 
+Opening the database and loading a child take clearly longer with such an index, because its entries are not stored: each time
+they are made from the members and sorted. 50,000 products with 38 members each in three indexes were ready after 6 s, and
+after 0.5 s without the indexes, on one ARM64 machine with 16 cores. The time grows with the number of members.
+
 Choose it when people look for an entity by things it has several of. If one entity would have many thousands of
 them and they change often, consider making them entities of their own, with an index over the field that names the owner.
 

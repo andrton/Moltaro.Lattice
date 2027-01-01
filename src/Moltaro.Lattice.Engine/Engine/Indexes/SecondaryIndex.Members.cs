@@ -122,8 +122,8 @@ internal sealed partial class SecondaryIndex
     }
 
     // TryReserve for the entries the changes of one publication bring and take away. Entities do not bound the entries of such
-    // an index, as they do those of an index over fields, so it refuses more than a build can sort in one array, which an
-    // open would refuse.
+    // an index, as they do those of an index over fields, so it refuses more than the array a build sorts can hold. An open
+    // needs more places than there are entries, one for each of the equal members too (CountMembers).
     public bool TryReserveEntries(long inserts, long removes)
     {
         if (Entries + inserts > Array.MaxLength || removes > int.MaxValue)

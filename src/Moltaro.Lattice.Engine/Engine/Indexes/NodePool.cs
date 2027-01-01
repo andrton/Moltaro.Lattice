@@ -418,7 +418,8 @@ internal sealed class NodePool
     // (c + 1)^(H - 2) entries were inserted into it, c the credit of an inner node, since an inner node is never
     // merged and splits only after c + 1 separators arrived. The credit is 1 at least, since an inner node holds
     // four of its widest separators, and fewer than 2^64 entries are ever inserted into one index, so
-    // H <= 2 + 64. The reserve for one delete counts the places of a remove at it (Headroom.DeleteReserveBytes).
+    // H <= 2 + 64. The reserve for one delete counts the places of a remove from an index over fields at it
+    // (Entities.DeleteDemand).
     public const int MostLevelsOfAnyTree = 66;
 
     // What one remove takes, which Bounds counts for every remove and the reserve for one delete for each index

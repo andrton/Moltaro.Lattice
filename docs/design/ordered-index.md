@@ -1142,7 +1142,8 @@ checks more before it copies an entity. No other index is descended, and no entr
    `HasMore` true, and it is not remembered, so an entity that a write makes match ahead of the
    search is returned. It allocates nothing (`RejectedEntitiesTests`). A round of a step ends after
    256 entries, rejected ones too, so the time limit, a close and a reload are seen in the middle of
-   a long run of them.
+   a long run of them. It counts entries and not the members it looks at, so over entities of very many
+   members one round can take long.
 4. **What is promised.** An entity that keeps its values in the index of the search and matches the
    conditions throughout is returned, once. An entity may be missed when a write moves it in the
    index of the search to a place the search has passed, or when it does not match at the moment
@@ -1184,7 +1185,7 @@ the entry and the member share it.
 
 1. **The entries of a state.** One for each different key, and none for an entity whose collection is
    absent or empty. Members equal by the order of the index are one key, twice in a List, in another
-   case or as 1.0 and 1.00; the entry has the spelling of the first of them.
+   case or as 1.0 and 1.00; the entry has the spelling of one of them.
 2. **What a write changes** (`Engine/Entities/ChangePublisher.Members.cs`,
    `Engine/Indexes/SecondaryIndex.Members.cs`). When both roots have the same collection, by its
    descriptor and, for one that lies inline, by its bytes, and equal fields of the entity in the key,
@@ -1225,7 +1226,11 @@ not bound them. The index counts the entries it holds and those reserved for wri
 that would take them above the length of the longest array of .NET, 2,147,483,591
 (`SecondaryIndex.TryReserveEntries`): what was written could not be sorted in one array when the database is
 opened again. The write is refused as one without memory is, with `WriteRejected` and `Memory`. The
-smallest entry takes 16 bytes, so an index comes there at some 32 GiB of its own.
+smallest entry takes 16 bytes, so an index comes there at some 32 GiB of its own. An open counts
+otherwise: a build has a place for every member, equal ones of an entity too, and refuses more than that
+array holds in the same way. So entities whose members are mostly equal to each other can be written and not
+opened, once they have more members than that in all; the build of such an index would take more than
+50 GB beside the data.
 
 **The reserve for one delete** grows with the most members one entity has:
 [storage and maintenance](storage-and-maintenance.md#the-memory-budget), "The reserve for one delete".
