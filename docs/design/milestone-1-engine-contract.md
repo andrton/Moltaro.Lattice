@@ -2657,10 +2657,11 @@ write.
 - The silence of the store is a time of the master beside that deadline, and as long
   (`Writes.AttemptProgress.SilentSince`). It begins at the end of the first attempt without a word of the
   store since its last one, and goes on over the ends of recoveries and from one holder of the turn to the
-  next. Once it has lasted `PersistenceRecoveryTimeout` the master becomes Faulted, and who still waits is told
-  as at the deadline. A word of the store is the answer to a call under the turn that is still waited for: a
-  success, a definite rejection, or the answer to a confirmation of the leadership that the store does not
-  confirm. A report of progress before the end of its attempt ends the silence as a word does. Otherwise a lookup
+  next. A question that the end of its recovery cuts before it was made is no such attempt, since nobody has
+  asked the store. One that got no thread for its whole attempt is. Once the silence has lasted
+  `PersistenceRecoveryTimeout` the master becomes Faulted, and who still waits is told as at the deadline. A
+  word of the store is the answer to a call under the turn that is still waited for: a success, a definite
+  rejection, or the answer to a confirmation of the leadership that the store does not confirm. A report of progress before the end of its attempt ends the silence as a word does. Otherwise a lookup
   that got no thread within its attempt, and so was never made, could end the master: a large commit behind it
   goes out over the same connection, goes on for longer than this time and then loses that connection, and the
   store would not be asked once more. A time in which nothing was asked does not count:
@@ -2701,8 +2702,8 @@ for the call or for the end of its attempt, whichever comes first.
   on a thread of the pool, so a provider that blocks holds up no thread of the application. What follows, also the
   code of the application behind a status, goes on where the provider returned, unless it returned at once or only
   after the end of the attempt: then it goes on on another thread of the pool.
-- At the end of the attempt the recovery begins, and only then the token of the call fires, on another
-  thread, since the driver can block in it.
+- At the end of the attempt the recovery begins, and only then the token of the call fires, on a thread of its
+  own, since the driver can block in it.
 - A commit is given up at that moment. Its outcome is unknown, and the master asks for the leadership over
   a new connection while the commit may still be out. The three others are lent nothing, so the provider
   returns from them at their token; the engine waits for one more attempt at most and then gives them up too.
@@ -2998,10 +2999,10 @@ cannot be read before the recovery ends, as behind a long `VACUUM FULL`, the wri
 So the provider lets no caller wait for the driver where it can. The driver gets a token of its own for each
 call but a commit, on whose token nothing else hangs. When the token of the call fires, the caller first stops
 waiting for the driver. Only then, when it is no longer inside the driver, does the provider cancel the driver's
-token, on another thread, and it ends the connection behind the caller. In the other order the caller could come
-to register on a cancelled token and wait for the cancel request itself. A read of the base or of the journal,
-which its caller takes row by row, returns so at each step and at its end, and a row that the driver holds already
-costs no change of thread.
+token, on a thread of its own, and it ends the connection behind the caller, on another one. In the other order
+the caller could come to register on a cancelled token and wait for the cancel request itself. A read of the base
+or of the journal, which its caller takes row by row, returns so at each step and at its end, and a row that the
+driver holds already costs no change of thread.
 
 Two things still wait for the driver. A commit and a save carry what the engine lent, so they return only with it;
 the engine gives them up meanwhile. A commit, whose token is the driver's, can also hold the thread that called it
@@ -3018,12 +3019,22 @@ may not be free yet: PostgreSQL frees it when it notices that the connection has
 that another master owns the store and can be repeated. A save does not keep the store, but an open waits for its
 transaction as long as the server holds that.
 
-The engine never cancels the token of a call to the session on a thread whose blocking stops other work: the
-token of a call under the turn or of a checkpoint is cancelled on a thread of the pool
-(`Writes.Calls.SessionCall`), and so is that of an open when the application or the close cancels it
-(`Writes.SessionCancellation`).
+The engine never cancels the token of a call to the session on a thread whose blocking stops other work. That
+of a call under the turn or of a checkpoint is cancelled on a thread of its own (`Writes.Calls.SessionCall`) and
+not on one of the pool, which is the application's too and gets a new thread only after a while. The token of an
+open still is cancelled on one of the pool (`Writes.SessionCancellation`). Only a call that was given up costs threads of its own. On a network gone silent
+they are two at most that last, one for the connection that leads and one for that of the base, since no new
+connection comes as far as a statement: each until its cancel request ends, after twice the connect `Timeout`. A
+server that takes new connections and then answers neither a statement nor a cancel request holds one for each
+attempt that ends in that time: with the default times seven of the writes, a commit and the six questions of its
+recovery, and as many of the base at most.
 
-That request can also reach the server after the answer to its call, and cancels what the same server
+Three waits can still hold a thread of the pool. One is that of a commit whose token fires just before the driver
+registers on it (above). In the two others the driver goes on by itself, where the provider cannot move it: it
+waits for the cancel request when the answer to its call comes meanwhile, and over TLS for its goodbye behind a
+send that stalled.
+
+A cancel request can also reach the server after the answer to its call, and cancels what the same server
 process runs then: a group that has not committed yet would be rolled back, and a commit that waits for
 a synchronous standby would stop waiting. So a call whose token has fired is over even when its answer
 arrives: a read ends as cancelled, a change is an unknown outcome, and the connection is dropped. An

@@ -162,7 +162,7 @@ internal sealed class StoreConnection : IAsyncDisposable
         {
             if (!call.IsCompleted)
             {
-                _ = EndAfterAsync(call);
+                _ = EndAfterAsync(call, givenUp: true);
                 throw new OperationCanceledException(token);
             }
 
@@ -178,12 +178,16 @@ internal sealed class StoreConnection : IAsyncDisposable
         }
     }
 
-    // Fires the token that the driver has of its own for a call, on a thread of the pool, once the caller is out of the driver.
+    // Fires the token that the driver has of its own for a call, on a thread of its own, once the caller is out of the driver.
     // Npgsql sends its cancel request on the thread that fires a token, and also on one that registers on a token that has
     // fired, as the caller's does while it is in the driver, and holds that thread until the request is answered. What the
     // driver throws there reaches nobody, also not as an exception that nobody observed.
     public static async Task CancelAsync(CancellationTokenSource driving) =>
-        await driving.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await OnOwnThreadAsync(() =>
+        {
+            driving.Cancel();
+            return Task.CompletedTask;
+        }).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
     // Ends the transaction of a batch that failed and returns the error by which PostgreSQL rolled it back, or null when it
     // may have committed: the three kinds of error in docs/design/milestone-1-engine-contract.md, How a failure of the store
@@ -226,10 +230,10 @@ internal sealed class StoreConnection : IAsyncDisposable
     }
 
     // Ends the connection behind the caller.
-    public void LetGo() => _ = EndAfterAsync(Task.CompletedTask);
+    public void LetGo() => _ = EndAfterAsync(Task.CompletedTask, givenUp: false);
 
     // Ends the connection and waits for that, also when it was let go before.
-    public ValueTask DisposeAsync() => new(EndAfterAsync(Task.CompletedTask));
+    public ValueTask DisposeAsync() => new(EndAfterAsync(Task.CompletedTask, givenUp: false));
 
     // The outcome of a commit that is not confirmed and that PostgreSQL did not roll back either; the cause itself when it
     // says so already.
@@ -278,9 +282,10 @@ internal sealed class StoreConnection : IAsyncDisposable
             failure = error;
         }
 
-        if (_standbyMissed || token.IsCancellationRequested)
+        var givenUp = token.IsCancellationRequested;
+        if (_standbyMissed || givenUp)
         {
-            LetGo();
+            _ = EndAfterAsync(Task.CompletedTask, givenUp);
             failure = _standbyMissed ? Unconfirmed(failure) : failure ?? new OperationCanceledException(token);
         }
 
@@ -374,15 +379,21 @@ internal sealed class StoreConnection : IAsyncDisposable
     }
 
     // The end of the connection, which the first caller begins: once the driver is done with a call, whose failure is told to
-    // nobody. On a thread of the pool: Npgsql holds whoever ends a connection until a cancel request it has sent is answered.
-    private Task EndAfterAsync(Task call)
+    // nobody. Behind a call that was given up on a thread of its own: Npgsql holds whoever ends a connection until a cancel
+    // request it has sent is answered.
+    private Task EndAfterAsync(Task call, bool givenUp)
     {
         return _end ??= EndDriverAsync();
 
         async Task EndDriverAsync()
         {
             await call.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ForceYielding);
-            await _driver.DisposeAsync().AsTask().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            var ending = () => _driver.DisposeAsync().AsTask();
+            await (givenUp ? OnOwnThreadAsync(ending) : ending()).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
+
+    // For what the driver may block its thread in. The pool is the application's too, and gives a new thread only after a while.
+    private static Task OnOwnThreadAsync(Func<Task> blocking) =>
+        Task.Factory.StartNew(blocking, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
 }
