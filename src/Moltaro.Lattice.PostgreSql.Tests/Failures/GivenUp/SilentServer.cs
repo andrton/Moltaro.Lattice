@@ -57,6 +57,9 @@ internal sealed class SilentServer : IAsyncDisposable
 
     public string ConnectionString { get; }
 
+    // The part of the connection string that no other server has.
+    public string Settings => $"Host={((IPEndPoint)_listener.LocalEndpoint).Address};Port={((IPEndPoint)_listener.LocalEndpoint).Port};";
+
     // Once a statement has come that nobody answers.
     public Task Silent => _silent.Task;
 

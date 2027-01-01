@@ -63,6 +63,46 @@ public sealed class SilentServerTests
         await Eventually.EndsAsync(firing);
     }
 
+    // The driver sends a command and only then registers on its token, on the thread of the caller. One that has fired by then
+    // has it send its cancel request there, and hold the caller until that is answered.
+    [Theory]
+    [InlineData("lookup", false)]
+    [InlineData("lookup", true)]
+    [InlineData("removal", false)]
+    [InlineData("removal", true)]
+    [InlineData("confirmation", false)]
+    [InlineData("confirmation", true)]
+    [InlineData("taking back", false)]
+    [InlineData("taking back", true)]
+    [InlineData("read of the journal", false)]
+    [InlineData("read of the journal", true)]
+    public async Task A_call_whose_token_fires_when_the_driver_has_sent_it_and_does_not_wait_for_the_answer_yet_returns_at_once(string call, bool encrypted)
+    {
+        await using var server = new SilentServer(encrypted);
+        var (session, connection) = await SessionAsync(server);
+        var command = 1;
+        if (call == "taking back")
+        {
+            // The first command of the new connection has its answer.
+            await connection.DisposeAsync();
+            server.FallSilentAt("pg_try_advisory_lock");
+            command = 2;
+        }
+        else
+        {
+            server.FallSilentAt("SELECT");
+        }
+
+        // The server is silent first, so that it does not answer the cancel request either.
+        using var attempt = new CancellationTokenSource();
+        var silent = false;
+        using var firing = new TokenAfterSend(server.Settings, command, attempt, () => silent = server.Silent.Wait(TestWait.Bound));
+        var called = OwnThread.Run(() => CallAsync(session, call, attempt.Token));
+        await Eventually.HoldsAsync(() => attempt.IsCancellationRequested, "The driver did not send the call.");
+        SessionUse.ExpectCut(call, await Eventually.EndsAsync(called));
+        Assert.True(silent, "The server was not silent when the token fired.");
+    }
+
     // The driver is still sending the commit. Over TLS it does not return before the system gives the connection up.
     [Theory]
     [InlineData(false)]
@@ -102,6 +142,7 @@ public sealed class SilentServerTests
     {
         "lookup" => session.FindReceiptAsync(ProviderWrites.Admission(1).OperationId, token).AsTask(),
         "removal" => session.RemoveReceiptsAsync(1, 1, token).AsTask(),
+        "read of the journal" => session.ReadJournalAsync(0, 1, token).GetAsyncEnumerator(CancellationToken.None).MoveNextAsync().AsTask(),
         _ => session.ConfirmLeadershipAsync(token).AsTask(),
     };
 }

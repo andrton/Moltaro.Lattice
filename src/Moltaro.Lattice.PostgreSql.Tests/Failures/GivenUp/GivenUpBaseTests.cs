@@ -20,6 +20,12 @@ public sealed class GivenUpBaseTests(EncryptedServer encrypted)
     // The sequences of one partition of the journal. The commit that reaches the half of the last one has the next created.
     private const ulong Span = 1UL << 18;
 
+    // In the second row of a read. The proxy holds the whole part of the answer with the text, 64 KiB at most, so so much comes
+    // between the first row and it.
+    private const string Mark = "the answer is held from here on ";
+    private const int Part = 64 * 1024;
+    private static readonly byte[] _marked = [.. new byte[Part], .. Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat(Mark, Part / Mark.Length)))];
+
     // The answer is lost, and the driver waits for that to its cancel request, which the proxy holds.
     [PostgreSqlTheory]
     [InlineData("save", Small, false)]
@@ -107,24 +113,17 @@ public sealed class GivenUpBaseTests(EncryptedServer encrypted)
         Assert.Equal(Large, await server.AskAsync<long>($"SELECT count(*) FROM {store}.base"));
     }
 
-    // The driver waits for the first entry as it starts the command, and for a later one in a step of its own (StoreRows). The
-    // proxy holds the whole part of the answer with the text, 64 KiB at most, so so much comes between the first entry and it.
+    // The driver waits for the first entry as it starts the command, and for a later one in a step of its own (StoreRows).
     [PostgreSqlTheory]
     [InlineData(1)]
     [InlineData(2)]
     public async Task A_read_of_the_journal_returns_at_its_token_whichever_entry_the_driver_waits_for_and_the_base_goes_on_beside_it(int entry)
     {
-        const string Mark = "the answer is held from here on ";
-        const int Part = 64 * 1024;
         var server = await encrypted.StartedAsync();
         await using var proxy = new NetworkProxy(server.ConnectionString);
         await ProviderWrites.InSessionAsync(Provider(proxy, tls: false, $"base_read_{entry}"), async (session, token) =>
         {
-            await CommitAsync(session, 1, 1, token);
-            byte[] large = [.. new byte[Part], .. Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat(Mark, Part / Mark.Length)))];
-            var second = new LatticePersistenceDecision(ProviderWrites.Admission(2), new byte[] { 1 }, new ReadOnlySequence<byte>(large));
-            Assert.Equal(2UL, await session.CommitAsync(1, 1, new byte[] { 2 }, new[] { second }, ProgressReports.Ignored, token));
-
+            await CommitMarkedAsync(session, token);
             proxy.HoldRepliesFrom(entry == 1 ? ProviderWrites.Admission(1).OperationId.ToString() : Mark);
             using var attempt = new CancellationTokenSource();
             var entries = session.ReadJournalAsync(0, 2, attempt.Token).GetAsyncEnumerator(CancellationToken.None);
@@ -150,6 +149,83 @@ public sealed class GivenUpBaseTests(EncryptedServer encrypted)
             proxy.ReleaseReplies();
             await proxy.ReleaseNextAsync();
             await firing;
+            await StoreChange.SendAsync(session, "save", Small, token);
+        }, create: true);
+    }
+
+    // The driver registers on its token when a step or the end of the read begins, on the thread of the caller: one that has
+    // fired by then has it send its cancel request there, and hold the caller until that is answered.
+    [PostgreSqlTheory]
+    [InlineData("journal")]
+    [InlineData("base")]
+    public async Task A_read_whose_token_fires_between_two_rows_returns_from_the_next_step_while_the_store_is_silent(string rows)
+    {
+        var server = await encrypted.StartedAsync();
+        await using var proxy = new NetworkProxy(server.ConnectionString);
+        await ProviderWrites.InSessionAsync(Provider(proxy, tls: false, $"base_between_{rows}"), async (session, token) =>
+        {
+            await CommitMarkedAsync(session, token);
+            var roots = new[] { new byte[] { 1 }, _marked }
+                .Select((image, index) => new LatticeSavedRoot(1, new[] { (byte)index }, index + 1, new ReadOnlySequence<byte>(image)));
+            await session.SaveBaseAsync(default, roots.ToArray(), ProgressReports.Ignored, token);
+
+            proxy.HoldRepliesFrom(Mark);
+            using var attempt = new CancellationTokenSource();
+            await (rows == "base"
+                ? CutBetweenRowsAsync(session.ReadBaseAsync(attempt.Token), token)
+                : CutBetweenRowsAsync(session.ReadJournalAsync(0, 2, attempt.Token), token));
+
+            async Task CutBetweenRowsAsync<T>(IAsyncEnumerable<T> read, CancellationToken token)
+            {
+                var steps = read.GetAsyncEnumerator(CancellationToken.None);
+                Assert.True(await steps.MoveNextAsync().AsTask().WaitAsync(token));
+                await Eventually.HoldsAsync(() => proxy.HeldReplies == 1, "The second row did not come.");
+                proxy.HoldNext();
+                await attempt.CancelAsync();
+                var step = OwnThread.Run(() => steps.MoveNextAsync());
+
+                // Well before the server ends the held cancel request (authentication_timeout).
+                await Task.WhenAny(step, Task.Delay(TestWait.Bound / 2, token));
+                Assert.True(step.IsCompleted, $"The read of the {rows} did not return from the step after its token.");
+                SessionUse.ExpectCut($"read of the {rows}", await Eventually.EndsAsync(step));
+                await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
+                proxy.ReleaseReplies();
+                await proxy.ReleaseNextAsync();
+            }
+        }, create: true);
+    }
+
+    // The save returns only with the driver, but it gives its task back: the driver sends its cancel request on another thread,
+    // also when the token has fired before the driver registers on it.
+    [PostgreSqlTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_save_whose_token_fires_when_the_driver_has_sent_it_does_not_hold_the_thread_of_its_caller(bool tls)
+    {
+        var server = await encrypted.StartedAsync();
+        await using var proxy = new NetworkProxy(server.ConnectionString);
+        var store = $"base_sent_{tls}".ToLowerInvariant();
+        await ProviderWrites.InSessionAsync(Provider(proxy, tls, store), async (session, token) =>
+        {
+            // The first save opens the connection of the base.
+            await session.SaveBaseAsync(default, default, ProgressReports.Ignored, token);
+            proxy.HoldReplies();
+            proxy.HoldNext();
+            using var attempt = new CancellationTokenSource();
+            using var firing = new TokenAfterSend($"Application Name={store}", 1, attempt);
+            var begun = OwnThread.Run<Task>(() => StoreChange.SendAsync(session, "save", Small, attempt.Token));
+
+            // Well before the server ends the held cancel request (authentication_timeout).
+            await Task.WhenAny(begun, Task.Delay(TestWait.Bound / 2, token));
+            Assert.True(begun.IsCompleted, "The driver held the thread on which the save was called.");
+            Assert.True(attempt.IsCancellationRequested, "The driver did not send the save.");
+            var save = await begun;
+            await Eventually.HoldsAsync(() => proxy.HeldBytes > 0, "The driver sent no cancel request.");
+            Assert.False(save.IsCompleted, "The save returned while the driver still had what was lent for it.");
+
+            proxy.ReleaseReplies();
+            await proxy.ReleaseNextAsync();
+            Assert.NotNull(await Eventually.EndsAsync(save));
             await StoreChange.SendAsync(session, "save", Small, token);
         }, create: true);
     }
@@ -277,6 +353,14 @@ public sealed class GivenUpBaseTests(EncryptedServer encrypted)
     private static async Task CommitAsync(ILatticePersistenceSession session, ulong sequence, byte write, CancellationToken token) =>
         Assert.Equal(sequence, await session.CommitAsync(sequence - 1, 1, new byte[] { 2 },
             new[] { ProviderWrites.Success(ProviderWrites.Admission(write)) }, ProgressReports.Ignored, token));
+
+    // A small entry of the journal, and one that holds the text.
+    private static async Task CommitMarkedAsync(ILatticePersistenceSession session, CancellationToken token)
+    {
+        await CommitAsync(session, 1, 1, token);
+        var second = new LatticePersistenceDecision(ProviderWrites.Admission(2), new byte[] { 1 }, new ReadOnlySequence<byte>(_marked));
+        Assert.Equal(2UL, await session.CommitAsync(1, 1, new byte[] { 2 }, new[] { second }, ProgressReports.Ignored, token));
+    }
 
     // The process of the server for the connection of the base that was opened last.
     private static async Task<int> BaseProcessAsync(PostgreSqlContainer server, string store) => await server.AskAsync<int>($"""
