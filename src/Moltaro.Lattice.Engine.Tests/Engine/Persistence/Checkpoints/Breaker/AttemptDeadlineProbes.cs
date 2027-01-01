@@ -156,10 +156,12 @@ public sealed class AttemptDeadlineProbes
             var closed = Stopwatch.GetElapsedTime(start);
 
             // Each against the deadline and not against the other: the save is given up when its token fires, and what hangs on
-            // the token runs on another thread, so the close can be ahead of it.
+            // the token runs on another thread, so the close can be ahead of it. The session itself was closed after the token
+            // had fired: the provider looks at the token.
             var cancelled = Stopwatch.GetElapsedTime(start, await hold.Cancelled.WaitAsync(Bound));
             Assert.InRange(cancelled, Attempt - TimerTick, Bound);
             Assert.InRange(closed, Attempt - TimerTick, Bound);
+            Assert.False(provider.CalledBesideAnother, "The session was closed beside a save whose token had not fired.");
         }
         finally
         {
