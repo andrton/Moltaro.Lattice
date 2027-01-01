@@ -61,8 +61,8 @@ internal sealed class ChildConnection
     // Ends the older connections of the child of the Hello; false when this one is out of date.
     private readonly Func<ChildConnection, Guid, bool> _endOlder;
 
-    // Cancelled when the master closes (Finish): the steps before the stream end at once, and the sender of
-    // the stream finishes its work.
+    // Cancelled when the master ends and every reply it owes the child is recorded (FinishAsync): the steps before the
+    // stream end at once, and the sender of the stream finishes its work.
     private readonly CancellationTokenSource _finishing = new();
 
     // A reset interrupts even a pending send in a draining stream.
@@ -213,10 +213,25 @@ internal sealed class ChildConnection
         activity.AddIf(_locks.HasRegistrations, "a write of a child still holds its request");
     }
 
-    // The master closes, and its admitted writes have ended (docs/design/milestone-1-engine-contract.md, "A
-    // connection on the master"): the connection sends what it owes the child, then Closed, and ends its
-    // sending side in order.
-    public void Finish() => _finishing.Cancel();
+    // The master ends (docs/design/milestone-1-engine-contract.md, "A connection on the master"): the connection takes no
+    // more writes. Closed tells the child that a write without a reply did not run, so only once every write taken has its
+    // reply recorded does the sender send what it owes, then Closed, and end its side in order. A connection that ends
+    // before that says nothing.
+    public async Task FinishAsync()
+    {
+        _locks.End();
+
+        try
+        {
+            await _locks.Settlement.WaitAsync(_ending.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        _finishing.Cancel();
+    }
 
     // Serves the peer until the connection ends (docs/design/milestone-1-engine-contract.md, "A connection on
     // the master"). It never fails: a connection has no caller to report to, and its end is the whole of what a
@@ -607,9 +622,9 @@ internal sealed class ChildConnection
 
         while (true)
         {
-            // The close is read before the tail and the replies: once it is seen, every write has ended,
-            // and the reads after it see everything those writes appended and recorded. Read after them, a
-            // write that appended in between would be missed.
+            // The finish is read before the tail and the replies: once it is seen, the master publishes nothing more and
+            // the reply of every write of the child is recorded (FinishAsync), so the reads after it see all of both. Read
+            // after them, what came in between would be missed.
             var finishing = _finishing.IsCancellationRequested;
 
             (ulong Sequence, long Length)? transaction;

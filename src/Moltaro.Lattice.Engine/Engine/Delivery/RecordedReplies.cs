@@ -13,11 +13,11 @@ namespace Moltaro.Lattice.Engine.Delivery;
 // sender sends every reply recorded before it frames its next transaction, which it looks for only after
 // it has read that the transaction is there. DeliveryTail publishes the completed sequence with release
 // semantics. A sender that sees it with an acquire read sees the reply as well. A refusal belongs to no
-// transaction and is recorded outside the lock of the writes, before the write leaves the barrier of the close
-// (Writes.ForwardedOrigin.Refuse), or by the receiver for a request it refuses itself; its record wakes the
-// senders, since no publication will. So once the barrier of a closing master has drained, every reply of
-// a write it admitted is recorded, and the sender sends them before the frame Closed
-// (Children.ChildConnection).
+// transaction and is recorded outside the lock of the writes, or by the receiver for a request it refuses
+// itself; its record wakes the senders, since no publication will. A write lets go of its registration with the
+// connection once its reply is recorded (Writes.ForwardedOrigin), or in that same hold, so when a master ends and
+// none is registered any more, every reply is here, and the sender sends them before the frame Closed
+// (Children.ChildConnection.FinishAsync).
 //
 // Any thread can record a reply, including the publishing thread under the lock of the writes. The sender of
 // this connection takes them to send; the thread that ends the connection takes those left and drops them

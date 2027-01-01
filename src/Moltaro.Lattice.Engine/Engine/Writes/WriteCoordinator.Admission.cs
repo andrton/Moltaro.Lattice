@@ -210,9 +210,11 @@ internal sealed partial class WriteCoordinator
 
         if (forwarded is not null)
         {
-            forwarded.ReleaseInput();
             _beforeForwardedReply?.Invoke();
+
+            // Recorded first: once the request lets go, its connection may tell the child that what has no reply did not run.
             forwarded.Replies.Replay(forwarded.CorrelationId, forwarded.ReplyCharge, answer.Result, answer.Updates);
+            forwarded.ReleaseInput();
         }
 
         scope.Dispose();

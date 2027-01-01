@@ -560,7 +560,8 @@ internal sealed class RequestReceiver : IDisposable
         Limit = LatticeLimitEnum.Memory,
     };
 
-    // Null once the connection has ended. The count is of the commands of its updates, whose outcomes the reply carries.
+    // Null once the connection takes no more writes (ChildConnection.FinishAsync) or has ended: the request has no reply
+    // then. The count is of the commands of its updates, whose outcomes the reply carries.
     private ForwardedOrigin? Register(ulong correlationId, int commands, ReadOnlySequence<byte> root, long estimate, OperationIdentity operation,
         ForwardedDeadline deadline)
     {

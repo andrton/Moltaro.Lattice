@@ -141,6 +141,7 @@ internal sealed class ChildListener
 
         _closing.Cancel();
 
+        var finishing = new List<Task>();
         foreach (var connection in connections)
         {
             if (abort)
@@ -149,7 +150,7 @@ internal sealed class ChildListener
             }
             else
             {
-                connection.Finish();
+                finishing.Add(connection.FinishAsync());
             }
         }
 
@@ -158,7 +159,7 @@ internal sealed class ChildListener
         await _accepting.ConfigureAwait(false);
         ListenSockets.Close(_sockets);
 
-        await Task.WhenAll(running).ConfigureAwait(false);
+        await Task.WhenAll([.. finishing, .. running]).ConfigureAwait(false);
 
         // No child comes back to a master that has closed.
         lock (_capture.Tail.Writes)
