@@ -15,6 +15,9 @@ internal sealed partial class SecondaryIndex
     // Whether the index goes through a collection.
     public bool IsOverMembers { get; }
 
+    // For the tests of the engine (exception X3, docs/work/exceptions.md): called when a condition writes the ends of its key.
+    internal Action? EndsWritten { get; set; }
+
     // Under the lock of the writes, in the hold that prepares a replace, once its new root is written: whether the member of
     // each ordinal gives both roots the same key, which is no change. A replace that leaves the collection as it was is known by
     // one member. False for an insert and a delete, which have one root.
@@ -212,9 +215,10 @@ internal sealed partial class SecondaryIndex
             return false;
         }
 
-        Span<byte> ends = stackalloc byte[2 * SearchKey.ScratchBytes];
-
+        EndsWritten?.Invoke();
         keys.StandAt(0);
+
+        Span<byte> ends = stackalloc byte[2 * SearchKey.ScratchBytes];
 
         var lower = IndexWalk.Lower(Layout, keys.Key, ends[..SearchKey.ScratchBytes]);
         var upper = IndexWalk.Upper(Layout, keys.Key, ends[SearchKey.ScratchBytes..]);

@@ -605,7 +605,7 @@ internal sealed class EntityTable
         where TResult : class =>
         search.EndsAt != 0
             ? StepWithoutWalk(index, ref search, out sequence, out next, cancellationToken)
-            : Step<TCopy, TResult>(index, key, ref search, ref copy, copies: true, out sequence, out next, cancellationToken);
+            : StepThrough<TCopy, TResult>(index, key, ref search, ref copy, copies: true, out sequence, out next, cancellationToken);
 
     // For Find with options, once it has returned its Limit: whether a match follows where the search stands, by a
     // step that copies nothing and moves nothing; false without a descent when a step saw the end of the
@@ -619,7 +619,7 @@ internal sealed class EntityTable
 
         var none = default(NoCopy);
 
-        return Step<NoCopy, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
+        return StepThrough<NoCopy, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
     }
 
     // The same for a search with conditions, of which there may be none.
@@ -632,7 +632,35 @@ internal sealed class EntityTable
 
         var none = new MatchingCopy<NoCopy, object>(default, conditions);
 
-        return Step<MatchingCopy<NoCopy, object>, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
+        return StepThrough<MatchingCopy<NoCopy, object>, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
+    }
+
+    // The step of a search by the kind of its index. Inlined: for an index over fields it is the test and the step.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool StepThrough<TCopy, TResult>(SecondaryIndex index, in IndexKey key, ref IndexSearch search, ref TCopy copy, bool copies, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next, CancellationToken cancellationToken)
+        where TCopy : struct, IRootCopy<TResult>
+        where TResult : class =>
+        index.IsOverMembers
+            ? StepThroughMembers<TCopy, TResult>(index, key, ref search, ref copy, copies, out sequence, out next, cancellationToken)
+            : Step<TCopy, TResult>(index, key, ref search, ref copy, copies, out sequence, out next, cancellationToken);
+
+    // The step compiled for an index over members (IOverMembers). What the copy made and rented goes back to the caller's,
+    // also when the step fails.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool StepThroughMembers<TCopy, TResult>(SecondaryIndex index, in IndexKey key, ref IndexSearch search, ref TCopy copy, bool copies, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next, CancellationToken cancellationToken)
+        where TCopy : struct, IRootCopy<TResult>
+        where TResult : class
+    {
+        var ofMembers = new MemberCopy<TCopy, TResult>(copy);
+
+        try
+        {
+            return Step<MemberCopy<TCopy, TResult>, TResult>(index, key, ref search, ref ofMembers, copies, out sequence, out next, cancellationToken);
+        }
+        finally
+        {
+            copy = ofMembers.Copied;
+        }
     }
 
     // A step of a search that has nothing to walk: one whose step before saw its end, which ends at the
@@ -789,7 +817,21 @@ internal sealed class EntityTable
 
                         var reader = new RootReader(_arena, Layout, root);
 
-                        if (!(full ? index.HasKey(reader, walk.Key) : index.HasKeyOf(reader, entry)))
+                        // The walk meets an entity at each of its members the search finds. One returned before is asked
+                        // for first: it is passed over without a look at its members.
+                        if (default(TCopy) is IOverMembers)
+                        {
+                            if (search.Progress is { } met && met.Returned.Contains(Keys.StoredHash(reader), reader))
+                            {
+                                continue;
+                            }
+
+                            if (!index.HasMemberWithKeyOf(reader, entry))
+                            {
+                                continue;
+                            }
+                        }
+                        else if (!(full ? index.HasKey(reader, walk.Key) : index.HasKeyOf(reader, entry)))
                         {
                             continue;
                         }
@@ -807,7 +849,7 @@ internal sealed class EntityTable
                         var progress = search.Progress;
                         var hash = progress is null ? 0 : Keys.StoredHash(reader);
 
-                        if (progress is not null && progress.Returned.Contains(hash, reader))
+                        if (default(TCopy) is not IOverMembers && progress is not null && progress.Returned.Contains(hash, reader))
                         {
                             continue;
                         }
