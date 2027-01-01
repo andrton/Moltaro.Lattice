@@ -41,14 +41,15 @@ internal sealed class StalledMaster : IAsyncDisposable
     public int Asked => Volatile.Read(ref _asked);
 
     // Without the check of its leadership, unless the test is about it, and then at the default interval or the one given.
-    // Without checkpoints, unless the test says from how many bytes of journal on one starts by itself.
+    // Without checkpoints, unless the test says from how many bytes of journal on one starts by itself. With children only at
+    // the address given.
     public static async Task<StalledMaster> OpenAsync(bool checks = false, ControlledProvider? provider = null, Action? beforeStoreCall = null,
-        TimeSpan? interval = null, long? checkpointBytes = null)
+        TimeSpan? interval = null, long? checkpointBytes = null, Uri? listenUri = null)
     {
         var stalled = new StalledMaster(provider ?? new ControlledProvider());
         stalled._master = await DurableMaster.OpenAsync(stalled.Provider, stalled.Clock, stalled.Ids.Add, attempt: Attempt,
             leadership: stalled.Clock, recovery: Recovery, interval: checks ? interval ?? Interval : TimeSpan.FromDays(1), beforeStoreCall: BeforeCall,
-            checkpoints: checkpointBytes is { } bytes ? (bytes, Age) : null);
+            checkpoints: checkpointBytes is { } bytes ? (bytes, Age) : null, listenUri: listenUri);
         await stalled.WaitsAsync();
         return stalled;
 
