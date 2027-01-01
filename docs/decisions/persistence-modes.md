@@ -28,6 +28,18 @@ using remote durable storage without local database files is not this mode.
 Q09.6 now selects PostgreSQL as the first Durable backend; MemoryOnly remains
 independent of that service and driver.
 
+<a id="a-third-mode-the-applications-tables"></a>
+
+### Amendment: a third mode, the application's tables
+
+**Proposed on 1 January 2027; it takes effect when the owner approves the contract of
+[S44](../work/epic-1/sprints/s44.md#the-contract).** Beside Durable and MemoryOnly a master can open in the
+mode ApplicationTables. The application's own PostgreSQL tables then hold the data, and Lattice saves nothing. The
+master loads them at the open, before it accepts a child, and follows what the application marks as changed.
+It refuses ordinary writes, because data has one way in. Like the others, the mode is chosen explicitly, holds for the
+whole instance and never changes while it is open. Children stay MemoryOnly. The mechanism is in
+[the application's tables as the source](../design/questions/application-tables.md).
+
 ### Relationship to the accepted design
 
 Q16 already separates allocated native working memory from persistence. The same

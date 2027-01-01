@@ -29,25 +29,43 @@ The copy is never saved anywhere. When the master starts, it reads your tables.
 
 ## What you write
 
-The code on this page is a sketch. `ILatticeSource`, `MarkAsync` and `WaitForMarkAsync` do not exist yet; the locks
-do. `database` is the open Lattice database, `balances` is its set of stock balances, and `changes` is the planned
-object that writes marks.
+The code on this page is the planned contract; the locks exist today. `database` is the open Lattice database, `balances` is its
+set of stock balances, and `marks` is the object that writes marks.
 
 **A schema for Lattice.** An entity is one object in memory. The schema says which fields it has and by which indexes
 you search. It is a [JSON description](schema.md), not a schema of PostgreSQL.
 
-**A reader for each kind of row.** It says how to get the data out of your tables. Only the master calls it.
+**A reader for each kind of row.** It says how to get the data out of your tables. Only the master calls it: for every row when it
+starts, and for the changed rows afterwards. Then `keys` names them, and a key that returns no row leaves the memory.
 
 ```csharp
-class StockBalanceSource : ILatticeSource<StockBalance, string>
+static async IAsyncEnumerable<StockBalance> ReadBalances(
+    NpgsqlConnection connection, IReadOnlyList<string>? keys, [EnumeratorCancellation] CancellationToken cancellationToken)
 {
-    // The master starts: everything.
-    public IAsyncEnumerable<StockBalance> LoadAllAsync(NpgsqlConnection connection, CancellationToken cancellationToken);
-
-    // Something changed: these rows only. A key that returns nothing leaves the memory.
-    public IAsyncEnumerable<StockBalance> LoadAsync(
-        NpgsqlConnection connection, IReadOnlyList<string> keys, CancellationToken cancellationToken);
+    // SELECT id, product_id, place, quantity, version FROM balance
+    // WHERE quantity > 0 AND ($1::text[] IS NULL OR id = ANY($1))      -- $1: keys, or null for every row
+    // ... and one StockBalance for each row
 }
+```
+
+Use the connection you are given: it shows all tables as they were at one moment. Let the result depend on your tables only. A condition such
+as `valid_to > now()` changes its answer while no row changes, so nobody leaves a mark.
+
+**The master gets the readers when it opens.** The other nodes are opened [as always](replication.md).
+
+```csharp
+var source = new LatticePostgreSqlTableSource(dataSource, marksSchema: "stock_marks")
+    .AddReader<Product, Guid>(ReadProducts)
+    .AddReader<StockBalance, string>(ReadBalances);
+
+await using var database = await LatticeDatabase.OpenAsync(new LatticeDatabaseOptions
+{
+    DatabaseName = "stock",
+    PersistenceMode = LatticePersistenceModeEnum.ApplicationTables,
+    Schema = schema,
+    TableSource = source,
+    ListenUri = listenUri,
+});
 ```
 
 **A mark beside every change.** It is one more line in the transaction you already have:
@@ -56,20 +74,23 @@ class StockBalanceSource : ILatticeSource<StockBalance, string>
 await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 await InsertMovementAsync(transaction, ...);              // your SQL, as today
 await UpdateBalanceAsync(transaction, ...);               // your SQL, as today
-var mark = await changes.MarkAsync<StockBalance>(transaction, "relay/A", cancellationToken);
+var mark = await marks.MarkAsync<StockBalance, string>(transaction, "relay/A", cancellationToken);
 await transaction.CommitAsync(cancellationToken);
 
-await database.WaitForMarkAsync(mark, cancellationToken); // this node now shows the new balance
+await database.WaitForMarkAsync(mark, cancellationToken: cancellationToken); // this node now shows the new balance
 ```
 
-The mark holds the key, not the data. If the transaction rolls back, the mark is gone with it.
+The mark holds the key, not the data. If the transaction rolls back, the mark is gone with it. `MarkManyAsync` takes many keys, and
+`MarkAllAsync` marks everything of one kind, for an import. `marks` is made once: `new LatticePostgreSqlMarks(schema, "stock_marks")`.
+
+**Lattice does not write your tables.** In this mode its own write methods fail with the error `ReadOnly`: data has one way in, yours.
 
 ## Does a commit reach every node?
 
 No, and it is important to know that. At the moment of the commit the change is in PostgreSQL and nowhere else:
 
 1. Your transaction commits. Every node still shows the old balance.
-2. The master notices the mark, reads the row and publishes the new balance. This is change number 58
+2. The master looks for marks four times a second, and at once when somebody waits. It reads the row and publishes the new balance. This is change number 58
    (other pages call this number the position).
 3. The other nodes receive change 58, each at its own moment.
 
@@ -77,7 +98,7 @@ So a node can show the old balance for a short time. For a list on a screen that
 matter, you have two tools:
 
 - **You want to see your own change:** wait for its mark, as above. If the next request can reach another node, hand
-  the mark on and wait there.
+  the mark on as text and wait there.
 - **You want to change a balance:** calculate it in PostgreSQL, or from memory with a lock and a version check. The
   next section shows both.
 
@@ -111,7 +132,7 @@ var balance = balances.Get("relay/A");                     // from memory: 10, v
 //     UPDATE balance SET quantity = 3, version = 2 WHERE id = 'relay/A' AND version = 1
 // If that changed no row, roll back: the movement and the mark go with it. Then start again, in PostgreSQL.
 
-await database.WaitForMarkAsync(mark, cancellationToken);  // and only then the lock is released
+await database.WaitForMarkAsync(mark, cancellationToken: cancellationToken);  // and only then the lock is released
 ```
 
 **When nothing fails, the lock is enough.**
@@ -201,10 +222,11 @@ Use something else when:
 
 1. **Every change leaves a mark,** also an import, a migration and a correction by hand. A change without a mark stays
    invisible until the master reads the table again, for example when it starts. Keep the writes of a table in one place, and the mark with them.
-2. **One transaction, one decision to wait.** When another module calls your code inside its own transaction, your
-   code sets the mark and returns. Whoever commits does the waiting: before the commit there is nothing to wait for.
-3. **What must be unique is unique in PostgreSQL.** When Lattice hears of a change, it is already committed and can no
-   longer be refused.
+2. **One transaction, one wait.** When another module calls your code inside its own transaction, your
+   code sets the mark and returns. Whoever commits does the waiting: before the commit there is nothing to wait for. Waiting for any one
+   mark of a transaction waits for all of them.
+3. **What must be unique is unique in PostgreSQL,** and by the same comparison. When Lattice hears of a change, it is already committed and can no
+   longer be refused. An index of Lattice that ignores case stops at `AB-1` beside `ab-1`, which an ordinary unique index of PostgreSQL lets in.
 4. **A lock works only if everybody takes it.** If you calculate from memory, all changes of that data go through the same
    function, with the same lock name and the same version check. An import or a correction by hand takes the lock and
    raises the version too.
@@ -216,12 +238,14 @@ Use something else when:
 | Your process dies before the commit | Nothing was saved. Do it again |
 | It dies after the commit | It was saved, the mark with it. The master applies it |
 | `CommitAsync` fails, for example because the connection broke | It was saved or it was not. Look for the document in your table before you repeat it |
-| `WaitForMarkAsync` says that the mark is not known | PostgreSQL failed over to another server meanwhile. Look for the document in your table |
+| `WaitForMarkAsync` says `HistoryMismatch` | PostgreSQL failed over to another server meanwhile, and the change may be lost. Look for the document in your table |
+| `WaitForMarkAsync` says `MarkNotCommitted` | The transaction was rolled back, or it is not committed yet. Wait only after `CommitAsync` has returned |
 | `WaitForMarkAsync` runs out of time | It was saved, and only the memory is late. **Do not repeat the operation.** Whoever gets the lock next may still see the old balance; the version check protects the table |
-| PostgreSQL is out of reach | You cannot save. Reads go on at first. After a limited time the master stops, because it can no longer know what changed. Open it again when PostgreSQL is back |
+| PostgreSQL is out of reach | You cannot save, and reads go on. On the master `GetLocalStatus()` gives the reason `SourceNotRead`, and `SourceReadAtUtc` says from when its data is. When PostgreSQL is back, the master reads your tables again by itself |
+| One of your readers fails, for example because a column was renamed | The same: reads go on with the last state, and `SourceFailure` in the status names the cause |
 | The master is down | The other nodes go on answering reads with what they have, which may be old. Writing in PostgreSQL works, and the marks wait for the master. No lock of Lattice is given, so nothing that calculates from memory starts |
 | The master starts again | It reads your tables first and serves the nodes after that. Each of them then loads the copy again, and for that time [its reads wait or fail](replication.md#when-a-child-loads-again). The linked page has measured times |
-| A committed row does not fit the schema you declared for Lattice | The master stops and names the row. It does not go on with a copy it knows to be wrong. Correct the row in your table, then open the master again |
+| A committed row does not fit the schema or a unique index you declared for Lattice | The master stops and names the row. Close it at once, since the other nodes go on with what they have. It does not go on with a copy it knows to be wrong. Correct the row in your table, then open the master again |
 
 ## Why it is built this way
 
@@ -230,7 +254,8 @@ Use something else when:
 - **Why not copy the data into Lattice yourself after the commit?** The process can die in between. The data is saved then,
   the copy is not, and nobody knows. A mark is saved with the data or not at all.
 - **Why a mark in your code and not a trigger?** A trigger cannot be forgotten, but it hides a part of your logic in the
-  database, and some teams forbid triggers. If you prefer one, it can insert the same row.
+  database, and some teams forbid triggers. If you prefer one, it can insert
+  the same row: `INSERT INTO stock_marks.mark (entity, keys) VALUES ('StockBalance', '["relay/A"]')`. The master creates this table when it first opens.
 
 How the master follows the marks without losing one is in the
 [design](../design/questions/application-tables.md). A [prototype](../../src/Prototypes/ApplicationTables/README.md) tries to
