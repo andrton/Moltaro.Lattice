@@ -5,20 +5,33 @@ namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 // The schema of EveryEntity with the indexes given, in the string encoding given.
 internal static class EverySchema
 {
+    // The enums of the fields Level and Wide, for the schema of whatever holds values of them.
+    public const string Enums = """
+        {
+          "Id": 1, "Name": "Level", "UnderlyingType": "Int16",
+          "Members": [ { "Name": "Lowest", "Value": -300 }, { "Name": "Low", "Value": -2 }, { "Name": "High", "Value": 5 }, { "Name": "Highest", "Value": 300 } ]
+        },
+        {
+          "Id": 2, "Name": "Wide", "UnderlyingType": "UInt64",
+          "Members": [ { "Name": "One", "Value": 1 }, { "Name": "Above", "Value": 9223372036854775813 }, { "Name": "Last", "Value": 18446744073709551615 } ]
+        }
+        """;
+
+    // The entity types that the fields Depot and Owner refer to.
+    public const string Targets = """
+        {
+          "Id": 2, "Name": "Depot",
+          "Fields": [ { "Id": 1, "Name": "Name", "Type": "String", "Comparison": "OrdinalIgnoreCase" }, { "Id": 2, "Name": "Number", "Type": "Int32" } ],
+          "PrimaryKey": [1, 2]
+        },
+        { "Id": 3, "Name": "Owner", "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" } ], "PrimaryKey": [1] }
+        """;
+
     public static LatticeSchema Compile<TKey>(string keyType, string encoding, IEnumerable<EveryIndex> indexes)
         where TKey : notnull => LatticeSchema.Compile($$"""
         {
           "StringEncoding": "{{encoding}}",
-          "Enums": [
-            {
-              "Id": 1, "Name": "Level", "UnderlyingType": "Int16",
-              "Members": [ { "Name": "Lowest", "Value": -300 }, { "Name": "Low", "Value": -2 }, { "Name": "High", "Value": 5 }, { "Name": "Highest", "Value": 300 } ]
-            },
-            {
-              "Id": 2, "Name": "Wide", "UnderlyingType": "UInt64",
-              "Members": [ { "Name": "One", "Value": 1 }, { "Name": "Above", "Value": 9223372036854775813 }, { "Name": "Last", "Value": 18446744073709551615 } ]
-            }
-          ],
+          "Enums": [ {{Enums}} ],
           "OwnedTypes": [
             {
               "Id": 1, "Name": "Home", "ClrType": "{{typeof(EveryHome).FullName}}",
@@ -61,16 +74,11 @@ internal static class EverySchema
               "PrimaryKey": [1],
               "Indexes": [ {{string.Join(", ", indexes.Select(Declared))}} ]
             },
-            {
-              "Id": 2, "Name": "Depot",
-              "Fields": [ { "Id": 1, "Name": "Name", "Type": "String", "Comparison": "OrdinalIgnoreCase" }, { "Id": 2, "Name": "Number", "Type": "Int32" } ],
-              "PrimaryKey": [1, 2]
-            },
-            { "Id": 3, "Name": "Owner", "Fields": [ { "Id": 1, "Name": "Id", "Type": "Int64" } ], "PrimaryKey": [1] }
+            {{Targets}}
           ]
         }
         """);
 
-    private static string Declared(EveryIndex index, int place) =>
+    public static string Declared(EveryIndex index, int place) =>
         $$"""{ "Id": {{place + 1}}, "Name": "{{index.Name}}", "Fields": [ {{string.Join(", ", index.Fields.Select(field => field.Path))}} ]{{(index.Unique ? ", \"Unique\": true" : "")}} }""";
 }

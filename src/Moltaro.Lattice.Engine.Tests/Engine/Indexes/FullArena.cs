@@ -92,13 +92,13 @@ internal static class FullArena
     }
 
     // Writes fillers with a Tag of the length given, from the id given on, until the arena refuses one, and
-    // returns how many it holds; none when the first is refused.
-    public static async Task<int> FillUntilRefusedAsync(ILatticeDatabase database, long firstId, int tagLength)
+    // returns how many it holds; none when the first is refused. An arena larger than this one holds more than 200.
+    public static async Task<int> FillUntilRefusedAsync(ILatticeDatabase database, long firstId, int tagLength, int fewerThan = 200)
     {
         var fillers = database.Set("Filler");
         var filled = 0;
 
-        for (var id = firstId; id < firstId + 200; id++)
+        for (var id = firstId; id < firstId + fewerThan; id++)
         {
             var refusal = await Record.ExceptionAsync(async () => await fillers.InsertAsync(FillerOf(fillers, id, tagLength)));
 
@@ -111,7 +111,7 @@ internal static class FullArena
             filled++;
         }
 
-        Assert.True(filled < 200, "The arena held every filler.");
+        Assert.True(filled < fewerThan, "The arena held every filler.");
 
         return filled;
     }

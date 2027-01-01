@@ -7,7 +7,8 @@ namespace Moltaro.Lattice.TestSupport.Indexes;
 // The model of a search of an index: the stored entities in a plain list, ordered and matched by the rules of the order
 // alone, never by the engine (docs/design/ordered-index.md, "Entries and their order", "How a range is walked" and "A set
 // of values"). Entities of one key come in no order the contract states, so an answer is held as its sequence of keys and
-// the set of its ids. IndexModelTests holds the model itself against answers written out.
+// the set of its ids. An entity has one entry for each of its keys, several of one id in an index over the members of a
+// collection. IndexModelTests holds the model itself against answers written out.
 internal sealed class IndexModel
 {
     private readonly IReadOnlyList<IComparer<object>> _parts;
@@ -94,8 +95,8 @@ internal sealed class IndexModel
         return !search.HasRange || InRange(search.Leading.Count, key[search.Leading.Count], search.From, search.To);
     }
 
-    // The answer of the search over the entries: its matches in the order of the index, or in the exact
-    // reverse of it.
+    // The answer of the search over the entries: its matches in the order of the index, or in the exact reverse of it, an
+    // entity of several only at the first of them in that direction.
     public List<ModelEntry> Answer(IEnumerable<ModelEntry> entries, ModelSearch search)
     {
         var matches = entries.Where(entry => Matches(search, entry.Key)).ToList();
@@ -107,7 +108,7 @@ internal sealed class IndexModel
             matches.Reverse();
         }
 
-        return matches;
+        return [.. matches.DistinctBy(entry => entry.Id)];
     }
 
     // That the answer is the one of the model: the same keys in the same order, and the same ids.

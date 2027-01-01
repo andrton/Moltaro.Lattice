@@ -6,7 +6,7 @@ namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 // again and a range. The matches come from the model of the index, and the key is made of other spellings of the values.
 internal sealed record EverySearch(EveryIndex Index, object?[] Before, object?[]? Set, object?[] After, RangeEnd? From, RangeEnd? To)
 {
-    private ModelSearch Asked { get; } = new(Set is null ? [.. Before, .. After] : [.. Before, new ModelSet(Set), .. After], From, To, Reverse: false);
+    public ModelSearch Asked { get; } = new(Set is null ? [.. Before, .. After] : [.. Before, new ModelSet(Set), .. After], From, To, Reverse: false);
 
     public bool Matches(EveryRow row) => Index.Model.Matches(Asked, Index.KeyOf(row));
 

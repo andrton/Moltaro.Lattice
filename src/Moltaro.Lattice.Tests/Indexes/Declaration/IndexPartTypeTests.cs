@@ -4,9 +4,9 @@ namespace Moltaro.Lattice.Tests.Indexes.Declaration;
 // three: a scalar that is not Binary, an Enum, a Reference. A Reference is compared as the key
 // of its target, so a search key gives it as that key. A part that ends at an owned value, a
 // List, a Map or a Set is refused with the index and the field named: an owned value is
-// indexed through a path to a field inside it, and the members of a collection are not
-// indexed. A part of a search key, a value given by itself, accepts an integer of another
-// width when it fits.
+// indexed through a path to a field inside it, and a collection through a word that names its
+// members (CollectionMembers). A part of a search key, a value given by itself, accepts an integer of
+// another width when it fits.
 public sealed class IndexPartTypeTests
 {
     private const string LastIndex = "{ 'Id': 7, 'Name': 'ByLogin', 'Fields': [10] }";

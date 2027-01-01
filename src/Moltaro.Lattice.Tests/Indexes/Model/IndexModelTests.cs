@@ -55,6 +55,34 @@ public sealed class IndexModelTests
         Assert.Empty(model.Answer(entries, new ModelSearch([new ModelSet([])], null, null, Reverse: false)));
     }
 
+    // The entity 1 has the keys 1, 5 and 9, as an entity has in an index over the members of a collection.
+    [Fact]
+    public void Entity_of_several_keys_comes_once_at_the_first_that_matches_in_the_direction_of_the_search()
+    {
+        var model = new IndexModel(IndexModel.ByValue);
+        ModelEntry[] entries = [new(1, [9]), new(2, [6]), new(1, [1]), new(3, [3]), new(1, [5]), new(3, [3])];
+
+        Assert.Equal(["1: (1)", "3: (3)", "2: (6)"], Found(new ModelSearch([], null, null, Reverse: false)));
+        Assert.Equal(["1: (9)", "2: (6)", "3: (3)"], Found(new ModelSearch([], null, null, Reverse: true)));
+        Assert.Equal(["1: (5)", "2: (6)"], Found(new ModelSearch([], RangeEnd.Including(4), RangeEnd.Including(8), Reverse: false)));
+        Assert.Equal(["3: (3)", "1: (5)"], Found(new ModelSearch([new ModelSet([5, 3])], null, null, Reverse: false)));
+        Assert.Equal(["1: (1)"], Found(new ModelSearch([1], null, null, Reverse: true)));
+
+        IEnumerable<string> Found(ModelSearch search) => model.Answer(entries, search).Select(entry => entry.ToString());
+    }
+
+    // The values of one key are those of one entry: neither key of the entity is (1, 20).
+    [Fact]
+    public void Values_of_one_search_are_compared_with_one_key_of_an_entity()
+    {
+        var model = new IndexModel(IndexModel.ByValue, IndexModel.ByValue);
+        ModelEntry[] entries = [new(1, [1, 10]), new(1, [2, 20])];
+
+        Assert.Empty(model.Answer(entries, new ModelSearch([1, 20], null, null, Reverse: false)));
+        Assert.Empty(model.Answer(entries, new ModelSearch([1], RangeEnd.Excluding(10), null, Reverse: false)));
+        Assert.Single(model.Answer(entries, new ModelSearch([2], RangeEnd.Excluding(10), null, Reverse: false)));
+    }
+
     [Fact]
     public void Answer_with_an_entity_twice_in_place_of_another_of_its_key_is_not_that_of_the_model()
     {
