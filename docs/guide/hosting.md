@@ -48,7 +48,8 @@ When an open fails, the message of the exception says which of these causes it w
 | `InvalidConfiguration` | The store was created under another `DatabaseName`. | Correct the schema name of the provider or `DatabaseName`, as above. |
 | `InvalidConfiguration` or `Unavailable` | The master cannot listen at its `ListenUri`; the message says so. | See [where a master listens](#where-a-master-listens). |
 | `InvalidConfiguration` | The connection string, or the `PGOPTIONS` environment variable, sets a server setting the provider fixes. | Remove the setting there ([connection settings](#connection-settings)). |
-| `Unavailable` | Another master holds the store. | If that is the replacement you started, leave it running. Otherwise stop it first. If it is gone already, because its machine was lost for example, try again as [described below](#when-postgresql-cannot-be-reached). |
+| `Unavailable` | Another master holds the store. | If that is the replacement you started, leave it running. Otherwise stop it first. If it is gone already, because its machine was lost for example, try again as [described below](#when-an-open-says-that-another-master-owns-the-store). |
+| `Unavailable` | The open did not finish within `OpenTimeout`; the message names that time. PostgreSQL stopped answering, or the database needs longer. | Check that PostgreSQL answers, then open again. If it does, raise `OpenTimeout`. |
 | `Unavailable` | PostgreSQL did not confirm a commit: a synchronous standby may be away. The inner exception can be the one that says so. | See [when the standby is away](#when-the-standby-is-away). |
 | `Unavailable` | The server is a standby that is not promoted. | Name every server in the connection string and ask for the primary, as described [below](#promoting-the-standby). Only if the primary is lost, promote the standby, in the order given there. |
 | `Unavailable` | The server could not be reached or refused the connection. | Read the driver's reason in `InnerException`, and check the connection string. |
@@ -75,8 +76,9 @@ certificate authority the machine does not trust, name that authority's certific
 
 One fault of encrypted connections is known: if the connection stalls while the master sends much
 data, the driver may not let go of it for a long time, or never. Your writes, the background saves, an
-open and a close do not wait for that. They end in time: an open at its `OpenTimeout`, the others as
-described [below](#when-postgresql-cannot-be-reached). Only the memory of the write or the save that
+open and a close do not wait for that. They end in time: an open at its `OpenTimeout`, a write
+[as in an outage](#when-postgresql-cannot-be-reached), a background save when `PersistenceAttemptTimeout`
+passes without progress, a close as [Closing](#closing) says. Only the memory of the write or the save that
 stalled stays in use until the driver lets go: about 16 minutes on Linux if the network is silent, in
 other cases perhaps until the process ends. No confirmed write is lost. Keep the encryption on all the
 same. Without it anyone on the way can read your data, and nothing proves that the server is yours.
@@ -96,7 +98,7 @@ instead of seconds.
 When the master's process ends, its connection closes and the store is free almost at once.
 When its machine stops or the network path drops, PostgreSQL needs about 11 seconds to notice.
 Until then a replacement's open fails with `Unavailable`, saying that another master owns the
-store: [try again](#when-postgresql-cannot-be-reached).
+store: [try again](#when-an-open-says-that-another-master-owns-the-store).
 
 **The connection needs no tuning.** Leave `Command Timeout` and PostgreSQL's own timeouts, such
 as `statement_timeout`, out of the connection string. The provider sets what it needs on its
@@ -179,8 +181,21 @@ maintenance, take it out of the list as described below.
 
 ### When PostgreSQL cannot be reached
 
-If PostgreSQL cannot be reached, or the connection ends while a commit is under way, the
-writes wait and reads go on from what was already published. The master connects again,
+**What to do first.** Read `State` on the master.
+
+- **`Ready`:** leave it open. It connects again by itself. Reads go on and writes wait. With the `Reason`
+  `StoreNotConfirming`, PostgreSQL answers and does not confirm: see
+  [when the standby is away](#when-the-standby-is-away).
+- **`Faulted`:** close it at once. By default that takes at most about 40 seconds ([Closing](#closing)); if it
+  takes much longer, end the process. If another master has taken the store, leave that one running and do
+  not open the store here again. Otherwise open it again once the server is back.
+
+If the server is lost for good and you have a standby, [promote it](#promoting-the-standby). No confirmed write
+is lost by waiting or by closing. What to do with the writes that failed is
+[below](#writes-that-failed-in-an-outage).
+
+**What the master does meanwhile.** If PostgreSQL cannot be reached, or the connection ends while a
+commit is under way, the writes wait and reads go on from what was already published. The master connects again,
 checks whether the commit arrived, and then completes each waiting write once. It waits for
 the server at most `PersistenceRecoveryTimeout`, 30 seconds by default. That wait begins when the
 connection fails. On a network gone silent it begins five seconds (`PersistenceAttemptTimeout`)
@@ -211,10 +226,6 @@ Faulted: it has stopped, answers nothing more and has to be opened again. Let a 
 only opened again when the application restarts. If you started a replacement elsewhere, stop this
 application instead: an instance that keeps trying to open the store can take it from the replacement.
 
-Read `State` before you do anything. Only a Faulted master has to be closed. If PostgreSQL answers
-and does not confirm, writes end with the same two errors and the master stays `Ready`: leave it
-open and see [when the standby is away](#when-the-standby-is-away).
-
 If you started a replacement while the old master still ran, the old one does not know that another master
 has taken the store. Until the time in the table its answers can be old, and both masters can grant the same
 [advisory lock](advisory-locks.md#waiting-and-loss). Its children go on longer: they answer from the old data
@@ -222,14 +233,12 @@ and can still report `Connected` until you close the Faulted master, and they go
 until they reach the new one. If the new master listens at another address, open new children with that
 address.
 
-Close a Faulted master at once. By default that takes at most about 40 seconds ([Closing](#closing)). If
-it takes much longer, end the process. If another master has taken the store, leave that one running and do
-not open the store here again. Otherwise open it again once the server is back.
+Another master can open the store even before you have closed the Faulted one, which releases it by
+itself. If a background save is in progress, it first gives that up, which takes up to
+`PersistenceAttemptTimeout`. A connection that the network cut is released by PostgreSQL itself, when
+it notices ([connection settings](#connection-settings)).
 
-If the open says that another master owns the store, PostgreSQL may not have noticed yet that an old
-connection is gone: try again for about half a minute. If the error stays, end the process of every earlier
-master of this store, a Faulted one too, and try again. If it still stays, see
-[when the standby is away](#when-the-standby-is-away).
+#### Writes that failed in an outage
 
 Once a master has the store again, this one or the replacement, send a write that ended with
 `IndeterminateOutcome` there again with `repeatOf`: the same request with its ID, never as a new write,
@@ -242,10 +251,16 @@ soon, and within `OperationRetention`, 15 minutes after the write by default: la
 change is there. A write that got `Unavailable` never executed: submit it again as a new write, unless it
 was [itself a repeat or its ID was repeated elsewhere](writes-and-outcomes.md#when-a-write-is-unavailable).
 
-Another master can open the store even before you have closed the Faulted one, which releases it by
-itself. If a background save is in progress, it first gives that up, which takes up to
-`PersistenceAttemptTimeout`. A connection that the network cut is released by PostgreSQL itself, when
-it notices ([connection settings](#connection-settings)).
+### When an open says that another master owns the store
+
+1. If you started a replacement, or your environment started the application elsewhere, that one is the
+   master now: leave it running and do not open the store here.
+2. Otherwise try again for about half a minute. PostgreSQL may not have noticed yet that an old connection
+   is gone.
+3. If the error stays, end the process of every earlier master of this store, a Faulted one too, and try again.
+4. If no other master runs and the error still stays, PostgreSQL may be keeping the session of a master that
+   ended while it waited for a synchronous standby. Bring the standby back, or take it out of the list, as
+   described [below](#when-the-standby-is-away).
 
 ### When the standby is away
 
@@ -292,7 +307,7 @@ master, and the running one becomes Faulted. Do one of these. A master that is `
 
 Once the standby is back, send a write that ended with `IndeterminateOutcome` again with `repeatOf`, never as a
 new write, and in time. How, and what to do with a write under an advisory lock, is
-[described above](#when-postgresql-cannot-be-reached). If you must know the outcome of every write over an
+[described above](#writes-that-failed-in-an-outage). If you must know the outcome of every write over an
 absence longer than `OperationRetention`, open the master with a longer one beforehand, up to one day.
 
 **A write through a child.** A child waits for the answer to its write for its own `SlowPeerTimeout`, 30
@@ -402,10 +417,11 @@ are safe, and most applications change nothing here.
 **When the network goes silent.** Writes, reads, background saves, an open and a close keep the times
 above, and you need to set nothing for it. If an open was cancelled or ran out of time, the next one can
 say that another master owns the store, because PostgreSQL has not noticed yet that the old connection is
-gone: [try again for about half a minute](#when-postgresql-cannot-be-reached).
+gone: [try again for about half a minute](#when-an-open-says-that-another-master-owns-the-store).
 
 The driver may keep the socket of a call that was ended for up to twice the connection string's
-`Timeout`, 30 seconds with its default of 15, and the lookup of the host name. Nothing waits for it, but
+`Timeout`, 30 seconds with its default of 15, and the lookup of the host name. Over an encrypted connection
+whose data stalled on its way it can take [much longer](#keeping-data-in-postgresql). Nothing waits for it, but
 an application that opens again and again meanwhile can tie up several sockets. If that matters to you,
 shorten the time:
 
@@ -677,7 +693,7 @@ If `CloseAsync` of a durable master throws `LatticeException` with `Unavailable`
 confirm that it freed the store, for example because the network was down: nothing is lost and the
 instance is closed, so log the exception and go on. If you open the store again at once, the open can
 say that another master owns it, also after a close that did not throw:
-[try again for about half a minute](#when-postgresql-cannot-be-reached).
+[try again for about half a minute](#when-an-open-says-that-another-master-owns-the-store).
 
 **How long a close takes.** While PostgreSQL answers, as long as the last save takes: little after
 ordinary use, longer after a bulk import. If PostgreSQL does not answer, the close leaves that save out
