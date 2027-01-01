@@ -13,6 +13,15 @@ internal static class InstanceWorker
         }
     }
 
+    // As above, for work with a result.
+    public static Task<T> Start<T>(Func<Task<T>> run)
+    {
+        using (ExecutionContext.SuppressFlow())
+        {
+            return Task.Run(run);
+        }
+    }
+
     // As above, and what the worker does before it first waits is done when this returns.
     public static Task StartHere(Func<Task> run)
     {

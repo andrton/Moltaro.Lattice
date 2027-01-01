@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Child.Loading;
 using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Sets;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Engine.Writes.Calls;
 using Moltaro.Lattice.Engine.Writes.Journaling;
 using Moltaro.Lattice.Replication.Load;
 using Moltaro.Lattice.Replication.Updates;
@@ -14,11 +15,11 @@ using Moltaro.Lattice.Storage.Roots.Edits;
 
 namespace Moltaro.Lattice.Engine.Persistence;
 
-// The recovery of a Durable master at its open, into its only arena: the saved base in runs (BaseRuns), then
-// the journal after its position, one publication per entry, by the rule of docs/design/checkpoint-and-load.md,
-// "Checkpoint" (its paragraph on recovery), and milestone-1-engine-contract.md, "Independent base, journal and
-// recovery". Each placement and publication is under the lock of the writes, and everything placed is checked
-// and reserved first; the secondary indexes are built once, at the end.
+// The recovery of a Durable master at its open, into its only arena: the saved base in runs (BaseRuns), then the journal,
+// one publication per entry (docs/design/checkpoint-and-load.md, "Checkpoint", and milestone-1-engine-contract.md,
+// "Independent base, journal and recovery"). Each placement and publication is under the lock of the writes, and everything
+// placed is checked and reserved first. A recovery that was given up can come to that lock once the arena was freed under
+// it, so each hold looks at the token first.
 internal sealed class DurableRecovery
 {
     private static readonly IEqualityComparer<(long Id, RootHandle Handle)> ById =
@@ -78,7 +79,13 @@ internal sealed class DurableRecovery
         _lastRootId = baseLastRootId;
     }
 
-    public static async Task<RecoveryReport> RecoverAsync(ILatticePersistenceSession session, DatabaseParts parts,
+    // One call to the provider (ProviderCall), from the first row to the end of the journal, with no change of thread for a row
+    // or an entry.
+    public static Task<RecoveryReport> RecoverAsync(ILatticePersistenceSession session, DatabaseParts parts, UnsavedChanges unsaved,
+        CancellationToken end, TimeSpan rest, TimeProvider time) =>
+        ProviderCall.MakeAsync(token => RunAsync(session, parts, unsaved, token), end, rest, time);
+
+    private static async Task<RecoveryReport> RunAsync(ILatticePersistenceSession session, DatabaseParts parts,
         UnsavedChanges unsaved, CancellationToken cancellationToken)
     {
         var head = session.HeadAtOpen;
@@ -107,6 +114,7 @@ internal sealed class DurableRecovery
                 {
                     lock (parts.Writes)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         recovery.Load(run, head);
                     }
 
@@ -121,12 +129,12 @@ internal sealed class DurableRecovery
 
             lock (parts.Writes)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 parts.Clock.Publish(head.BaseSequence);
             }
 
             await foreach (var entry in session.ReadJournalAsync(head.BaseSequence, head.Sequence, cancellationToken).ConfigureAwait(false))
             {
-                cancellationToken.ThrowIfCancellationRequested();
                 var previous = parts.Clock.Sequence;
                 if (previous >= head.Sequence || entry.Sequence != previous + 1 ||
                     !entry.OperationId.IsValid || entry.OperationId.History != parts.Clock.History)
@@ -141,6 +149,7 @@ internal sealed class DurableRecovery
 
                 lock (parts.Writes)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (!seen.Add((entry.OperationId.Generation, entry.OperationId.Value)))
                     {
                         throw Damaged();
@@ -162,6 +171,7 @@ internal sealed class DurableRecovery
 
             lock (parts.Writes)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 parts.Publisher.BuildIndexes();
             }
 

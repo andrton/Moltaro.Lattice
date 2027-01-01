@@ -72,11 +72,17 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     {
         var head = session.HeadAtOpen;
         var initial = AdmissionState.Open(head, time.GetUtcNow().UtcTicks, retention.Ticks);
+
+        // All that a call given up still holds.
+        var store = session;
+        var state = initial.Encode();
         try
         {
-            // Bounded by the deadline of the open alone, whatever progress it makes.
-            await session.CommitAsync(head.Sequence, head.LastRootId, initial.Encode(),
-                ReadOnlyMemory<LatticePersistenceDecision>.Empty, static () => { }, cancellationToken).ConfigureAwait(false);
+            // Bounded by the end of the open alone, whatever progress it makes, and given up there as every commit is: a
+            // provider keeps it while the store may still take what it was lent. The state of a master that nobody has is harmless.
+            await ProviderCall.MakeAsync(token => store.CommitAsync(head.Sequence, head.LastRootId, state,
+                ReadOnlyMemory<LatticePersistenceDecision>.Empty, static () => { }, token).AsTask(),
+                cancellationToken, rest: TimeSpan.Zero, time).ConfigureAwait(false);
         }
         catch (LatticeException error) when (error.Error is LatticeErrorEnum.LeadershipLost or LatticeErrorEnum.IndeterminateOutcome)
         {

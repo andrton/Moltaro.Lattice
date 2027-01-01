@@ -912,7 +912,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // one deadline for all its steps (AcquireMasterAsync).
     private async ValueTask<IPAddress[]?> ResolveWithinOpenTimeoutAsync(CancellationToken cancellationToken)
     {
-        using var deadline = new CancellationTokenSource(_options.OpenTimeout, _testInputs?.DeliveryTime ?? TimeProvider.System);
+        using var deadline = new CancellationTokenSource(_options.OpenTimeout, DeliveryTime);
         using var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token, deadline.Token);
 
         return await ResolveListenerAsync(opening.Token, cancellationToken).ConfigureAwait(false);
@@ -1240,7 +1240,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             };
             var delivery = !child && _options.ListenUri is not null
                 ? new DeliveryTail(_options.PendingDeliveryByteLimit ?? Math.Min(DeliveryTail.DefaultCeiling, _budget.Limit / 5),
-                    _options.SlowPeerTimeout, _writes, _testInputs?.DeliveryTime ?? TimeProvider.System)
+                    _options.SlowPeerTimeout, _writes, DeliveryTime)
                 : new DeliveryTail();
             var views = new ResidentViews(arena, schema.StringEncoding);
             var tables = new EntityTables([.. schema.EntityTypes.Select(entityType =>
