@@ -351,8 +351,11 @@ internal sealed class NodePool
 
     // The bounds by levels of the inserts and the removes given from the tree as it is:
     // the nodes they take and the places they use, in any order of their publications (see the class).
-    public (long Nodes, long Places) BoundsAt(long inserts, long removes) =>
+    public (long Nodes, long Places, int Levels) BoundsAt(long inserts, long removes) =>
         Bounds(Levels(_progress, _height), _leafCredit, _innerCredit, inserts, removes);
+
+    // The most levels the tree has once the changes waiting are published, in whichever order.
+    public int MostLevelsOnceWritten => BoundsAt(_inserts, _removes).Levels;
 
     // The most nodes the inserts and the removes given, waiting, can take from a tree of the height given whose
     // root has the room given, and the most places in the retired list they can use: the k-th insert counts
@@ -427,14 +430,14 @@ internal sealed class NodePool
     // leaf and a run length of at least c. The most nodes they take are p + 2 (s0 + s1 + ...) + 2 q, and the
     // most places they use: an insert retires the nodes it splits and the one it copies, p + s0 + s1 + ...,
     // and a remove at most the nodes of its path and the neighbour of a merge, at a height of at most one more
-    // than the levels that split, or the height of the tree if more. A level above the tree has no progress,
-    // and the credit of an inner node is 1 at least, since it holds four of its widest separators, so the
-    // splits at least halve from one such level to the next and the loop ends. Linear in the changes or
-    // better, and monotone in them, so that the ledger can charge the changes reserved since its base
-    // together. Inlined, so that a single write, whose reservation and publication count it, makes no call
-    // for it (JIT listing at full optimization).
+    // than the levels that split, or the height of the tree if more, which are the levels returned. A level
+    // above the tree has no progress, and the credit of an inner node is 1 at least, since it holds four of its
+    // widest separators, so the splits at least halve from one such level to the next and the loop ends. Linear
+    // in the changes or better, and monotone in them, so that the ledger can charge the changes reserved since
+    // its base together. Inlined, so that a single write, whose reservation and publication count it, makes no
+    // call for it (JIT listing at full optimization).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static (long Nodes, long Places) Bounds(ReadOnlySpan<long> progress, int leafCredit, int innerCredit, long inserts, long removes)
+    public static (long Nodes, long Places, int Levels) Bounds(ReadOnlySpan<long> progress, int leafCredit, int innerCredit, long inserts, long removes)
     {
         var height = progress.Length;
         var splits = 0L;
@@ -471,7 +474,7 @@ internal sealed class NodePool
         var reach = inserts == 0 ? height : Math.Max(height, splitting + 1);
         var placesOfRemove = PlacesOfOneRemove(reach);
 
-        return (inserts + (2 * splits) + (NodesOfOneRemove * removes), inserts + splits + (removes * placesOfRemove));
+        return (inserts + (2 * splits) + (NodesOfOneRemove * removes), inserts + splits + (removes * placesOfRemove), reach);
     }
 
     // The progress of a node of the level, the used bytes and the run length given (docs/design/ordered-index.md,
@@ -530,7 +533,7 @@ internal sealed class NodePool
 
         moves = bounds.Nodes <= left.Nodes && bounds.Places <= left.Places;
 
-        return moves ? bounds : left;
+        return moves ? (bounds.Nodes, bounds.Places) : left;
     }
 
     // The base of the ledger moves to the tree as it is: the progress of its levels is copied into the base,
@@ -558,7 +561,7 @@ internal sealed class NodePool
     private (long Nodes, long Places) Left()
     {
         var progress = Levels(_baseProgress, _ledger.Height);
-        var (nodes, places) = Bounds(progress, _leafCredit, _innerCredit, _ledger.ChargedInserts, _ledger.ChargedRemoves);
+        var (nodes, places, _) = Bounds(progress, _leafCredit, _innerCredit, _ledger.ChargedInserts, _ledger.ChargedRemoves);
 
         return (nodes - _ledger.Taken, places - _ledger.Used);
     }

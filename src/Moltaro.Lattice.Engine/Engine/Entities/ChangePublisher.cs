@@ -92,6 +92,9 @@ internal sealed partial class ChangePublisher
     // Whether the secondary indexes wait for their build: from DeferIndexes to BuildIndexes.
     private bool _indexesDeferred;
 
+    // On a master with an index over members, what raises the reserve for one delete as its entities grow; null elsewhere.
+    public DeleteDemand? DeleteDemand { get; init; }
+
     public ChangePublisher(Arena arena, RootTable roots, RetiredMemory retired, PositionClock clock, EntityTables tables)
     {
         _arena = arena;
@@ -607,7 +610,8 @@ internal sealed partial class ChangePublisher
     // Under the lock of the writes, once a node has loaded and before it is ready: builds every secondary index
     // from the live roots (Indexes.SecondaryIndex.Build), after what is retired is freed, and keeps them for every
     // change from then on. Then a value of a unique index held by two entities is ValidationFailed.
-    // BudgetRefusedException when the memory of the instance cannot hold an index.
+    // BudgetRefusedException when the memory of the instance cannot hold an index, or what a delete of the entities
+    // loaded can take.
     public void BuildIndexes()
     {
         _retired.Drain();
@@ -621,6 +625,7 @@ internal sealed partial class ChangePublisher
         }
 
         _indexesDeferred = false;
+        DeleteDemand?.RaiseAfterBuild();
 
         foreach (var table in _tables.InSchemaOrder)
         {

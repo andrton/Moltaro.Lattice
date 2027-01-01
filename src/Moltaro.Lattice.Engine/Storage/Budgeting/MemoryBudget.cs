@@ -439,6 +439,32 @@ internal sealed class MemoryBudget(long limit = long.MaxValue)
         _deleteReserve = deleteReserve;
     }
 
+    // The part of the headroom that is the reserve for one delete.
+    public long DeleteReserve => _deleteReserve;
+
+    // Under the lock of the writes, when a delete can take more than before (Engine.Entities.DeleteDemand): the reserve for one
+    // delete grows by the bytes given, charged within the limit. False, with nothing changed, when they do not fit.
+    public bool TryRaiseDeleteReserve(long bytes)
+    {
+        if (!TryReserveWithinLimit(bytes))
+        {
+            return false;
+        }
+
+        Headroom += bytes;
+        _deleteReserve += bytes;
+
+        return true;
+    }
+
+    // Takes back a raise that the write or the open it was made for does not go on with.
+    public void LowerDeleteReserve(long bytes)
+    {
+        Headroom -= bytes;
+        _deleteReserve -= bytes;
+        Release(bytes);
+    }
+
     // For a child whose master has other leaderships than the headroom was reserved for: reserves what they take more, or
     // releases what they take less. BudgetRefusedException, with nothing changed, when the budget cannot hold them.
     public void ChangeHeadroom(long difference)

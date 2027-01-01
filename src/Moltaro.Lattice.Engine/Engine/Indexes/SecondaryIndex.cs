@@ -298,6 +298,7 @@ internal sealed partial class SecondaryIndex
         if (IsOverMembers)
         {
             entries.LeaveOutRepeated(_order);
+            Entries = entries.Count;
         }
 
         Tree.Build(entries);

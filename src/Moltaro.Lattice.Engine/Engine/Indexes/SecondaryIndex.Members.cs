@@ -15,6 +15,13 @@ internal sealed partial class SecondaryIndex
     // Whether the index goes through a collection.
     public bool IsOverMembers { get; }
 
+    // For the build: the most members a root of the build has.
+    public int MostMembersBuilt { get; private set; }
+
+    // The entries of the index over members, those reserved for a write included. Settable for the tests of the engine
+    // (exception X3, docs/work/exceptions.md).
+    internal long Entries { get; set; }
+
     // For the tests of the engine (exception X3, docs/work/exceptions.md): called when a condition writes the ends of its key.
     internal Action? EndsWritten { get; set; }
 
@@ -82,15 +89,20 @@ internal sealed partial class SecondaryIndex
         return new MemberChange(came, inserts, went, removes);
     }
 
+    // The members of a root of the entity type, equal ones too.
+    public int MembersOf(ArenaAddress root) => ReaderOf(root, stackalloc byte[MemberReader.ScratchBytes]).Count;
+
     // For the build: the members of every live root, equal ones too. BudgetRefusedException for more than one sort can hold.
     private int CountMembers(RootTable roots, uint typeId)
     {
-        Span<byte> scratch = stackalloc byte[MemberReader.ScratchBytes];
         var count = 0L;
 
         foreach (var (_, root) in LiveRoots(roots, typeId))
         {
-            count += ReaderOf(root, scratch).Count;
+            var members = MembersOf(root);
+
+            MostMembersBuilt = Math.Max(MostMembersBuilt, members);
+            count += members;
         }
 
         return count <= Array.MaxLength ? (int)count : throw new BudgetRefusedException(LatticeLimitEnum.Memory);
@@ -109,15 +121,24 @@ internal sealed partial class SecondaryIndex
         }
     }
 
-    // TryReserve for the entries the changes of one publication bring and take away.
+    // TryReserve for the entries the changes of one publication bring and take away. Entities do not bound the entries of such
+    // an index, as they do those of an index over fields, so it refuses more than a build can sort in one array, which an
+    // open would refuse.
     public bool TryReserveEntries(long inserts, long removes)
     {
-        if (inserts > int.MaxValue || removes > int.MaxValue)
+        if (Entries + inserts > Array.MaxLength || removes > int.MaxValue)
         {
             return false;
         }
 
-        return (inserts | removes) == 0 || TryReserve((int)inserts, (int)removes);
+        if ((inserts | removes) != 0 && !TryReserve((int)inserts, (int)removes))
+        {
+            return false;
+        }
+
+        Entries += inserts;
+
+        return true;
     }
 
     // Release of what TryReserveEntries took.
@@ -126,6 +147,7 @@ internal sealed partial class SecondaryIndex
         if ((inserts | removes) != 0)
         {
             Release((int)inserts, (int)removes);
+            Entries -= inserts;
         }
     }
 
@@ -165,6 +187,8 @@ internal sealed partial class SecondaryIndex
             reader.Ordinal = ordinal;
             Tree.Remove(_entry.AsSpan(0, Layout.WriteEntry(reader, handle, _entry)));
         }
+
+        Entries -= change.Removes;
     }
 
     // For a walk inside the protection of reads: whether a member gives the root, the current state of the entity an entry

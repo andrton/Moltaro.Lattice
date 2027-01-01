@@ -76,7 +76,7 @@ internal sealed class SortedEntries : IDisposable
 
         var length = _layout.WriteEntry(source, identity, _pieces[_piece].AsSpan(_used));
 
-        _places[_count++] = new Place(_piece, _used, length);
+        _places[_count++] = new Place(_piece, (ushort)_used, (ushort)length);
         _used += length;
     }
 
@@ -127,7 +127,8 @@ internal sealed class SortedEntries : IDisposable
         _budget.Release(_places);
     }
 
-    private readonly record struct Place(int Piece, int Start, int Length);
+    // Eight bytes: a piece has at most 64 KiB, and an entry starts where the widest still fits.
+    private readonly record struct Place(int Piece, ushort Start, ushort Length);
 
     private readonly struct ByOrder(IndexOrder order, byte[][] pieces) : IComparer<Place>
     {
