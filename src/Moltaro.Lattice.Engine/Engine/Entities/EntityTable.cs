@@ -62,6 +62,7 @@ internal sealed class EntityTable
     // The entries of the index a round of a step of a search walks at most inside the protection of
     // reads, the matches it skips by Offset and the hints it passes over included, so that no round holds
     // back what writes retire for longer than a bounded piece of work however many entries a step passes.
+    // The members it looks at count with them (SecondaryIndex.MembersOfAnEntry).
     // 64, 256 and 1,024 were measured on a rented ARM64 machine of 16 cores, by the walk lines of
     // index-search: no difference outside the spread of two builds of one commit, and 64 about 3 % lower at
     // Offset 10,000; a larger round holds retired memory longer for nothing shown.
@@ -846,7 +847,7 @@ internal sealed class EntityTable
                         // one without the key: not counted by Offset and not remembered. The type is asked first, which the JIT
                         // answers and drops: a call of the copy of a class is not inlined, since all classes share its code (JIT
                         // listing of Step over ClassCopy: no byte more than without the test, 274 more when every copy is asked).
-                        if (default(TCopy) is IHasConditions && !copy.Accepts(reader, identity))
+                        if (default(TCopy) is IHasConditions && !copy.Accepts(reader, identity, ref passed))
                         {
                             if (default(TCopy) is IOverMembers)
                             {
@@ -858,7 +859,7 @@ internal sealed class EntityTable
                         }
 
                         // After the conditions: the members can be many, and an entity rejected is met at each of them.
-                        if (default(TCopy) is IOverMembers && !index.HasMemberWithKeyOf(reader, entry))
+                        if (default(TCopy) is IOverMembers && !index.HasMemberWithKeyOf(reader, entry, ref passed))
                         {
                             continue;
                         }
@@ -1327,7 +1328,7 @@ internal sealed class EntityTable
     // value type, so that the step is compiled for it without virtual dispatch, as for every copy.
     private struct NoCopy : IRootCopy<object>
     {
-        public readonly bool Accepts(in RootReader reader, RootHandle identity) => true;
+        public readonly bool Accepts(in RootReader reader, RootHandle identity, ref int passed) => true;
 
         public readonly void Copy(in RootReader reader, in RevisionParts state)
         {

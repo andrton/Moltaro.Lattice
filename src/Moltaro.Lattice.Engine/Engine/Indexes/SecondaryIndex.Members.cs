@@ -12,6 +12,11 @@ namespace Moltaro.Lattice.Engine.Indexes;
 // spelled, so a change moves only the keys one of the two states lacks, and no entry is ever rewritten.
 internal sealed partial class SecondaryIndex
 {
+    // For a round of a search (EntityTable.EntriesPerRound): so many members looked at are the work of one more entry passed. A
+    // round over entities of fewer members keeps its 256 entries, and no condition looks at more than 16,384 members in a round
+    // before the last entity of it: 4 ms, at the 262 ns measured for a word without case.
+    private const int MembersOfAnEntry = 64;
+
     // Whether the index goes through a collection.
     public bool IsOverMembers { get; }
 
@@ -193,13 +198,16 @@ internal sealed partial class SecondaryIndex
 
     // For a walk inside the protection of reads: whether a member gives the root, the current state of the entity an entry
     // of the walk names, the key of that very entry, as HasKeyOf asks of a root. Another key of the entity does not count,
-    // also when the search looks for it, so that the entity is returned at the place of a key it has.
+    // also when the search looks for it, so that the entity is returned at the place of a key it has. All its members count to
+    // what the round has passed, also when the first has the key.
     [SkipLocalsInit]
-    public bool HasMemberWithKeyOf(in RootReader root, ReadOnlySpan<byte> entry)
+    public bool HasMemberWithKeyOf(in RootReader root, ReadOnlySpan<byte> entry, ref int passed)
     {
         Span<byte> scratch = stackalloc byte[MemberReader.ScratchBytes];
         Span<byte> written = stackalloc byte[Layout.WidestEntryBytes];
         var reader = new MemberReader(root, Layout.Members!, scratch);
+
+        passed += reader.Count / MembersOfAnEntry;
 
         for (var ordinal = 0; ordinal < reader.Count; ordinal++)
         {
@@ -216,13 +224,15 @@ internal sealed partial class SecondaryIndex
 
     // HasOneOf of an index over members: whether a member gives the root an entry between the ends of one of the keys. The ends
     // of a single key are written once for all members. Of several keys each member finds its own by halves, so that a large
-    // set costs its logarithm for a member.
+    // set costs its logarithm for a member. All members count to what the round has passed, as in HasMemberWithKeyOf.
     [SkipLocalsInit]
-    private bool HasMemberWithOneOf(in RootReader root, RootHandle identity, ref IndexKeys keys)
+    private bool HasMemberWithOneOf(in RootReader root, RootHandle identity, ref IndexKeys keys, ref int passed)
     {
         Span<byte> scratch = stackalloc byte[MemberReader.ScratchBytes];
         Span<byte> written = stackalloc byte[Layout.WidestEntryBytes];
         var reader = new MemberReader(root, Layout.Members!, scratch);
+
+        passed += reader.Count / MembersOfAnEntry;
 
         if (keys.Count != 1)
         {

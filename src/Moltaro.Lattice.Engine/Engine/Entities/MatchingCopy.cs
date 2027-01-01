@@ -11,11 +11,11 @@ internal struct MatchingCopy<TCopy, TResult>(TCopy copy, SearchCondition[] condi
     where TCopy : struct, IRootCopy<TResult>
     where TResult : class
 {
-    public readonly bool Accepts(in RootReader reader, RootHandle identity)
+    public readonly bool Accepts(in RootReader reader, RootHandle identity, ref int passed)
     {
         foreach (ref var condition in conditions.AsSpan())
         {
-            if (!condition.IsMetBy(reader, identity))
+            if (!condition.IsMetBy(reader, identity, ref passed))
             {
                 return false;
             }

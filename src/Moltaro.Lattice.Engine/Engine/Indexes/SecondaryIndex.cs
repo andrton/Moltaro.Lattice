@@ -159,11 +159,11 @@ internal sealed partial class SecondaryIndex
     // equal the end before every entry of a key. The entries of the keys lie apart and in their order, so halves find the one.
     // For an index over members one of them is enough. Allocates nothing, and the scratch is not zeroed, as in HasKeyOf.
     [SkipLocalsInit]
-    public bool HasOneOf(in RootReader root, RootHandle identity, ref IndexKeys keys)
+    public bool HasOneOf(in RootReader root, RootHandle identity, ref IndexKeys keys, ref int passed)
     {
         if (IsOverMembers)
         {
-            return HasMemberWithOneOf(root, identity, ref keys);
+            return HasMemberWithOneOf(root, identity, ref keys, ref passed);
         }
 
         Span<byte> written = stackalloc byte[Layout.WidestEntryBytes];

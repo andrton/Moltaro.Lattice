@@ -33,7 +33,7 @@ internal struct ClassCopy<TEntity> : IRootCopy<TEntity>
         _copier = copier;
     }
 
-    public readonly bool Accepts(in RootReader reader, RootHandle identity) => true;
+    public readonly bool Accepts(in RootReader reader, RootHandle identity, ref int passed) => true;
 
     public void Copy(in RootReader reader, in RevisionParts state)
     {

@@ -11,7 +11,7 @@ internal struct MemberCopy<TCopy, TResult>(TCopy copy) : IRootCopy<TResult>, IHa
 {
     public TCopy Copied = copy;
 
-    public readonly bool Accepts(in RootReader reader, RootHandle identity) => Copied.Accepts(reader, identity);
+    public readonly bool Accepts(in RootReader reader, RootHandle identity, ref int passed) => Copied.Accepts(reader, identity, ref passed);
 
     public void Copy(in RootReader reader, in RevisionParts state) => Copied.Copy(reader, state);
 

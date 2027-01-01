@@ -989,7 +989,9 @@ protection.
    "no more" without a further step.
 7. **Rounds and room.** A step walks at most `EntriesPerRound` entries inside one period of
    the protection, the hints it passes over and the matches it skips by Offset included, then
-   stands at the next entry and enters again. What a step needs and does not have, a
+   stands at the next entry and enters again. Where it looks at the members of an entity, each 64 of
+   them count as one entry more (`SecondaryIndex.MembersOfAnEntry`), so a look at 20,000 members ends
+   the round; it passes one entry at least. What a step needs and does not have, a
    `WalkProgress`, room for a key or for an entry, is counted against `ReadMemoryLimit` and
    made outside the protection, and the step reads its entry anew; a round that cannot write
    where it stands goes on from where the search stood, and what it remembered stays.
@@ -1141,9 +1143,9 @@ checks more before it copies an entity. No other index is descended, and no entr
 3. **A rejected entity** is as one without the key. Offset does not count it, it does not make
    `HasMore` true, and it is not remembered, so an entity that a write makes match ahead of the
    search is returned. It allocates nothing (`RejectedEntitiesTests`). A round of a step ends after
-   256 entries, rejected ones too, so the time limit, a close and a reload are seen in the middle of
-   a long run of them. It counts entries and not the members it looks at, so over entities of very many
-   members one round can take long.
+   256 entries at most, rejected ones too, so the time limit, a close and a reload are seen in the
+   middle of a long run of them, and after one entity when the members it looks at are very many
+   ("How a range is walked", 7).
 4. **What is promised.** An entity that keeps its values in the index of the search and matches the
    conditions throughout is returned, once. An entity may be missed when a write moves it in the
    index of the search to a place the search has passed, or when it does not match at the moment
