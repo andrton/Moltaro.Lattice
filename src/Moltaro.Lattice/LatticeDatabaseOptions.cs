@@ -208,8 +208,9 @@ public sealed class LatticeDatabaseOptions
     /// The wait begins when the first attempt that failed ends: when the connection fails, or
     /// <see cref="PersistenceAttemptTimeout"/> after the last progress of a call that does not return. So a
     /// write has its outcome within about 35 seconds by default, or 40 when the master sent it again just
-    /// before the wait ended. A master whose store gives no answer for this long answers reads until
-    /// then, also when another master has taken the store meanwhile, and its answers can be old.
+    /// before the wait ended. A master whose store gives no answer goes on answering reads until it is
+    /// Faulted, and <see cref="LeadershipCheckInterval"/> says how long that can take. If another master has
+    /// taken the store meanwhile, its answers can be old.
     /// </para>
     /// <para>
     /// One deadline bounds one wait, and a failed attempt does not extend it: once it has passed the
@@ -248,8 +249,8 @@ public sealed class LatticeDatabaseOptions
     /// </para>
     /// <para>
     /// A child waits for the answer of its master no longer than its own <see cref="SlowPeerTimeout"/>.
-    /// Give that more time than the 40 seconds the master can take by default, for example 45 seconds, if a
-    /// child is to pass on the answer of its master instead of disconnecting.
+    /// Give that more time than this and twice <see cref="PersistenceAttemptTimeout"/> together, 40 seconds by
+    /// default, if a child is to pass on the answer of its master instead of disconnecting: for example 45 seconds.
     /// </para>
     /// <para>
     /// Raise it to ride out longer interruptions of the store, such as a failover of PostgreSQL,

@@ -504,7 +504,7 @@ new object: check on demand or on a timer, not in a busy loop.
 | `Connecting` on a child that was `Ready` | Its load ended before it was complete, and it tries again. The reason says why. It has nothing to serve until then, so reads wait or fail as during the load. If it comes to `Loading` and falls back again and again with `ConnectionLost`, [the load needs more room](#when-a-load-cannot-keep-up-with-your-writes). |
 | `Ready` with `StoreNotConfirming` on a master | PostgreSQL answers and does not confirm, mostly because a synchronous standby is away. Reads go on, and no write succeeds until it confirms again. [What to do](hosting.md#when-the-standby-is-away). |
 | `Faulted` with `Memory` | The child has [too little memory](#a-child-with-too-little-memory) for the database. |
-| `Faulted` | The instance cannot serve further data operations. Resolve outstanding write outcomes and close it. |
+| `Faulted` | The instance has stopped. Close it and open a new one, or only close it if [another master has replaced it](hosting.md#keeping-data-in-postgresql). Then [resolve the outcomes](writes-and-outcomes.md#when-the-reply-is-lost) of its writes. |
 
 - `MemoryUsedBytes` against `MemoryLimitBytes` shows the budget; the charge can exceed the
   limit while a delete uses its reserve.
