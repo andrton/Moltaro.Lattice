@@ -47,7 +47,7 @@ public sealed class MemberMemoryTests
         allocator.ExpectEverythingReturned();
     }
 
-    // The room under the limit grows step by step from none to all the write takes, so that it is refused at one step of its
+    // The room under the limit grows step by step from none until the write goes through, so that it is refused at one step of its
     // preparation after the other. Every write has as many members as the largest entity, so none raises the reserve of a delete.
     [Theory]
     [InlineData("insert")]
@@ -75,8 +75,15 @@ public sealed class MemberMemoryTests
         var need = database.InspectHeld().Peak - charged;
         await UndoAsync();
 
+        // A write the engine refuses takes the reserves of every index with it, and a batch refused while it is built leaves them
+        // (docs/design/write-path.md, "The refusal"). So one of the first kind comes before, and every refusal leaves its state.
+        using (HeldInventory.LeaveAbout(database, 0, out _))
+        {
+            await InstanceBudget.RefusedAsync(coded.InsertAsync(Of(3, version: 0)).AsTask(), LatticeLimitEnum.Memory);
+        }
+
+        var held = HeldState.Of(database);
         var refusals = 0;
-        HeldState? held = null;
 
         for (var step = 0; step <= Steps; step++)
         {
@@ -87,11 +94,10 @@ public sealed class MemberMemoryTests
                 refusal = await Record.ExceptionAsync(WriteAsync);
             }
 
+            // More room can refuse a later write again: every 128 of them need a new page of the receipts (OperationReceipts).
             if (refusal is null)
             {
-                await UndoAsync();
-
-                continue;
+                break;
             }
 
             var refused = Assert.IsType<LatticeException>(refusal);
@@ -99,8 +105,6 @@ public sealed class MemberMemoryTests
             refusals++;
             database.DrainRetired();
 
-            // What a pool of an index holds after a refusal is its own to keep, so the first refusal gives the state to compare with.
-            held ??= HeldState.Of(database);
             held.ExpectHeldBy(database);
             HeldInventory.ExpectAtRest(database, allocator);
             Assert.Equal([1L, 2L], CodedSchema.FoundByCode(database, IndexKey.All));
@@ -149,6 +153,10 @@ public sealed class MemberMemoryTests
             await coded.ReplaceAsync(Of(2, version: 0));
             await coded.DeleteAsync(3L);
             database.DrainRetired();
+
+            // A write also carries on a change of the size of the text table that it finds begun, and its end frees an array.
+            // So none is left to the writes refused.
+            MaintenanceStep.Run(database, parts => parts.Arena.Texts.Maintain(int.MaxValue));
         }
 
         LatticeRecord Of(long id, int version) =>
