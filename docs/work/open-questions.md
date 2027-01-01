@@ -216,7 +216,7 @@ in the meantime.
 | --- | --- |
 | **Found** | 31 December 2026, during [S34E](epic-1/sprints/s34e.md). |
 | **Question** | A commit loses its connection and its group is sent again. That commit makes progress for longer than `PersistenceRecoveryTimeout` and then loses its connection too. The window has ended, so the master becomes `Faulted` without asking the store once more, although the store may be alive. Should it stay `Ready`? |
-| **Until answered** | It becomes `Faulted`, as before S34E, and `ResentGroupTests` states it. It takes one group that needs more than 30 seconds, some 37 MB at 10 Mbit/s, cut after an earlier loss. |
+| **Until answered** | It becomes `Faulted`, as before S34E, and `ResentGroupTests` states it. It takes one group that needs more than 30 seconds, some 37 MB at 10 Mbit/s, cut after an earlier loss. `SilenceAfterAnAnswerTests` states the same rule, that a window without an answer ends the master, for a store that answered last just before the end of a window. If the rule changes, both tests change. |
 | **Answers** | S34E made the silence of the store a time of its own. So the end of the window could tell the callers and leave the master `Ready`, and the silence alone would stop it. |
 | **Decides** | The planner, before the first release. |
 
