@@ -218,9 +218,9 @@ in its headroom and blocks of the size of its index nodes, when nothing else is 
 
 After open the master ends a provider attempt that makes no progress for
 `PersistenceAttemptTimeout` (five seconds by default); a large commit or save of the base
-that the store keeps taking may last longer in all. It then goes on without a commit or a save
-whose call does not return, and keeps what that call was lent until it does; for an open and for
-the release of the leadership it still waits for the provider. A confirmed rollback
+that the store keeps taking may last longer in all. It then goes on without a call that does not
+return, and keeps what a commit or a save was lent until it does. An open and the release of the
+leadership have `OpenTimeout` each and are bounded in the same way. A confirmed rollback
 gives `Unavailable` and leaves the master Ready. After a lost connection or an
 uncertain commit the master takes its leadership back and settles the group by
 its operation IDs, while the writes wait and reads go on, within

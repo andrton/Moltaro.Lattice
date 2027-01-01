@@ -50,6 +50,12 @@ internal static class Program
             return;
         }
 
+        if (args[0].StartsWith(HangingMaster.Command, StringComparison.Ordinal))
+        {
+            await HangingMaster.RunAsync(Environment.GetEnvironmentVariable(PostgreSqlLane.Variable)!, args[1], args[0][HangingMaster.Command.Length..]);
+            return;
+        }
+
         await RunMasterAsync(args[0], args[1]);
     }
 

@@ -74,13 +74,12 @@ certificate authority the machine does not trust, name that authority's certific
 `Root Certificate=<file>`.
 
 One fault of encrypted connections is known: if the connection stalls while the master sends much
-data, the driver may not let go of it for a long time, or never. Your writes, the background saves and a
-close do not wait for that. They end in time, as described under "When storage fails" below; only the
-memory of the write or the save that stalled stays in use until the driver lets go: about 16 minutes on
-Linux if the network is silent, in other cases perhaps until the process ends. But an open still waits
-for the driver. If it has not ended a few minutes after its `OpenTimeout`, end the process and open the
-store again. No confirmed write is lost. Keep the encryption on all the same. Without it anyone on the way
-can read your data, and nothing proves that the server is yours.
+data, the driver may not let go of it for a long time, or never. Your writes, the background saves, an
+open and a close do not wait for that. They end in time: an open at its `OpenTimeout`, the others as
+described under "When storage fails" below. Only the memory of the write or the save that stalled stays
+in use until the driver lets go: about 16 minutes on Linux if the network is silent, in other cases
+perhaps until the process ends. No confirmed write is lost. Keep the encryption on all the same. Without
+it anyone on the way can read your data, and nothing proves that the server is yours.
 
 **One master per store.** Leadership is a lock held by the master's PostgreSQL session. If
 that session ends while the master lives, the master takes the lock again on a new session
@@ -116,7 +115,9 @@ sessions; [connection settings](#connection-settings) says what that is and what
 **Opening takes time.** Before it serves requests, the master loads its saved base, replays the
 journal written after it and builds the indexes. `OpenTimeout`, 30 seconds by default,
 includes all of that; increase it when a larger database needs more time, at the cost of
-reporting a failed open later.
+reporting a failed open later. When the time is up, the open stops waiting for PostgreSQL at once.
+Only work that the master does by itself, above all the building of the indexes, is finished first,
+so the open of a large database can end a little later.
 
 **The saved base.** In the background the master saves the entities that changed into the
 base and then removes the journal the base covers. It starts once 64 MiB of journal has been
@@ -378,8 +379,7 @@ as PostgreSQL keeps taking its data or finishing parts of it; that holds for a s
 too. Increase the timeout when your network or disk cannot take 2 MiB in that time, about
 3.4 Mbit/s with the default; the cost is that a failure is noticed later. The lookup of an outcome
 has one deadline of that length, its wait included, and returns `Unknown` when it cannot finish in
-time. On a network that has gone silent, an open can end later than its `OpenTimeout`
-([connection settings](#connection-settings)).
+time. An open has its `OpenTimeout` instead, also on a network that has gone silent.
 
 **Known limit: a very slow network.** This concerns you if your network to PostgreSQL is slower than
 about 3.4 Mbit/s with the default timeouts. Small writes work there. But do not count on a write that
@@ -406,22 +406,21 @@ helps here too.
 What you may change in the connection string of the provider, and what you may not. The defaults
 are safe, and most applications change nothing here.
 
-**When the network goes silent.** Writes, reads, background saves and a close keep the times above. An
-open can take longer than its `OpenTimeout`: up to twice the connection string's `Timeout` more, 30
-seconds with its default of 15, plus the lookup of the host name. That lookup depends on the resolver of
-your system, so use one that is reliable. Over an encrypted connection that stalled while data was on its
-way an open may [not end at all](#keeping-data-in-postgresql).
+**When the network goes silent.** Writes, reads, background saves, an open and a close keep the times
+above, and you need to set nothing for it. If an open was cancelled or ran out of time, the next one can
+say that another master owns the store until PostgreSQL has noticed that the old connection is gone: try
+again for about half a minute.
 
-- To shorten this, set `Timeout=5` for a connection string that names one server. One that names
-  several needs `Timeout=3`, so that the master
-  [finds the promoted standby](#promoting-the-standby). A server that needs longer than that
-  to accept a connection can then not be opened.
-- If you do not use GSS (Kerberos) encryption, `GssEncryptionMode=Disable` halves the extra time.
-  A server that requires it then refuses the connection.
+The driver may keep the socket of a call that was ended for up to twice the connection string's
+`Timeout`, 30 seconds with its default of 15, and the lookup of the host name. Nothing waits for it, but
+an application that opens again and again meanwhile can tie up several sockets. If that matters to you,
+shorten the time:
 
-An open that is cancelled or times out while it connects may keep its socket until `Timeout`
-expires. That connection never runs store commands or takes leadership, but rapid retries can
-tie up several sockets.
+- Set `Timeout=5` for a connection string that names one server. One that names several needs
+  `Timeout=3` in any case, so that the master [finds the promoted standby](#promoting-the-standby). A
+  server that needs longer than that to accept a connection can then not be opened.
+- If you do not use GSS (Kerberos) encryption, `GssEncryptionMode=Disable` halves it. A server that
+  requires it then refuses the connection.
 
 **How soon PostgreSQL notices a lost master.** Each session of the provider sets
 `tcp_keepalives_idle` to 5 seconds, `tcp_keepalives_interval` to 2 seconds,
@@ -686,8 +685,14 @@ minute.
 **How long a close takes.** While PostgreSQL answers, as long as the last save takes: little after
 ordinary use, longer after a bulk import. If PostgreSQL does not answer, the close leaves that save out
 and ends within `OpenTimeout` and twice `PersistenceAttemptTimeout` together, 40 seconds by default. That
-time counts from your call, or from the moment PostgreSQL stopped answering if that was later. No
-confirmed write is lost either way.
+time counts from your call, or from the moment PostgreSQL stopped answering if that was later.
+
+A `Ready` master with children can take longer, up to 70 seconds by default when PostgreSQL does not
+answer either. It tells its children first and waits for those that do not answer, for all of them
+together at most one `SlowPeerTimeout`, 30 seconds by default. A `Faulted` one stays within the 40.
+
+No confirmed write is lost either way, also when a supervisor kills the process before the close has
+ended. The next open then takes longer, because it has to replay the journal.
 
 Closing a MemoryOnly master loses its data and its write outcomes.
 
@@ -748,12 +753,12 @@ sealed class Report(
 
 **Stopping takes as long as the close.** The host gives all its services together
 `HostOptions.ShutdownTimeout`, 30 seconds by default, to stop. A durable master's close can
-take longer, for example after a bulk import, or when PostgreSQL does not answer ([closing](#closing)).
+take longer, for example after a bulk import, or when PostgreSQL or a child does not answer.
 Past the timeout the host reports the stop as failed and `app.Run()` throws, but the
 container's disposal of the database still waits for the whole close, so the process does
-not end before it. It ends sooner only if a supervisor kills it: `docker stop` waits 10
-seconds by default, and Kubernetes waits `terminationGracePeriodSeconds`, 30 by default.
-Nothing is lost then, but the next open replays the journal and takes longer. To let the
+not end before it. It ends sooner only if a supervisor kills it, and by default `docker stop`
+and Kubernetes (`terminationGracePeriodSeconds`) wait for less than a close can take.
+[Closing](#closing) says how long that is and what an early end costs. To let the
 close finish, raise the timeout, and the supervisor's grace period with it:
 
 ```csharp

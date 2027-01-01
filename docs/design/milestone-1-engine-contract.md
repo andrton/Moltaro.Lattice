@@ -2547,7 +2547,7 @@ An open that fails leaves the store free when it returns, whatever it failed on,
 right after it is told what is wrong with the store and not that another master holds it. The
 provider ends its transaction and unlocks the store on the connection it has. Only when the open
 was cancelled or ran out of its time, or that connection has ended, is the store free a moment
-later, with the end of the session.
+later, with the end of the session: on a network gone silent, once the server has noticed it.
 
 An open refused for the stored catalog changes nothing (decided by the owner on
 19 December 2026). Once the provider holds the store exclusively it reads the catalog
@@ -2739,11 +2739,43 @@ the checkpoint and the call have let go. The close clears the budget, but what w
 call returns. While two such calls are out no checkpoint starts
 ([checkpoint and loading](checkpoint-and-load.md#checkpoint), 3 and 6).
 
-This does not hold yet for an open: one that fails still waits until the driver has returned from its last
-call. Nor does the engine give up the close of a session: it relies on a provider that returns at its token.
+**The calls of an open and of a close.** An open makes three calls: the open of the provider, the recovery with
+all its reads of the base and of the journal, and the first commit of the new leadership. The release of the
+leadership is a call as well, and so is the close of the session behind an open that failed. Each has one end
+and no window (`Writes.Calls.ProviderCall`): for those of an open its `OpenTimeout`, its caller or the close of
+the instance; for the release a fresh `OpenTimeout`. Then the token of the call fires, and our provider returns.
+One that does not is waited for a little longer and then given up. The first commit, which may return only with
+the driver, is given up at once.
 
-**A store that answers and does not confirm.** The wait of the list before it, from the end of the first attempt
-that failed to its deadline, is a window (`Writes.StoreRecovery`), and one place decides how it ends
+`OpenTimeout` bounds what an open waits for from the store. Work of the engine itself under the lock of the
+writes, the building of the indexes above all, is finished first.
+
+| With a provider that does not return at its token | Ends within | By default |
+| --- | --- | --- |
+| Open, given up in the open of the provider | `OpenTimeout` and `PersistenceAttemptTimeout` | 35 s |
+| Open, given up in the recovery, when the close of its session does not return either | `OpenTimeout` and twice `PersistenceAttemptTimeout` | 40 s |
+| The same, ended by the caller or by a close of the instance | twice `PersistenceAttemptTimeout` | 10 s |
+| Close, with no other call out | `OpenTimeout` and `PersistenceAttemptTimeout` | 35 s |
+| Close, beside another call that does not return | `OpenTimeout` and twice `PersistenceAttemptTimeout` | 40 s |
+| The same of a Ready master with a child that does not end its side | `SlowPeerTimeout`, `OpenTimeout` and twice `PersistenceAttemptTimeout` | 70 s |
+
+- The release waits after its token for one `PersistenceAttemptTimeout`, but for no more than what is left of
+  two since the instance began to end, by its close or by a fault, whichever came first. So the calls before it
+  and the release together take no more than `OpenTimeout` and those two. A release that was given up is reported as
+  one that the store did not confirm, and the native memory goes all the same.
+- A Ready master releases its store only after its children have ended or their one `SlowPeerTimeout` has passed.
+  Otherwise the next master could grant an advisory lock that a child which does not know of the close still believes
+  to hold. A Faulted master has been releasing its store since its fault, when another master may lead already. There
+  the two times pass side by side, so a child adds nothing to the 40 s by default.
+- A recovery that was given up can come to the lock of the writes when the arena is gone
+  ([checkpoint and loading](checkpoint-and-load.md#checkpoint)). It gives its memory charge back when the
+  provider returns; the close has cleared the budget by then.
+- The check of the stored catalog refuses once the token has fired. The provider then releases the store with
+  nothing changed, and the number of the leadership does not advance for an open that nobody waits for. A session
+  that is returned after the open was given up is closed at once.
+
+**A store that answers and does not confirm.** The recovery (How a failure of the store ends, above), from the end
+of the first attempt that failed to its deadline, is a window (`Writes.StoreRecovery`), and one place decides how it ends
 (`StoreRecovery.AskAsync`): the store confirmed, another master has it, it did not confirm, or it was not
 reached. It "did not confirm" when a confirmation of the leadership in this window ended with
 `IndeterminateOutcome`, also one that the end of the window cut short. No other failure says so: a store
@@ -3004,13 +3036,14 @@ the caller could come to register on a cancelled token and wait for the cancel r
 or of the journal, which its caller takes row by row, returns so at each step and at its end, and a row that the
 driver holds already costs no change of thread.
 
-Two things still wait for the driver. A commit and a save carry what the engine lent, so they return only with it;
+Only a commit and a save still wait for the driver. They carry what the engine lent, so they return only with it;
 the engine gives them up meanwhile. A commit, whose token is the driver's, can also hold the thread that called it
-until the cancel request has its answer: the engine waits for no such thread (`Writes.Calls.SessionCall`). And an
-open that fails waits until its own connection has ended, so that the store is free once it returns, or a moment
-later when only the end of the connection frees it. Such an open therefore ends up to the time of the cancel
-request after its own deadline, and over TLS possibly never
-([Q108](../work/open-questions.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)).
+until the cancel request has its answer: the engine waits for no such thread (`Writes.Calls.SessionCall`).
+
+An open that fails waits until its own connection has ended, so that the store is free once it returns, or a moment
+later when only the end of the connection frees it. It waits no longer than its token allows. Once it was cancelled
+or is out of time, the connection ends behind it, and an open meanwhile says that another master owns the store and
+can be repeated.
 
 A close waits for the connections of its session no longer than its own deadline: for the one it releases the
 store on, or the one on which it cut the check of the leadership, a lookup or a removal, and for those of the
@@ -3019,23 +3052,24 @@ may not be free yet: PostgreSQL frees it when it notices that the connection has
 that another master owns the store and can be repeated. A save does not keep the store, but an open waits for its
 transaction as long as the server holds that.
 
-The engine never cancels the token of a call to the session on a thread whose blocking stops other work. That
-of a call under the turn or of a checkpoint is cancelled on a thread of its own (`Writes.Calls.SessionCall`) and
-not on one of the pool, which is the application's too and gets a new thread only after a while. The token of an
-open still is cancelled on one of the pool (`Writes.SessionCancellation`).
+The engine never cancels the token of a call to the provider on a thread whose blocking stops other work. It is
+cancelled on a thread of its own (`Writes.Calls.CallToken`) and not on one of the pool, which is the application's
+too and gets a new thread only after a while.
 
-Only a call that was given up costs threads of its own. On a network gone silent they are two at most that last,
+Only a call whose token fired costs threads of its own. On a network gone silent they are two at most that last,
 one for the connection that leads and one for that of the base, since no new connection comes as far as a
-statement: each until its cancel request ends, after twice the connect `Timeout`. A server that takes new
-connections and then answers neither a statement nor a cancel request holds one for each attempt that ends in
-that time: with the default times seven of the writes, a commit and the six questions of its recovery, and as
-many of the base at most. When the system gives no thread, as in a process at its limit of them, the token is
-cancelled and the connection ended on one of the pool instead: the call is given up all the same.
+statement: each until its cancel request ends, after twice the connect `Timeout`. An open that was ended costs one
+in the same way. A server that takes new connections and then answers neither a statement nor a cancel request
+holds one for each attempt that ends in that time: with the default times seven of the writes, a commit and the
+six questions of its recovery, and as many of the base at most. When the system gives no thread, as in a process
+at its limit of them, the token is cancelled and the connection ended on one of the pool instead: the call is
+given up all the same.
 
-Three waits can still hold a thread of the pool. One is that of a commit whose token fires just before the driver
-registers on it (above). In the two others the driver goes on by itself, where the provider cannot move it: it
+Four waits can still hold a thread of the pool. One is that of a commit whose token fires just before the driver
+registers on it (above). In two others the driver goes on by itself, where the provider cannot move it: it
 waits for the cancel request when the answer to its call comes meanwhile, and over TLS for its goodbye behind a
-send that stalled.
+send that stalled. The last is that of another provider, one that blocks the thread of its call and never
+returns: the call is given up, but it keeps the thread of the pool on which it was made.
 
 A cancel request can also reach the server after the answer to its call, and cancels what the same server
 process runs then: a group that has not committed yet would be rolled back, and a commit that waits for
@@ -3056,7 +3090,7 @@ so that a test can move one and leave the other.
 | The recovery | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt that failed, whether its call has returned or not | after each window in which the store answered and did not confirm, for a group whose callers were told |
 | The silence of the store | `PersistenceRecoveryTimeout`; leadership clock | at the end of the first attempt without a word of the store | after each word of the store and each progress of a send, and when the turn falls free |
 | The return of a call whose attempt has ended | none for a send, which is given up at once; for any other `PersistenceAttemptTimeout` once more, which our provider does not need; operation clock | at the end of the attempt | never |
-| All of these for a store that is silent, up to `Faulted` | `PersistenceAttemptTimeout` and `PersistenceRecoveryTimeout`, 35 s by default, and up to 1 s more after an answer that the store does not confirm. For a master that has nothing to write when its store falls silent, up to one `LeadershipCheckInterval` more than the 35 s, 40 s in all. One `PersistenceAttemptTimeout` more, 41 s and 45 s, when that answer came only because its attempt ended, as while a synchronous standby is away. One `PersistenceAttemptTimeout` more with a provider that does not return at its token | with the last word of the store or the last progress of a write | never |
+| All of these for a store that is silent, up to `Faulted` | `PersistenceAttemptTimeout` and `PersistenceRecoveryTimeout`, 35 s by default, and up to 1 s more after an answer that the store does not confirm. For a master that has nothing to write when its store falls silent, up to one `LeadershipCheckInterval` more than the 35 s, 40 s in all. One `PersistenceAttemptTimeout` more, 41 s and 45 s, when that answer came only because its attempt ended, as while a synchronous standby is away. One `PersistenceAttemptTimeout` more with a provider that does not return at its token. At most one more when a question to the store waited for a thread until its recovery ended: it was never made, so no silence begins with it | with the last word of the store or the last progress of a write | never |
 | The loan of a commit that was given up | none of the engine; until the provider returns | at the end of the attempt | never |
 
 - The recovery and a call bound each other: the end of the recovery also ends the attempt of a confirmation,
@@ -3064,7 +3098,8 @@ so that a test can move one and leave the other.
 - The end of the silence also ends a confirmation in progress. Any other call then has the bound of its attempt.
 - The 1 s is the longest pause before a question. The store answers that it does not confirm, and only the
   attempt after the pause ends without a word: 1 + 5 + 30 s. After an answer in the last seconds of a recovery it
-  is less, because the next recovery then has no answer and its end makes the master Faulted.
+  is less: the next recovery begins at once, before its first pause, has no answer, and its end makes the master
+  Faulted.
 - While a synchronous standby is away PostgreSQL answers a question at once and holds back the commit that
   belongs to it. If it falls silent then, the provider says that the store does not confirm only at the end of
   that attempt, 5 s after PostgreSQL last said anything. So a master with a group whose callers were told is

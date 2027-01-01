@@ -300,7 +300,7 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
     {
         if (_begun)
         {
-            FireToken();
+            CallToken.Fire(_token);
         }
         else
         {
@@ -312,37 +312,6 @@ internal abstract class SessionCall<T> : IThreadPoolWorkItem
             // This is the thread of a timer or of whoever ended the bound.
             HandOver(default!, FailureOfGivenUp());
         }
-    }
-
-    // The token has fired when this returns: the next call of the caller may begin only then. That waits for a thread that has
-    // started and not for what the provider does at its token.
-    private void FireToken()
-    {
-        if (!_token.IsCancellationRequested)
-        {
-            _ = EndTokenAsync();
-            SpinWait.SpinUntil(() => _token.IsCancellationRequested);
-        }
-    }
-
-    // On a thread of its own, since the provider may block it, as Npgsql does until its cancel request is answered: the pool is
-    // the application's too, and gives a new thread only after a while. What a callback throws reaches nobody, also not as an
-    // exception that nobody observed.
-    private async Task EndTokenAsync()
-    {
-        Task firing;
-        try
-        {
-            firing = Task.Factory.StartNew(_token.Cancel, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        }
-        catch (TaskSchedulerException)
-        {
-            // The system gives no thread, as in a process at its limit of them. The call has to end there too, so the pool runs
-            // the callbacks, and the token has fired at once.
-            firing = _token.CancelAsync();
-        }
-
-        await firing.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     // As the provider tells a call that its token cut (ILatticePersistenceSession): one that changes the store may have taken

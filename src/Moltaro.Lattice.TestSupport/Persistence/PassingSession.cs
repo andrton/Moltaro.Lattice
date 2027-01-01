@@ -39,5 +39,5 @@ internal abstract class PassingSession(ILatticePersistenceSession inner) : ILatt
 
     public virtual ValueTask<bool> ConfirmLeadershipAsync(CancellationToken cancellationToken) => inner.ConfirmLeadershipAsync(cancellationToken);
 
-    public ValueTask CloseAsync(CancellationToken cancellationToken) => inner.CloseAsync(cancellationToken);
+    public virtual ValueTask CloseAsync(CancellationToken cancellationToken) => inner.CloseAsync(cancellationToken);
 }

@@ -26,7 +26,8 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Persistence;
 // checkpoint costs the writes.
 //
 // Then journal and checkpointed are opened again in turn, five times each, without background work, each
-// timed from the call of the open to Ready, with the managed bytes allocated meanwhile and what it loaded.
+// timed from the call of the open to Ready, with the managed bytes allocated meanwhile, what it holds then and what it
+// loaded: the managed heap of the process after a full collection, and the segments of the arena, its reserve included.
 // The ratio of each pair is the time of a reopen from a complete base to that of a pure journal replay. After
 // each pair the base is streamed through the provider alone, with nothing placed, and its time is given as a
 // share of the reopen from the base: what the reader takes of it.
@@ -236,6 +237,9 @@ internal static class DurableReopenGraphsScenario
 
         var time = Stopwatch.GetElapsedTime(started);
         allocated = GC.GetTotalAllocatedBytes(precise: true) - allocated;
+        var managed = GC.GetTotalMemory(forceFullCollection: true);
+        var memory = reopened.InspectHeld();
+        var native = (long)memory.GrantedSegments * memory.SegmentBytes;
         var held = reopened.Set("Graph").Enumerate().Count();
 
         if (held != Roots)
@@ -243,7 +247,8 @@ internal static class DurableReopenGraphsScenario
             throw new InvalidOperationException($"A reopen holds {held} graphs of {Roots}.");
         }
 
-        return (time, $"Ready in {time.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture)} ms; managed {Mebibytes(allocated)} MiB allocated; {Loaded(reopened)}");
+        return (time, $"Ready in {time.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture)} ms; managed {Mebibytes(allocated)} MiB allocated; " +
+            $"holds {Mebibytes(managed)} MiB managed and {Mebibytes(native)} MiB native; {Loaded(reopened)}");
     }
 
     // The base streamed through the provider alone, as a reopen reads it, with nothing placed: the share of

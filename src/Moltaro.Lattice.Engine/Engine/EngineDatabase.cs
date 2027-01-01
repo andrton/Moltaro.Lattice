@@ -475,7 +475,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // 8. The reads that entered before the mark leave: after the network, whose copies of roots read
     //    inside the protection and leave it once their connections end.
     // 9. Under the lock of the writes drain retirements if safe, and free the entire arena.
-    //    No read and no write can reach it any more.
+    //    No read and no write can reach it any more. A recovery that its open gave up can still come to that lock, and
+    //    looks first whether it was ended (Persistence.DurableRecovery).
     // 10. The parts of the database are let go of, so that an instance kept alive holds none of them.
     // 11. The close completes, with the first failure of a step when one failed: every step runs
     //     whatever became of the one before.
@@ -491,6 +492,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             {
                 _closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _lifecycle.TryClose();
+                _endsSince ??= DeliveryTime.GetTimestamp();
 
                 // Without parts nothing can be read, and none are published any more (Build, PublishLoad).
                 readMark = _instance?.Parts?.Epochs.Close() ?? 0;
@@ -726,8 +728,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 }
 
                 // The barrier has drained every counted operation, the network has stopped, and the
-                // reads have left. Nothing can contend for the writes lock here. Close takes the lock
-                // anyway so that the rule for changing the arena still holds.
+                // reads have left. Only a recovery that its open gave up can still come to this lock.
                 lock (_writes)
                 {
                     var freeing = FreeLoad(parts);
@@ -757,7 +758,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             }
             else if (session is not null)
             {
-                await CloseSessionAsync(session).ConfigureAwait(false);
+                await ReleaseLeadershipAsync(session).ConfigureAwait(false);
             }
         }
         catch (Exception exception)
@@ -912,7 +913,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // one deadline for all its steps (AcquireMasterAsync).
     private async ValueTask<IPAddress[]?> ResolveWithinOpenTimeoutAsync(CancellationToken cancellationToken)
     {
-        using var deadline = new CancellationTokenSource(_options.OpenTimeout, _testInputs?.DeliveryTime ?? TimeProvider.System);
+        using var deadline = new CancellationTokenSource(_options.OpenTimeout, DeliveryTime);
         using var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token, deadline.Token);
 
         return await ResolveListenerAsync(opening.Token, cancellationToken).ConfigureAwait(false);
@@ -1240,7 +1241,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             };
             var delivery = !child && _options.ListenUri is not null
                 ? new DeliveryTail(_options.PendingDeliveryByteLimit ?? Math.Min(DeliveryTail.DefaultCeiling, _budget.Limit / 5),
-                    _options.SlowPeerTimeout, _writes, _testInputs?.DeliveryTime ?? TimeProvider.System)
+                    _options.SlowPeerTimeout, _writes, DeliveryTime)
                 : new DeliveryTail();
             var views = new ResidentViews(arena, schema.StringEncoding);
             var tables = new EntityTables([.. schema.EntityTypes.Select(entityType =>

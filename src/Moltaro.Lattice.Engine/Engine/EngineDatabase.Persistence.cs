@@ -2,6 +2,7 @@ using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Persistence;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.Engine.Writes.Calls;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage.Budgeting;
 
@@ -29,19 +30,25 @@ internal sealed partial class EngineDatabase
     // session from then on; the close waits for it in place of closing the session. Set under the state lock.
     private Task? _releasing;
 
+    // Since when this instance ends, by the clock of the delivery: its close or its fault, whichever came first. Set once
+    // under the state lock, before anything of that end is waited for.
+    private long? _endsSince;
+
+    // The clock of an open, of a close and of the delivery to children.
+    private TimeProvider DeliveryTime => _testInputs?.DeliveryTime ?? TimeProvider.System;
+
     private async ValueTask AcquireMasterAsync(ILatticePersistenceProvider provider, CancellationToken cancellationToken)
     {
-        var time = _testInputs?.DeliveryTime ?? TimeProvider.System;
+        var time = DeliveryTime;
         var started = time.GetTimestamp();
+
+        // How long a provider that breaks its duty and does not return at its token is waited for.
+        var rest = _options.PersistenceAttemptTimeout;
 
         // Armed once, the deadline reads no clock when it ends, so on the system clock it may end up to a millisecond early.
         using var deadline = new CancellationTokenSource(_options.OpenTimeout, time);
         using var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token, deadline.Token);
         var token = opening.Token;
-
-        // The calls to the session take a token that the application and the close never cancel on their own thread
-        // (SessionCancellation); the deadline's timer cancels it at once.
-        using var call = new SessionCancellation(token, deadline.Token);
         ILatticePersistenceSession? session = null;
 
         try
@@ -51,16 +58,10 @@ internal sealed partial class EngineDatabase
             var candidate = _options.Schema is { } schema ? new DurableCatalog(schema, name) : null;
             CheckDeadline();
 
-            // The provider has the stored catalog read inside its open, before it advances the leadership number, so
-            // that a refused open leaves the store as it was (ILatticePersistenceProvider.OpenAsync). A new store is not
-            // checked: its catalog is the candidate this open installed.
-            (Guid Id, ulong History, DatabaseLayout Layout)? stored = null;
-
             // The random half of the number of the leadership tells it from one that a failover lost and whose place in the
             // order it takes again (docs/design/write-path.md).
             var nonce = _testInputs?.LeadershipNonce?.Invoke() ?? (uint)DrawSeed();
-            session = await provider.OpenAsync(candidate?.Bytes, bytes => stored = DurableCatalog.Read(bytes.Span, candidate, name),
-                nonce, call.Token).ConfigureAwait(false);
+            (session, var stored) = await OpenSessionAsync(provider, candidate, name, nonce, token, rest, time).ConfigureAwait(false);
             CheckDeadline();
             var catalog = stored ?? DurableCatalog.Read(session.Catalog.Span, candidate, name);
             CheckDeadline();
@@ -68,7 +69,7 @@ internal sealed partial class EngineDatabase
             var parts = Build(catalog.Layout.Schema, catalog.History, leaderships, child: false, catalog.Layout).Parts!;
             CheckDeadline();
             var unsaved = new UnsavedChanges(_budget, _testInputs?.CheckpointTime ?? TimeProvider.System, _options.CheckpointJournalBytes);
-            Recovery = await DurableRecovery.RecoverAsync(session, parts, unsaved, call.Token).ConfigureAwait(false);
+            Recovery = await DurableRecovery.RecoverAsync(session, parts, unsaved, token, rest, time).ConfigureAwait(false);
             CheckDeadline();
 
             // The journal numbers on from the last ID of the store, the highest a recovered root holds, set before
@@ -78,7 +79,7 @@ internal sealed partial class EngineDatabase
                 _options.PersistenceAttemptTimeout, _options.PersistenceRecoveryTimeout, _options.LeadershipCheckInterval,
                 _testInputs?.LeadershipTime ?? TimeProvider.System, _closing.Token, unsaved,
                 _testInputs?.WaitingForTurn, _testInputs?.BeforeStoreCall);
-            await store.InitializeAsync(_options.OperationRetention, call.Token).ConfigureAwait(false);
+            await store.InitializeAsync(_options.OperationRetention, token).ConfigureAwait(false);
             parts.Coordinator.Attach(store);
             var checkpoint = new Checkpoint(session, parts, store, _options.CheckpointAge,
                 _options.PersistenceAttemptTimeout, _testInputs?.CheckpointBatchRoots, _testInputs?.BeforeCheckpointCopy,
@@ -142,10 +143,10 @@ internal sealed partial class EngineDatabase
                 // immediately once the deadline or close has been observed.
                 var release = cancellationToken.IsCancellationRequested || IsClosed || time.GetElapsedTime(started) >= _options.OpenTimeout
                     ? new CancellationToken(canceled: true)
-                    : call.Token;
+                    : token;
                 try
                 {
-                    await session.CloseAsync(release).ConfigureAwait(false);
+                    await CloseSessionAsync(session, release, rest, time).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -168,6 +169,37 @@ internal sealed partial class EngineDatabase
             cancellationToken.ThrowIfCancellationRequested();
         }
     }
+
+    // The provider has the stored catalog read inside its open, before it advances the leadership number, so that a refused open
+    // leaves the store as it was (ILatticePersistenceProvider.OpenAsync). A new store is not checked and gives no catalog here:
+    // it has the candidate this open installed. Behind an open that was given up a check refuses, and a session is closed.
+    private static Task<(ILatticePersistenceSession Session, (Guid Id, ulong History, DatabaseLayout Layout)? Stored)> OpenSessionAsync(
+        ILatticePersistenceProvider provider, DurableCatalog? candidate, string name, uint nonce, CancellationToken end, TimeSpan rest,
+        TimeProvider time)
+    {
+        return ProviderCall.MakeAsync(OpenAsync, end, rest, time,
+            late: static opened => opened.Session.CloseAsync(new CancellationToken(canceled: true)).AsTask());
+
+        async Task<(ILatticePersistenceSession Session, (Guid Id, ulong History, DatabaseLayout Layout)? Stored)> OpenAsync(CancellationToken token)
+        {
+            (Guid Id, ulong History, DatabaseLayout Layout)? stored = null;
+            var session = await provider.OpenAsync(candidate?.Bytes, Check, nonce, token).ConfigureAwait(false);
+            return (session, stored);
+
+            void Check(ReadOnlyMemory<byte> catalog)
+            {
+                token.ThrowIfCancellationRequested();
+                stored = DurableCatalog.Read(catalog.Span, candidate, name);
+            }
+        }
+    }
+
+    private static Task CloseSessionAsync(ILatticePersistenceSession session, CancellationToken end, TimeSpan rest, TimeProvider time) =>
+        ProviderCall.MakeAsync(async token =>
+        {
+            await session.CloseAsync(token).ConfigureAwait(false);
+            return true;
+        }, end, rest, time);
 
     // The leaderships a store gave with an open, checked before anything relies on them: Unavailable when they break the rule
     // of LatticePersistenceHead.Leaderships or do not end with the one this open took.
@@ -195,25 +227,30 @@ internal sealed partial class EngineDatabase
         }
 
         _persistenceSession = null;
+        _endsSince ??= DeliveryTime.GetTimestamp();
         var store = _store!;
         var checkpoint = _checkpoint!;
         _releasing = InstanceWorker.Start(async () =>
         {
             // Side by side: each waits for a call of its own to end or to be given up.
             await Task.WhenAll(store.EndAsync(), checkpoint.StopAsync()).ConfigureAwait(false);
-            await CloseSessionAsync(session).ConfigureAwait(false);
+            await ReleaseLeadershipAsync(session).ConfigureAwait(false);
         });
     }
 
     // Releases the leadership within OpenTimeout, and discards the connection that held it after that; on the system clock
     // the deadline, armed once, may end up to a millisecond early. No token of a caller reaches it, so its end is no
-    // cancellation to anyone who waits for the close.
-    private async Task CloseSessionAsync(ILatticePersistenceSession session)
+    // cancellation to anyone who waits for the close. A provider that does not return then is waited for one attempt more, or
+    // for what the calls before have left of two: so they all take OpenTimeout and two attempts at most.
+    private async Task ReleaseLeadershipAsync(ILatticePersistenceSession session)
     {
-        using var deadline = new CancellationTokenSource(_options.OpenTimeout, _testInputs?.DeliveryTime ?? TimeProvider.System);
+        var attempt = _options.PersistenceAttemptTimeout;
+        var left = attempt + attempt - DeliveryTime.GetElapsedTime(_endsSince!.Value);
+        var rest = TimeSpan.FromTicks(Math.Clamp(left.Ticks, 0, attempt.Ticks));
+        using var deadline = new CancellationTokenSource(_options.OpenTimeout, DeliveryTime);
         try
         {
-            await session.CloseAsync(deadline.Token).ConfigureAwait(false);
+            await CloseSessionAsync(session, deadline.Token, rest, DeliveryTime).ConfigureAwait(false);
         }
         catch (OperationCanceledException exception)
         {

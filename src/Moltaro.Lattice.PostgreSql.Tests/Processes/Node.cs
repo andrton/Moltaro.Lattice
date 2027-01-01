@@ -51,6 +51,19 @@ internal sealed class Node : IAsyncDisposable
 
     public void GoOn() => ProcessPause.End(_process);
 
+    // The process ends by itself, while the test still holds its input.
+    public async Task EndsByItselfAsync(string beside)
+    {
+        await _process.WaitForExitAsync().WaitAsync(TestWait.Bound).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (!_process.HasExited)
+        {
+            await KillAsync();
+            Assert.Fail($"The process did not end by itself beside {beside}.");
+        }
+
+        Assert.True(_process.ExitCode == 0, await _errors);
+    }
+
     public async Task KillAsync()
     {
         _process.Kill();

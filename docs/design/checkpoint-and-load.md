@@ -148,7 +148,11 @@ root already holds an image at or past its sequence is skipped; a write batch th
 straddles the position is applied whole, with the members already in the base skipped.
 A damaged image fails recovery; it is never skipped. Recovery ends before the master is
 Ready, so no caller and no child sees a part of it, and a failed recovery discards the
-whole arena. The position is saved with a state
+whole arena. An open whose provider does not return from a read gives the recovery up, and
+the arena goes while the recovery may still run. The arena is freed under the lock of the
+writes, and only after the token of the recovery has fired. So the recovery reaches what
+the close lets go of only in a hold of that lock, and each hold looks at the token first.
+The position is saved with a state
 that names the layout version, the fingerprint of the catalog, the last stored root ID
 and the root count of each entity type at P: a base saved for another catalog or by
 another layout fails recovery too, and the counts size the primary tables before the

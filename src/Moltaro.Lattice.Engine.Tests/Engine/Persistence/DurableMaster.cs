@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.Storage;
@@ -15,7 +16,8 @@ internal static class DurableMaster
     public static async Task<EngineDatabase> OpenAsync(ControlledProvider provider,
         ControlledTime? time = null, Action<LatticeOperationId>? capture = null, TimeSpan? retention = null,
         TimeSpan? attempt = null, ControlledTime? leadership = null, TimeSpan? recovery = null, TimeSpan? interval = null,
-        long? limit = null, Action? waitingForTurn = null, Action? beforeStoreCall = null, (long Bytes, TimeSpan Age)? checkpoints = null)
+        long? limit = null, Action? waitingForTurn = null, Action? beforeStoreCall = null, (long Bytes, TimeSpan Age)? checkpoints = null,
+        Uri? listenUri = null)
     {
         var defaults = new LatticeDatabaseOptions();
         var master = EngineDatabase.Create(new LatticeDatabaseOptions
@@ -31,6 +33,7 @@ internal static class DurableMaster
             MemoryLimit = limit,
             CheckpointJournalBytes = checkpoints?.Bytes ?? defaults.CheckpointJournalBytes,
             CheckpointAge = checkpoints?.Age ?? defaults.CheckpointAge,
+            ListenUri = listenUri,
         }, new EngineTestInputs
         {
             OperationTime = time,
@@ -45,7 +48,7 @@ internal static class DurableMaster
             DisableBackgroundMaintenance = checkpoints is null,
         });
 
-        await master.OpenAsync().AsTask().WaitAsync(Bound);
+        await (listenUri is null ? master.OpenAsync().AsTask().WaitAsync(Bound) : ReplicationNodes.OpenListeningAsync(master));
         if (time is not null)
         {
             await WatchingAsync(time);
