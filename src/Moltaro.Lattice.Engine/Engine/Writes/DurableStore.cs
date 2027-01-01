@@ -37,8 +37,8 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     // for its next time (WaitForRotationAsync). A rotation that the store refused for another reason waits for it.
     private readonly SemaphoreSlim _rotation = new(0, 1);
 
-    // Set once a window ended without an answer of the store (StoreRecovery), the close began during a recovery, or
-    // another master has taken the store: the master faults, and nothing is sent to the store any more.
+    // Set once a window ended without an answer of the store (StoreRecovery), the close began during a recovery or a call
+    // that got no answer, or another master has taken the store: the master faults, and nothing is sent to the store any more.
     public bool Ended => _ended;
 
     // Whether the store answers and does not confirm what it is sent, for the status of the master.
@@ -180,7 +180,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
             ThrowIfEnded();
             try
             {
-                var removed = await CallAsync(new RemovalCall(session, retired, limit), recovery, recovery.Deadline).ConfigureAwait(false);
+                var removed = await CallInWindowAsync(new RemovalCall(session, retired, limit), recovery).ConfigureAwait(false);
                 if (removed < limit)
                 {
                     _removedThrough = retired;
@@ -343,6 +343,21 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     private Task<T> CallAsync<T>(SessionCall<T> call, StoreRecovery recovery, CancellationToken bound) =>
         call.StartAsync(timeout, _turn.Progress, recovery, bound, Run, beforeCall);
 
+    // Under the turn, for a call that can end as cancelled, which is no failure to recover from. Once the close has begun, it
+    // ends the store: the store left the call without an answer, and the close would wait as long for each further one.
+    private async ValueTask<T> CallInWindowAsync<T>(SessionCall<T> call, StoreRecovery recovery)
+    {
+        try
+        {
+            return await CallAsync(call, recovery, recovery.Deadline).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (closing.IsCancellationRequested)
+        {
+            _ended = true;
+            throw;
+        }
+    }
+
     private void ThrowIfEnded()
     {
         if (_ended)
@@ -358,7 +373,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     // Under the turn: one attempt to read the receipts of the operations, inside the window.
     private async ValueTask<IReadOnlyList<LatticePersistenceReceipt?>> LookUpAsync(ReadOnlyMemory<LatticeOperationId> ids, StoreRecovery recovery)
     {
-        var receipts = await CallAsync(new LookupCall(session, ids), recovery, recovery.Deadline).ConfigureAwait(false);
+        var receipts = await CallInWindowAsync(new LookupCall(session, ids), recovery).ConfigureAwait(false);
         return receipts.Count == ids.Length ? receipts : throw InvalidReceipt();
     }
 
