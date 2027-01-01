@@ -6,8 +6,9 @@ internal sealed class SaveCall : CheckpointCall
     private ReadOnlyMemory<long> _removals;
     private ReadOnlyMemory<LatticeSavedRoot> _roots;
 
-    public SaveCall(ILatticePersistenceSession session, CheckpointBatch batch, ReadOnlyMemory<long> removals, ReadOnlyMemory<LatticeSavedRoot> roots)
-        : base(session, batch)
+    public SaveCall(ILatticePersistenceSession session, CallsOut callsOut, CheckpointBatch batch, ReadOnlyMemory<long> removals,
+        ReadOnlyMemory<LatticeSavedRoot> roots)
+        : base(session, callsOut, batch)
     {
         _removals = removals;
         _roots = roots;

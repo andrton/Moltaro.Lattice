@@ -7,11 +7,15 @@ namespace Moltaro.Lattice.Engine.Persistence.Calls;
 // checkpoint fails in one way, whatever became of the call (SessionCall.ChangesStore).
 internal abstract class CheckpointCall : SessionCall<bool>
 {
-    protected CheckpointCall(ILatticePersistenceSession session, CheckpointBatch? batch)
+    private readonly CallsOut _callsOut;
+
+    protected CheckpointCall(ILatticePersistenceSession session, CallsOut callsOut, CheckpointBatch? batch)
     {
         Session = session;
         Batch = batch;
+        _callsOut = callsOut;
         batch?.Lend();
+        _callsOut.Enter();
     }
 
     protected ILatticePersistenceSession Session { get; }
@@ -30,5 +34,6 @@ internal abstract class CheckpointCall : SessionCall<bool>
     {
         Batch?.LetGo();
         Batch = null;
+        _callsOut.Leave();
     }
 }

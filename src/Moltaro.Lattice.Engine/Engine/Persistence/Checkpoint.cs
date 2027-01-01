@@ -22,6 +22,10 @@ internal sealed class Checkpoint
     // IDs fill one page of the record of deletes (UnsavedChanges), the memory the record could not give them.
     private const int PositionsPerRead = UnsavedChanges.PageIds;
 
+    // The most calls given up that may still be out when a checkpoint starts: each can hold the memory of a batch and a
+    // connection to the store, for as long as the provider does not return.
+    private const int MostCallsOut = 2;
+
     // The pause after a failed checkpoint, doubled after each failure in a row up to the age of the trigger.
     private static readonly TimeSpan FirstRetry = TimeSpan.FromMilliseconds(100);
 
@@ -48,6 +52,8 @@ internal sealed class Checkpoint
     private readonly Func<CancellationToken, Task>? _beforeRemovals;
 
     private readonly SemaphoreSlim _running = new(1, 1);
+
+    private readonly CallsOut _callsOut = new();
 
     // Cancelled after a fault: the checkpoint in progress ends at its next step (StopAsync).
     private readonly CancellationTokenSource _stop = new();
@@ -232,6 +238,12 @@ internal sealed class Checkpoint
                 return new CheckpointResult(position, 0, 0, 0);
             }
 
+            if (_callsOut.Count >= MostCallsOut)
+            {
+                throw new LatticeException(LatticeErrorEnum.Unavailable,
+                    $"The durable store has not returned from {MostCallsOut} calls of earlier checkpoints.");
+            }
+
             state = BaseState.Write(_session.Catalog.Span, position, _store.LastRootId, _parts.Arena.Counters.LiveBytes,
                 _parts.Arena.Texts.Count, _parts.Tables.InSchemaOrder);
             fence = _parts.Roots.SlotExtent;
@@ -285,7 +297,7 @@ internal sealed class Checkpoint
             await RemoveAsync(batch, removals, removed, schedule, cancellationToken).ConfigureAwait(false);
             saved = true;
 
-            await CallAsync(new MoveCall(_session, position, state), cancellationToken).ConfigureAwait(false);
+            await CallAsync(new MoveCall(_session, _callsOut, position, state), cancellationToken).ConfigureAwait(false);
             lock (_parts.Writes)
             {
                 _store.Unsaved.Forget(removed);
@@ -327,7 +339,7 @@ internal sealed class Checkpoint
         {
             var last = through - after > PositionsPerRead ? after + PositionsPerRead : through;
             batch.ClearRemovals();
-            await CallAsync(new DeletesCall(_session, batch, _parts.Schema.Version, after, last), cancellationToken).ConfigureAwait(false);
+            await CallAsync(new DeletesCall(_session, _callsOut, batch, _parts.Schema.Version, after, last), cancellationToken).ConfigureAwait(false);
             batch.LeaveOut([batch.Removals]);
             for (var offset = 0; offset < batch.Removals.Length; offset += RemovalsPerSave)
             {
@@ -403,7 +415,7 @@ internal sealed class Checkpoint
         }
 
         var roots = withRoots ? batch.Take() : ReadOnlyMemory<LatticeSavedRoot>.Empty;
-        await CallAsync(new SaveCall(_session, batch, removals, roots), cancellationToken).ConfigureAwait(false);
+        await CallAsync(new SaveCall(_session, _callsOut, batch, removals, roots), cancellationToken).ConfigureAwait(false);
         if (withRoots)
         {
             batch.Saved();
