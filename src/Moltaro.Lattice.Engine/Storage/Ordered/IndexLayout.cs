@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Moltaro.Lattice.Schema;
@@ -351,15 +352,19 @@ internal sealed class IndexLayout
     private static ReadOnlySpan<byte> DetachedTextOf(ReadOnlySpan<byte> part) =>
         part.Slice(DetachedTextStart, (int)MemoryMarshal.Read<uint>(part[1..]));
 
-    // Writes the entry a root contributes to the index, under the identity of its root entry, into the
+    // Writes the entry a source contributes to the index, under the identity of its root entry, into the
     // destination, which has WidestEntryBytes at least, and returns its bytes. A fixed part is copied from
-    // the root as its bytes lie, not written again from its value: the stored form of a value is written
+    // the source as its bytes lie, not written again from its value: the stored form of a value is written
     // in one place, Values.StoredScalars, which the root writer uses. A String part of TextCopyLimit bytes
     // or less is copied from wherever its value lies, the root or the text entry of a Dictionary field,
     // and a longer one references the text entry the root's descriptor names. Allocates nothing. Under the
     // lock of the writes.
-    public int WriteEntry(in RootReader root, RootHandle identity, Span<byte> destination)
+    public int WriteEntry<TSource>(in TSource source, RootHandle identity, Span<byte> destination)
+        where TSource : struct, IKeySource, allows ref struct
     {
+        // By reference: each call through the type parameter would copy a source taken as in.
+        ref var key = ref Unsafe.AsRef(in source);
+
         MemoryMarshal.Write(destination, in identity);
 
         var bitmap = destination.Slice(IdentityBytes, NullBitmapBytes);
@@ -369,7 +374,7 @@ internal sealed class IndexLayout
 
         foreach (ref readonly var part in Parts)
         {
-            if (root.IsNull(part.Stored))
+            if (key.IsNull(part.Stored))
             {
                 bitmap[part.NullBit / 8] |= (byte)(1 << (part.NullBit % 8));
 
@@ -381,11 +386,11 @@ internal sealed class IndexLayout
             }
             else if (part.IsText)
             {
-                length += WriteText(root, part.Stored, destination[length..]);
+                length += WriteText(ref key, part.Stored, destination[length..]);
             }
             else
             {
-                root.StoredBytes(part.Stored).CopyTo(destination[length..]);
+                key.StoredBytes(part.Stored).CopyTo(destination[length..]);
                 length += part.Width;
             }
         }
@@ -509,14 +514,15 @@ internal sealed class IndexLayout
     // Writes the String part of a value that is not null, and returns its bytes: a copy of a text of
     // TextCopyLimit bytes or less from where it lies, or a reference to the text entry of a longer one,
     // which the layout of the root places in an entry (StoredField.LiesInTextEntry).
-    private static int WriteText(in RootReader root, in StoredField stored, Span<byte> destination)
+    private static int WriteText<TSource>(ref TSource key, in StoredField stored, Span<byte> destination)
+        where TSource : struct, IKeySource, allows ref struct
     {
-        var descriptor = root.ReadDescriptor(stored);
+        var descriptor = key.ReadDescriptor(stored);
 
         if (descriptor.Length <= TextCopyLimit)
         {
             destination[0] = (byte)descriptor.Length;
-            root.TextBytes(descriptor).CopyTo(destination[1..]);
+            key.TextBytes(stored, descriptor).CopyTo(destination[1..]);
 
             return 1 + (int)descriptor.Length;
         }

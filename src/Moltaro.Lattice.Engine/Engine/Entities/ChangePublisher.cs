@@ -163,7 +163,7 @@ internal sealed class ChangePublisher
         {
             for (; reservedTables < tables.Length; reservedTables++)
             {
-                var indexes = tables[reservedTables].Indexes;
+                var indexes = tables[reservedTables].PlainIndexes;
 
                 for (reservedIndexes = 0; reservedIndexes < indexes.Length; reservedIndexes++)
                 {
@@ -201,7 +201,7 @@ internal sealed class ChangePublisher
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void Decide(ref PreparedChange change)
     {
-        var indexes = change.Table.Indexes;
+        var indexes = change.Table.PlainIndexes;
 
         if (indexes.IsEmpty)
         {
@@ -226,7 +226,7 @@ internal sealed class ChangePublisher
     // The decision of a replace (Decide), for each index from the two roots.
     private void DecideReplace(ref PreparedChange change)
     {
-        var indexes = change.Table.Indexes;
+        var indexes = change.Table.PlainIndexes;
         var layout = change.Table.Layout;
         var old = new RootReader(_arena, layout, change.Replaced);
         var current = new RootReader(_arena, layout, change.Root);
@@ -275,7 +275,7 @@ internal sealed class ChangePublisher
     // unique index in which it sets a value.
     private bool FindTakenOfOne(in PreparedChange change, out TakenValue taken)
     {
-        var indexes = change.Table.Indexes;
+        var indexes = change.Table.PlainIndexes;
         var current = new RootReader(_arena, change.Table.Layout, change.Root);
 
         for (var index = 0; index < indexes.Length; index++)
@@ -317,9 +317,9 @@ internal sealed class ChangePublisher
                 continue;
             }
 
-            for (var index = 0; index < table.Indexes.Length; index++)
+            for (var index = 0; index < table.PlainIndexes.Length; index++)
             {
-                if (table.Indexes[index].IsUnique)
+                if (table.PlainIndexes[index].IsUnique)
                 {
                     FindTakenInIndex(changes, table, index, ref found, claims);
                 }
@@ -500,7 +500,7 @@ internal sealed class ChangePublisher
             return false;
         }
 
-        var indexes = change.Table.Indexes;
+        var indexes = change.Table.PlainIndexes;
         var layout = change.Table.Layout;
         var mine = new RootReader(_arena, layout, change.Root);
         var theirs = new RootReader(_arena, layout, other.Root);
@@ -649,7 +649,7 @@ internal sealed class ChangePublisher
     {
         foreach (var table in TablesOf(changes))
         {
-            var indexes = table.Indexes;
+            var indexes = table.PlainIndexes;
 
             for (var index = 0; index < indexes.Length; index++)
             {
@@ -902,7 +902,7 @@ internal sealed class ChangePublisher
     // The new entries of the change in the indexes it changes, before the stores of its root.
     private void InstallNew(in PreparedChange change)
     {
-        var indexes = change.Table.Indexes;
+        var indexes = change.Table.PlainIndexes;
 
         for (var index = 0; index < indexes.Length; index++)
         {
@@ -919,7 +919,7 @@ internal sealed class ChangePublisher
     // were made from, replaced or deleted, is retired.
     private void RemoveOld(in PreparedChange change)
     {
-        var indexes = change.Table.Indexes;
+        var indexes = change.Table.PlainIndexes;
 
         for (var index = 0; index < indexes.Length; index++)
         {
@@ -1034,7 +1034,7 @@ internal sealed class ChangePublisher
     {
         for (var table = 0; table < tables.Length && table <= wholeTables; table++)
         {
-            var indexes = tables[table].Indexes;
+            var indexes = tables[table].PlainIndexes;
             var count = table < wholeTables ? indexes.Length : indexesOfTheNext;
 
             for (var index = 0; index < count; index++)

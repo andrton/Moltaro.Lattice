@@ -104,25 +104,34 @@ internal sealed class EntityTable
         _epochs = epochs;
         _clock = clock;
         _index = new PrimaryIndex(retired);
-        _indexes = [.. entityType.Indexes.Select(index => SecondaryIndex.Open(index, layout, arena, retired, prepared?[index]))];
+        _indexes = [.. entityType.Indexes.OrderBy(index => index.CollectionPart is not null).Select(index => SecondaryIndex.Open(index, layout, arena, retired, prepared?[index]))];
         HasUniqueIndex = _indexes.Any(index => index.IsUnique);
         _views = views;
+
+        var plain = entityType.Indexes.Count(index => index.CollectionPart is null);
+
+        _plainIndexes = plain == _indexes.Length ? _indexes : _indexes[..plain];
     }
 
     public LatticeEntityType EntityType { get; }
 
     public RootLayout Layout { get; }
 
-    // The secondary indexes of the entity type, in the order the schema declares them. Declared after the
-    // properties above, because the runtime lays out the references of a class in the order of their
-    // declaration: so this one and _views, which a read by key never loads, lie after the references it
-    // loads, Layout among them, which keep their offsets in the table (JIT listing at full optimization).
-    // Only Keys, held by value and so after every reference, moves by the 8 bytes of each one added.
+    // The secondary indexes of the entity type: those over its fields in the order the schema declares them, then
+    // those over the members of a collection, in the same order. Declared after the properties above, because
+    // the runtime lays out the references of a class in the order of their declaration: so the three arrays and
+    // views from here on, which a read by key never loads, lie after the references it loads, Layout among them,
+    // which keep their offsets in the table (JIT listing at full optimization). Only Keys, held by value and so
+    // after every reference, moves by the 8 bytes of each one added.
     private readonly SecondaryIndex[] _indexes;
 
     // What a protected view reads a root through, one for all the tables. A read by key never loads it, so it
     // lies after _indexes.
     private ResidentViews _views;
+
+    // The first part of _indexes, and the same array when no index goes through a collection, so that an index over
+    // fields has one place in both.
+    private readonly SecondaryIndex[] _plainIndexes;
 
     // What the primary index holds, in bytes, and what it is building while it grows. For the publishing
     // thread and the counters.
@@ -130,9 +139,12 @@ internal sealed class EntityTable
 
     public long ReplacementIndexBytes => _index.ReplacementBytes;
 
-    // The secondary indexes of the entity type, in the order the schema declares them, each kept with the
-    // data (Indexes.SecondaryIndex).
+    // The secondary indexes of the entity type, each kept with the data (Indexes.SecondaryIndex): those over its fields
+    // first, then those over the members of a collection. A place is one of these wherever it is used.
     public ReadOnlySpan<SecondaryIndex> Indexes => _indexes;
+
+    // Those over the fields, one entry for each entity; each stands at its place in Indexes.
+    public ReadOnlySpan<SecondaryIndex> PlainIndexes => _plainIndexes;
 
     // Whether one of the secondary indexes is unique, so that a write that sets a value of it is checked
     // (Entities.ChangePublisher.TryReserve).
