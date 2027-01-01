@@ -56,6 +56,28 @@ public sealed class CloseBesideACallTests
         await ExpectClosedAsync(stalled, call, told);
     }
 
+    // The two attempts are for all that a close waits for together, its session included (ILatticeDatabase.CloseAsync).
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task A_close_beside_a_call_that_never_returns_and_whose_session_does_not_close_either_ends_within_OpenTimeout_and_two_attempts(
+        StoreCallKindEnum kind)
+    {
+        await using var stalled = await OpenAsync(checks: kind == StoreCallKindEnum.Check);
+        var (call, told) = await BeginAsync(stalled, kind);
+        var release = stalled.HoldClose();
+        var closing = stalled.Master.CloseAsync().AsTask();
+        var passed = await PassAsync(stalled.Clock, Attempt, () => release.HasBegun, Waits);
+        stalled.Move(OpenTimeout);
+        await PassAsync(stalled.Clock, Attempt, () => closing.IsCompleted, more => Waits(passed + more), most: 2 - passed);
+        await stalled.ExpectNotReleasedAsync(closing, release);
+        await told();
+        await ReturnAsync(call);
+        await stalled.ReturnedAsync();
+
+        string Waits(int attempts) =>
+            $"After {attempts} attempts the close waits for {(release.HasBegun ? $"{release.Name}, whose time is over" : call.Name)}. The clock: {stalled.Clock.Describe()}.";
+    }
+
     // Two instances of one process have nothing in common: the call that is out belongs to the first one alone.
     [Fact]
     public async Task The_store_can_be_opened_again_in_the_same_process_while_a_call_of_the_closed_master_is_still_out()

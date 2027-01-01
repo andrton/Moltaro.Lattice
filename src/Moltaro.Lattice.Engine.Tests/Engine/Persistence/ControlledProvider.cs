@@ -42,8 +42,8 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
 
     public byte[]? Saved { get; init; }
     public byte[]? Candidate { get; private set; }
-    public Func<CancellationToken, Task>? Acquiring { get; init; }
-    public Func<CancellationToken, Task>? Releasing { get; init; }
+    public Func<CancellationToken, Task>? Acquiring { get; set; }
+    public Func<CancellationToken, Task>? Releasing { get; set; }
     public int OpenCalls { get; private set; }
     public int CloseCalls { get; private set; }
     public bool CancelledAtClose { get; private set; }
@@ -139,6 +139,9 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
     public List<(ulong After, ulong Through)> JournalReads { get; } = [];
 
     public Func<CancellationToken, Task>? Reading { get; set; }
+
+    // Called before each row a read of the base yields.
+    public Func<CancellationToken, Task>? ReadingRow { get; set; }
 
     // Called before each entry a read of the journal yields.
     public Func<CancellationToken, Task>? ReadingEntry { get; set; }
@@ -541,6 +544,11 @@ internal sealed class ControlledProvider : ILatticePersistenceProvider, ILattice
             foreach (var row in rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (ReadingRow is not null)
+                {
+                    await ReadingRow(cancellationToken);
+                }
+
                 BaseImagesRead++;
                 yield return new ReadOnlySequence<byte>(row.Image);
             }

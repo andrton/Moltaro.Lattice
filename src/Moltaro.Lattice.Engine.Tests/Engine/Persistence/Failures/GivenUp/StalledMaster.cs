@@ -8,6 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.GivenUp;
 // master is the one that the test moves, so what the test has moved it by is what an application would have waited.
 internal sealed class StalledMaster : IAsyncDisposable
 {
+    public static readonly TimeSpan OpenTimeout = new LatticeDatabaseOptions().OpenTimeout;
     public static readonly TimeSpan Attempt = new LatticeDatabaseOptions().PersistenceAttemptTimeout;
     public static readonly TimeSpan Recovery = new LatticeDatabaseOptions().PersistenceRecoveryTimeout;
     public static readonly TimeSpan Interval = new LatticeDatabaseOptions().LeadershipCheckInterval;
@@ -23,6 +24,7 @@ internal sealed class StalledMaster : IAsyncDisposable
     private readonly List<HeldEngineCallback> _notBegun = [];
     private Action? _beforeNextCall;
     private EngineDatabase? _master;
+    private bool _closeHeld;
     private int _asked;
 
     private StalledMaster(ControlledProvider provider) => Provider = provider;
@@ -189,6 +191,15 @@ internal sealed class StalledMaster : IAsyncDisposable
         }
     }
 
+    // The close of the session does not return. That of the master fails then, and the cleanup of the test lets it.
+    public StuckCall HoldClose(BlockedThreadEnum blocks = BlockedThreadEnum.None)
+    {
+        var call = Stuck("the close of the session", blocks: blocks);
+        _closeHeld = true;
+        Provider.Releasing = call.HoldAsync;
+        return call;
+    }
+
     // The next call has no thread until the test gives it one. If its attempt ends before, it is never made: the provider never
     // sees it, and the connection of the session stays as it is. Closing this lets it go on.
     public HeldEngineCallback HoldNextCallBeforeItBegins()
@@ -311,20 +322,40 @@ internal sealed class StalledMaster : IAsyncDisposable
     public Task PassAttemptsAsync(Func<bool> until, string failure) =>
         PassAsync(Clock, Attempt, until, passed => $"{failure} after {passed} attempts. {Describe()}");
 
-    // Passes the time given until the condition holds: twice at most, and each time once a timer is armed for it.
-    public static async Task PassAsync(ControlledTime clock, TimeSpan time, Func<bool> until, Func<int, string> failure)
+    // Passes the time given until the condition holds: as often as given at most, and each time once a timer is armed for it.
+    // Returns how often.
+    public static async Task<int> PassAsync(ControlledTime clock, TimeSpan time, Func<bool> until, Func<int, string> failure, int most = 2)
     {
-        for (var passed = 0; passed < 2 && !until(); passed++)
+        var passed = 0;
+        while (passed < most && !until())
         {
             await Eventually.HoldsAsync(() => until() || clock.HasTimerDueIn(time), () => failure(passed));
             if (!until())
             {
                 clock.Advance(time);
                 clock.DeliverDueTimers();
+                passed++;
             }
         }
 
-        await Eventually.HoldsAsync(until, () => failure(2));
+        await Eventually.HoldsAsync(until, () => failure(passed));
+        return passed;
+    }
+
+    // The close of the master ended and said that its store did not confirm the release, one attempt after its time at the most.
+    // Nothing of the instance is left, and the provider, which returns only now, finds nobody who waits for it.
+    public async Task ExpectNotReleasedAsync(Task closing, StuckCall release)
+    {
+        var failure = Assert.IsType<LatticeException>(await Eventually.EndsAsync(closing));
+        Assert.Equal(LatticeErrorEnum.Unavailable, failure.Error);
+        Assert.Contains("release of its leadership", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(LatticeDatabaseStateEnum.Closed, Master.State);
+        Assert.Equal(0, Master.Budget.Charged);
+
+        await ReturnAsync(release);
+        await Eventually.HoldsAsync(() => Provider.Released, "The provider did not return from the close of its session.");
+        Assert.Equal(1, Provider.CloseCalls);
+        ExpectOneCallAtATime();
     }
 
     // Until so many checkpoints in a row have failed; none once one has succeeded.
@@ -424,7 +455,8 @@ internal sealed class StalledMaster : IAsyncDisposable
         }
 
         ReturnStore();
-        await Master.DisposeAsync().AsTask().WaitAsync(Bound);
+        var closing = Master.DisposeAsync().AsTask().WaitAsync(Bound);
+        await closing.ConfigureAwait(_closeHeld ? ConfigureAwaitOptions.SuppressThrowing : ConfigureAwaitOptions.None);
     }
 
     private bool NothingUnderWay() => Master.UnderWay().UnderWay.Count == 0;
