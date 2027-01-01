@@ -16,6 +16,20 @@ This excludes transactions with unrelated application storage, not Lattice-owned
 write transactions. The accepted [database WriteBatch](document-model.md#atomic-writebatch-within-one-database)
 is a separate Q01 contract and does not reopen external transaction participation.
 
+<a id="the-applications-own-tables-as-the-source"></a>
+
+### Amendment: the application's own tables as the source
+
+**Accepted by the owner on 1 January 2027 with the contract of
+[S44](../work/epic-1/sprints/s44.md#the-contract); not built yet.** Option A stands for data that Lattice
+stores. For data that lives in the application's own PostgreSQL tables a master can keep a
+copy of them in memory. The application owns the transaction and commits it. In it, it adds a
+row that says what changed, and the master reads the changed rows after the commit. So the
+change and the notice of it are saved together, and the sentence below that there is no
+built-in outbox no longer holds for this mode. Lattice takes part in no transaction, and the
+copy follows the commit, it is not part of it. The mechanism is in
+[the application's tables as the source](../design/questions/application-tables.md).
+
 ### The actual guarantee being considered
 
 An application updates an ordinary SQL business table and a Lattice document. Must
