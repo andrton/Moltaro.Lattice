@@ -50,18 +50,19 @@ public sealed class LentSaveMemoryTests
             () => $"The save returned, and the master holds {stalled.Master.Budget.Charged} bytes after {charged}: the {loan.ImagesLength} bytes of its images were given back before, or never.");
     }
 
-    // The close gives everything back but what the save was lent, and the return of the save the rest.
+    // The close clears the charge. What the save was lent stays in memory beyond it
+    // (Every_byte_given_to_a_save_is_as_it_was_until_the_call_returns).
     [Fact]
-    public async Task After_a_close_what_was_given_to_a_save_is_charged_and_nothing_once_the_call_has_returned()
+    public async Task A_save_that_returns_after_the_close_changes_nothing_of_the_closed_budget()
     {
         await using var stalled = await OpenAsync(checkpointBytes: 1);
-        var (save, loan) = await HoldSaveAsync(stalled);
+        var (save, _) = await HoldSaveAsync(stalled);
         await BringAboutAsync(stalled, save, SaveAfterwardsEnum.Closed);
-        Assert.InRange(stalled.Master.Budget.Charged, loan.ImagesLength, 3 * Data);
+        Assert.Equal(0, stalled.Master.Budget.Charged);
 
         await ReturnAsync(save);
-        await Eventually.HoldsAsync(() => stalled.Master.Budget.Charged == 0,
-            () => $"The closed master still charges {stalled.Master.Budget.Charged} bytes once its save has returned.");
+        Assert.Equal(0, stalled.Provider.BaseCallsOut);
+        Assert.Equal(0, stalled.Master.Budget.Charged);
     }
 
     // A save of one deleted root and one new one that does not return.

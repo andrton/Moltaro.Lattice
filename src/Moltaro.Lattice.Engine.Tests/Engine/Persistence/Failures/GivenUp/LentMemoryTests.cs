@@ -73,9 +73,10 @@ public sealed class LentMemoryTests
             () => $"The call returned, and the master holds {stalled.Master.Budget.Charged} bytes after {charged}: the {length} bytes of its entries were given back before, or never.");
     }
 
-    // The close gives everything back but what the call was lent, and the return of the call the rest.
+    // The close clears the charge. What the commit was lent stays in memory beyond it
+    // (Every_byte_given_to_a_commit_is_as_it_was_until_the_call_returns).
     [Fact]
-    public async Task After_a_close_nothing_but_what_was_given_to_a_commit_is_charged_and_nothing_once_the_call_has_returned()
+    public async Task A_commit_that_returns_after_the_close_changes_nothing_of_the_closed_budget()
     {
         await using var stalled = await OpenAsync();
         var call = stalled.HoldNextCommit(arrived: false);
@@ -83,12 +84,11 @@ public sealed class LentMemoryTests
         await call.BegunAsync();
         await stalled.BringAboutAsync(AfterwardsEnum.Closed);
         await Eventually.EndsAsync(write);
-        Assert.InRange(stalled.Master.Budget.Charged, 0, 2 * Data);
+        Assert.Equal(0, stalled.Master.Budget.Charged);
 
         call.Return();
         await stalled.ReturnedAsync();
-        await Eventually.HoldsAsync(() => stalled.Master.Budget.Charged == 0,
-            () => $"The closed master still charges {stalled.Master.Budget.Charged} bytes once its call has returned.");
+        Assert.Equal(0, stalled.Master.Budget.Charged);
     }
 
     // A commit of three writes, one of them refused as a duplicate, that does not return.
