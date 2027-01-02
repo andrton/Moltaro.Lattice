@@ -2800,8 +2800,9 @@ process: while its thread pool has none, an open or a close can end as much late
   that failure.
 - A Ready master releases its store only after its children have ended or their one `SlowPeerTimeout` has passed.
   Otherwise the next master could grant an advisory lock that a child which does not know of the close still believes
-  to hold. A Faulted master releases its store beside the end of its children's connections, so there that can
-  happen until the child has heard of the fault. This is accepted: such a master has mostly lost its store already, and
+  to hold. When the timer of that time cannot be made, the children are reset at once, and one cut off from the network
+  can believe so until its `PeerSilenceTimeout`. A Faulted master releases its store beside the end of its children's
+  connections, so there that can happen until the child has heard of the fault. This is accepted: such a master has mostly lost its store already, and
   a wait would only keep it from the next one. The two times pass side by side, so a child adds nothing to the 40 s by
   default.
 - A recovery that was given up can come to the lock of the writes when the arena is gone

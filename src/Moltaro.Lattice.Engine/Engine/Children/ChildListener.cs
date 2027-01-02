@@ -162,8 +162,8 @@ internal sealed class ChildListener
             catch (Exception exception)
             {
                 // Nothing would end the wait for a silent child, so none gets a time to finish.
-                noGrace = ExceptionDispatchInfo.Capture(exception);
                 _aborting.Cancel();
+                noGrace = ExceptionDispatchInfo.Capture(exception);
             }
         }
 
