@@ -80,6 +80,46 @@ public sealed class CloseOfAFaultedMasterTests : IDisposable
         await ExpectNothingLeftAsync(faulting, master, closing, link, child);
     }
 
+    // The stop of the listener, the last step of the fault, begins with a look at the clock of the delivery, which nothing else
+    // of a MemoryOnly master without a child reads.
+    [Fact]
+    public async Task A_close_after_a_fault_that_could_not_begin_to_stop_the_listener_stops_it_reports_that_failure_and_leaves_nothing()
+    {
+        var failure = new InvalidOperationException("The test failed the start of the stop.");
+        var faulting = new FaultingMaster(FaultKindEnum.FailedPublication);
+        var master = await OpenAsync(faulting, () => _delivery.BeforeNextTimestamp(() => throw failure));
+        await faulting.FaultAsync(id: 1);
+
+        var closing = master.CloseAsync().AsTask();
+
+        Assert.Same(failure, await Eventually.EndsAsync(closing, "the close of the Faulted master"));
+        ExpectNothingHeld(faulting, master);
+    }
+
+    // The listener gives its children a time to take the end, by one timer; the connection of the child has its own by then.
+    // The child never gives its master up for its silence, so it knows of the end only by what the master does.
+    [Fact]
+    public async Task A_close_after_a_fault_that_could_not_time_the_end_of_its_children_stops_the_listener_reports_that_failure_and_leaves_nothing()
+    {
+        var failure = new InvalidOperationException("The clock could make no timer.");
+        var faulting = new FaultingMaster(FaultKindEnum.FailedPublication);
+        var master = await OpenAsync(faulting);
+        await using var link = FrameRelay.Start(master.ListenUri!);
+        await using var child = await ReplicationNodes.OpenChildAsync(Returning.ChildOptions(link.Address),
+            new EngineTestInputs { Time = TimeProvider.System, SilenceTime = new StillTime() });
+        await Returning.AnsweredAsync(child);
+        var failed = _delivery.FailNextTimerAsync(state => state is PeerDeadline, failure);
+        await faulting.FaultAsync(id: 1);
+        await BoundedWait.ForAsync(failed, "The wait for the timer that could not be made");
+
+        var closing = master.CloseAsync().AsTask();
+
+        Assert.Same(failure, await Eventually.EndsAsync(closing, "the close of the Faulted master"));
+        await Eventually.HoldsAsync(() => child.GetLocalStatus().Reason is LatticeStatusReasonEnum.MasterClosed or LatticeStatusReasonEnum.ConnectionLost,
+            () => $"The child does not know that its master has ended: {Returning.Describe(child)}.");
+        ExpectNothingHeld(faulting, master);
+    }
+
     private Task<EngineDatabase> OpenAsync(FaultingMaster faulting, Action? beforeFaultNotification = null) => faulting.OpenAsync(new EngineTestInputs
     {
         Time = TimeProvider.System,
@@ -98,11 +138,16 @@ public sealed class CloseOfAFaultedMasterTests : IDisposable
     {
         await BoundedWait.ForAsync(closing, "The close of the Faulted master");
 
+        ExpectNothingHeld(faulting, master);
+        await Returning.AwayAsync(child, LatticeStatusReasonEnum.MasterClosed);
+        Assert.Single(link.FromMaster, frame => frame.Kind == FrameKindEnum.Closed);
+    }
+
+    private void ExpectNothingHeld(FaultingMaster faulting, EngineDatabase master)
+    {
         Assert.Equal((0, 0, 0), (_delivery.LiveTimers, faulting.Operations.LiveTimers, faulting.Leadership.LiveTimers));
         Assert.True(_port.Socket.SafeHandle.IsClosed, "The closed master still listens at its address.");
         Assert.Equal(0, master.Budget.Charged);
         _memory.ExpectEverythingReturned();
-        await Returning.AwayAsync(child, LatticeStatusReasonEnum.MasterClosed);
-        Assert.Single(link.FromMaster, frame => frame.Kind == FrameKindEnum.Closed);
     }
 }

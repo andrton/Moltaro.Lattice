@@ -52,7 +52,7 @@ sprint first.
 - **After it.** No architect's review of its own: its entries are the architect's, and
   the review after S25L reads them with S25L.
 - **Out of scope.** Any change of behavior or of a charge; one separator rule for every
-  split ([Q82](../../open-questions.md#q82-one-separator-rule-for-every-split-between-two-keys),
+  split ([Q82](../../open-questions-answered.md#q82-one-separator-rule-for-every-split-between-two-keys),
   with S25Q); the three terms of `IndexLeavesScenario` that F4 refused; the lifecycle
   (S25L).
 

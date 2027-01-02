@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.ExceptionServices;
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage.Budgeting;
@@ -151,12 +152,22 @@ internal sealed class ChildListener
         }
 
         using var grace = new PeerDeadline(_capture.Tail.Time, _capture.Tail.PeerTimeout, ResetAll);
+        ExceptionDispatchInfo? noGrace = null;
         if (connections.Length > 0)
         {
-            grace.Start(_graceStart);
+            try
+            {
+                grace.Start(_graceStart);
+            }
+            catch (Exception exception)
+            {
+                // Nothing would end the wait for a silent child, so none gets a time to finish.
+                _aborting.Cancel();
+                noGrace = ExceptionDispatchInfo.Capture(exception);
+            }
         }
 
-        // At once when the stop began as an abort. A connection that was reset has nothing left to finish.
+        // At once when the stop is an abort. A connection that was reset has nothing left to finish.
         using var aborted = _aborting.Token.UnsafeRegister(_ => ResetAll(), null);
 
         _closing.Cancel();
@@ -174,6 +185,8 @@ internal sealed class ChildListener
         {
             _capture.Tail.DropClaims();
         }
+
+        noGrace?.Throw();
 
         void ResetAll()
         {

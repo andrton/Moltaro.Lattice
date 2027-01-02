@@ -34,50 +34,45 @@ path says otherwise.
   `GrowingMembersProbes` (a collection in every form) and `EqualSpellingsProbes`. They are on the branch `probes/s43-breaker`. The first found a fault that no test of
   the product had seen. Wanted: a case of each that runs in a few seconds, or the name of the test that has it. The branch goes then.
 
-## Left by S34E, 1 January 2027
+## Found in S34G, 2 January 2027
 
-- **B29, open; a test, not a refactoring.** No test fails without the counting of a new maintenance connection
-  (`PostgreSqlSession.CountConnectionAsync`): the count that each transaction of the base asks for already decides between two of them
-  ([checkpoint and loading](../design/checkpoint-and-load.md#checkpoint), 4). By reading, the counting gives three other things. It waits
-  for a transaction still open, it learns the count when a reply was lost, and it gives the session a confirmed transaction that lies
-  behind every earlier one, which a synchronous standby needs. Wanted: one short test that shows the second or the third.
-- **B30, open; tests, not a refactoring.** The breaker named five of his classes as worth keeping; no fault stands behind them:
-  `LateCountProbes` and `LateBehindACountProbes` (a save given up that arrives late, against the count of the next
-  one), the commands of `TokenAtAnyMomentProbes` (a token at any moment of every call), `CloseBesideALookupProbes` and
-  `OpenBehindAnOpenTransactionProbes`. They are on the branch `probes/s34e-part2-breaker`. Whether a test of the product has
-  them already was not looked into. Wanted: the shortest case of each as a test, or the name of the test that has it. The branch goes then.
+From the random plays of the breaker and the planner's reading of `Writes/StoreRecovery` and `Writes/DurableStore.Recovery.cs`.
 
-## Left by S25Q, 31 December 2026
+- **B37, open; not a refactoring.** A master can become Faulted with "The store could not be reached within the storage recovery wait" and name no cause,
+  although the engine had one. The silence of the store goes on over the end of a window, and a failure heard in the window before is forgotten
+  (`StoreRecovery.Reason`). Shown by a test with a wait of 200 and of 250 ms, on `65a1629b` as well. With the default of 30 s, by reading: a commit is not
+  confirmed once, and its window begins; a second later the server goes away, and every question of the next 29 s fails with a cause; the window ends as
+  "not confirming", because of that one answer; the silence ends in the first pause of the next window. A failover of a server with a synchronous standby
+  can look like that, and the cause is what an operator asks for first. The direction: the silence keeps the last failure beside the moment it began, and
+  the end of the store names it.
 
-- **B28, open, for the architect's review at the end of stage 7.** One separator rule for every split between two keys,
-  [Q82](open-questions.md#q82-one-separator-rule-for-every-split-between-two-keys). [S25Q](epic-1/sprints/s25q.md#record) was to measure it and
-  did not. It would take a branch out of `OrderedTree` and the second descent of the 1.6 % of searches that land at the end of a leaf.
-  To decide: whether that is worth the change. If it is, it becomes a refactoring sprint, with the measurement Q82 asks for. The layout is
-  only in memory, so no stored database depends on when it is done.
+## Architect's review after S34F, 2 January 2027
 
-  Whoever touches this walk also measures three searches again, which came out slower in S25Q without a cause found: on three
-  fixed fields the first value and a range on the second (0.988 and 0.991 of the rate before), on five fixed fields four values and a
-  range of one value on the fifth (0.961 and 0.973), each with 1 thread in `index-search-parts`, and a page of 100 at Offset 10,000
-  over distinct Int64 keys in `index-search` (0.994, and 0.993 with 8 threads).
+Architectural review of what was built since 18 December 2026, at `65a1629b`, by reading. The system has stayed manageable: the new
+parts each have one job and one owner. It is worst where a Durable master begins and ends. What it found sound and what was refused
+is in the [archive](refactoring-archive.md#architects-review-after-s34f-2-january-2027); what it said of the older entries stands with each of them. The
+faults it met are mended by [S34G](epic-1/sprints/s34g.md). Paths are in `src/Moltaro.Lattice.Engine/Engine`.
 
-## Found in S34T, 30 December 2026
+- **B31, taken ([S34R](epic-1/sprints/s34r.md)).** Seven fields of `EngineDatabase.Persistence.cs` are set together when a Durable master becomes Ready, used
+  together, and copied out, awaited and cleared one by one in the close, which repeats its error handling for each step. One type with the two
+  moments the close needs, and one helper that runs a step and keeps the first failure.
+- **B32, joined to [S44](epic-1/sprints/s44.md), its first commit.** The engine takes what is not Durable for MemoryOnly (`WriteCoordinator`) or asks whether a
+  provider is there (`EngineDatabase`); only the options refuse an unknown mode. A third mode let in there would open as MemoryOnly and accept
+  writes. A `switch` where a master opens, and a coordinator that is told what it has.
+- **B33, taken (S43R).** Two comments of `WriteCoordinator.cs` point to sections that are gone, and `Locks/MasterLockConnection` no longer says by its name that it also
+  counts the unsettled writes of a child. A name that says it, and why one lock serves both. Moving the count to a type of its own is refused: it
+  needs the same lock.
+- **B34, joined to the next change of CI.** A test whose node never closes stops the run until the 45 minutes of the job are up, and nothing names it. The runner can name a
+  long running test, or write a dump when it hangs; neither was tried.
 
-For the architect's review, from the reviews of [S34T](epic-1/sprints/s34t.md). Paths are in `src/Moltaro.Lattice.Engine.Tests`.
-
-- **B27, open.** A test whose clocks stand still or are moved by the test closes its nodes by `await using`, without a bound of the test.
-  If such a close hangs, nothing in the test ends it: the run stops until the 45 minutes of the CI job are up, and nothing names the test
-  or the node. There are 681 such statements in 174 files. This is a count by text: every `await using` whose value comes from a call named
-  `Create`, `Open…Async` or `Reopen…Async`, in a member of a test class that names a `ControlledTime` or a `StillTime` itself. Nodes whose
-  clocks a fixture names are not in it, and about 15 of the counted ones open nodes whose own close has the bound already
-  (`ForwardingNodes`, `IdleLink`, `BreakerNodes`, `ReplyNodes`, `ReloadingNodes`). To decide: whether the shared opening of a node
-  (`ReplicationNodes`, `EngineMaster` and those like them) should give a node whose close has the bound of the test
-  and is named when it reaches it.
+**S43R** is the short refactoring sprint after [S43](epic-1/sprints/s43.md), which changes the same folders: B13, B14, B16, B17, B21, B23 and B33, one commit series each. B13 is on
+the path of a read: the listing of `EntityTable.Step` and the lines of `index-search` are compared, as [Order](#order) says.
 
 ## Found in S34D, 29 December 2026
 
 For the architect's review, from the planner.
 
-- **B26, open; not a refactoring.** A child whose write waits for longer than its own `SlowPeerTimeout` ends its link and connects again, and
+- **B26, open; not a refactoring.** *(The structure allows it: telling a caller and letting go are two moments since S34D. A write already sent has no deadline yet.)* A child whose write waits for longer than its own `SlowPeerTimeout` ends its link and connects again, and
   its advisory locks go with the link. While the synchronous standby of the store is away, that can now go on for hours, since the master
   stays Ready ([S34D](epic-1/sprints/s34d.md), part 2). With the defaults the child gives up after 30 seconds, and its master answers after up
   to 35. To decide: whether the locks of a child should outlast such a time, for instance by a master that answers a forwarded write before
@@ -88,7 +83,7 @@ For the architect's review, from the planner.
 Named by the implementer of [S34, part 2](epic-1/sprints/s34.md#record) as the places hardest to follow. Paths are in
 `src/Moltaro.Lattice.PostgreSql`.
 
-- **B23, open.** `LatticePostgreSqlProvider.ReopenAsync` is right only by the order of its statements: the stored catalog is
+- **B23, taken (S43R).** `LatticePostgreSqlProvider.ReopenAsync` is right only by the order of its statements: the stored catalog is
   checked before the number of the leadership advances, so that a refused open changes nothing, and the head is read in a
   statement after that advance, which waits for an earlier master. Each step gives its own reason, spread over 140 lines
   of SQL; no place states the order as a whole. Since [S34D](epic-1/sprints/s34d.md) the transactions of an open are spread over two
@@ -101,7 +96,7 @@ Named by the implementer of [S34, part 2](epic-1/sprints/s34.md#record) as the p
 Found by the implementer, the reviews and the breaker of [S34B](epic-1/sprints/s34b.md), outside its
 brief. Paths are in `src/Moltaro.Lattice.Engine/Engine` unless a path says otherwise.
 
-- **B19, open; not a refactoring.** A MemoryOnly master runs `OperationSubmitting` before it admits the
+- **B19, open; not a refactoring.** *(Hard on today's structure: each mode keeps its attempts in a registry of its own.)* A MemoryOnly master runs `OperationSubmitting` before it admits the
   new ID, a Durable master after it has registered the attempt, so two rare cases differ between them;
   either way the write executes at most once, and the documentation of `OperationSubmitting` names both.
   A repeat of the ID made inside a callback that then throws executes as the write on MemoryOnly and
@@ -111,10 +106,10 @@ brief. Paths are in `src/Moltaro.Lattice.Engine/Engine` unless a path says other
   `Writes/WriteCoordinator.Admission.cs`, is about 60 lines, and a receipt ended before its write
   started is then either `Pending` without an outcome or needs a removal from the middle of the age
   list of `OperationReceipts`, which today only retirement shortens from its oldest end.
-- **B20, open.** A repeat that joins a refused attempt rethrows the very exception object of the
+- **B20, open; not a refactoring.** *(Easy for a `LatticeException`, handed on in one place, `Writes/OperationAnswer`; an exception of the application cannot be copied.)* A repeat that joins a refused attempt rethrows the very exception object of the
   original caller, so the original's stack trace shows the joiner's frames, and both callers share
   one mutable object.
-- **B21, open.** `Tick = TimeSpan.FromTicks(1)` is declared in sixteen files of
+- **B21, taken (S43R); 27 files by now.** `Tick = TimeSpan.FromTicks(1)` is declared in sixteen files of
   `src/Moltaro.Lattice.Engine.Tests`, for example `Replication/Forwarding/ForwardingDeadline.cs`,
   `Locks/LockDeadlineTests.cs` and `Replication/Delivery/DeliveryDeadlineTests.cs`; one shared place
   would serve them all.
@@ -124,32 +119,25 @@ brief. Paths are in `src/Moltaro.Lattice.Engine/Engine` unless a path says other
 Found by the reviews of [S33E](epic-1/sprints/s33e.md), outside its brief. Paths are in
 `src/Moltaro.Lattice.Engine` unless a path says otherwise.
 
-- **B14, open.** Since S33E the field `RootEntry.StoredRootId` numbers every lifetime in insert order in
+- **B14, taken (S43R).** Since S33E the field `RootEntry.StoredRootId` numbers every lifetime in insert order in
   every mode, and an enumeration skips by it; only a Durable master stores it. A name for what it holds,
   the number of the lifetime, would read plainly at both its users: `RootTable`, `Journal`,
   `DurableRecovery`, `Checkpoint` and `DurableStore.LastRootId` on one side, `EntityPass` and
   `EntityTable.TryReadNext` on the other.
-- **B15, open.** `IndexTable.Fibonacci` and `Storage/Text/TextBucketSet.Fibonacci` are two copies of the
-  multiplier of Fibonacci hashing.
-- **B16, open.** `PublicationAtEachTake` at the root of `src/Moltaro.Lattice.Engine.Tests/Engine` is
+- **B16, taken (S43R).** `PublicationAtEachTake` at the root of `src/Moltaro.Lattice.Engine.Tests/Engine` is
   named for its mechanism; a name for what it does for a test (it lets a writer publish once at each
   take of a read's protection) would say why a test uses it.
-- **B17, open.** `TestSupport/Persistence/DurableSchema.Item` builds a record of the Durable test schema since
+- **B17, taken (S43R), with a fifth copy in `src/Moltaro.Lattice.TestNode/Program.cs`.** `TestSupport/Persistence/DurableSchema.Item` builds a record of the Durable test schema since
   S33E; older inline copies of it remain in `src/Moltaro.Lattice.PostgreSql.Tests/Failures/FailureMaster.cs`,
   `src/Moltaro.Lattice.Engine.Tests/Persistence/DurableIsolationTests.cs`,
   `src/Moltaro.Lattice.Engine.Tests/Storage/Probes/JournalPartitionProbes.cs` and
   `src/Moltaro.Lattice.TestSupport/Persistence/DurableNaming.cs`.
-- **B18, open.** `RootTable._nextUnusedSlot` lies at offset 20 from the first field of the table, 12 bytes after
-  `_pages`, which every read loads through `EntryOfSlot`; the publishing thread writes it at every insert that
-  takes a slot never given out (`TakeUnusedSlot`). `RootTableCounts` keeps the other stores of an insert off
-  that line; this one predates S33E, and no figure has shown its cost.
-
 ## Found in S33C, 21 December 2026
 
 Found by the implementer and the reviewer of [S33C](epic-1/sprints/s33c.md), outside its brief.
 Paths are in `src/Moltaro.Lattice.Engine`, lines at `b5f31376`.
 
-- **B13, open.** Since S33F, part 5 no read and no enumeration of the contract is asynchronous,
+- **B13, taken (S43R).** *(No search and no enumeration passes a token any more, and 22 signatures still carry one; `TakeEntry` and `Enter` keep theirs for a capture and the checkpoint.)* Since S33F, part 5 no read and no enumeration of the contract is asynchronous,
   yet comments still speak of the token of an asynchronous read or enumeration:
   `Engine/Entities/EntityTable.cs` about lines 395 and 940, `Engine/Protection/ReadEpochs.cs`
   about line 112, `Engine/Sets/SetOperations.cs` about line 134, and two sentences of
@@ -163,7 +151,7 @@ Paths are in `src/Moltaro.Lattice.Engine`, lines at `b5f31376`.
 From the [review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-2026). Paths are in
 `src/Moltaro.Lattice.Engine`.
 
-- **B11, open, for the architect's review at the end of stage 7.** `WriteCoordinator` has about
+- **B11, taken ([S34R](epic-1/sprints/s34r.md)): the store's own work moves to `DurableStore`; any further split is refused, since the rest shares one lock and one state.** `WriteCoordinator` has about
   3,400 lines in five partial files that share all their private state (`_group`, `_groupPending`,
   `_prepared`, `_running`), so the split draws no boundary. `WriteCoordinator.Durable.cs` also does
   the store's own work beside coordinating writes: the rotation of admission generations, the
@@ -171,18 +159,13 @@ From the [review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-20
   [S33S](epic-1/sprints/s33s.md) gives the store's turn one way, that work moves to `DurableStore`
   or to one type of its own in `Engine/Writes`, and `WriteCoordinator` keeps the admission,
   preparation and publication of writes.
-- **B12, open, for the architect's review at the end of stage 7.** `Storage/Arena.cs` has 1,437
-  lines: the allocator, the directory of segments, the slot protocol of cold lookups and the
-  search for the destinations of relocation and evacuation (about lines 548–760). The search for
-  destinations is a responsibility of its own in `Storage/Allocation`.
-
 ## Review of 18 December 2026
 
 From the independent review of `0730040f`, part "architecture, code health and tests"
 ([decisions](epic-1/decisions.md#the-review-of-18-december-2026)). Paths are in
 `src/Moltaro.Lattice.Engine/Engine`.
 
-- **B8, open, for the architect's review at the end of stage 7.** The folders reach each
+- **B8, refused as a refactoring on 2 January 2027, open as an exception.** *(Passing the parts singly only lengthens constructors. What stays is a departure from principle 11, which needs the owner's approval and an entry in the [exceptions](exceptions.md).)* The folders reach each
   other through the root namespace: `DatabaseParts` names Writes, Entities and
   Protection, `OpenInstance` names Sets and Child, and Writes, Maintenance and Persistence take the whole bag;
   `Sets/SetOperations` holds `EngineDatabase`. `FolderDirectionTests` drops every edge
@@ -203,7 +186,7 @@ purpose. S33 and S34 code was barely touched.
 
 The rest of this review is in the [archive](refactoring-archive.md#after-s29).
 
-- **A7, joined to the [parallel placement follow-up](epic-1/sprints/s29.md#follow-up).**
+- **A7, joined to [S44](epic-1/sprints/s44.md), part 1, whose load is the third that places roots in runs. The child moves onto it with the [parallel placement follow-up](epic-1/sprints/s29.md#follow-up).**
   Master recovery uses `Child.Loading` (`ChildLoad.PresizeIndexes`, `ReceivedKey`,
   `TransactionKeys`). When a child's load moves into runs, the shared placer goes to
   `Engine/Loading`; moved alone now it would only move files.

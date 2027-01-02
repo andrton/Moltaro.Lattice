@@ -305,20 +305,16 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         scope.Dispose();
     }
 
-    // Under the lock, for a write whose caller is told that the outcome is unknown: hands over what forwarded it, so that
-    // no later outcome is a second reply (ToldGroup).
-    public ForwardedOrigin? TakeOrigin()
-    {
-        var origin = Forwarded;
-        Forwarded = null;
-        return origin;
-    }
+    // Under the lock, for a write whose caller is told that the outcome is unknown: what forwarded it belongs to those who
+    // tell it (ToldGroup), so that no later outcome is a second reply.
+    public void LetGoOfOrigin() => Forwarded = null;
 
     public void CompleteCall() => CompleteCall(Failure);
 
-    public void CompleteCall(Exception? failure)
+    // beforeFailure is for the tests of the engine (EngineTestInputs.BeforeToldAnswer).
+    public void CompleteCall(Exception? failure, Action? beforeFailure = null)
     {
-        var wasPending = IsCallPending;
+        var wasPending = _completion.GetStatus(_completion.Version) == ValueTaskSourceStatus.Pending;
         try
         {
             if (failure is null)
@@ -327,18 +323,17 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
             }
             else
             {
+                beforeFailure?.Invoke();
                 _completion.SetException(failure);
             }
         }
-        catch (Exception) when (wasPending && !IsCallPending)
+        catch (Exception) when (wasPending)
         {
-            // The source stored the outcome before scheduling the continuation. A dispatcher
-            // can enqueue it and then throw. Retrying could run it twice, and propagating the
-            // refusal would strand the close scope and the remaining writes of this group.
+            // Mostly the outcome is stored by now: a dispatcher can enqueue the continuation and then throw, so retrying could
+            // run it twice. One that could not be stored, for want of memory, leaves this caller without an answer. Neither may
+            // keep this write in the barrier of the close, nor the writes behind it from their outcomes.
         }
     }
-
-    private bool IsCallPending => _completion.GetStatus(_completion.Version) == ValueTaskSourceStatus.Pending;
 
     public LatticeWriteResult GetResult(short token) => _completion.GetResult(token);
 

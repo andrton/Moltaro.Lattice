@@ -13,7 +13,7 @@ namespace Moltaro.Lattice.Engine.Writes;
 // senders. Lock order: the turn first, then the write lock (parts.Writes), never the reverse.
 internal sealed partial class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
-    CancellationToken closing, UnsavedChanges unsaved, Action? waitingForTurn, Action? beforeCall)
+    CancellationToken closing, UnsavedChanges unsaved, Action? waitingForTurn, Action? beforeCall, Action? beforeEnd)
 {
     // Two clocks, one outside tests: time also paces the rotation and the retirement of the generations,
     // leadershipTime the check of the leadership. What each bound counts on, and how they combine, is in the engine
@@ -118,6 +118,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     // to the session any more. False when it had ended already.
     public async Task<bool> EndAsync()
     {
+        beforeEnd?.Invoke();
         await _turn.EnterAsync(clock: null, CancellationToken.None).ConfigureAwait(false);
         var endsNow = !_ended;
         _ended = true;

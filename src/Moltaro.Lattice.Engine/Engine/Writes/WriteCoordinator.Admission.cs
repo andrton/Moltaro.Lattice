@@ -213,6 +213,11 @@ internal sealed partial class WriteCoordinator
             return await RefuseBeforeAdmission(forwarded, scope, stamp, failure).ConfigureAwait(false);
         }
 
+        if (forwarded is not null)
+        {
+            _delivery.Wake();
+        }
+
         scope.Dispose();
         return answer.Result;
     }

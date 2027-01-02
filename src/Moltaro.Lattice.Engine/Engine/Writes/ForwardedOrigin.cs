@@ -21,6 +21,9 @@ internal sealed class ForwardedOrigin
     // The timer of the deadline, from the first wait of the write for memory until the write ends; null before.
     private CancellationTokenSource? _deadline;
 
+    // Neither a reply was recorded nor the connection reset.
+    private bool _untold;
+
     public ForwardedOrigin(RecordedReplies replies, ulong correlationId, ReadOnlySequence<byte> root,
         MemoryBudget budget, long charged, long estimate, OperationIdentity operation, ForwardedDeadline deadline)
     {
@@ -99,16 +102,16 @@ internal sealed class ForwardedOrigin
     }
 
     // Outside the lock of the writes, before the write leaves the barrier of the close: records the refusal of the write as
-    // its reply (docs/design/write-path.md, "Forwarded writes") and lets go. Not in a finally: after a reset that failed as
-    // well the write stays registered, so that no end of the connection tells the child that it did not run.
+    // its reply (docs/design/write-path.md, "Forwarded writes") and lets go.
     public void Refuse(Exception exception)
     {
         Tell(exception);
         ReleaseInput();
     }
 
-    // The write repeats one that stands: records the result of the first call as its reply. A result that cannot be recorded
-    // leaves the child with an unknown outcome, which the caller then records as the refusal (Refuse).
+    // The write repeats one that stands: records the result of the first call as its reply, for which the caller wakes the
+    // senders. A result that cannot be recorded leaves the child with an unknown outcome, which the caller then records as
+    // the refusal, with the same charge (Refuse).
     public void Replay(in OperationAnswer answer)
     {
         try
@@ -125,7 +128,8 @@ internal sealed class ForwardedOrigin
 
     // Outside the lock of the writes: records the failure as the one reply of the write. The write itself may go on, and
     // what the request holds, its registration that covers the locks of the connection too, stays until ReleaseInput. A
-    // reply that cannot be recorded ends the connection at once: its end in order would say that the write did not run.
+    // reply that cannot be recorded ends the connection at once: its end in order would say that the write did not run. It
+    // does not fail, since others wait for their answers behind it.
     public void Tell(Exception exception)
     {
         try
@@ -135,13 +139,35 @@ internal sealed class ForwardedOrigin
         }
         catch (Exception)
         {
-            Replies.Reset?.Invoke();
+            EndUntold();
         }
     }
 
-    // The write has ended: what the request charged is released, once, and its deadline runs no more.
+    // No reply takes over the charge of the one that could not be recorded.
+    private void EndUntold()
+    {
+        try
+        {
+            Replies.Reset();
+            _budget.Release(ReplyCharge);
+        }
+        catch (Exception)
+        {
+            // Until the master ends, the write stays registered (ReleaseInput), with its charges and that of its reply. The
+            // advisory locks of its connection, which wait for it, stay held too.
+            _untold = true;
+        }
+    }
+
+    // The write has ended: what the request charged is released, once, and its deadline runs no more. Not after a reset that
+    // failed as well: the write then stays registered, so that no end of the connection tells the child that it did not run.
     public void ReleaseInput()
     {
+        if (_untold)
+        {
+            return;
+        }
+
         Root = default;
         var charged = _charged;
         _charged = 0;

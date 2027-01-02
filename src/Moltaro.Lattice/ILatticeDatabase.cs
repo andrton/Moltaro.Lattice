@@ -513,8 +513,10 @@ public interface ILatticeDatabase : IAsyncDisposable, IDisposable
     /// try it again.
     /// </para>
     /// <para>
-    /// If automatic maintenance failed unexpectedly, close reports the original
-    /// failure after cleanup. <see cref="GetLocalStatus"/> retains the classification.
+    /// If automatic maintenance failed unexpectedly, close reports the original failure after cleanup, and
+    /// <see cref="LatticeDatabaseStatus.MaintenanceFailure"/> retains its classification. If an unexpected
+    /// failure ended the work that a Durable master does on its store in the background, such as its
+    /// checkpoints, close reports that failure, and the status does not classify it.
     /// </para>
     /// </remarks>
     /// <param name="cancellationToken">

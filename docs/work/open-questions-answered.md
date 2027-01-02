@@ -4,6 +4,17 @@ The entries of the [open questions](open-questions.md) that have been answered, 
 unchanged on 18 December 2026. Each says who answered it and where its rule now lives. How an
 entry is written and answered is in [how the register is used](open-questions.md#how-it-is-used).
 
+### Q82. One separator rule for every split between two keys
+
+| | |
+| --- | --- |
+| **Found** | 5 December 2026, the architect's review after Epic 1, sprint S25F |
+| **Question** | Only a split at the insert point between two keys writes its separator under the edge identity, so that a search from the start of the key after it descends once ([ordered index](../design/ordered-index.md), "Writes", the separator of a split). A split in the middle and an append that fall between two keys still take the first entry of the second leaf as the separator, and such a search descends into the first leaf, lands after its last entry and descends again at the fence. In a unique index that is every boundary of two leaves. One rule, "a separator between two different keys carries the edge identity", would remove that second descent and a branch of `OrderedTree`. It changes what the engine writes and how many descents a read makes. Against it: an entry at the end of a leaf below a separator of its own key would then arise only from a split between two entries of one key, in a unique index only inside a write batch that inserts the new owner of a key before it removes the old one, with the split exactly between them. Seven tests build that layout through one helper, and the branch of the lazy search for it must stay tested. Is the read gain worth the change, and can the layout still be built deterministically? |
+| **Until answered** | The separators are written as S25F writes them. |
+| **Decides** | The architect's review at the end of stage 7, as [B28](refactoring-archive.md#left-by-s25q-31-december-2026): whether the change is worth it. Then a measurement of `index-search`, with `index-build` (ascending) and `index-writes`, in the refactoring sprint that makes it. [S25Q](epic-1/sprints/s25q.md#record), where the measurement was placed first, did not make it. |
+| **Answered** | By the planner on 2 January 2027, after the [architect's review](refactoring-archive.md#architects-review-after-s34f-2-january-2027): no. The rule removes one condition, makes two writers build a separator they now copy, and gains one descent in the 1.6 % of searches that land at the end of a leaf. |
+| **Where the rule lives** | The [ordered index](../design/ordered-index.md), "Writes", the separator of a split, unchanged. |
+
 ### Q111. Does a Faulted master keep its children connected?
 
 | | |

@@ -219,7 +219,7 @@ public sealed class StoreTurnTests
 
         // The first holder: the rotation before the admission of a write without an ID, in its recovery.
         var rotating = pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask();
-        await Eventually.HoldsAsync(() => store.Refused > 0, "The rotation did not recover.");
+        await Eventually.HoldsAsync(() => store.HasRefused, "The rotation did not recover.");
 
         // The second holder waits next: the check of the leadership. Then the write, which waits behind both. The count
         // of arms is taken before every pause that the steps below deliver.
@@ -235,9 +235,8 @@ public sealed class StoreTurnTests
 
         // The store comes back for the rotation and goes again for the check, which takes the turn. Nearly TurnBound passes
         // again: the write has waited longer than TurnBound behind two holders, each for less.
-        var refused = store.Refused;
         store.LetOneThrough();
-        await StepAsync(leadership, arms, () => store.Refused > refused);
+        await StepAsync(leadership, arms, () => store.HasRefused);
         time.Advance(TurnBound - Step);
         time.DeliverDueTimers();
 
@@ -394,33 +393,60 @@ public sealed class StoreTurnTests
     // A store whose confirmations of the leadership fail until it is let through, once or for good.
     private sealed class FlappingStore
     {
-        private int _refused;
+        private readonly Lock _gate = new();
         private int _passes;
+        private bool _hasRefused;
 
         public FlappingStore(ControlledProvider provider)
         {
-            provider.Confirming = _ =>
-            {
-                var passes = Volatile.Read(ref _passes);
-                if (passes != 0)
-                {
-                    if (passes == 1)
-                    {
-                        Volatile.Write(ref _passes, 0);
-                    }
-
-                    return Task.FromResult(true);
-                }
-
-                Interlocked.Increment(ref _refused);
-                return Task.FromException<bool>(new LatticeException(LatticeErrorEnum.Unavailable, "The store cannot be reached."));
-            };
+            provider.Confirming = _ => TryPass()
+                ? Task.FromResult(true)
+                : Task.FromException<bool>(new LatticeException(LatticeErrorEnum.Unavailable, "The store cannot be reached."));
         }
 
-        public int Refused => Volatile.Read(ref _refused);
+        // Whether a confirmation was refused, after LetOneThrough only one that came after the pass was used: whichever comes
+        // next uses it, also one of the same holder that was already on its way.
+        public bool HasRefused
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _hasRefused;
+                }
+            }
+        }
 
-        public void LetOneThrough() => Volatile.Write(ref _passes, 1);
+        public void LetOneThrough()
+        {
+            lock (_gate)
+            {
+                _passes = 1;
+                _hasRefused = false;
+            }
+        }
 
-        public void LetThrough() => Volatile.Write(ref _passes, 2);
+        public void LetThrough()
+        {
+            lock (_gate)
+            {
+                _passes = int.MaxValue;
+            }
+        }
+
+        private bool TryPass()
+        {
+            lock (_gate)
+            {
+                if (_passes == 0)
+                {
+                    _hasRefused = true;
+                    return false;
+                }
+
+                _passes--;
+                return true;
+            }
+        }
     }
 }

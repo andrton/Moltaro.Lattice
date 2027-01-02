@@ -347,10 +347,10 @@ internal sealed partial class WriteCoordinator
             {
                 await store.EnterAsync(CancellationToken.None).ConfigureAwait(false);
             }
-            catch (LatticeException)
+            catch (Exception exception)
             {
-                // The turn was not had in time: the writes that wait for it are refused and the master goes on, unless
-                // the store has ended. A write that a refusal makes ready starts the next run.
+                // The turn was not had in time, or the wait for it failed: the writes that wait for it are refused and the
+                // master goes on, unless the store has ended. A write that a refusal makes ready starts the next run.
                 lock (_writes)
                 {
                     _running = false;
@@ -360,7 +360,7 @@ internal sealed partial class WriteCoordinator
                     }
                     else
                     {
-                        RefuseWaitingForTurn(ref hold);
+                        RefuseWaitingForTurn(exception, ref hold);
                     }
                 }
 
@@ -472,12 +472,16 @@ internal sealed partial class WriteCoordinator
         StartReadyAndCommit(ref hold);
     }
 
-    // Under the lock: the turn of the store was not had in time, and the store has not ended. What waits for the
-    // publishing thread is refused, as a write withdrawn before its dispatch: nothing of it was sent.
-    private void RefuseWaitingForTurn(ref Hold hold)
+    // Under the lock: the turn of the store was not had, and the store has not ended. What waits for the publishing
+    // thread is refused, as a write withdrawn before its dispatch: nothing of it was sent. The cause is the bound of the
+    // turn or a failure of the wait itself.
+    private void RefuseWaitingForTurn(Exception cause, ref Hold hold)
     {
-        RejectAdmissions(StoreTurn.TimedOut, ref hold);
-        RejectPrepared(StoreTurn.TimedOut, giveBack: true, ref hold);
+        Func<Exception> refusal = cause is LatticeException
+            ? StoreTurn.TimedOut
+            : () => NotExecutedFailure.Because("The write could not wait for its turn at the store.", cause);
+        RejectAdmissions(refusal, ref hold);
+        RejectPrepared(refusal, giveBack: true, ref hold);
         StartReadyAndCommit(ref hold);
     }
 
@@ -635,7 +639,14 @@ internal sealed partial class WriteCoordinator
             }
         }
 
-        write.Forwarded?.Replay(answer);
+        if (write.Forwarded is { } forwarded)
+        {
+            forwarded.Replay(answer);
+
+            // No publication wakes the senders for this reply.
+            hold.Delivered = true;
+        }
+
         DecideSuccess(write, answer.Result, ref hold);
     }
 
@@ -662,9 +673,36 @@ internal sealed partial class WriteCoordinator
     // check of the leadership, the rotation of a due generation and the retirement of the expired ones
     // (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
     public Task WatchStoreAsync() => Task.WhenAll(
-        InstanceWorker.Start(WatchLeadershipAsync),
-        InstanceWorker.Start(RotateGenerationsAsync),
-        InstanceWorker.Start(RetireGenerationsAsync));
+        StartOwnWork(WatchLeadershipAsync),
+        StartOwnWork(RotateGenerationsAsync),
+        StartOwnWork(RetireGenerationsAsync));
+
+    // Starts work that the master does for itself until its close, on its store or for its base. Nobody does that work
+    // again, so a failure that ends it faults the master, unless the close has begun, and the close reports it.
+    public Task StartOwnWork(Func<Task> work) => InstanceWorker.Start(async () =>
+    {
+        try
+        {
+            await work().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            // Before the fault, one of whose steps can fail too.
+            _keepFailure(exception);
+            if (!_lifecycle.Read().IsClosed)
+            {
+                var hold = default(Hold);
+                lock (_writes)
+                {
+                    FaultStore(ref hold);
+                }
+
+                CarryOutDecisions(ref hold);
+            }
+
+            throw;
+        }
+    });
 
     // Rotates the generation when it is due, whatever the interval of the check of the leadership, and as soon as a store
     // that was away confirms, so the generation a child reads is one this master admits. The children learn it at once: a
@@ -681,8 +719,8 @@ internal sealed partial class WriteCoordinator
         RepeatAsync(store => store.WaitForRetirementAsync(), RetireReceiptsAsync);
 
     // Runs the work after each wait until the close or a fault. A store that ended has faulted the master
-    // (InTurnAsync); any other failure, a turn not had in time or a store that refused, is tried again after the next
-    // wait.
+    // (InTurnAsync); any other failure of the work, a turn not had in time or a store that refused, is tried again after
+    // the next wait. A wait that fails ends it (StartOwnWork).
     private async Task RepeatAsync(Func<DurableStore, ValueTask<bool>> wait, Func<CancellationToken, Task> work)
     {
         var store = _store!;
