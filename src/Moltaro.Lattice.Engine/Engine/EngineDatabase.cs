@@ -612,9 +612,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         await operationsEnded.ConfigureAwait(false);
 
         ChildListener? listener;
-        MasterLink? master;
         Task? loaded;
-        Task? following;
         Task? maintaining;
         RunningDurableMaster? durable;
 
@@ -626,103 +624,11 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             durable = _durable;
         }
 
-        try
-        {
-            if (maintaining is not null)
-            {
-                await maintaining.ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception)
-        {
-            _end.Keep(exception);
-        }
-
+        await _end.RunAsync(maintaining, static maintaining => maintaining).ConfigureAwait(false);
         await _end.RunAsync(durable, static durable => durable?.FinishWorkAsync()).ConfigureAwait(false);
-
-        try
-        {
-            if (listener is not null)
-            {
-                await listener.StopAsync().ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception)
-        {
-            _end.Keep(exception);
-        }
-
-        try
-        {
-            if (loaded is not null)
-            {
-                await loaded.ConfigureAwait(false);
-            }
-
-            // The follower is set before the open ends, so it is known once the open has ended; the close
-            // ended its waits when it began, and its task ends at once.
-            lock (_stateLock)
-            {
-                master = _master;
-                following = _following;
-            }
-
-            if (following is not null)
-            {
-                await following.ConfigureAwait(false);
-            }
-
-            master?.Dispose();
-            master?.ReleaseBacking();
-        }
-        catch (Exception exception)
-        {
-            _end.Keep(exception);
-        }
-
-        try
-        {
-            // The parts are set only when the open, or a later load, published them; one that the close
-            // overtook frees its own arena (Build, LoadAgainAsync). The arena is the only native memory of
-            // the database; everything else is managed.
-            if (_instance is { Parts: { } parts })
-            {
-                if (parts.Epochs.HasReadsBefore(mark))
-                {
-                    _testInputs?.BeforeCloseReadWait?.Invoke();
-                    await Task.Run(() => parts.Epochs.WaitForReadsBefore(mark, givesUp: null, CancellationToken.None)).ConfigureAwait(false);
-                }
-
-                // The barrier has drained every counted operation, the network has stopped, and the
-                // reads have left. Only a recovery that its open gave up can still come to this lock. While it
-                // holds it, the caller of the close does not wait.
-                if (_writes.TryEnter())
-                {
-                    try
-                    {
-                        _end.Keep(FreeLoad(parts));
-                    }
-                    finally
-                    {
-                        _writes.Exit();
-                    }
-                }
-                else
-                {
-                    await Task.Run(() =>
-                    {
-                        lock (_writes)
-                        {
-                            _end.Keep(FreeLoad(parts));
-                        }
-                    }).ConfigureAwait(false);
-                }
-            }
-        }
-        catch (Exception exception)
-        {
-            _end.Keep(exception);
-        }
+        await _end.RunAsync(listener, static listener => listener?.StopAsync()).ConfigureAwait(false);
+        await _end.RunAsync(loaded, LeaveMasterAsync).ConfigureAwait(false);
+        await _end.RunAsync(mark, FreeArenaAsync).ConfigureAwait(false);
 
         lock (_stateLock)
         {
@@ -757,6 +663,75 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         else
         {
             closed.SetResult();
+        }
+    }
+
+    // Step 7 of the close. On a master there is nothing to leave.
+    private async Task LeaveMasterAsync(Task? loaded)
+    {
+        MasterLink? master;
+        Task? following;
+
+        if (loaded is not null)
+        {
+            await loaded.ConfigureAwait(false);
+        }
+
+        // The follower is set before the open ends, so it is known once the open has ended; the close
+        // ended its waits when it began, and its task ends at once.
+        lock (_stateLock)
+        {
+            master = _master;
+            following = _following;
+        }
+
+        if (following is not null)
+        {
+            await following.ConfigureAwait(false);
+        }
+
+        master?.Dispose();
+        master?.ReleaseBacking();
+    }
+
+    // Steps 8 and 9 of the close.
+    private async Task FreeArenaAsync(long mark)
+    {
+        // The parts are set only when the open, or a later load, published them; one that the close
+        // overtook frees its own arena (Build, LoadAgainAsync). The arena is the only native memory of
+        // the database; everything else is managed.
+        if (_instance is { Parts: { } parts })
+        {
+            if (parts.Epochs.HasReadsBefore(mark))
+            {
+                _testInputs?.BeforeCloseReadWait?.Invoke();
+                await Task.Run(() => parts.Epochs.WaitForReadsBefore(mark, givesUp: null, CancellationToken.None)).ConfigureAwait(false);
+            }
+
+            // The barrier has drained every counted operation, the network has stopped, and the
+            // reads have left. Only a recovery that its open gave up can still come to this lock. While it
+            // holds it, the caller of the close does not wait.
+            if (_writes.TryEnter())
+            {
+                try
+                {
+                    _end.Keep(FreeLoad(parts));
+                }
+                finally
+                {
+                    _writes.Exit();
+                }
+            }
+            else
+            {
+                await Task.Run(() =>
+                {
+                    lock (_writes)
+                    {
+                        _end.Keep(FreeLoad(parts));
+                    }
+                }).ConfigureAwait(false);
+            }
         }
     }
 
