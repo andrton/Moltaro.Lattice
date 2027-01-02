@@ -15,7 +15,7 @@ internal sealed partial class SecondaryIndex
 {
     // For a round of a search (EntityTable.EntriesPerRound): so many members looked at are the work of one more entry passed. A
     // round over entities of fewer members keeps its 256 entries, and no condition looks at more than 16,384 members in a round
-    // before the last entity of it: 4 ms, at the 262 ns measured for a word without case.
+    // before the last entity of it: under 5 ms, at 280 ns a member.
     private const int MembersOfAnEntry = 64;
 
     // Whether the index goes through a collection.
