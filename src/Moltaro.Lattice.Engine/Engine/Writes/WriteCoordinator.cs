@@ -34,7 +34,6 @@ namespace Moltaro.Lattice.Engine.Writes;
 internal sealed partial class WriteCoordinator
 {
     // One hold of the write lock. Local to the thread making the decisions, passed by reference.
-    // Only a maintenance fault hands the whole notification to the caller releasing the lock.
     private struct Hold
     {
         // Execute or MemoryRefusal.Resolve names the submitting call's write. MarkCompleted
@@ -1263,16 +1262,23 @@ internal sealed partial class WriteCoordinator
         _group.Clear();
     }
 
-    // Under the lock, for either role. Mark the fault before releasing the writes lock.
-    // The automatic turn runs the returned notification after releasing it.
-    public Action FaultMaintenance()
+    // Under the lock, which it leaves, for either role: a step of the maintenance failed halfway. That can be for want of
+    // memory, so nothing is allocated before the mark, and the lock is left and the database told also when a refusal fails.
+    public void FaultMaintenance()
     {
-        var hold = default(Hold);
         _lifecycle.FaultStorage(maintenance: true);
+        var hold = default(Hold);
         hold.Faulted = true;
-        RejectUndispatched(ref hold);
-        StartReadyAndCommit(ref hold);
-        return () => CarryOutDecisions(ref hold);
+        try
+        {
+            RejectUndispatched(ref hold);
+            StartReadyAndCommit(ref hold);
+        }
+        finally
+        {
+            _writes.Exit();
+            CarryOutDecisions(ref hold);
+        }
     }
 
     // A replacement may already be visible, but this write never reached persistence.

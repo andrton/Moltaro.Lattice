@@ -2,13 +2,15 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Engine.Writes;
+using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures;
 
 // The close of a Durable master, and the fault before it, run every step, whatever became of the one before, and the close
 // reports the first failure (docs/design/milestone-1-engine-contract.md, "After a mark"). A step left out would
-// keep the application waiting and the store from the next master.
+// keep the application waiting and the store from the next master. Only a close that cannot begin to stop the listener
+// ends there.
 public sealed class CloseAfterAFailureTests
 {
     private readonly ControlledProvider _provider = new();
@@ -184,6 +186,46 @@ public sealed class CloseAfterAFailureTests
         await ExpectClosedAsync(master);
 
         Assert.True(failed.IsCompleted);
+    }
+
+    // The one step without which the close goes no further: while connections can stand, nobody else may write. The stop begins
+    // with a look at the clock of the delivery, the first one after the steps the call makes itself.
+    [Fact]
+    public async Task A_close_that_could_not_begin_to_stop_the_listener_ends_with_that_failure_and_keeps_the_memory_and_the_store()
+    {
+        using var port = new ClosedPort();
+        var delivery = new ControlledTime();
+        var master = EngineDatabase.Create(new LatticeDatabaseOptions
+        {
+            DatabaseName = TestOptions.DatabaseName,
+            Schema = PieceSchema.Schema,
+            PersistenceProvider = _provider,
+            OpenTimeout = Bound,
+            ListenUri = port.Address,
+        }, new EngineTestInputs
+        {
+            Allocator = _allocator,
+            DeliveryTime = delivery,
+            Listener = port.Socket,
+            AfterCloseStatePublication = () => delivery.BeforeNextTimestamp(() => throw _failure),
+            DisableBackgroundMaintenance = true,
+        });
+        await master.OpenAsync().AsTask().WaitAsync(Bound);
+
+        // Without an entity the master holds no native memory yet.
+        await InsertAsync(master, 1).WaitAsync(Bound);
+
+        Assert.Same(_failure, await Eventually.EndsAsync(master.CloseAsync().AsTask(), "the close of the master"));
+
+        Assert.Equal(0, _provider.CloseCalls);
+        Assert.NotEqual(0, _allocator.Outstanding);
+
+        // Gives back what the close has kept: a fault stops the listener and lets the store go, also behind a close.
+        master.Parts!.Coordinator.FaultStore(leavesTurn: false);
+        await ExpectReleasedByItselfAsync();
+        await Eventually.HoldsAsync(() => port.Socket.SafeHandle.IsClosed, "The master still listens at its address.");
+        master.Parts.Arena.Dispose();
+        _allocator.ExpectEverythingReturned();
     }
 
     private async Task<EngineDatabase> OpenAsync(EngineTestInputs inputs)

@@ -481,8 +481,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // 11. The close completes, with the first failure of a step when one failed: every step from 3 on runs
     //     whatever became of the one before. A failure before the close counts too: of a step of the fault
     //     (Fault), and of the master's own work that faulted it (Persistence.RunningDurableMaster.StartOwnWork). One
-    //     exception: when the close cannot wait for one of its steps, for want of memory, it ends there, and what it has not
-    //     let go of by then, the network, the arena and the store, can stay until the process ends.
+    //     exception: when the close cannot wait for one of its steps, for want of memory, or cannot begin to stop the
+    //     listener, it ends there, and what it has not let go of by then, the network, the arena and the store, can stay
+    //     until the process ends.
     public ValueTask CloseAsync(CancellationToken cancellationToken = default)
     {
         TaskCompletionSource closed;
@@ -574,7 +575,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             }
 
             DatabaseParts? parts = null;
-            Action? notify = null;
+            var faulted = false;
             try
             {
                 // Again under the lock of the writes, under which a fault is marked on both roles, and without which no
@@ -589,17 +590,31 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
                 return true;
             }
-            catch when (automatic && parts is not null)
+            catch (Exception failure) when (automatic && parts is not null)
             {
                 // Even a turn that never moved a block can have changed text storage
                 // or freed part of a root. No later holder can resume its work.
-                notify = parts.Coordinator.FaultMaintenance();
+                faulted = true;
+                try
+                {
+                    parts.Coordinator.FaultMaintenance();
+                }
+                catch (Exception rest)
+                {
+                    // For the close, the cause first. The caller gets the failure of the step.
+                    _end.Keep(failure);
+                    _end.Keep(rest);
+                }
+
                 throw;
             }
             finally
             {
-                _writes.Exit();
-                notify?.Invoke();
+                // The fault has left the lock already.
+                if (!faulted)
+                {
+                    _writes.Exit();
+                }
             }
         }
     }
@@ -608,7 +623,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // is in progress it runs to its end before it returns. The wait for the reads runs on a thread of the
     // pool, because a read may be held by a test while its caller goes on; it ends as
     // ReadEpochs.WaitForReadsBefore says. What needs the lock of the writes runs there too while another thread holds it. A
-    // step that fails does not keep the next from running; a wait that cannot be made does (step 11).
+    // step that fails does not keep the next from running; a wait that cannot be made does, and so does a stop of the
+    // listener that cannot begin (step 11).
     private async Task FreeAfterOperationsAsync(Task operationsEnded, long mark, TaskCompletionSource closed)
     {
         try
@@ -635,18 +651,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 await durable.FinishWorkAsync().ConfigureAwait(false);
             }
 
-            Task? stopping = null;
-            try
-            {
-                stopping = listener?.StopAsync();
-            }
-            catch (Exception exception)
-            {
-                // A stop that did not begin is a step that failed.
-                _end.Keep(exception);
-            }
-
-            await _end.WaitAsync(stopping).ConfigureAwait(false);
+            await _end.WaitAsync(listener?.StopAsync()).ConfigureAwait(false);
             await LeaveMasterAsync(loaded).ConfigureAwait(false);
             await _end.WaitAsync(FreeArenaAsync(mark)).ConfigureAwait(false);
 
@@ -678,8 +683,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            // A wait of the close could not be made, for want of memory. A step that failed is over, so the next one may run;
-            // such a wait says nothing about what it was for, so nothing behind it may be freed.
+            // A wait of the close could not be made, for want of memory, or the listener could not begin to stop. A step that
+            // failed is over, so the next one may run; here the connections or what was to be waited for can still be in use,
+            // so nothing behind it may be freed.
             _end.Keep(exception);
         }
 

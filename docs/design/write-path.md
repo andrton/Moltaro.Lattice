@@ -599,9 +599,11 @@ Each coordinator owns one `MemoryRefusal`. The write lock protects the
 active write and the FIFO of deferred writes. This object also runs the
 reader wait on the thread pool. `PendingWrite.Execute` handles withdrawal.
 The coordinator keeps the admission list, preparation and publication
-order. Ordinary writes keep the actions to perform after unlocking in a
-stack-local `Hold`. On a maintenance fault the coordinator returns a
-notification that captures the hold and runs after the caller unlocks.
+order. The actions to perform after unlocking are kept in a stack-local
+`Hold`. When a step of the maintenance fails halfway, the coordinator marks
+the fault before it allocates anything, refuses the undispatched writes in
+the same hold, leaves the lock itself and then notifies the database
+(`FaultMaintenance`).
 
 1. In `WaitingForEarlier` it waits for all earlier admissions to complete.
    The coordinator lists unfinished calls in admission order
