@@ -223,8 +223,9 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     }
 
     // The store of an open that failed is free when the open returns, while the connection still answers. A transaction ends
-    // first, since an aborted one refuses the unlock; without one PostgreSQL only warns. Once the open is cancelled or out of
-    // time, the connection ends behind it, and the store is free when the server notices.
+    // first: it may hold the row of the leadership number, and an aborted one refuses the unlock. Without one PostgreSQL only
+    // warns. Once the open is cancelled or out of time, the connection ends behind it, and the store is free when the server
+    // notices.
     private static async Task ReleaseAsync(StoreConnection connection, CancellationToken cancellationToken)
     {
         try

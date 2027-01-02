@@ -91,11 +91,9 @@ internal struct IndexSearch
     // remembers: a search that failed returns nothing more, and every later step fails at the failure the
     // read limits keep before it would read it.
     //
-    // Not inlined. Inlined into the step of a search (EntityTable.Step) with the look of the read limits inside
-    // it, it takes the room the JIT gives to inlining there, and the look into the keys a lazy Find returned
-    // (ReturnedKeys.Contains), made for every entity it meets, becomes a call. In the JIT listing of a Release
-    // build of the step over RecordCopy, inlined: 5,372 bytes and a call of Contains; called: 4,953 bytes with
-    // Contains inline, and this one call for a round of the step.
+    // Not inlined. Inlined into the step of a search (EntityTable.Step), it would save the step one call for a
+    // round and make it larger: over RecordCopy 5,448 bytes instead of 5,241 (x64 JIT listing of a Release
+    // build). No measurement has said which of the two is faster.
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void CheckRound(long started, string entityName, string? indexName)
     {

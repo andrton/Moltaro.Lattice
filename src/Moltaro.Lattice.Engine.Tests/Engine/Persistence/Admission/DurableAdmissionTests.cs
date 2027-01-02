@@ -82,7 +82,7 @@ public sealed class DurableAdmissionTests
         var admission = provider.Receipts[fresh.OperationId].Admission;
         Assert.True(fresh.OperationId.Generation > second.OperationId.Generation);
         Assert.Equal(time.GetUtcNow(), admission.AdmittedAt);
-        Assert.Equal(time.GetUtcNow().AddTicks(1), admission.ExpiresAt);
+        Assert.Equal(time.GetUtcNow() + Tick, admission.ExpiresAt);
         time.Advance(Tick);
         foreach (var original in new[] { first, second })
         {

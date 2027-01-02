@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Protection;
 using Moltaro.Lattice.TestSupport.Enumeration;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Enumeration;
 
@@ -52,7 +53,7 @@ public sealed class ReadTimeInsideTheEngineTests
 
             var first = steps.Current;
 
-            clock.Step = Limit + TimeSpan.FromTicks(1);
+            clock.Step = Limit + Tick;
 
             var (returned, failure) = await RestOfAsync(steps);
 
