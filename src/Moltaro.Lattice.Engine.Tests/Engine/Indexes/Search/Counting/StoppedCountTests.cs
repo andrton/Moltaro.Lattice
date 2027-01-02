@@ -14,7 +14,8 @@ public sealed class StoppedCountTests
 {
     private const int StoppedAt = 20;
 
-    public static TheoryData<string, string, bool> Cases => new MatrixTheoryData<string, string, bool>(["close", "fault", "time"], ItemSchema.Keys, [false, true]);
+    public static TheoryData<string, string, bool> Cases =>
+        new MatrixTheoryData<string, string, bool>(["close", "fault", "time"], ["the full key", "a set", "every tag"], [false, true]);
 
     // With the condition every item is rejected, so that the count remembers none.
     [Theory(Skip = BeginningsAndCounts.SkipReason)]

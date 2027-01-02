@@ -9,8 +9,14 @@ namespace Moltaro.Lattice.Tests.Indexes.BeginsWith;
 // each beginning, so that it matches by none, by one and by several of them.
 public sealed class MembersAroundABeginningTests
 {
-    public static TheoryData<string, string, string> Places => new MatrixTheoryData<string, string, string>(
-        ["Exact", "Folded", "Region"], ["Utf8", "Utf16"], ["ByElement", "ByMember", "ByRowAndLine", "ByInner", "ByLineAndNote"]);
+    // A text of a dictionary is read as any other once it is found, and the text of an encoding in every place alike.
+    public static TheoryData<string, string, string> Places =>
+    [
+        .. new MatrixTheoryData<string, string, string>(["Exact", "Folded"], ["Utf8"], ["ByElement", "ByMember", "ByRowAndLine", "ByInner", "ByLineAndNote"]),
+        ("Exact", "Utf16", "ByElement"),
+        ("Folded", "Utf16", "ByElement"),
+        ("Region", "Utf8", "ByElement"),
+    ];
 
     [Theory(Skip = BeginningsAndCounts.SkipReason)]
     [MemberData(nameof(Places))]

@@ -38,13 +38,13 @@ internal static class ItemSchema
 
     // The ways to find the items of the number Counted. An item can be met again by each of them but the first: by another of its
     // tags, or where a write moves it to.
-    public static IReadOnlyList<string> Keys { get; } = ["the full key", "leading fields", "a range", "a set", "every tag", "a range of tags"];
+    public static IReadOnlyList<string> Keys { get; } = ["the full key", "leading fields", "a beginning", "a set", "every tag", "a range of tags"];
 
     public static (string Index, IndexKey Key) SearchBy(string key) => key switch
     {
         "the full key" => ("ByNumber", IndexKey.Equal(Counted)),
         "leading fields" => ("ByNumberAndCode", IndexKey.Equal(Counted)),
-        "a range" => ("ByNumberAndCode", IndexKey.Equal(Counted).Range(IndexBound.Inclusive("c"), null)),
+        "a beginning" => ("ByNumberAndCode", IndexKey.Equal(Counted).ThenStartsWith("c")),
         "a set" => ("ByNumber", IndexKey.In<long>([Counted + 1, Counted, Counted - 1])),
         "every tag" => ("ByNumberAndTag", IndexKey.Equal(Counted)),
         "a range of tags" => ("ByNumberAndTag", IndexKey.In<long>([Counted]).Range(IndexBound.Exclusive(0), IndexBound.Inclusive(long.MaxValue))),

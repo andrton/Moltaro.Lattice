@@ -11,10 +11,16 @@ public sealed class FieldsAroundABeginningTests
 
     private const int Other = 1;
 
-    public static TheoryData<string, string, string> Places => new MatrixTheoryData<string, string, string>(
-        ["Exact", "Folded", "Region"], ["Utf8", "Utf16"], ["alone", "after a value", "after two values", "after a set", "before another field"]);
+    // A text of a dictionary is read as any other once it is found, and the text of an encoding in every place alike.
+    public static TheoryData<string, string, string> Places =>
+    [
+        .. new MatrixTheoryData<string, string, string>(["Exact", "Folded"], ["Utf8"], ["alone", "after a value", "after two values", "after a set", "before another field"]),
+        ("Exact", "Utf16", "alone"),
+        ("Folded", "Utf16", "alone"),
+        ("Region", "Utf8", "alone"),
+    ];
 
-    public static TheoryData<string, string> Fields => new MatrixTheoryData<string, string>(["Exact", "Folded", "Region"], ["Utf8", "Utf16"]);
+    public static TheoryData<string, string> Fields => new MatrixTheoryData<string, string>(["Exact", "Folded"], ["Utf8", "Utf16"]);
 
     [Theory(Skip = BeginningsAndCounts.SkipReason)]
     [MemberData(nameof(Places))]

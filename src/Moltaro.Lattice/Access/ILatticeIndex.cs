@@ -249,7 +249,8 @@ public interface ILatticeIndex<TEntity>
     /// </para>
     /// <para>
     /// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/> counts the keys it remembers so that no entity
-    /// counts twice, and <see cref="LatticeDatabaseOptions.ReadTimeLimit"/> the time of the whole call.
+    /// counts twice, and <see cref="LatticeDatabaseOptions.ReadTimeLimit"/> the time its own work takes, not a
+    /// wait for a child that loads the database again.
     /// </para>
     /// </remarks>
     /// <param name="key">What to look for: any key that <c>Find</c> takes.</param>

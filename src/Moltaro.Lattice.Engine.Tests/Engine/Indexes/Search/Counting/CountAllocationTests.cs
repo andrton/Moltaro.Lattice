@@ -50,7 +50,7 @@ public sealed class CountAllocationTests
     {
         const int Kept = 5;
         var (index, key) = ItemSchema.SearchBy(by);
-        var condition = IndexKey.Equal(ItemSchema.Counted).Range(IndexBound.Inclusive(Item.Of(100_000, 0).Code), null);
+        var condition = IndexKey.Equal(ItemSchema.Counted).ThenStartsWith("c1");
         await using var few = await OpenAsync(Few);
         await using var many = await OpenAsync(Many);
 

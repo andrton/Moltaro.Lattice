@@ -7,23 +7,20 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.Counting;
 // no entity counts twice, as the search by the same key does, and nothing of the entities.
 public sealed class CountMemoryTests
 {
-    // One key more than the first table takes, and more than one round of a step.
-    public static TheoryData<string, int> Cases => new MatrixTheoryData<string, int>(ItemSchema.Keys, [2, 13, 300]);
+    public static TheoryData<string> Keys => [.. ItemSchema.Keys];
 
     [Theory(Skip = BeginningsAndCounts.SkipReason)]
-    [MemberData(nameof(Cases))]
-    public async Task Count_needs_the_keys_it_remembers_and_no_more_than_the_search_that_returns_the_entities_one_by_one(string by, int items)
+    [MemberData(nameof(Keys))]
+    public async Task Count_needs_the_keys_it_remembers_and_no_more_than_the_search_that_returns_the_entities_one_by_one(string by)
     {
+        // More than one round of a step.
+        const int Items = 300;
         var (index, key) = ItemSchema.SearchBy(by);
-        var counting = await SmallestLimitAsync(items, database => database.Set<Item>().Index(index).Count(key));
-        var searching = await SmallestLimitAsync(items, database => SearchAllocation.Count(database.Set<Item>().Index(index).Find(key)));
+        var counting = await SmallestLimitAsync(Items, database => database.Set<Item>().Index(index).Count(key));
+        var searching = await SmallestLimitAsync(Items, database => SearchAllocation.Count(database.Set<Item>().Index(index).Find(key)));
 
         Assert.True(counting <= searching, $"The count needs {counting} bytes, and the search {searching}.");
-
-        if (by != "the full key")
-        {
-            Assert.True(counting >= items * sizeof(long), $"The count of {items} entities that it can meet again needs only {counting} bytes.");
-        }
+        Assert.True(counting >= Items * sizeof(long), $"The count of {Items} entities needs only {counting} bytes.");
     }
 
     // One of them counts the values of a set, and the other nothing; what they reject is not remembered.

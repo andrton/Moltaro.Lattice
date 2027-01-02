@@ -12,20 +12,24 @@ public sealed class MetAgainDuringACountTests
 {
     private const int Items = EntityTable.EntriesPerRound + 40;
 
+    // A set of values of the unique index, which goes on after the one entity of each.
+    private const string EveryCode = "a set of every code";
+
     // The full key meets an item again only as another root.
     public static TheoryData<string, bool> Cases => new()
     {
         { "the full key", true },
         { "leading fields", false },
         { "leading fields", true },
-        { "a range", false },
-        { "a range", true },
+        { "a beginning", false },
+        { "a beginning", true },
         { "a set", false },
         { "a set", true },
         { "every tag", false },
         { "every tag", true },
         { "a range of tags", false },
         { "a range of tags", true },
+        { EveryCode, false },
     };
 
     [Theory(Skip = BeginningsAndCounts.SkipReason)]
@@ -34,10 +38,12 @@ public sealed class MetAgainDuringACountTests
     {
         await using var database = await ItemSchema.OpenAsync(ItemSchema.Items(Items));
         var items = database.Set<Item>();
-        var (index, key) = ItemSchema.SearchBy(by);
 
         // Behind every other item in each index. By the set of numbers it goes on to the next one.
-        var ahead = new Item { Id = 1, Number = by == "a set" ? ItemSchema.Counted + 1 : ItemSchema.Counted, Code = "z", Tags = [long.MaxValue] };
+        var ahead = new Item { Id = 1, Number = by == "a set" ? ItemSchema.Counted + 1 : ItemSchema.Counted, Code = "cz", Tags = [long.MaxValue] };
+        var (index, key) = by == EveryCode
+            ? ("ByCode", IndexKey.In<string>([.. ItemSchema.Items(Items).Select(item => item.Code), ahead.Code]))
+            : ItemSchema.SearchBy(by);
         RootHandle? first = null;
         var met = new HashSet<RootHandle>();
         var written = false;
