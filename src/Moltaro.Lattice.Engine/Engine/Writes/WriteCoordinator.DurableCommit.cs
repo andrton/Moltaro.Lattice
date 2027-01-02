@@ -148,11 +148,7 @@ internal sealed partial class WriteCoordinator
         _groupPending = false;
         foreach (var prepared in _group.Writes)
         {
-            if (definite || !_lifecycle.Read().RetirementUncertain)
-            {
-                GiveBack(prepared);
-            }
-
+            GiveBack(prepared);
             DecideFailure(prepared.Write, failure(), ref hold);
         }
 

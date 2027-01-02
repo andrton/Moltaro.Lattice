@@ -34,7 +34,6 @@ namespace Moltaro.Lattice.Engine.Writes;
 internal sealed partial class WriteCoordinator
 {
     // One hold of the write lock. Local to the thread making the decisions, passed by reference.
-    // Only a maintenance fault hands the whole notification to the caller releasing the lock.
     private struct Hold
     {
         // Execute or MemoryRefusal.Resolve names the submitting call's write. MarkCompleted
@@ -61,8 +60,8 @@ internal sealed partial class WriteCoordinator
 
         public bool Delivered;
 
-        // FaultMaintenance, FaultPreparation or FaultGroup marks the fault under the lock.
-        // CarryOutDecisions finishes notifying the database after unlocking.
+        // FaultPreparation or FaultGroup marks the fault under the lock, a failed step of the maintenance in a hold
+        // before (FinishMaintenanceFault). CarryOutDecisions finishes notifying the database after unlocking.
         public bool Faulted;
 
         // AdvanceChain, ReleaseWaitersOf, RejectUndispatched and MemoryRefusal release waiters
@@ -699,9 +698,15 @@ internal sealed partial class WriteCoordinator
     }
 
     // Under the lock, for a prepared write that is never encoded: gives back what its preparation took, its
-    // journal charge included.
+    // journal charge included. If retirement is uncertain, all of it is left to the final disposal of the arena,
+    // since walking it could touch a structure that is partly released.
     private void GiveBack(PreparedWrite prepared)
     {
+        if (_lifecycle.Read().RetirementUncertain)
+        {
+            return;
+        }
+
         _changes.Release(prepared.Changes);
         var charged = prepared.TakeJournalCharge();
         if (charged != 0)
@@ -1263,16 +1268,24 @@ internal sealed partial class WriteCoordinator
         _group.Clear();
     }
 
-    // Under the lock, for either role. Mark the fault before releasing the writes lock.
-    // The automatic turn runs the returned notification after releasing it.
-    public Action FaultMaintenance()
+    // On either role, after the hold in which a failed step of the maintenance marked the fault: refuses the writes that
+    // were not dispatched and notifies the database.
+    public void FinishMaintenanceFault()
     {
         var hold = default(Hold);
-        _lifecycle.FaultStorage(maintenance: true);
         hold.Faulted = true;
-        RejectUndispatched(ref hold);
-        StartReadyAndCommit(ref hold);
-        return () => CarryOutDecisions(ref hold);
+        try
+        {
+            lock (_writes)
+            {
+                RejectUndispatched(ref hold);
+                StartReadyAndCommit(ref hold);
+            }
+        }
+        finally
+        {
+            CarryOutDecisions(ref hold);
+        }
     }
 
     // A replacement may already be visible, but this write never reached persistence.
@@ -1323,16 +1336,14 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // Under the lock, after a fault: the writes made ready start, and end with Unavailable (Start). If retirement is
-    // uncertain, abandon the prepared storage to the final disposal of the arena instead of walking it to give it back.
+    // Under the lock, after a fault: the writes made ready start, and end with Unavailable (Start).
     private void RejectUndispatched(ref Hold hold) =>
-        RejectUndispatched(NotExecutedFailure.OfFault, NotExecutedFailure.OfFault,
-            giveBack: !_lifecycle.Read().RetirementUncertain, ref hold);
+        RejectUndispatched(NotExecutedFailure.OfFault, NotExecutedFailure.OfFault, ref hold);
 
     // Under the lock: nothing here was dispatched. Refuses the writes that wait for the store or for memory, those that
     // wait for the lookup of their receipt with a refusal of their own, and makes ready the deferred writes, the writes
     // that wait for another write and the writes of every chain.
-    private void RejectUndispatched(Func<Exception> refusal, Func<Exception> lookupRefusal, bool giveBack, ref Hold hold)
+    private void RejectUndispatched(Func<Exception> refusal, Func<Exception> lookupRefusal, ref Hold hold)
     {
         RejectAdmissions(lookupRefusal, ref hold);
 
@@ -1349,7 +1360,7 @@ internal sealed partial class WriteCoordinator
             waiter = newer;
         }
 
-        RejectPrepared(refusal, giveBack, ref hold);
+        RejectPrepared(refusal, ref hold);
         _memory.RejectWaitingForPreparedWrites(refusal, ref hold);
 
         for (var waiter = _oldestWaiter; waiter is not null; waiter = waiter.Newer)

@@ -574,7 +574,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             }
 
             DatabaseParts? parts = null;
-            Action? notify = null;
+            var faulted = false;
             try
             {
                 // Again under the lock of the writes, under which a fault is marked on both roles, and without which no
@@ -592,14 +592,27 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             catch when (automatic && parts is not null)
             {
                 // Even a turn that never moved a block can have changed text storage
-                // or freed part of a root. No later holder can resume its work.
-                notify = parts.Coordinator.FaultMaintenance();
+                // or freed part of a root. No later holder can resume its work. Under the lock the
+                // mark alone, which allocates nothing: the step can have failed for want of memory.
+                _lifecycle.FaultStorage(maintenance: true);
+                faulted = true;
                 throw;
             }
             finally
             {
                 _writes.Exit();
-                notify?.Invoke();
+                if (faulted)
+                {
+                    try
+                    {
+                        parts!.Coordinator.FinishMaintenanceFault();
+                    }
+                    catch (Exception exception)
+                    {
+                        // Kept for the close: the caller gets the failure of the step.
+                        _end.Keep(exception);
+                    }
+                }
             }
         }
     }

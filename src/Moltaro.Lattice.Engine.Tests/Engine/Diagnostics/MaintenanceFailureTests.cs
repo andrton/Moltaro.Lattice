@@ -103,6 +103,48 @@ public sealed class MaintenanceFailureTests
     }
 
     [Fact]
+    public async Task A_prepared_write_cancelled_right_after_the_mark_of_a_failed_step_leaves_its_storage_to_the_close()
+    {
+        var storage = new HeldPersistence(holding: false);
+        var allocator = new CountingNativeAllocator();
+        var master = await ReplicationNodes.OpenMasterAsync(PieceSchema.Schema, new EngineTestInputs { Allocator = allocator, Persistence = storage });
+        try
+        {
+            var parts = master.Parts!;
+            var pieces = master.Set<PieceSchema.Piece>();
+            using var cancellation = new CancellationTokenSource();
+            storage.Hold();
+            var dispatched = pieces.InsertAsync(PieceSchema.Of(1, 8)).AsTask();
+            await storage.NextAsync();
+            var cancelled = pieces.InsertAsync(PieceSchema.Of(2, 8), cancellation.Token).AsTask();
+            var waiting = pieces.InsertAsync(PieceSchema.Of(3, 8)).AsTask();
+
+            long prepared;
+            lock (parts.Writes)
+            {
+                prepared = parts.Arena.Counters.LiveBytes;
+                parts.Epochs.Lifecycle.FaultStorage(maintenance: true);
+            }
+
+            await cancellation.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(Bound));
+            Assert.False(waiting.IsCompleted);
+            parts.Coordinator.FinishMaintenanceFault();
+            await ExpectFailureAsync(waiting, LatticeErrorEnum.Unavailable);
+            Assert.Equal(prepared, parts.Arena.Counters.LiveBytes);
+            storage.ReleaseAll();
+            await ExpectFailureAsync(dispatched, LatticeErrorEnum.IndeterminateOutcome);
+        }
+        finally
+        {
+            storage.ReleaseAll();
+            await master.CloseAsync().AsTask().WaitAsync(Bound);
+        }
+
+        allocator.ExpectEverythingReturned();
+    }
+
+    [Fact]
     public async Task A_master_fault_ends_resolution_and_the_writes_behind_it_before_the_protected_view_returns()
     {
         const long limit = 12L * 1024 * 1024;
