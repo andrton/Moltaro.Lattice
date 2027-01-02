@@ -228,6 +228,11 @@ internal sealed partial class WriteCoordinator
 
     public LatticeFingerprint SchemaFingerprint { get; }
 
+    // For the tests of the engine: EngineTestInputs.BeforeToldRefusal and BeforeToldLocks.
+    public Action? BeforeToldRefusal { get; init; }
+
+    public Action? BeforeToldLocks { get; init; }
+
     // The clock of admissions and of the deadlines of forwarded writes.
     public TimeProvider OperationTime => _operationTime;
 

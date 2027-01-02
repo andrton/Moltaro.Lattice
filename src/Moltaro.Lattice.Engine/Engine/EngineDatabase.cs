@@ -1271,7 +1271,11 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _testInputs?.OperationTime ?? TimeProvider.System,
                 _testInputs?.BeforeForwardedReply,
                 _locks.ObserveUncertain,
-                Fault);
+                Fault)
+            {
+                BeforeToldRefusal = _testInputs?.BeforeToldRefusal,
+                BeforeToldLocks = _testInputs?.BeforeToldLocks,
+            };
             var received = child
                 ? new ReceivedChanges(arena, roots, retired, clock, epochs, tables, changes, _writes, _barrier, Fault,
                     _testInputs?.BeforeReceivedRootListGrowth, beforePreparationMember: _testInputs?.BeforeChildPreparationMember)

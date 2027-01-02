@@ -62,6 +62,9 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
     // For the tests of the engine: EngineTestInputs.BeforeReplyRecord.
     public Action? BeforeRecord { get; init; }
 
+    // For the tests of the engine: EngineTestInputs.BeforeReplyWake.
+    public Action? BeforeWake { get; init; }
+
     // The charge of the reply of a request whose updates carry the count of commands given: its place, and an outcome
     // of one bit for each command.
     public static long ChargeOf(int commands) =>
@@ -117,7 +120,7 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
     public void Replay(ulong correlationId, long charge, in LatticeWriteResult result, in UpdateBitmap updates)
     {
         Record(new RecordedReply(correlationId, charge, result, null, null, updates, Replay: true));
-        tail.Wake();
+        Wake();
     }
 
     // Resolve the ID as the sender prepares the reply. A slow connection
@@ -131,7 +134,7 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
         }
 
         Record(new RecordedReply(correlationId, charge, default, null, null, StatusId: id));
-        tail.Wake();
+        Wake();
     }
 
     // From any thread outside the lock of the writes: the write of the correlation id was refused, with the
@@ -140,7 +143,7 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
     public void Refuse(ulong correlationId, long charge, LatticeException refusal, int? indexId)
     {
         Record(new RecordedReply(correlationId, charge, default, refusal, indexId));
-        tail.Wake();
+        Wake();
     }
 
     // For the sender: the next reply to send, in the order of their records. The sender releases it once the reply is
@@ -185,6 +188,12 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
         {
             Release(reply);
         }
+    }
+
+    private void Wake()
+    {
+        BeforeWake?.Invoke();
+        tail.Wake();
     }
 
     private void Record(in RecordedReply reply)

@@ -58,6 +58,13 @@ internal sealed class StoreWithStandby
 
     public ControlledProvider Provider { get; } = new();
 
+    // What a test gives the masters of this store (EngineTestInputs).
+    public Action? BeforeReplyRecord { get; init; }
+
+    public Action? BeforeToldRefusal { get; init; }
+
+    public Action? BeforeToldLocks { get; init; }
+
     // The clock of the admissions, of the attempts and of the generations.
     public ControlledTime Time { get; } = new();
 
@@ -147,6 +154,9 @@ internal sealed class StoreWithStandby
             OperationTime = Time,
             LeadershipTime = Leadership,
             WaitingForTurn = () => Interlocked.Increment(ref _turnWaits),
+            BeforeReplyRecord = BeforeReplyRecord,
+            BeforeToldRefusal = BeforeToldRefusal,
+            BeforeToldLocks = BeforeToldLocks,
             DisableBackgroundMaintenance = true,
         });
 
