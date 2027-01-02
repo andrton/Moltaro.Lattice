@@ -16,7 +16,7 @@ public sealed class DurableCommitTests
         const long previous = long.MaxValue - 1;
         var provider = new ControlledProvider();
         await using var master = EngineDatabase.Create(provider.Options(PieceSchema.Schema),
-            new EngineTestInputs { InitialStoredRootId = previous, DisableBackgroundMaintenance = true });
+            new EngineTestInputs { InitialLastNumber = previous, DisableBackgroundMaintenance = true });
         await master.OpenAsync();
         provider.Head = provider.Head with { LastRootId = previous };
         var parts = master.Parts!;
@@ -29,7 +29,7 @@ public sealed class DurableCommitTests
             Assert.True(last.Changed);
             Assert.Equal(long.MaxValue, provider.Head.LastRootId);
             Assert.True(table.TryFind(Key(1), out var handle, out _));
-            Assert.Equal(long.MaxValue, parts.Roots.Entry(handle).StoredRootId);
+            Assert.Equal(long.MaxValue, parts.Roots.Entry(handle).LifetimeNumber);
         }
 
         // A two-member batch starts with one ID still available. Its first

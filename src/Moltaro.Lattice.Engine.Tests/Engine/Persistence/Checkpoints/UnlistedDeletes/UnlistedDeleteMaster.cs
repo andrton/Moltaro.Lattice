@@ -128,7 +128,7 @@ internal static class UnlistedDeleteMaster
         for (var index = 0; index < count; index++)
         {
             Assert.True(Journal.TryReadEffect(ref reader, out var effect));
-            rootIds[index] = effect.RootId;
+            rootIds[index] = effect.LifetimeNumber;
         }
 
         return rootIds;

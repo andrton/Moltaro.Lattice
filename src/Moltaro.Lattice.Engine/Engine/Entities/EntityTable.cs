@@ -513,7 +513,7 @@ internal sealed class EntityTable
                         // the word that names its slot, which TryFindNext loaded with acquire semantics: by Add,
                         // or by Journal.Encode over the 0 Add left, both under the lock the publication takes
                         // after them. A published entry is never numbered 0, and 0 is never skipped.
-                        if (entry.StoredRootId > pass.Mark)
+                        if (entry.LifetimeNumber > pass.Mark)
                         {
                             continue;
                         }

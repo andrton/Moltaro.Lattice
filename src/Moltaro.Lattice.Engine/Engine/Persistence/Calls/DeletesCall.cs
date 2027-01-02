@@ -45,7 +45,7 @@ internal sealed class DeletesCall(ILatticePersistenceSession session, CallsOut c
 
             if (effect.Kind == ChangeKindEnum.Delete)
             {
-                Batch!.AddRemoval(effect.RootId);
+                Batch!.AddRemoval(effect.LifetimeNumber);
             }
         }
     }

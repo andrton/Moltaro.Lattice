@@ -244,7 +244,7 @@ public sealed class JournalReplayTests
             var parts = ((EngineDatabase)database).Parts!;
             var table = parts.Tables.Stored(1);
             Assert.True(table.TryFind(table.Keys.KeyOfText(id), out var handle, out _));
-            return parts.Roots.Entry(handle).StoredRootId;
+            return parts.Roots.Entry(handle).LifetimeNumber;
         }
     }
 

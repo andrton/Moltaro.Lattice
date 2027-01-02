@@ -42,7 +42,7 @@ internal struct RootEntry
     // "Independent base, journal and recovery"); a MemoryOnly master and a child count their own (RootTable.Add).
     // It is neither a public key nor a native handle, and a reinserted entity gets a new one. A pass skips a
     // lifetime numbered after it began (Engine.Entities.EntityPass).
-    public long StoredRootId;
+    public long LifetimeNumber;
 
     // The generation of the slot, 1 for its first lifetime. A handle matches the entry only while
     // it carries this generation.

@@ -121,7 +121,7 @@ internal sealed class RootTable
         entry.Root = default;
         entry.LastMutationSequence = 0;
         entry.KeyDescriptor = default;
-        entry.StoredRootId = _countsLifetimes ? NextNumber() : 0;
+        entry.LifetimeNumber = _countsLifetimes ? NextNumber() : 0;
         entry.Generation = generation;
         entry.TypeId = typeId;
         entry.MemberMark = 0;

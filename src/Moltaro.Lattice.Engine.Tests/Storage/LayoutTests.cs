@@ -72,7 +72,7 @@ public sealed class LayoutTests
         Assert.Equal(0, OffsetOf(ref entry, ref entry.Root));
         Assert.Equal(8, OffsetOf(ref entry, ref entry.LastMutationSequence));
         Assert.Equal(16, OffsetOf(ref entry, ref entry.KeyDescriptor));
-        Assert.Equal(24, OffsetOf(ref entry, ref entry.StoredRootId));
+        Assert.Equal(24, OffsetOf(ref entry, ref entry.LifetimeNumber));
         Assert.Equal(32, OffsetOf(ref entry, ref entry.Generation));
         Assert.Equal(36, OffsetOf(ref entry, ref entry.TypeId));
         Assert.Equal(40, OffsetOf(ref entry, ref entry.State));

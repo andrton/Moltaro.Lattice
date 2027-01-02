@@ -53,7 +53,7 @@ internal sealed partial class EngineDatabase
 
             // The journal numbers on from the last ID of the store, the highest a recovered root holds, set before
             // Ready, so that no pass takes a lower mark.
-            parts.Roots.LastNumber = _testInputs?.InitialStoredRootId ?? session.HeadAtOpen.LastRootId;
+            parts.Roots.LastNumber = _testInputs?.InitialLastNumber ?? session.HeadAtOpen.LastRootId;
             var store = new DurableStore(session, parts, _testInputs?.OperationTime ?? TimeProvider.System,
                 _options.PersistenceAttemptTimeout, _options.PersistenceRecoveryTimeout, _options.LeadershipCheckInterval,
                 _testInputs?.LeadershipTime ?? TimeProvider.System, _closing.Token, unsaved,

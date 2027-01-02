@@ -14,7 +14,7 @@ public sealed class DurableWaiterTests
     {
         var provider = new ControlledProvider();
         await using var master = EngineDatabase.Create(provider.Options(PieceSchema.Schema),
-            new EngineTestInputs { InitialStoredRootId = long.MaxValue, DisableBackgroundMaintenance = true });
+            new EngineTestInputs { InitialLastNumber = long.MaxValue, DisableBackgroundMaintenance = true });
         await master.OpenAsync();
         provider.Head = provider.Head with { LastRootId = long.MaxValue };
         var pieces = master.Set<PieceSchema.Piece>();
