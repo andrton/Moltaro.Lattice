@@ -48,7 +48,7 @@ public sealed class ChurnedNeighboursProbes
         await FillAsync(database, fullKey);
         var stop = false;
         var takes = 0;
-        PublicationAtEachTake.Arm(database, waits: () => ++takes <= WaitingTakes);
+        ReadsThatMeetWrites.Arm(database, waits: () => ++takes <= WaitingTakes);
         var churn = OwnThread.Run(() => Churn(database, fullKey, () => Volatile.Read(ref stop)));
 
         var options = new LatticeFindOptions { Offset = offset, Reverse = reverse };
