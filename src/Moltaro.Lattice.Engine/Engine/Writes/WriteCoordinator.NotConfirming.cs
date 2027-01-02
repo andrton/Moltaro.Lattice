@@ -39,17 +39,17 @@ internal sealed partial class WriteCoordinator
     // and is refused at the end of each window.
     private async ValueTask SettleAsync(DurableStore store, UnsettledGroupException unsettled, long lastRoot, LentDecisions decisions)
     {
-        ToldGroup told;
-        lock (_writes)
-        {
-            told = new ToldGroup(_group.Writes, store.Arena.Budget);
-        }
-
-        told.Tell(unsettled.InnerException, _uncertainJoin);
+        ToldGroup? told = null;
         var hold = default(Hold);
         var wake = false;
         try
         {
+            lock (_writes)
+            {
+                told = new ToldGroup(_group.Writes, store.Arena.Budget, unsettled.InnerException, _uncertainJoin, BeforeToldRefusal);
+            }
+
+            told.Tell(BeforeToldAnswer);
             bool? holds;
             do
             {
@@ -88,8 +88,9 @@ internal sealed partial class WriteCoordinator
             store.Unsaved.Wake();
         }
 
-        told.TakeFrom(ref hold.Ended);
+        // Without a told group every caller has its answer with the outcome of its write.
+        told?.TakeFrom(ref hold.Ended);
         CarryOutDecisions(ref hold);
-        told.LetGo();
+        told?.LetGo();
     }
 }

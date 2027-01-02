@@ -27,6 +27,9 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
 
     public TimeProvider Time { get; } = time;
 
+    // For the tests of the engine: EngineTestInputs.BeforeSendersWake.
+    public Action? BeforeSignal { get; init; }
+
     private DeliveryHistory? _history;
     private ITimer? _expiry;
     private ulong? _scheduled;
@@ -518,7 +521,17 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
 
     public void Wake()
     {
-        Interlocked.Exchange(ref _signal, null)?.TrySetResult();
+        try
+        {
+            BeforeSignal?.Invoke();
+            Interlocked.Exchange(ref _signal, null)?.TrySetResult();
+        }
+        catch (Exception)
+        {
+            // Only a hint is lost: each sender looks again when its next sign of life is due, and finds what it was to be
+            // woken for. Nothing that is recorded or published before it has failed, and outcomes wait behind it.
+        }
+
         ResetRevoked();
     }
 

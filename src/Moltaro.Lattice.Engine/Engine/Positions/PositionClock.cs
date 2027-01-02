@@ -280,7 +280,15 @@ internal sealed class PositionClock
     {
         for (var target = reached; target is not null; target = target.Next)
         {
-            target.Signal.TrySetResult();
+            try
+            {
+                target.Signal.TrySetResult();
+            }
+            catch (Exception)
+            {
+                // The signal holds its result before it schedules the wait, and a wait that was not scheduled decides at its
+                // own timeout by the time the target was reached. The other waits and the outcomes of writes come behind this.
+            }
         }
     }
 

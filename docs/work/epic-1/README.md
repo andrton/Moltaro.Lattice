@@ -5,7 +5,7 @@ own PostgreSQL tables in memory, such as a warehouse and its catalog: [S43](spri
 [S44](sprints/s44.md) and [S45](sprints/s45.md). What serves only data that Lattice itself stores moved to
 [Epic 3](../epic-3/README.md). [Why](decisions.md#the-new-order-of-1-january-2027).
 
-**State of `main` · 2 January 2027.** Done through [S34F](sprints/s34f.md#record): a durable
+**State of `main` · 2 January 2027.** Done through [S34G](sprints/s34g.md#record): a durable
 master in PostgreSQL that starts fast from a saved base and recovers under failure
 ([S29](sprints/s29.md#record)), bounded delivery to children ([S33](sprints/s33.md#record)),
 advisory locks ([S34A](sprints/s34a.md#record)), the refactoring after them, and the fixes of the review of
@@ -36,11 +36,14 @@ write that is reported as successful only once the synchronous standby has it, w
 master that stays Ready while that standby is away ([S34D](sprints/s34d.md#record)), searches by a set of values and by
 conditions on several indexes, with reads by the full key of a unique index ([S25Q](sprints/s25q.md#record)), a
 stated time in which a commit, an open and a close end although PostgreSQL never answers
-([S34E](sprints/s34e.md#record)), and a master whose children hear of its fault at once, with the true outcome of every
-write they sent it ([S34F](sprints/s34f.md#record)).
+([S34E](sprints/s34e.md#record)), a master whose children hear of its fault at once, with the true outcome of every
+write they sent it ([S34F](sprints/s34f.md#record)), a close that ends and lets the store go whatever failed before it, but for
+one want of memory that its record names ([S34G](sprints/s34g.md#record)), and a search by a member of a collection
+([S43, part 1](sprints/s43.md#record-of-part-1)).
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
-[architecture](../../design/architecture.md) say what exists. Next are the
-architect's review of the work since the last one and then [S44](sprints/s44.md). [S43](sprints/s43.md) runs beside them.
+[architecture](../../design/architecture.md) say what exists. The [architect's review](../refactoring.md#architects-review-after-s34f-2-january-2027)
+of the work since 18 December is done, and the faults it met are mended. Next are [S34R](sprints/s34r.md), its
+refactoring, and then [S44](sprints/s44.md). Part 2 of [S43](sprints/s43.md) runs beside them.
 
 ## Goal
 
@@ -103,7 +106,7 @@ specification tests, become a check of the finished engine when Epic 2 runs.
 - A sprint on the full track has its own branch, `epic-1/sprint-NN-name`, cut from
   `main` and merged back when the sprint closes, as [branches and releases](../branches.md)
   says; the light sprint S01 uses a light-track branch. One sprint runs at a time, except S43, which runs
-  [beside S34E and S34F](#beside-the-main-line). `main` stays green after every merge: what is not implemented refuses and
+  [beside S34E to S34R](#beside-the-main-line). `main` stays green after every merge: what is not implemented refuses and
   its tests are skipped.
 - Use the accepted decisions and amendments at the sprint's starting
   revision. If a guarantee changes, reconcile the affected plan before
@@ -161,8 +164,8 @@ S01 ground
                                              └─ S27 provider ── S27C completion ── S27R coordinator ── S28 save, restart and replicate
                                                  └─ S29 fast start, one durable transaction, saved base, recovery under failure
                                                      └─ S33 bounded delivery ── S34A advisory locks ── S33R ── S33D ── S33F review fixes, receipt cleanup, simpler contract ── S33G encoding refusals ── S33H database name ── S33FL load failures ── S33FR
-                                                         └─ S33C documents, release workflow ── S33S waits with an end ── S33E reads that end ── S34B deadlines ── S34L listener ── S34 reconnect ── S34D synchronous standby ── S34T test causes ── S25Q several values and indexes ── S34E a store call that hangs ── S34F children of a Faulted master
-                                                             ├─ S43 members of a collection (beside S34E and S34F)
+                                                         └─ S33C documents, release workflow ── S33S waits with an end ── S33E reads that end ── S34B deadlines ── S34L listener ── S34 reconnect ── S34D synchronous standby ── S34T test causes ── S25Q several values and indexes ── S34E a store call that hangs ── S34F children of a Faulted master ── S34G a close that ends ── S34R
+                                                             ├─ S43 members of a collection (beside S34E to S34R) ── S43R
                                                              └─ S44 the application's tables ── S45 waiting for a change ── S35 cluster ── S42 close
 ```
 
@@ -198,11 +201,11 @@ Why this order:
 
 ### Beside the main line
 
-S43 may run while S34E and S34F are finished, by another coordinator in a worktree of its own. It works on the
+S43 may run while S34E to S34R are finished, by another coordinator in a worktree of its own. It works on the
 indexes and on how a write keeps them; S34E and S34F work on the calls to the store, on open and close, and on
 the connections of children. What both touch is merged by the later one. They share the rented machine, one
-series at a time. The study and the contract of S44 and S45 can be written in the same time. S44 itself waits for S34E
-and S34F: it changes how a master opens, as S34E does.
+series at a time. The study and the contract of S44 and S45 can be written in the same time. S44 itself waits for S34E,
+S34F, S34G and S34R: it changes how a master opens and ends, as they do. S43R follows S43 and waits for no other.
 
 ### Status
 
@@ -296,8 +299,11 @@ and S34F: it changes how a master opens, as S34E does.
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Done on 31 December 2026. [Record](sprints/s25q.md#record) |
 | [S34E](sprints/s34e.md) | A call to the store that does not return ([Q108](../open-questions-answered.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)) | Full, critical | Done on 1 January 2027, in four parts. [Record](sprints/s34e.md#record) |
 | [S34F](sprints/s34f.md) | A Faulted master ends the connections of its children ([Q111](../open-questions-answered.md#q111-does-a-faulted-master-keep-its-children-connected)); a child says why it has no master ([Q109](../open-questions-answered.md#q109-should-a-child-say-why-it-has-no-master)) | Full | Done on 2 January 2027. [Record](sprints/s34f.md#record) |
+| [S34G](sprints/s34g.md) | A close that always ends, and a told outcome that is told once: the faults the [architect's review](../refactoring.md#architects-review-after-s34f-2-january-2027) and S34F named | Full | Done on 2 January 2027. [Record](sprints/s34g.md#record) |
+| [S34R](sprints/s34r.md) | A running Durable master in one place (B31), the store's own work in the store (B11) | Refactoring | Not started |
 | [S43](sprints/s43.md) | An entity is found by a member of its collection; text that begins with; a count of matches | Full, critical | In progress. Part 1, an index over members, is done ([record](sprints/s43.md#record-of-part-1)); part 2 is "begins with" and the count |
-| [S44](sprints/s44.md) | A master keeps the application's tables in memory and follows their changes | Full, critical | Not started. Its study is done and its contract approved on 1 January 2027. Begins after the architect's review that follows S34F |
+| [S43R](../refactoring.md#architects-review-after-s34f-2-january-2027) | The short entries of the backlog in the folders S43 changes | Refactoring | Not started. Begins after S43 |
+| [S44](sprints/s44.md) | A master keeps the application's tables in memory and follows their changes | Full, critical | Not started. Its study is done and its contract approved on 1 January 2027. Begins after S34R |
 | [S45](sprints/s45.md) | A caller waits until its own change is in memory | Full, critical | Not started. Its contract was approved on 1 January 2027 with that of S44 |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
 | [S42](sprints/s42.md) | Close | Full | Not started |

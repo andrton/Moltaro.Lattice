@@ -55,7 +55,8 @@ internal sealed partial class WriteCoordinator
         public PendingWrite? WaitSwitch;
 
         // PublishGroup requests a position wake after publication and a child wake after
-        // an append to the delivery tail. CarryOutDecisions wakes each after unlocking.
+        // an append to the delivery tail; Replay requests the latter too, for the reply it
+        // records. CarryOutDecisions wakes each after unlocking.
         public bool Published;
 
         public bool Delivered;
@@ -138,6 +139,9 @@ internal sealed partial class WriteCoordinator
     // wake of the waits for a position.
     private readonly Action _faultDatabase;
 
+    // Keeps a failure for the close to report (EngineDatabase.KeepFailure).
+    private readonly Action<Exception> _keepFailure;
+
     // The group handed to the persistence step, formed anew for every dispatch.
     private readonly CommitGroup _group;
 
@@ -194,7 +198,8 @@ internal sealed partial class WriteCoordinator
         TimeProvider operationTime,
         Action? beforeForwardedReply,
         Action<Task> uncertainJoin,
-        Action faultDatabase)
+        Action faultDatabase,
+        Action<Exception> keepFailure)
     {
         _writes = writes;
         _executor = executor;
@@ -224,9 +229,16 @@ internal sealed partial class WriteCoordinator
         }
 
         _faultDatabase = faultDatabase;
+        _keepFailure = keepFailure;
     }
 
     public LatticeFingerprint SchemaFingerprint { get; }
+
+    // For the tests of the engine: EngineTestInputs.BeforeToldRefusal.
+    public Action? BeforeToldRefusal { get; init; }
+
+    // For the tests of the engine: EngineTestInputs.BeforeToldAnswer.
+    public Action? BeforeToldAnswer { get; init; }
 
     // The clock of admissions and of the deadlines of forwarded writes.
     public TimeProvider OperationTime => _operationTime;

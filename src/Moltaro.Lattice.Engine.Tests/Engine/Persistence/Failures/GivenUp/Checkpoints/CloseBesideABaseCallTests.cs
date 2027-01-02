@@ -198,6 +198,24 @@ public sealed class CloseBesideABaseCallTests
         await ExpectStoredAsync(stalled, 1);
     }
 
+    // A store that refuses a lookup has answered, so it is not silent, and the close leaves no journal to replay.
+    [Fact]
+    public async Task A_close_during_which_the_store_refused_a_lookup_saves_the_base()
+    {
+        await using var stalled = await OpenAsync(checkpointBytes: long.MaxValue);
+        await stalled.ResultAsync(stalled.Insert(1));
+        var lookup = stalled.HoldNextLookup("the lookup of a status");
+        var status = stalled.Master.GetOperationStatusAsync(stalled.Ids[0]).AsTask();
+        await lookup.BegunAsync();
+
+        var closing = stalled.Master.CloseAsync().AsTask();
+        lookup.Fail(new LatticeException(LatticeErrorEnum.Unavailable, "The store refused the lookup."));
+        Assert.Null(await Eventually.EndsAsync(closing));
+        await Eventually.EndsAsync(status);
+        Assert.Equal(1UL, stalled.Provider.Head.BaseSequence);
+        await ExpectStoredAsync(stalled, 1);
+    }
+
     // A call of the turn is out, and its attempt ends during the close. A save that begins all the same ends by its token.
     private static async Task ExpectNoSaveAtCloseAsync(StalledMaster stalled, bool returnsAtToken = false)
     {

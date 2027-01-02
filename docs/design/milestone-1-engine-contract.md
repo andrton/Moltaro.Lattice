@@ -1099,7 +1099,8 @@ next transaction, and between the frames of a transaction, since a reply has pri
 there; a refusal as soon as it is recorded. So the child never receives the transaction of
 a write it forwarded before that write's reply (Delivery.RecordedReplies, "The order that
 matters"). A reply is sent whole: the frames of one reply are not interleaved with those
-of another.
+of another. The wake after a record is only a hint: when it fails, the sender finds the reply at the next
+look it takes for its signs of life.
 
 **The end of the master.** The stop of the listener begins at a close once the barrier has drained,
 and at a fault right after its mark. It tells each connection to finish
@@ -1113,7 +1114,8 @@ will not be. Then it ends its sending side in order, which the child reads as th
 the stream; the receiver goes on until the child ends its side, and from Closed on it
 reads every frame of a request and drops it, with no reply. A connection before its stream
 ends at once. The listener gives all connections one shared SlowPeerTimeout from the beginning of
-the stop, then resets remaining sockets and joins their tasks. A previously started
+the stop, then resets remaining sockets and joins their tasks. When the timer of that time cannot be made, it
+resets them at once, and the close reports that failure. A previously started
 send or history deadline, or the silence of the child, can end the connection
 sooner.
 
@@ -1123,7 +1125,8 @@ Writes.ForwardedOrigin). The connection ends its registrations first. So once no
 write it submitted has its reply recorded, and the sender sends all of them before Closed, because it
 reads the finish before it reads the replies (DeliverAsync). When no reply of a write can be recorded
 at all, for want of memory, the connection is reset at once, before the write lets go, and never says
-Closed (Writes.ForwardedOrigin.Tell). A request that was not registered was never submitted. A reply
+Closed (Writes.ForwardedOrigin.Tell). Should that reset fail as well, the write stays registered, so the
+connection says no Closed either. A request that was not registered was never submitted. A reply
 the receiver records itself after the sender has sent its last one, the refusal of a request that
 came too late, is not sent; its request was not executed.
 
@@ -1317,7 +1320,8 @@ owes at most two: the reply of one request in execution, and the refusal of one 
 it. A request whose answer the master holds in memory takes that slot of the refusal with its
 answer: on a MemoryOnly master a status request, or a repeat of an operation whose receipt holds
 its outcome; a Durable master keeps its receipts in its store and has no such request. A reply
-recorded once the connection sends no more is dropped with its charge. A request
+recorded once the connection sends no more is dropped with its charge. One that cannot be recorded
+gives its bytes back, unless another is recorded in its place. A request
 received whole is a submitted write: it runs although the connection ends, and its reply is
 dropped then; an incomplete request is dropped.
 
@@ -2232,7 +2236,9 @@ reason not established.
 - `Closed` is set by the close, under the lock of the state, before anything else of the
   close.
 - The writes lock orders a fault against the next write or child application.
-  The master can fault while persisting or publishing a write. The child
+  The master can fault while persisting or publishing a write. It also faults
+  when the work it does for itself until its close, on its store or for its base, ends
+  by a failure, since nobody does that work again. The child
   can fault while applying changes. Either role can fault on an impossible
   retirement handoff or a failure inside automatic maintenance. In those
   cases the engine marks retirement uncertain in the same step as the
@@ -2256,7 +2262,10 @@ its store, then the wake of the waits, and on a master the [stop of its
 listener](#the-listener-of-a-master) (`EngineDatabase.Fault`). The fault begins the release and the
 stop and waits for neither, and neither waits for the other; a close joins both. A fault can come before
 the open has set the store or the listener: the open looks at the word right after it sets each, and
-begins that part itself. On a child the switch runs under the lock of the writes. A waiter
+begins that part itself. Each step of a fault and of a close runs whatever became of the one before,
+and the close reports the first failure of them all. The store is let go also when it could not be ended
+before, and what could not begin at the fault begins at the close. On a child the switch runs under the
+lock of the writes. A waiter
 registers under the gate of the clock and reads the word after that, so a mark set before a
 wake reaches every waiter: those registered before it through the wake, those registered
 after it through their read.
@@ -2790,11 +2799,14 @@ process: while its thread pool has none, an open or a close can end as much late
 - The release waits after its token for one `PersistenceAttemptTimeout`, but for no more than what is left of
   two since the instance began to end, by its close or by a fault, whichever came first. So the calls before it
   and the release together take no more than `OpenTimeout` and those two. A release that was given up is reported as
-  one that the store did not confirm, and the native memory goes all the same.
+  one that the store did not confirm, and the native memory goes all the same. When its timer cannot be made, the
+  release is made with a token that has fired, so that the provider discards its connection, and the close reports
+  that failure.
 - A Ready master releases its store only after its children have ended or their one `SlowPeerTimeout` has passed.
   Otherwise the next master could grant an advisory lock that a child which does not know of the close still believes
-  to hold. A Faulted master releases its store beside the end of its children's connections, so there that can
-  happen until the child has heard of the fault. This is accepted: such a master has mostly lost its store already, and
+  to hold. When the timer of that time cannot be made, the children are reset at once, and one cut off from the network
+  can believe so until its `PeerSilenceTimeout`. A Faulted master releases its store beside the end of its children's
+  connections, so there that can happen until the child has heard of the fault. This is accepted: such a master has mostly lost its store already, and
   a wait would only keep it from the next one. The two times pass side by side, so a child adds nothing to the 40 s by
   default.
 - A recovery that was given up can come to the lock of the writes when the arena is gone
@@ -2827,7 +2839,9 @@ middle of a later window. What the end of a window means for the writes and for 
   master then has a window of its own. A request of a child that still waits for memory for its input is no
   write yet and ends by its own deadline.
 - A group that may have committed is told and kept (`Writes.ToldGroup`). Telling: each caller gets
-  `IndeterminateOutcome`, once. Letting go comes only with the settlement. Until then the group is
+  `IndeterminateOutcome`, once. Every answer is built before the first one is given: when one cannot be built, for
+  want of memory, the group ends as any other of unknown outcome, and the master becomes Faulted. Letting go comes only
+  with the settlement. Until then the group is
   unpublished and holds its place in the order of its entities, its memory, its inputs with their charge, its
   IDs and the [advisory locks](../decisions/advisory-locks.md#release-uncertain-writes-and-loss) of its callers.
 - The master settles that group before anything else of its own goes to the store: it holds the turn over

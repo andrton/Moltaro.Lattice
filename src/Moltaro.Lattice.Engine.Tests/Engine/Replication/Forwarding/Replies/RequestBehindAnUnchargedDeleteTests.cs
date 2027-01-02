@@ -152,6 +152,39 @@ public sealed class RequestBehindAnUnchargedDeleteTests
         Assert.Equal(LatticeOperationStateEnum.Committed, (await child.GetOperationStatusAsync(written.OperationId).AsTask().WaitAsync(Bound)).State);
     }
 
+    // Neither the success of the delete nor the unknown outcome in its place can be recorded, so the master goes on owing the
+    // reply that the request behind the delete waits for.
+    [Fact]
+    public async Task A_delete_whose_uncharged_reply_cannot_be_recorded_holds_up_neither_the_end_of_its_connection_nor_the_close()
+    {
+        var failures = 0;
+        FailingStep? record = null;
+        record = new FailingStep("The queue of the replies could not grow.", failed: () =>
+        {
+            failures++;
+            record!.FailAt(1);
+        });
+        var store = new ControlledProvider();
+        await using var nodes = await ReplyNodes.OpenAsync(store: store, beforeReplyRecord: record.Reach);
+        using var held = new HeldEngineCallback();
+        store.Committing = _ => held.HoldAsync();
+        using (LoadRoom.Leave(nodes.Master, 0))
+        {
+            await nodes.Peer.SendRequestAsync(1, LoadedPeer.DeleteOfCode());
+            await held.ReachedAsync();
+            await nodes.SendStatusRequestsAsync(2, 1);
+            await Eventually.HoldsAsync(() => nodes.Paused, "The master did not pause its reading behind the delete.");
+            record.FailAt(1);
+
+            held.Release();
+
+            await ConnectionProbe.NoneAsync(nodes.Master);
+            Assert.Equal(2, failures);
+        }
+
+        Assert.Null(await Eventually.EndsAsync(nodes.Master.CloseAsync().AsTask(), "the close of the master"));
+    }
+
     // The requests the master has taken once it takes none at ten looks in a row.
     private static async Task<int> SettledAsync(ReplyNodes nodes)
     {

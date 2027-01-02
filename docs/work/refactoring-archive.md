@@ -7,6 +7,70 @@ backlog. Where a review still has live entries, its introduction and those entri
 the backlog, and the section here holds the rest. Line numbers are those each section
 names.
 
+## Architect's review after S34F, 2 January 2027
+
+What was taken is in the [backlog](refactoring.md#architects-review-after-s34f-2-january-2027). Sound on inspection: `DurableStore`, `StoreTurn`, `StoreRecovery`, `SessionCall` and
+`LentDecisions`, hard to read, each for a stated reason; `Checkpoint`, `WriteExecutor`, `ChildConnection`, `RequestReceiver`, `FollowingLoop`, `SetOperations`; the provider, where every
+connection, turn and count has one owner and every command ends in one place. The helpers of the tests are a second system, one that can be
+learned: one clock (`ControlledTime`) and one link (`LoopbackLink`) under the others. [S35](epic-1/sprints/s35.md) takes `FailingLink` and writes no fourth.
+
+- **Refused: one place for all outcomes of writes.** For forwarded writes `ForwardedOrigin` is that place. The others differ for a reason: a call that
+  ends in its own hold has no task, a success is recorded inside the publication, a told group lets go later, and `SessionCall` ends a call of
+  the provider, not a write.
+- **Refused: a further split of `WriteCoordinator`.** Without B11 the rest shares one lock and one state.
+
+## Left by S34E, 1 January 2027
+
+- **B29, done in [S34G](epic-1/sprints/s34g.md#record); a test, not a refactoring.** No test fails without the counting of a new maintenance connection
+  (`PostgreSqlSession.CountConnectionAsync`): the count that each transaction of the base asks for already decides between two of them
+  ([checkpoint and loading](../design/checkpoint-and-load.md#checkpoint), 4). By reading, the counting gives three other things. It waits
+  for a transaction still open, it learns the count when a reply was lost, and it gives the session a confirmed transaction that lies
+  behind every earlier one, which a synchronous standby needs. Wanted: one short test that shows the second or the third.
+  The run of S34G corrected the first sentence. Without the counting 22 older tests fail. What none of them noticed is a count that is read and
+  not advanced. Both tests of `CountedConnectionTests` fail on that.
+- **B30, done in [S34G](epic-1/sprints/s34g.md#record); tests, not a refactoring.** The breaker named five of his classes as worth keeping; no fault stands behind them:
+  `LateCountProbes` and `LateBehindACountProbes` (a save given up that arrives late, against the count of the next
+  one), the commands of `TokenAtAnyMomentProbes` (a token at any moment of every call), `CloseBesideALookupProbes` and
+  `OpenBehindAnOpenTransactionProbes`. They are on the branch `probes/s34e-part2-breaker`. Whether a test of the product has
+  them already was not looked into. Wanted: the shortest case of each as a test, or the name of the test that has it. The branch goes then.
+
+  | Probe | Test of the product |
+  | --- | --- |
+  | `LateCountProbes` | `CountedConnectionTests`, the second, new |
+  | `LateBehindACountProbes` | `CountedConnectionTests`, the first, new; `LateBaseSaveProbes` |
+  | `TokenAtAnyMomentProbes`, the commands | `SilentServerTests`, `GivenUpBaseTests` |
+  | `OpenBehindAnOpenTransactionProbes` | `BaseTests`, `UnconfirmedOpenTests`, `FailedOpenProbes` |
+  | `CloseBesideALookupProbes` | `CloseBesideACallTests`, `CloseBesideABaseCallTests` with a new case |
+
+## Left by S25Q, 31 December 2026
+
+- **B28, refused.** One separator rule for every split between two keys,
+  [Q82](open-questions-answered.md#q82-one-separator-rule-for-every-split-between-two-keys). [S25Q](epic-1/sprints/s25q.md#record) was to measure it and
+  did not. It would take a branch out of `OrderedTree` and the second descent of the 1.6 % of searches that land at the end of a leaf.
+  To decide: whether that is worth the change. If it is, it becomes a refactoring sprint, with the measurement Q82 asks for. The layout is
+  only in memory, so no stored database depends on when it is done.
+
+  Whoever touches this walk also measures three searches again, which came out slower in S25Q without a cause found: on three
+  fixed fields the first value and a range on the second (0.988 and 0.991 of the rate before), on five fixed fields four values and a
+  range of one value on the fifth (0.961 and 0.973), each with 1 thread in `index-search-parts`, and a page of 100 at Offset 10,000
+  over distinct Int64 keys in `index-search` (0.994, and 0.993 with 8 threads).
+  Refused by the planner on 2 January 2027, after the architect's review: it removes one condition of `OrderedTree`, makes two writers build a
+  separator they now copy, and gains one descent in 1.6 % of searches. The three searches named above stay to be measured by whoever changes that walk.
+
+## Found in S34T, 30 December 2026
+
+For the architect's review, from the reviews of [S34T](epic-1/sprints/s34t.md). Paths are in `src/Moltaro.Lattice.Engine.Tests`.
+
+- **B27, refused as written.** A test whose clocks stand still or are moved by the test closes its nodes by `await using`, without a bound of the test.
+  If such a close hangs, nothing in the test ends it: the run stops until the 45 minutes of the CI job are up, and nothing names the test
+  or the node. There are 681 such statements in 174 files. This is a count by text: every `await using` whose value comes from a call named
+  `Create`, `Open…Async` or `Reopen…Async`, in a member of a test class that names a `ControlledTime` or a `StillTime` itself. Nodes whose
+  clocks a fixture names are not in it, and about 15 of the counted ones open nodes whose own close has the bound already
+  (`ForwardingNodes`, `IdleLink`, `BreakerNodes`, `ReplyNodes`, `ReloadingNodes`). To decide: whether the shared opening of a node
+  (`ReplicationNodes`, `EngineMaster` and those like them) should give a node whose close has the bound of the test
+  and is named when it reaches it.
+  Refused on 2 January 2027: 681 statements would change to name a test that hangs, which the runner can do for all of them (B34).
+
 ## Found in S34, 29 December 2026
 
 Found when a probe of [S34](epic-1/sprints/s34.md#record) was seen to lose the errors of its loops.
@@ -40,6 +104,30 @@ Named by the implementer of [S34, part 2](epic-1/sprints/s34.md#record) as the p
 - **B22, done in [S34D](epic-1/sprints/s34d.md).** What a session saw confirmed lies in four fields in two files: `_stored` and
   `_sent` in `PostgreSqlSession.cs`, `_confirmedBase` and `_confirmedCommits` in `PostgreSqlSession.Base.cs`. Some are compared for
   equality and others for "at least", and the reason is told in two places. One place should hold them with their rule.
+
+## Found in S33E, 22 December 2026
+
+Found by the reviews of [S33E](epic-1/sprints/s33e.md), outside its brief. Paths are in `src/Moltaro.Lattice.Engine`.
+
+- **B15, refused.** `IndexTable.Fibonacci` and `Storage/Text/TextBucketSet.Fibonacci` are two copies of the
+  multiplier of Fibonacci hashing.
+  Refused on 2 January 2027: a known constant, written twice, that cannot drift.
+- **B18, refused until a figure shows a cost.** `RootTable._nextUnusedSlot` lies at offset 20 from the first field of the table, 12 bytes after
+  `_pages`, which every read loads through `EntryOfSlot`; the publishing thread writes it at every insert that
+  takes a slot never given out (`TakeUnusedSlot`). `RootTableCounts` keeps the other stores of an insert off
+  that line; this one predates S33E, and no figure has shown its cost.
+  Refused on 2 January 2027: true as read, and no figure has shown a cost since.
+
+## Review of 21 December 2026
+
+From the [review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-2026). Paths are in `src/Moltaro.Lattice.Engine`.
+
+- **B12, refused.** `Storage/Arena.cs` has 1,437
+  lines: the allocator, the directory of segments, the slot protocol of cold lookups and the
+  search for the destinations of relocation and evacuation (about lines 548–760). The search for
+  destinations is a responsibility of its own in `Storage/Allocation`.
+  Refused on 2 January 2027: the rules of relocation lie together in `Arena` and read its private metadata, which a move would open. To be looked at again
+  when one of those rules changes.
 
 ## Architect's review of Epic 2, after S03, 22 December 2026
 
@@ -963,7 +1051,7 @@ The rest of this review, with its live entries, is in the [backlog](refactoring.
 
 - **One separator rule for every split between two keys?** Not now: it changes what the
   engine writes and how many descents a read makes, so it is not a refactoring. It is
-  [Q82](open-questions.md#q82-one-separator-rule-for-every-split-between-two-keys),
+  [Q82](open-questions-answered.md#q82-one-separator-rule-for-every-split-between-two-keys),
   decided by a measurement of `index-search` with S25Q.
 - **The catch for a failure that nothing raises any more?** Removed with its test in
   S25FR: F6.

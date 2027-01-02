@@ -9,42 +9,60 @@ internal sealed class ToldGroup
 {
     private readonly MemoryBudget _budget;
 
-    // Each write with what forwarded it, null for one made on this instance.
-    private readonly Dictionary<PendingWrite, ForwardedOrigin?> _writes;
+    private readonly Dictionary<PendingWrite, Answer> _writes;
     private readonly TaskCompletionSource _settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     // What the inputs of the batches made here are charged, which their calls would give back when they end.
     private long _batchInputs;
 
-    // Under the lock. The writes stay dispatched.
-    public ToldGroup(IReadOnlyList<PreparedWrite> group, MemoryBudget budget)
+    // Under the lock: builds the answer of every caller, and only then takes the writes over from their ordinary end, which
+    // nothing can fail. So a group whose answers cannot be built is still whole, and ends as any other of unknown outcome. The
+    // writes stay dispatched. cause is the last answer of the store; beforeRefusal is for the tests of the engine
+    // (EngineTestInputs.BeforeToldRefusal).
+    public ToldGroup(IReadOnlyList<PreparedWrite> group, MemoryBudget budget, Exception? cause, Action<Task> observe, Action? beforeRefusal)
     {
         _budget = budget;
-        _writes = new Dictionary<PendingWrite, ForwardedOrigin?>(group.Count);
+        _writes = new Dictionary<PendingWrite, Answer>(group.Count);
+        var madeHere = false;
         foreach (var prepared in group)
         {
-            _writes.Add(prepared.Write, prepared.Write.TakeOrigin());
+            var write = prepared.Write;
+            beforeRefusal?.Invoke();
+            var refusal = NotConfirmingFailure.OfSentWrite(cause);
+            refusal.OperationId = write.OperationId;
+            _writes.Add(write, new Answer(refusal, write.Forwarded));
+            madeHere |= write.Forwarded is null;
+        }
+
+        // A caller made here can release its locks as soon as it has its answer, so what those locks wait for is registered
+        // before anyone is told. Not before every answer is built, since nobody would settle it after a failure. A forwarded
+        // write stays registered with its connection, which does the same.
+        if (madeHere)
+        {
+            observe(_settled.Task);
+        }
+
+        foreach (var prepared in group)
+        {
+            prepared.Write.LetGoOfOrigin();
         }
     }
 
-    // After the lock, the first moment: gives each caller its one answer. A caller made here can release its locks as soon
-    // as it has it, so observe is given what those locks wait for before that; a forwarded write stays registered with
-    // its connection, which does the same.
-    public void Tell(Exception? answer, Action<Task> observe)
+    // After the lock, the first moment: gives each caller its one answer. An answer that cannot be given is no failure here
+    // (ForwardedOrigin.Tell, PendingWrite.CompleteCall), so the callers behind it have theirs. beforeAnswer is for the tests
+    // of the engine (EngineTestInputs.BeforeToldAnswer).
+    public void Tell(Action? beforeAnswer)
     {
-        foreach (var (write, origin) in _writes)
+        foreach (var (write, answer) in _writes)
         {
-            var failure = NotConfirmingFailure.OfSentWrite(answer);
-            failure.OperationId = write.OperationId;
-            if (origin is not null)
+            if (answer.Origin is { } origin)
             {
-                origin.Tell(failure);
+                origin.Tell(answer.Refusal);
             }
             else
             {
-                observe(_settled.Task);
                 _batchInputs += write.Keys?.Charge?.TakeAll() ?? 0;
-                write.CompleteCall(failure);
+                write.CompleteCall(answer.Refusal, beforeAnswer);
             }
         }
     }
@@ -74,14 +92,17 @@ internal sealed class ToldGroup
     public void LetGo()
     {
         _budget.Release(_batchInputs);
-        foreach (var (write, origin) in _writes)
+        foreach (var (write, answer) in _writes)
         {
             write.Registration.Unregister();
             write.LetGoOfInputs();
-            origin?.ReleaseInput();
+            answer.Origin?.ReleaseInput();
             write.LeaveBarrier();
         }
 
         _settled.SetResult();
     }
+
+    // What the caller of a write is told, and what forwarded the write, null for one made on this instance.
+    private readonly record struct Answer(LatticeException Refusal, ForwardedOrigin? Origin);
 }

@@ -75,6 +75,10 @@ internal sealed class EngineTestInputs
     // that has not begun when its attempt ends.
     public Action? BeforeStoreCall { get; init; }
 
+    // Outside locks, each time a Durable master is about to end its store, after a fault and at its close: a test fails that
+    // end there.
+    public Action? BeforeStoreEnds { get; init; }
+
     // The source of the timestamps a read takes for its time limit, in ticks of Stopwatch, so that a test
     // decides how much time a step spends inside the engine, and when, without the clock of the machine and
     // without waiting (Entities.ReadSettings). It is called on the thread of the read, inside the step, and
@@ -303,6 +307,19 @@ internal sealed class EngineTestInputs
     // On a master, under the lock of the replies owed to one child, which is the last one taken, where its queue takes the
     // next one: a test fails the record there, as a queue that cannot grow does.
     public Action? BeforeReplyRecord { get; init; }
+
+    // On a listening master, before each wake of the senders of its children: for a publication, and so for the success of a
+    // forwarded write too, for a refusal, the result of a repeat or a status recorded as a reply, for a reply of the locks and
+    // for a new generation. A test fails the wake there.
+    public Action? BeforeSendersWake { get; init; }
+
+    // On a Durable master whose store does not confirm, under the lock of the writes, before the answer of each write of a
+    // group it has sent is built: a test fails that.
+    public Action? BeforeToldRefusal { get; init; }
+
+    // As above, outside the lock, once for each caller of the group made on the master, where its call takes the answer: a
+    // test fails that before the answer is stored.
+    public Action? BeforeToldAnswer { get; init; }
 
     // On the receiving task, outside all locks, before the delivery tail is given a sequence the child
     // acknowledged: once for each hold of the lock of the writes an acknowledgement takes.

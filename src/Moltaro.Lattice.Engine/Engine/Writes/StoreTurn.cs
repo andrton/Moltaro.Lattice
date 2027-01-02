@@ -5,7 +5,8 @@ namespace Moltaro.Lattice.Engine.Writes;
 // The turn of the store: one holder at a time, the waiters served in the order they joined. A bounded waiter is refused
 // once the bound has passed since each of its join, the last handover and the holder's last progress (Progress), each
 // on the clock it was taken on. Each waiter is settled once, under _gate, which also protects the queue: a waiter refused
-// is never handed the turn, and a waiter handed the turn is never refused. Its task completes after the lock.
+// is never handed the turn, and a waiter handed the turn is never refused. Its task completes after the lock, or before
+// anyone has it.
 internal sealed class StoreTurn
 {
     private readonly Lock _gate = new();
@@ -60,34 +61,19 @@ internal sealed class StoreTurn
 
             waiter = new Waiter(this, clock, endsWithWindow);
             waiter.Node = _waiters.AddLast(waiter);
-            if (clock is not null)
+            try
             {
-                waiter.Joined = clock.GetTimestamp();
-                using (ExecutionContext.SuppressFlow())
-                {
-                    waiter.Timer = clock.CreateTimer(static state => ((Waiter)state!).Expire(), waiter, PeerDeadline.TimerDelay(_bound),
-                        Timeout.InfiniteTimeSpan);
-                }
+                waiter.Arm(cancellationToken);
+            }
+            catch
+            {
+                // Its caller does not wait, so the turn would be handed to nobody.
+                Remove(waiter);
+                throw;
             }
         }
 
         _waiting?.Invoke();
-        if (cancellationToken.CanBeCanceled)
-        {
-            var registration = cancellationToken.UnsafeRegister(
-                static (state, token) => ((Waiter)state!).Cancel(token), waiter);
-            lock (_gate)
-            {
-                if (waiter.Node is not null)
-                {
-                    waiter.Cancelling = registration;
-                    registration = default;
-                }
-            }
-
-            registration.Dispose();
-        }
-
         return waiter.Entered.Task;
     }
 
@@ -160,6 +146,22 @@ internal sealed class StoreTurn
         public LinkedListNode<Waiter>? Node;
         public ITimer? Timer;
         public CancellationTokenRegistration Cancelling;
+
+        // Under the lock of the turn: arms what can end the wait before the turn is had. A token that has fired ends it here.
+        public void Arm(CancellationToken cancellationToken)
+        {
+            if (clock is not null)
+            {
+                Joined = clock.GetTimestamp();
+                using (ExecutionContext.SuppressFlow())
+                {
+                    Timer = clock.CreateTimer(static state => ((Waiter)state!).Expire(), this, PeerDeadline.TimerDelay(turn._bound),
+                        Timeout.InfiniteTimeSpan);
+                }
+            }
+
+            Cancelling = cancellationToken.UnsafeRegister(static (state, token) => ((Waiter)state!).Cancel(token), this);
+        }
 
         public void Expire()
         {

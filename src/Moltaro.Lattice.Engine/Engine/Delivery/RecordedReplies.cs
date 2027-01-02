@@ -14,13 +14,16 @@ namespace Moltaro.Lattice.Engine.Delivery;
 // it has read that the transaction is there. DeliveryTail publishes the completed sequence with release
 // semantics. A sender that sees it with an acquire read sees the reply as well. A refusal belongs to no
 // transaction and is recorded outside the lock of the writes, or by the receiver for a request it refuses
-// itself; its record wakes the senders, since no publication will. A write lets go of its registration with the
+// itself; the senders are woken after its record, since no publication does it. A write lets go of its registration with the
 // connection once its reply is recorded (Writes.ForwardedOrigin), so when a master ends and none is registered any
 // more, every reply is here, and the sender sends them before the frame Closed (Children.ChildConnection.FinishAsync).
 //
 // Any thread can record a reply, including the publishing thread under the lock of the writes. The sender of
 // this connection takes them to send; the thread that ends the connection takes those left and drops them
 // (End). The lock of the queue is the last one taken (EngineDatabase, "The order of the locks").
+//
+// A method that records and throws has recorded nothing, so that another reply can be recorded in its place, but for the
+// reset of another connection that fails behind the wake (DeliveryTail.Wake).
 internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
 {
     // Two places of the queue, which doubles as it grows.
@@ -57,7 +60,7 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
     public LockReplies? Locks { get; init; }
 
     // Ends the connection at once, outside the lock of the writes: what is left when a reply cannot be recorded.
-    public Action? Reset { get; init; }
+    public required Action Reset { get; init; }
 
     // For the tests of the engine: EngineTestInputs.BeforeReplyRecord.
     public Action? BeforeRecord { get; init; }
@@ -113,15 +116,14 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
     public void Succeed(ulong correlationId, long charge, in LatticeWriteResult result, in UpdateBitmap updates = default) =>
         Record(new RecordedReply(correlationId, charge, result, null, null, updates));
 
-    // Neither a replay nor a status reply publishes a transaction to wake the sender.
-    public void Replay(ulong correlationId, long charge, in LatticeWriteResult result, in UpdateBitmap updates)
-    {
+    // The result of an earlier call. It publishes no transaction, so the caller wakes the senders, after the lock of the
+    // writes if it holds it.
+    public void Replay(ulong correlationId, long charge, in LatticeWriteResult result, in UpdateBitmap updates) =>
         Record(new RecordedReply(correlationId, charge, result, null, null, updates, Replay: true));
-        tail.Wake();
-    }
 
     // Resolve the ID as the sender prepares the reply. A slow connection
-    // must not accumulate one copy of all command results per query.
+    // must not accumulate one copy of all command results per query. No other reply takes the place of one that cannot be
+    // recorded, nor its charge: the failure ends the connection of the receiver.
     public void Observe(ulong correlationId, LatticeOperationId id)
     {
         var charge = budget.TryReserveWithinLimit(PlaceBytes) ? PlaceBytes : 0;
@@ -130,7 +132,16 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
             Owe();
         }
 
-        Record(new RecordedReply(correlationId, charge, default, null, null, StatusId: id));
+        try
+        {
+            Record(new RecordedReply(correlationId, charge, default, null, null, StatusId: id));
+        }
+        catch
+        {
+            budget.Release(charge);
+            throw;
+        }
+
         tail.Wake();
     }
 
@@ -227,11 +238,22 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
         public void Remove()
         {
             _count--;
-            if (_count == 0)
+            if (_count != 0)
+            {
+                return;
+            }
+
+            try
             {
                 _none?.TrySetResult();
-                _none = null;
             }
+            catch (Exception)
+            {
+                // The reply is recorded or sent by now, so this is no failure of it. The signal holds its result before it
+                // schedules the receiver, which otherwise waits for its bound or for the end of the connection.
+            }
+
+            _none = null;
         }
 
         // What waits goes on outside the lock.
