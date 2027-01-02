@@ -243,6 +243,8 @@ performance losses documented without opening a separate investigation.
 - [S25Q · Several values and several indexes in one search](sprints/s25q.md)
 - [S34E · A call to the store that does not return](sprints/s34e.md)
 - [S34F · A Faulted master ends the connections of its children](sprints/s34f.md)
+- [S34G · A close always ends, and a told outcome is told once](sprints/s34g.md)
+- [S34R · A running Durable master in one place](sprints/s34r.md)
 
 ## Stage 8. The application's own tables
 
