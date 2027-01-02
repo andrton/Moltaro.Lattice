@@ -89,6 +89,40 @@ public sealed class PositionWaitsOverAReloadTests
         }
     }
 
+    // The child is Ready before it wakes its waits. The first wait reads its clock in a hold of the gate that the wake needs,
+    // from before the child is Ready, and the second one begins on that thread: after the child is Ready, before the wake.
+    [Fact]
+    public async Task A_wait_begun_between_the_end_of_a_reload_and_the_wake_of_the_waits_ends_when_the_child_has_its_position()
+    {
+        await using var nodes = await ReloadingNodes.OpenAsync();
+        var (child, clock) = (nodes.Child, nodes.PositionTime);
+        using var published = await nodes.ReloadUntilAsync(ReloadMomentEnum.Published);
+        var next = Ahead(nodes.Master.Position, 1);
+        var armed = clock.ArmCount;
+        var wasReady = false;
+        var coming = Task.CompletedTask;
+
+        // The first time a wait reads is that of its beginning, and the next one that it reads at the gate.
+        clock.OnNextTimestamp(() => clock.OnNextTimestamp(() =>
+        {
+            published.Release();
+            wasReady = SpinWait.SpinUntil(() => child.State == LatticeDatabaseStateEnum.Ready, Bound);
+            coming = WaitFor(child, next);
+        }));
+        await OwnThread.Run(() => WaitFor(child, nodes.Master.Position)).WaitAsync(Bound);
+        Assert.True(wasReady, "The child did not become Ready while a wait held the gate of its clock.");
+
+        // The second wait alone arms timers: one before the wake, and one when it waits again.
+        var looks = clock.LookCount;
+        await Eventually.HoldsAsync(() => clock.ArmCount == armed + 2 || clock.LookCount > looks + 1_000, "The wait was not woken.");
+        Assert.True(clock.ArmCount == armed + 2, $"The wait that was woken looks at its clock again and again: {clock.Describe()}.");
+        ExpectGoingOn(coming);
+
+        Assert.Equal(next, (await ReloadSchema.WriteNoteAsync(nodes.Master, 1)).Position);
+        await coming.WaitAsync(Bound);
+        await nodes.ReloadedAsync();
+    }
+
     // Its first frame tells the child whose history it loads. Until then the wait can still succeed.
     [Fact]
     public async Task Waits_for_a_position_of_the_old_history_end_with_HistoryMismatch_as_soon_as_the_child_takes_another()
