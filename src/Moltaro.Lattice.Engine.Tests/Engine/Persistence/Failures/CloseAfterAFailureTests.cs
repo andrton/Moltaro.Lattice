@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Lifecycle.Precedence;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Engine.Writes;
@@ -107,6 +108,84 @@ public sealed class CloseAfterAFailureTests
         await ExpectClosedAsync(master);
     }
 
+    // The check waits behind a lookup that has the turn of the store, and is made again when the next one is due. The write
+    // comes behind it.
+    [Fact]
+    public async Task A_check_of_the_leadership_that_could_not_time_its_wait_for_the_store_holds_up_neither_the_next_write_nor_the_close()
+    {
+        var leadership = new ControlledTime();
+        var waits = 0;
+        var master = await OpenAsync(new EngineTestInputs
+        {
+            Allocator = _allocator,
+            LeadershipTime = leadership,
+            WaitingForTurn = () => Interlocked.Increment(ref waits),
+            DisableBackgroundMaintenance = true,
+        });
+        await DurableMaster.WatchingAsync(leadership, waits: 1);
+        using var held = new HeldEngineCallback();
+        var lookup = await HoldTheTurnAsync(master, held);
+        var failed = leadership.FailNextTimerAsync(IsOfTheTurn, _failure);
+        leadership.Advance(new LatticeDatabaseOptions().LeadershipCheckInterval);
+        await OwnThread.Run(leadership.DeliverDueTimers).WaitAsync(Bound);
+        await failed.WaitAsync(Bound);
+
+        var next = InsertAsync(master, 2);
+        await Eventually.HoldsAsync(() => Volatile.Read(ref waits) == 1, "The write does not wait for the store.");
+        held.Release();
+
+        Assert.Null(await Eventually.EndsAsync(lookup));
+        Assert.Null(await Eventually.EndsAsync(next, "the write behind the check"));
+        await ExpectClosedAsync(master, reportsTheFailure: false);
+    }
+
+    // The next write has the same key, so nothing of the first one is in the store.
+    [Fact]
+    public async Task A_write_that_could_not_time_its_wait_for_the_store_is_refused_as_not_executed_and_holds_up_neither_the_next_write_nor_the_close()
+    {
+        var operations = new ControlledTime();
+        var master = await OpenAsync(new EngineTestInputs
+        {
+            Allocator = _allocator,
+            OperationTime = operations,
+            DisableBackgroundMaintenance = true,
+        });
+        await DurableMaster.WatchingAsync(operations);
+        using var held = new HeldEngineCallback();
+        var lookup = await HoldTheTurnAsync(master, held);
+        var failed = operations.FailNextTimerAsync(IsOfTheTurn, _failure);
+
+        var refused = InsertAsync(master, 2);
+
+        await failed.WaitAsync(Bound);
+        var refusal = Assert.IsType<LatticeException>(await Eventually.EndsAsync(refused, "the write that could not wait"));
+        Assert.Equal(LatticeErrorEnum.Unavailable, refusal.Error);
+        Assert.Same(_failure, refusal.InnerException);
+        var next = InsertAsync(master, 2);
+        held.Release();
+        Assert.Null(await Eventually.EndsAsync(lookup));
+        Assert.Null(await Eventually.EndsAsync(next, "the next write"));
+        await ExpectClosedAsync(master, reportsTheFailure: false);
+    }
+
+    // The release has a deadline of its own, a token on the clock of the close.
+    [Fact]
+    public async Task A_close_that_could_not_time_the_release_of_its_store_reports_that_failure_and_leaves_nothing_behind()
+    {
+        var delivery = new ControlledTime();
+        var master = await OpenAsync(new EngineTestInputs
+        {
+            Allocator = _allocator,
+            DeliveryTime = delivery,
+            DisableBackgroundMaintenance = true,
+        });
+        var failed = delivery.FailNextTimerAsync(state => state is CancellationTokenSource, _failure);
+
+        await ExpectClosedAsync(master);
+
+        Assert.True(failed.IsCompleted);
+    }
+
     private async Task<EngineDatabase> OpenAsync(EngineTestInputs inputs)
     {
         var master = EngineDatabase.Create(_provider.Options(PieceSchema.Schema), inputs);
@@ -134,15 +213,29 @@ public sealed class CloseAfterAFailureTests
         Assert.Equal(LatticeDatabaseStateEnum.Faulted, master.State);
     }
 
-    private static Task InsertAsync(EngineDatabase master, long id) =>
+    private static Task<LatticeWriteResult> InsertAsync(EngineDatabase master, long id) =>
         master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(id, name: 8)).AsTask();
+
+    // Inserts the first piece and looks its ID up; the lookup, which is returned, has the turn of the store until the release.
+    private async Task<Task> HoldTheTurnAsync(EngineDatabase master, HeldEngineCallback held)
+    {
+        var first = await InsertAsync(master, 1).WaitAsync(Bound);
+        _provider.LookingUp = _ => held.HoldAsync();
+        var lookup = master.GetOperationStatusAsync(first.OperationId).AsTask();
+        await held.ReachedAsync(lookup);
+        _provider.LookingUp = null;
+        return lookup;
+    }
+
+    // The timer of a wait for the turn has the waiter as its state.
+    private static bool IsOfTheTurn(object? state) => state?.GetType().DeclaringType == typeof(StoreTurn);
 
     private Task ExpectReleasedByItselfAsync() =>
         Eventually.HoldsAsync(() => _provider.Released, "The Faulted master did not let its store go.");
 
-    private async Task ExpectClosedAsync(EngineDatabase master)
+    private async Task ExpectClosedAsync(EngineDatabase master, bool reportsTheFailure = true)
     {
-        Assert.Same(_failure, await Eventually.EndsAsync(master.CloseAsync().AsTask(), "the close of the master"));
+        Assert.Same(reportsTheFailure ? _failure : null, await Eventually.EndsAsync(master.CloseAsync().AsTask(), "the close of the master"));
         _allocator.ExpectEverythingReturned();
         Assert.Equal(1, _provider.CloseCalls);
         await using var next = await DurableMaster.OpenAsync(_provider);
