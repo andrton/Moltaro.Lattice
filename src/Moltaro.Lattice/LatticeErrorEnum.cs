@@ -110,8 +110,8 @@ public enum LatticeErrorEnum
     /// <para>
     /// For a write through a child this means the master could not have executed it.
     /// For example, the child had no connection, the write expired in the queue, only
-    /// part of the request could have arrived, or the master confirmed on shutdown that
-    /// it did not execute the write. Lattice does not resubmit it.
+    /// part of the request could have arrived, or the master confirmed, when it closed or
+    /// became Faulted, that it did not execute the write. Lattice does not resubmit it.
     /// </para>
     /// <para>
     /// A child whose memory budget or root slots cannot hold its initial load reports this
@@ -119,8 +119,10 @@ public enum LatticeErrorEnum
     /// </para>
     /// <para>
     /// A child that has lost its master reports every write and lock request so until it is
-    /// connected again. It connects by itself, and goes on serving its reads meanwhile. Two reasons of
-    /// <see cref="ILatticeDatabase.GetLocalStatus"/> need you: with
+    /// connected again. It connects by itself, and goes on serving its reads meanwhile. When its last
+    /// attempt got no valid answer from a master, the <see cref="Exception.InnerException"/> of this
+    /// error says why. When a master answered and refused the child, there is none, and
+    /// <see cref="ILatticeDatabase.GetLocalStatus"/> gives the reason. Two of its reasons need you: with
     /// <see cref="LatticeStatusReasonEnum.MasterRefused"/>, let the child reach the right master, and
     /// with <see cref="LatticeStatusReasonEnum.SchemaChanged"/>, close the child and open a new one.
     /// </para>
@@ -128,8 +130,8 @@ public enum LatticeErrorEnum
     /// A child that was away for too long loads the whole database again by itself. Reads report this
     /// error once that load has taken longer than
     /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>, and a write or a lock request reports it
-    /// at once and was not executed. An enumeration or a search that began before the load reports it at
-    /// its next step: begin it again.
+    /// at once, without an <see cref="Exception.InnerException"/>, and was not executed. An enumeration
+    /// or a search that began before the load reports it at its next step: begin it again.
     /// </para>
     /// <para>
     /// The child becomes ready again by itself, except in these cases, which

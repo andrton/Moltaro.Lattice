@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Children;
 
 // Where a master accepts its children: a task for each socket it listens at (ListenSockets), and one ChildConnection
 // with a task of its own for every node that connects (docs/design/milestone-1-engine-contract.md, "The listener of a
-// master"). It authenticates nobody. The lock protects the connections and whether the listener stops; no I/O and no
+// master"). It authenticates nobody. One lock protects the connections and the stop; it is taken alone, and no I/O and no
 // await happens under it.
 internal sealed class ChildListener
 {
@@ -44,10 +44,14 @@ internal sealed class ChildListener
     private readonly Dictionary<ChildConnection, Task> _connections = [];
     private long _lastNumber;
 
-    // Publish one origin to every sender before the first Finish. Senders can
-    // check it under their own deadline gate without taking the listener lock.
+    // The one stop, since when it runs and its task (StopAsync). Senders read the start under their own deadline gate,
+    // without the lock of the listener.
     private long _graceStart;
     private volatile bool _stopping;
+    private Task? _stopped;
+
+    // Cancelled when no connection is to finish in order any more: each is reset.
+    private readonly CancellationTokenSource _aborting = new();
 
     private Task _accepting = Task.CompletedTask;
 
@@ -107,63 +111,76 @@ internal sealed class ChildListener
         }
     }
 
-    // Close stops the listener once admitted writes have ended. An integrity fault
-    // can stop it earlier, by reset, because outstanding replies cannot be promised.
-    public async Task StopAsync(bool abort = false)
+    // The one stop, which a fault or a close begins and every later call joins: one time for all connections, counted from
+    // the first call. It runs on the pool, so that the thread that faults carries out nothing of a connection. abort, for a
+    // fault after which the master cannot answer for its memory and for an open that failed, resets every connection at
+    // once, also when they finish already.
+    public Task StopAsync(bool abort = false)
+    {
+        if (abort)
+        {
+            _ = _aborting.CancelAsync();
+        }
+
+        lock (_lock)
+        {
+            if (_stopped is null)
+            {
+                _graceStart = _capture.Tail.Time.GetTimestamp();
+                _stopping = true;
+                _stopped = InstanceWorker.Start(EndAsync);
+
+                // Nobody waits for the stop of a fault until the master closes.
+                _stopped.ObserveFailure();
+            }
+
+            return _stopped;
+        }
+    }
+
+    private async Task EndAsync()
     {
         Task[] running;
         ChildConnection[] connections;
 
+        // After the mark of the stop, so that no connection is added later (Serve).
         lock (_lock)
         {
-            if (!_stopping)
-            {
-                _graceStart = _capture.Tail.Time.GetTimestamp();
-                _stopping = true;
-            }
-
             running = [.. _connections.Values];
             connections = [.. _connections.Keys];
         }
 
-        using var grace = abort ? null : new PeerDeadline(_capture.Tail.Time, _capture.Tail.PeerTimeout, () =>
-        {
-            foreach (var connection in connections)
-            {
-                connection.Reset();
-            }
-        });
-
-        if (grace is not null && connections.Length > 0)
+        using var grace = new PeerDeadline(_capture.Tail.Time, _capture.Tail.PeerTimeout, ResetAll);
+        if (connections.Length > 0)
         {
             grace.Start(_graceStart);
         }
 
-        _closing.Cancel();
+        // At once when the stop began as an abort. A connection that was reset has nothing left to finish.
+        using var aborted = _aborting.Token.UnsafeRegister(_ => ResetAll(), null);
 
-        foreach (var connection in connections)
-        {
-            if (abort)
-            {
-                connection.Reset();
-            }
-            else
-            {
-                connection.Finish();
-            }
-        }
+        _closing.Cancel();
+        var finishing = connections.Select(connection => connection.FinishAsync()).ToArray();
 
         // Closed under an accept that has just taken a connection, a socket of Windows can leave that connection open, and
         // its child waits for an answer until its OpenTimeout. An accept may wait for one of the connections ended above.
         await _accepting.ConfigureAwait(false);
         ListenSockets.Close(_sockets);
 
-        await Task.WhenAll(running).ConfigureAwait(false);
+        await Task.WhenAll([.. finishing, .. running]).ConfigureAwait(false);
 
-        // No child comes back to a master that has closed.
+        // No child comes back to a master that has ended.
         lock (_capture.Tail.Writes)
         {
             _capture.Tail.DropClaims();
+        }
+
+        void ResetAll()
+        {
+            foreach (var connection in connections)
+            {
+                connection.Reset();
+            }
         }
     }
 

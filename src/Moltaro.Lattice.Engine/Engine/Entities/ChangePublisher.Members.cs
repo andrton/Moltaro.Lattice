@@ -50,8 +50,7 @@ internal sealed partial class ChangePublisher
         }
     }
 
-    // What the change does to each index over members of its entity type, recorded with it. The shared bit of its mask says
-    // that it changes an index, so that every step that asks the mask goes on to them.
+    // What the change does to each index over members of its entity type, recorded with it.
     private void DecideMembers(ref PreparedChange change)
     {
         var indexes = change.Table.MemberIndexes;
@@ -64,15 +63,7 @@ internal sealed partial class ChangePublisher
             }
 
             change.Members ??= _arena.Budget.Allocate<MemberChange>(indexes.Length);
-
-            ref var decided = ref change.Members[index];
-
-            decided = indexes[index].ChangeOfMembers(change.Replaced, change.Root);
-
-            if (decided.Inserts != 0 || decided.Removes != 0)
-            {
-                change.IndexChanges |= PreparedChange.BitOf(PreparedChange.SharedBit);
-            }
+            change.Members[index] = indexes[index].ChangeOfMembers(change.Replaced, change.Root);
         }
     }
 
@@ -160,21 +151,30 @@ internal sealed partial class ChangePublisher
         }
     }
 
+    // The new entries in the indexes over members, of every change after the other new entries of all of them, and below the old
+    // ones, before the first root they were made from is retired. Passes of their own: inside InstallNew and RemoveOld a batch
+    // of deletes of a schema without such an index took 7 % longer (a rented ARM64 machine, 16 cores).
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void InstallMembers(in PreparedChange change)
+    private static void InstallMembers(ReadOnlySpan<PreparedChange> changes)
     {
-        for (var index = 0; index < change.Members!.Length; index++)
+        foreach (ref readonly var change in changes)
         {
-            change.Table.MemberIndexes[index].InstallNew(change.Members[index], change.Handle, change.Root);
+            for (var index = 0; index < change.Members?.Length; index++)
+            {
+                change.Table.MemberIndexes[index].InstallNew(change.Members[index], change.Handle, change.Root);
+            }
         }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void RemoveMembers(in PreparedChange change)
+    private static void RemoveMembers(ReadOnlySpan<PreparedChange> changes)
     {
-        for (var index = 0; index < change.Members!.Length; index++)
+        foreach (ref readonly var change in changes)
         {
-            change.Table.MemberIndexes[index].RemoveOld(change.Members[index], change.Handle, change.Replaced);
+            for (var index = 0; index < change.Members?.Length; index++)
+            {
+                change.Table.MemberIndexes[index].RemoveOld(change.Members[index], change.Handle, change.Replaced);
+            }
         }
     }
 

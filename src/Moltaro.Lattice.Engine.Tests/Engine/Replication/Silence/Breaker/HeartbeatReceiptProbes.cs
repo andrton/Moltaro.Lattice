@@ -9,7 +9,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
 
 // What a heartbeat of a child costs its master, and what it may follow (docs/design/milestone-1-engine-contract.md,
-// "Heartbeats", "The close of the master"). The child is made by hand.
+// "Heartbeats", "The end of the master"). The child is made by hand.
 public sealed class HeartbeatReceiptProbes
 {
     // Each heartbeat comes a tick before the timeout, and the wait that begins with it is a whole one.

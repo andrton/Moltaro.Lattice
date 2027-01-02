@@ -598,8 +598,13 @@ internal sealed partial class ChangePublisher
             {
                 TopUpIndexes(changes);
 
-                return;
+                break;
             }
+        }
+
+        if (_overMembers)
+        {
+            TopUpMembers(changes);
         }
     }
 
@@ -669,11 +674,6 @@ internal sealed partial class ChangePublisher
                     indexes[index].TopUp();
                 }
             }
-        }
-
-        if (_overMembers)
-        {
-            TopUpMembers(changes);
         }
     }
 
@@ -772,6 +772,11 @@ internal sealed partial class ChangePublisher
             }
         }
 
+        if (_overMembers)
+        {
+            InstallMembers(changes);
+        }
+
         OfferPublicationSwitch(PublicationPointEnum.AfterNewEntries);
 
         for (var place = 0; place < changes.Length; place++)
@@ -816,7 +821,7 @@ internal sealed partial class ChangePublisher
         {
             ref readonly var change = ref changes[place];
 
-            Debug.Assert(change.Kind == ChangeKindEnum.Insert && change.IndexChanges == 0);
+            Debug.Assert(change.Kind == ChangeKindEnum.Insert && change.IndexChanges == 0 && change.Members is null);
             Install(change.Table, change.Key, change.Handle, change.Root, change.Member, stamps[place]);
         }
 
@@ -832,8 +837,9 @@ internal sealed partial class ChangePublisher
     // the changes are a root of a load, whose position the end of the load sets: after every entity of the
     // changes is stored with it, so that a read that sees the position finds every one of them in its new
     // state, and none before (arena-protocol.md, "What a read sees"). Then the stores after it:
-    // RemoveReplaced and RemoveDeleted, each of which takes the old entries of the secondary indexes away
-    // before it retires the root they belong to. With no change it publishes only the position, as a delete
+    // the old entries of the indexes over members go, of every change, and then RemoveReplaced and RemoveDeleted,
+    // each of which takes the old entries of the other secondary indexes away before it retires the root they
+    // belong to. With no change it publishes only the position, as a delete
     // of a key that is absent does. The caller wakes the waits for a position once it has released the lock
     // (PositionClock.Wake). An entry an index refuses to take away (Indexes.OrderedTree.Remove) fails the
     // publication as in PublishBeforePosition.
@@ -845,6 +851,11 @@ internal sealed partial class ChangePublisher
         }
 
         OfferPublicationSwitch(PublicationPointEnum.AfterPosition);
+
+        if (_overMembers)
+        {
+            RemoveMembers(changes);
+        }
 
         foreach (ref readonly var change in changes)
         {
@@ -937,11 +948,6 @@ internal sealed partial class ChangePublisher
                 indexes[index].InstallNew(decided, change.Handle, change.Root);
             }
         }
-
-        if (change.Members is not null)
-        {
-            InstallMembers(change);
-        }
     }
 
     // The old entries of a change in the indexes it changes, after the position and before the root they
@@ -958,11 +964,6 @@ internal sealed partial class ChangePublisher
             {
                 indexes[index].RemoveOld(decided, change.Handle, change.Replaced, change.Root);
             }
-        }
-
-        if (change.Members is not null)
-        {
-            RemoveMembers(change);
         }
     }
 

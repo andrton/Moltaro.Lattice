@@ -25,6 +25,8 @@ internal sealed class ChildLockConnection(LatticeDatabaseOptions options, Positi
 
     public long Enqueued => Volatile.Read(ref _enqueued);
 
+    public bool HasEnded => _ended;
+
     // For the tests of the engine: whether a request waits for its reply.
     public bool HasRequests
     {

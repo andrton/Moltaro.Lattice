@@ -15,7 +15,7 @@ internal sealed partial class SecondaryIndex
 {
     // For a round of a search (EntityTable.EntriesPerRound): so many members looked at are the work of one more entry passed. A
     // round over entities of fewer members keeps its 256 entries, and no condition looks at more than 16,384 members in a round
-    // before the last entity of it: 4 ms, at the 262 ns measured for a word without case.
+    // before the last entity of it: under 5 ms, at 280 ns a member.
     private const int MembersOfAnEntry = 64;
 
     // Whether the index goes through a collection.
@@ -280,8 +280,8 @@ internal sealed partial class SecondaryIndex
         return false;
     }
 
-    // The same by one full key, which a member has or has not: it is compared where it lies, and no entry is written for it. That
-    // took 210 ns a member in place of 262 for a word without case.
+    // The same by one full key, which a member has or has not: it is compared where it lies, and no entry is written for it.
+    // Among 1,000 members of which none matches that took 175 ns a member in place of 280 (a rented ARM64 machine, 16 cores).
     [SkipLocalsInit]
     private bool HasMemberWithKey(ref MemberReader reader, in IndexKey bound)
     {

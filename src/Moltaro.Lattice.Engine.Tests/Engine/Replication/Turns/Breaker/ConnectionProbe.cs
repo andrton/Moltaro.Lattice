@@ -63,8 +63,16 @@ internal static class ConnectionProbe
     public static bool AnyEnded(EngineDatabase master) =>
         Connections(master).Any(connection => (bool)typeof(ChildConnection).GetField("_ended", Private)!.GetValue(connection)!);
 
+    // The listener runs one connection, and it has not ended. A connection that ends says so at once and leaves the listener
+    // later, on a thread of its own, so the two looks in this order miss no end.
+    public static void ExpectOneStands(EngineDatabase master)
+    {
+        Assert.False(AnyEnded(master), "The master has ended a connection that should still stand.");
+        Assert.Equal(1, Count(master));
+    }
+
     // Whether the close of the master drains the connections of the listener: it tells each to finish
-    // (ChildConnection.Finish) once it has armed the bound of the drain (ChildListener.StopAsync).
+    // (ChildConnection.FinishAsync) once it has armed the bound of the drain (ChildListener.StopAsync).
     public static bool Drains(EngineDatabase master) =>
         Connections(master).All(connection => ((CancellationTokenSource)typeof(ChildConnection).GetField("_finishing", Private)!.GetValue(connection)!).IsCancellationRequested);
 

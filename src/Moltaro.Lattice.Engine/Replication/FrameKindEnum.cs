@@ -38,9 +38,9 @@ internal enum FrameKindEnum : ushort
     // From a master to a child: the answer to a forwarded write, or a part of one (Forwarding.ForwardEncoding).
     WriteReply = 11,
 
-    // From a master that closes in order to a child, once, after the replies and the tail it sends the
-    // child and before the end of its sending side: every request of the connection not answered before it
-    // was not executed and will not be. It has no payload, and its correlation id is 0.
+    // From a master that closes in order or is faulted to a child, once, after the replies and the tail it
+    // sends the child and before the end of its sending side: every request of the connection not answered
+    // before it was not executed and will not be. It has no payload, and its correlation id is 0.
     Closed = 12,
 
     // From either node once it has sent nothing for the interval its peer asked for, between complete messages. It

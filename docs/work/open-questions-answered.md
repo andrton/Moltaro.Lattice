@@ -4,6 +4,28 @@ The entries of the [open questions](open-questions.md) that have been answered, 
 unchanged on 18 December 2026. Each says who answered it and where its rule now lives. How an
 entry is written and answered is in [how the register is used](open-questions.md#how-it-is-used).
 
+### Q111. Does a Faulted master keep its children connected?
+
+| | |
+| --- | --- |
+| **Found** | 1 January 2027, during [S34E](epic-1/sprints/s34e.md). |
+| **Question** | A master that becomes `Faulted` leaves the connections of its children open and goes on sending heartbeats. Only a fault whose retirement is uncertain ends them (`EngineDatabase.Fault`). So a child stays `Ready` and `Connected`, without a reason, and answers from the old data until the master is closed. The holder of an advisory lock on a child is not told that its lock is gone, while another master may have granted the same name. Should the fault end the connections? |
+| **Until done** | Nothing changes. The guide says it as it is, and says to close a Faulted master at once. |
+| **Answered** | By the planner on 1 January 2027: yes, and [S34F](epic-1/sprints/s34f.md) built it. `Connected` says that the child follows its master, and a Faulted master publishes nothing any more. A fault ends the connections as a close does, and each child first hears the outcome of every write it has forwarded. The child becomes `Disconnected` with `MasterClosed`, goes on reading and looks for a master, and its holders of advisory locks hear that their locks are gone. A connection that has not ended after `SlowPeerTimeout` is reset. The store is released beside that and waits for no child. |
+| **Where the rule lives** | The [engine contract](../design/milestone-1-engine-contract.md#a-connection-on-the-master), "The end of the master" and "Why Closed is true when it is sent", and the guide on [hosting](../guide/hosting.md#when-postgresql-cannot-be-reached). |
+
+### Q109. Should a child say why it has no master?
+
+| | |
+| --- | --- |
+| **Found** | 31 December 2026, during [S25Q](epic-1/sprints/s25q.md). |
+| **Question** | A child that lost its master refuses a write and an advisory lock with `Unavailable`, and does not say why it could not connect again. While the child still serves its data, `FollowingLoop.Failed` drops the failure of an attempt. The refusals are made in `Forwarder.NoMaster` and in `AdvisoryLocks`, which do not see the loop. Should they carry the last failure? |
+| **Until answered** | Nothing changes. The local status gives a reason, such as `ConnectionLost`, and not the failure of the last attempt. |
+| **Answers** | A field that keeps the last failure until the child is back, given as the inner exception of both refusals. |
+| **Decides** | The planner. |
+| **Answered** | By the planner on 1 January 2027: yes, and [S34F](epic-1/sprints/s34f.md) built it. When the last attempt did not reach a master, its failure is the inner exception of both refusals, until the child is back. An attempt that a master answered with a refusal clears it, and the status gives the reason then. The status itself stays as it was. |
+| **Where the rule lives** | The [engine contract](../design/milestone-1-engine-contract.md#reaching-the-master), "Reaching the master", and the guide on [master and children](../guide/replication.md#when-a-child-does-not-come-back). |
+
 ### Q108. What does a master do when a call to its store never returns?
 
 | | |

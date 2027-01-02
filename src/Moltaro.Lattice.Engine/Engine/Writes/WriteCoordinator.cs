@@ -127,6 +127,9 @@ internal sealed partial class WriteCoordinator
     private readonly TimeSpan _admissionTimeout;
     private readonly Action<Task> _uncertainJoin;
 
+    // A test hook (EngineTestInputs).
+    private readonly Action? _beforeForwardedReply;
+
     private readonly CloseBarrier _barrier;
 
     private readonly PositionClock _clock;
@@ -189,6 +192,7 @@ internal sealed partial class WriteCoordinator
         LatticeFingerprint schemaFingerprint,
         LatticeDatabaseOptions options,
         TimeProvider operationTime,
+        Action? beforeForwardedReply,
         Action<Task> uncertainJoin,
         Action faultDatabase)
     {
@@ -212,6 +216,7 @@ internal sealed partial class WriteCoordinator
         SchemaFingerprint = schemaFingerprint;
         _capture = options.OperationSubmitting;
         _operationTime = operationTime;
+        _beforeForwardedReply = beforeForwardedReply;
         _uncertainJoin = uncertainJoin;
         if (options.Role == LatticeRoleEnum.Master && !durable)
         {
@@ -443,7 +448,7 @@ internal sealed partial class WriteCoordinator
 
         if (_lifecycle.Read().IsFaulted)
         {
-            DecideFailure(write, InstanceLifecycle.FaultedRefusal(), ref hold);
+            DecideFailure(write, NotExecutedFailure.OfFault(), ref hold);
 
             return;
         }
@@ -1268,8 +1273,7 @@ internal sealed partial class WriteCoordinator
     {
         _lifecycle.FaultStorage(maintenance: false);
         hold.Faulted = true;
-        DecideFailure(write, new LatticeException(LatticeErrorEnum.Unavailable,
-            "The database faulted while preparing the write. It was not dispatched.", failure), ref hold);
+        DecideFailure(write, NotExecutedFailure.Because("The database faulted while preparing the write.", failure), ref hold);
         RejectUndispatched(ref hold);
     }
 
@@ -1315,7 +1319,7 @@ internal sealed partial class WriteCoordinator
     // Under the lock, after a fault: the writes made ready start, and end with Unavailable (Start). If retirement is
     // uncertain, abandon the prepared storage to the final disposal of the arena instead of walking it to give it back.
     private void RejectUndispatched(ref Hold hold) =>
-        RejectUndispatched(InstanceLifecycle.FaultedRefusal, InstanceLifecycle.FaultedRefusal,
+        RejectUndispatched(NotExecutedFailure.OfFault, NotExecutedFailure.OfFault,
             giveBack: !_lifecycle.Read().RetirementUncertain, ref hold);
 
     // Under the lock: nothing here was dispatched. Refuses the writes that wait for the store or for memory, those that
@@ -1499,6 +1503,7 @@ internal sealed partial class WriteCoordinator
         {
             if (write.Failure is { } refusal)
             {
+                _beforeForwardedReply?.Invoke();
                 forwarded.Refuse(refusal);
             }
         }
