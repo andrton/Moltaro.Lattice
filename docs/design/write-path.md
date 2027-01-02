@@ -599,9 +599,11 @@ Each coordinator owns one `MemoryRefusal`. The write lock protects the
 active write and the FIFO of deferred writes. This object also runs the
 reader wait on the thread pool. `PendingWrite.Execute` handles withdrawal.
 The coordinator keeps the admission list, preparation and publication
-order. Ordinary writes keep the actions to perform after unlocking in a
-stack-local `Hold`. On a maintenance fault the coordinator returns a
-notification that captures the hold and runs after the caller unlocks.
+order. The actions to perform after unlocking are kept in a stack-local
+`Hold`. A failed step of the maintenance marks the fault before it unlocks,
+which allocates nothing. The coordinator then refuses the undispatched
+writes in a hold of its own and notifies the database
+(`FinishMaintenanceFault`).
 
 1. In `WaitingForEarlier` it waits for all earlier admissions to complete.
    The coordinator lists unfinished calls in admission order
@@ -848,7 +850,9 @@ those writes. In that case there is no storage failure to attach.
 Confirmed results stand. Undispatched writes get `Unavailable`. When
 retirement is uncertain, leave prepared storage to arena disposal at
 close. Walking it to return individual reservations could touch a
-partly released structure. See
+partly released structure. This also holds for a write that is cancelled or
+refused between the mark and the end of the writes
+(`WriteCoordinator.GiveBack`). See
 [reclamation and relocation](arena-protocol.md#reclamation-and-relocation).
 
 ### What the executor does

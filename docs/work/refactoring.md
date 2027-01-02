@@ -49,14 +49,6 @@ path says otherwise.
     `EndAsync` waits for ever, and a close with it.
   - When `Follower.FollowAsync` fails before its `try`, nobody closes the link to the master or ends its sender, also not the close.
   - When the first call of `CloseAsync` fails after it has set `_closed`, or the failure cannot be given to that task, every later close waits for ever.
-- **B39, taken; not a refactoring.** A step of the maintenance that fails halfway has to fault the instance, since it can have changed text storage or freed
-  part of a root, and no later holder can resume its work. `WriteCoordinator.FaultMaintenance` makes the action it returns before it marks the fault: the
-  compiler allocates what the action captures at the head of the method. Where the step failed for want of memory, that allocation most likely
-  fails too. The fault is then never marked, and the instance stays `Ready` and answers from storage that may be damaged. On either role and in
-  either mode; older than S34G, by reading. The mend, a change of its own on the light track: under the lock of the writes the mark alone, which allocates
-  nothing; after the lock the rest, through a member as plain as `FaultStore`, which takes the lock again. Who writes or
-  commits looks at the mark first. A checkpoint in progress and the capture for the children do not, but touch only managed state; the mend goes
-  through every holder of that lock. The returned action goes.
 
 ## Found in S34G, 2 January 2027
 

@@ -22,6 +22,22 @@ learned: one clock (`ControlledTime`) and one link (`LoopbackLink`) under the ot
   the provider, not a write.
 - **Refused: a further split of `WriteCoordinator`.** Without B11 the rest shares one lock and one state.
 
+## Found in S34R, 2 January 2027
+
+What is still open is in the [backlog](refactoring.md#found-in-s34r-2-january-2027).
+
+- **B39, done in a change of its own; not a refactoring.** A step of the maintenance that fails halfway has to fault the instance, since it can have changed text storage or freed
+  part of a root, and no later holder can resume its work. `WriteCoordinator.FaultMaintenance` makes the action it returns before it marks the fault: the
+  compiler allocates what the action captures at the head of the method. Where the step failed for want of memory, that allocation most likely
+  fails too. The fault is then never marked, and the instance stays `Ready` and answers from storage that may be damaged. On either role and in
+  either mode; older than S34G, by reading. The mend, a change of its own on the light track: under the lock of the writes the mark alone, which allocates
+  nothing; after the lock the rest, through a member as plain as `FaultStore`, which takes the lock again. Who writes or
+  commits looks at the mark first. A checkpoint in progress and the capture for the children do not, but touch only managed state; the mend goes
+  through every holder of that lock. The returned action goes.
+  Done so: the `catch` of `EngineDatabase.TryRunMaintenanceStep` marks the fault, and `WriteCoordinator.FinishMaintenanceFault`, in place of
+  `FaultMaintenance`, does the rest after the lock. The walk through the holders corrected one sentence above. Four paths that refuse or withdraw a
+  prepared write did not look at the mark before they gave its storage back, so `WriteCoordinator.GiveBack` now looks for all of them.
+
 ## Left by S34E, 1 January 2027
 
 - **B29, done in [S34G](epic-1/sprints/s34g.md#record); a test, not a refactoring.** No test fails without the counting of a new maintenance connection
