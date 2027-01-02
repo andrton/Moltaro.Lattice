@@ -1,0 +1,81 @@
+name: Probes of S43
+# The breaker's probes of the index over members on the head, with long runs. Only on this branch.
+on:
+  push:
+    branches: [runs/s43-probes2]
+permissions:
+  contents: read
+jobs:
+  writers:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-latest, windows-latest]
+        seed: [7, 8, 9]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { global-json-file: src/global.json }
+      - run: cd src && dotnet build Moltaro.Lattice.Engine.Tests --configuration Release -v q --nologo
+      - run: bash probes/run.sh Search.Writers.Probes.MembersUnderEveryWriterProbes LATTICE_PROBE_SECONDS=120 LATTICE_PROBE_RELOADS=30 LATTICE_PROBE_FIRST_SEED=${{ matrix.seed }}
+  entries:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04-arm, configuration: Release, spellings: 601, growing: 7 }
+          - { os: ubuntu-latest, configuration: Debug, spellings: 701, growing: 8 }
+          - { os: windows-latest, configuration: Release, spellings: 801, growing: 9 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    env: { CONFIGURATION: "${{ matrix.configuration }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { global-json-file: src/global.json }
+      - run: cd src && dotnet build Moltaro.Lattice.Engine.Tests --configuration ${{ matrix.configuration }} -v q --nologo
+      - run: bash probes/run.sh Entries.Probes.EqualSpellingsProbes LATTICE_PROBE_SEEDS=10 LATTICE_PROBE_FIRST_SEED=${{ matrix.spellings }}
+      - if: always()
+        run: bash probes/run.sh Entries.Probes.GrowingMembersProbes LATTICE_PROBE_FIRST_SEED=${{ matrix.growing }}
+  forced:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env: { ONLY: Forced_fault_is_noticed, CONFIGURATION: Debug }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { global-json-file: src/global.json }
+      - run: git apply --ignore-whitespace probes/forced-faults.patch && cd src && dotnet build Moltaro.Lattice.Engine.Tests --configuration Debug -v q --nologo
+      - run: bash probes/run.sh Search.Writers.Probes.MembersUnderEveryWriterProbes
+      - if: always()
+        run: bash probes/run.sh Entries.Probes.EqualSpellingsProbes
+      - if: always()
+        run: bash probes/run.sh Entries.Probes.GrowingMembersProbes
+  limit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-latest, windows-latest]
+        half: [1, 101]
+        include:
+          - { os: ubuntu-24.04-arm, configuration: Release, thousand: 6000 }
+          - { os: ubuntu-latest, configuration: Debug, thousand: 7000 }
+          - { os: windows-latest, configuration: Release, thousand: 8000 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    env: { CONFIGURATION: "${{ matrix.configuration }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { global-json-file: src/global.json }
+      - run: cd src && dotnet build Moltaro.Lattice.Engine.Tests --configuration ${{ matrix.configuration }} -v q --nologo
+      - run: bash probes/run.sh Budget.Probes.HeldBlocksOfMembersProbes
+      - if: always()
+        run: bash probes/run.sh Budget.HeldBlocksAfterADeleteTests
+      - if: always()
+        run: bash probes/run.sh Budget.Probes.DeletesNearTheLimitProbes LATTICE_PROBE_SEEDS=100 LATTICE_PROBE_FIRST_SEED=$(( ${{ matrix.thousand }} + ${{ matrix.half }} ))

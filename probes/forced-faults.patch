@@ -1,0 +1,115 @@
+diff --git a/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/CollectionMembers/Entries/Probes/EqualSpellingsProbes.cs b/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/CollectionMembers/Entries/Probes/EqualSpellingsProbes.cs
+index 301cbc60..9c81d03a 100644
+--- a/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/CollectionMembers/Entries/Probes/EqualSpellingsProbes.cs
++++ b/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/CollectionMembers/Entries/Probes/EqualSpellingsProbes.cs
+@@ -20,6 +20,23 @@ public sealed class EqualSpellingsProbes
+ 
+     private static readonly int Steps = LongRun.Number("LATTICE_PROBE_STEPS", 150);
+ 
++    [Fact]
++    public async Task Forced_fault_is_noticed()
++    {
++        global::Moltaro.Lattice.Engine.Indexes.SecondaryIndex.Fault = 2;
++
++        try
++        {
++            var failure = await Record.ExceptionAsync(() => RunAsync("Folded", "Utf8", 1));
++            TestContext.Current.TestOutputHelper!.WriteLine($"FORCED FAULT 2: {failure?.Message ?? "NOT NOTICED"}");
++            Assert.NotNull(failure);
++        }
++        finally
++        {
++            global::Moltaro.Lattice.Engine.Indexes.SecondaryIndex.Fault = 0;
++        }
++    }
++
+     [Theory]
+     [InlineData("Folded", "Utf8")]
+     [InlineData("Folded", "Utf16")]
+diff --git a/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/CollectionMembers/Entries/Probes/GrowingMembersProbes.cs b/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/CollectionMembers/Entries/Probes/GrowingMembersProbes.cs
+index 4603a5aa..5d06a665 100644
+--- a/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/CollectionMembers/Entries/Probes/GrowingMembersProbes.cs
++++ b/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/CollectionMembers/Entries/Probes/GrowingMembersProbes.cs
+@@ -24,6 +24,23 @@ public sealed class GrowingMembersProbes(ITestOutputHelper output)
+     public static TheoryData<string, string> Cases =>
+         new MatrixTheoryData<string, string>(["Elements", "Members", "Keyed", "Values", "Lines", "Box"], ["Int64", "Decimal", "Folded", "Depot"]);
+ 
++    [Fact]
++    public async Task Forced_fault_is_noticed()
++    {
++        global::Moltaro.Lattice.Engine.Indexes.SecondaryIndex.Fault = 2;
++
++        try
++        {
++            var failure = await Record.ExceptionAsync(() => Entries_and_owned_memory_are_exact_after_every_member_that_comes_or_goes_across_every_form_of_a_collection("Elements", "Int64"));
++            TestContext.Current.TestOutputHelper!.WriteLine($"FORCED FAULT 2: {failure?.Message ?? "NOT NOTICED"}");
++            Assert.NotNull(failure);
++        }
++        finally
++        {
++            global::Moltaro.Lattice.Engine.Indexes.SecondaryIndex.Fault = 0;
++        }
++    }
++
+     [Theory]
+     [MemberData(nameof(Cases))]
+     public async Task Entries_and_owned_memory_are_exact_after_every_member_that_comes_or_goes_across_every_form_of_a_collection(string name, string type)
+diff --git a/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/CollectionMembers/Search/Writers/Probes/MembersUnderEveryWriterProbes.cs b/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/CollectionMembers/Search/Writers/Probes/MembersUnderEveryWriterProbes.cs
+index 20079150..bde97796 100644
+--- a/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/CollectionMembers/Search/Writers/Probes/MembersUnderEveryWriterProbes.cs
++++ b/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/CollectionMembers/Search/Writers/Probes/MembersUnderEveryWriterProbes.cs
+@@ -18,6 +18,23 @@ public sealed class MembersUnderEveryWriterProbes(ITestOutputHelper output)
+ 
+     private static readonly int Seed = LongRun.Number("LATTICE_PROBE_FIRST_SEED", 1);
+ 
++    [Fact]
++    public async Task Forced_fault_is_noticed()
++    {
++        global::Moltaro.Lattice.Engine.Indexes.SecondaryIndex.Fault = 1;
++
++        try
++        {
++            var failure = await Record.ExceptionAsync(() => Searches_of_every_form_beside_several_writers_and_compaction_answer_as_promised_on_a_master_and_its_child());
++            TestContext.Current.TestOutputHelper!.WriteLine($"FORCED FAULT 1: {failure?.Message ?? "NOT NOTICED"}");
++            Assert.NotNull(failure);
++        }
++        finally
++        {
++            global::Moltaro.Lattice.Engine.Indexes.SecondaryIndex.Fault = 0;
++        }
++    }
++
+     [Fact]
+     public async Task Searches_of_every_form_beside_several_writers_and_compaction_answer_as_promised_on_a_master_and_its_child()
+     {
+diff --git a/src/Moltaro.Lattice.Engine/Engine/Indexes/SecondaryIndex.Members.cs b/src/Moltaro.Lattice.Engine/Engine/Indexes/SecondaryIndex.Members.cs
+index b37eca57..833e1c04 100644
+--- a/src/Moltaro.Lattice.Engine/Engine/Indexes/SecondaryIndex.Members.cs
++++ b/src/Moltaro.Lattice.Engine/Engine/Indexes/SecondaryIndex.Members.cs
+@@ -18,6 +18,8 @@ internal sealed partial class SecondaryIndex
+     // before the last entity of it: under 5 ms, at 280 ns a member.
+     private const int MembersOfAnEntry = 64;
+ 
++    internal static int Fault;
++
+     // Whether the index goes through a collection.
+     public bool IsOverMembers { get; }
+ 
+@@ -53,7 +55,7 @@ internal sealed partial class SecondaryIndex
+         }
+ 
+         // The members of one collection are the same: the keys differ by the fields of the entity, which all of them share.
+-        var compared = current.HasMembersOf(old) ? Math.Min(1, current.Count) : current.Count;
++        var compared = Fault == 2 || current.HasMembersOf(old) ? Math.Min(1, current.Count) : current.Count;
+ 
+         for (var ordinal = 0; ordinal < compared; ordinal++)
+         {
+@@ -215,7 +217,7 @@ internal sealed partial class SecondaryIndex
+         {
+             reader.Ordinal = ordinal;
+ 
+-            if (_order.SameKey(written[..Layout.WriteEntry(reader, default, written)], entry))
++            if (Fault == 1 || _order.SameKey(written[..Layout.WriteEntry(reader, default, written)], entry))
+             {
+                 return true;
+             }
