@@ -1,5 +1,4 @@
 using System.Buffers;
-using Moltaro.Lattice.Access;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Persistence;
 using Moltaro.Lattice.TestSupport.Replication;
@@ -36,7 +35,8 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
             await hold.ExecuteNonQueryAsync();
         }
 
-        var write = master.Set("Item").InsertAsync(Item(master, 1)).AsTask();
+        var items = master.Set("Item");
+        var write = items.InsertAsync(DurableSchema.Item(items, warehouse: 1, product: 2, quantity: 1)).AsTask();
 
         // Held until the write has waited for the lock and stopped waiting, or ended.
         var waited = false;
@@ -143,13 +143,6 @@ public sealed class JournalPartitionProbes(PostgreSqlDatabase database) : IClass
 
     private static LatticePersistenceDecision[] Successes(LatticePersistenceAdmission[] admissions) =>
         [.. admissions.Select(ProviderWrites.Success)];
-
-    private static LatticeRecord Item(ILatticeDatabase master, int quantity) => new(master.Set("Item").EntityType)
-    {
-        ["Warehouse"] = 1,
-        ["Product"] = 2,
-        ["Quantity"] = quantity,
-    };
 
     private async Task<bool> WaitsForJournalAsync(string schema)
     {

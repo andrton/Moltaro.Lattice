@@ -30,12 +30,7 @@ internal static class LoadWriters
     {
         for (var product = writer; ; product += Writers)
         {
-            await items.InsertAsync(new LatticeRecord(items.EntityType)
-            {
-                ["Warehouse"] = 1,
-                ["Product"] = product,
-                ["Quantity"] = product,
-            });
+            await items.InsertAsync(DurableSchema.Item(items, 1, product, product));
             Console.WriteLine(product);
         }
     }

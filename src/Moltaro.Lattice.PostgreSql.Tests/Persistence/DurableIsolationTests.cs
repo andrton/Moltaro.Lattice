@@ -43,12 +43,8 @@ public sealed class DurableIsolationTests(PostgreSqlDatabase database) : IClassF
         await CheckDirectoryAsync(west, second, 20, replacement.Position, 21, first.OperationId);
     }
 
-    private static LatticeRecord Item(ILatticeDatabase database, int quantity) => new(database.Set("Item").EntityType)
-    {
-        ["Warehouse"] = 1,
-        ["Product"] = 2,
-        ["Quantity"] = quantity,
-    };
+    private static LatticeRecord Item(ILatticeDatabase database, int quantity) =>
+        DurableSchema.Item(database.Set("Item"), warehouse: 1, product: 2, quantity);
 
     private static async Task CheckDirectoryAsync(
         ILatticePersistenceProvider provider, LatticeWriteResult original, int submitted,
