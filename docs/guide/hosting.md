@@ -222,21 +222,35 @@ lasted that long. If your network does this again and again, raise `PersistenceR
 If the server is still unreachable when that wait ends, a write that may have committed gets
 `IndeterminateOutcome`, every other waiting write gets `Unavailable`, and the master becomes
 Faulted: it has stopped, answers nothing more and has to be opened again. Let a health check look at
-`State`. A Faulted master does not recover by itself, and one that you registered with `AddLattice` is
-only opened again when the application restarts. If you started a replacement elsewhere, stop this
-application instead: an instance that keeps trying to open the store can take it from the replacement.
+`State`. A Faulted master does not recover by itself and holds its memory until you close it. One that you
+registered with `AddLattice` is only opened again when the application restarts. If you started a replacement
+elsewhere, stop this application instead: an instance that keeps trying to open the store can take it from the
+replacement.
+
+The children of a Faulted master are usually told at once, as when it closes. They then report `Disconnected`
+with the reason `MasterClosed`. A child that reads slowly or has lost its connection [learns of it
+later](advisory-locks.md#waiting-and-loss), and can report `ConnectionLost` or `MasterTimeout` instead.
+
+The children go on answering reads from the data they have, which can be old, and
+[connect by themselves](replication.md#when-a-child-falls-behind-or-disconnects) to the next master at their
+address. If that one listens at another address, close these children and open new ones with that address.
+Until you do, they go on answering from the old data. A child that was loading the database in its first open
+fails with `Unavailable`: open a new one, as after a close of the master.
 
 If you started a replacement while the old master still ran, the old one does not know that another master
-has taken the store. Until the time in the table its answers can be old, and both masters can grant the same
-[advisory lock](advisory-locks.md#waiting-and-loss). Its children go on longer: they answer from the old data
-and can still report `Connected` until you close the Faulted master, and they go on answering after that too,
-until they reach the new one. If the new master listens at another address, open new children with that
-address.
+has taken the store. Until the time in the table its answers and those of its children can be old, although
+the children report `Connected`, and both masters can grant the same
+[advisory lock](advisory-locks.md#waiting-and-loss).
 
 Another master can open the store even before you have closed the Faulted one, which releases it by
 itself. If a background save is in progress, it first gives that up, which takes up to
 `PersistenceAttemptTimeout`. A connection that the network cut is released by PostgreSQL itself, when
 it notices ([connection settings](#connection-settings)).
+
+On the same machine, the new master can also listen at the address of the Faulted one. The address is usually
+free at once, and by default at most 30 seconds (`SlowPeerTimeout`) after the fault. Until then the open fails
+with `InvalidConfiguration`, because the port is in use: try again, or wait until the close of the Faulted one
+has completed.
 
 #### Writes that failed in an outage
 
@@ -568,7 +582,7 @@ ended. Your code finds the same in `InnerException`. It is usually a `SocketExce
 | `TimedOut`, or no `InnerException` | No answer came: from the master's machine, or from the name server that was asked for its address. | Check the firewall between the two machines and the name server of the child's machine. An IP address needs no lookup. |
 | `ConnectionReset`, or an `IOException` that says "The peer ended the connection." | Something took the connection and ended it without an answer: another program or a proxy at that port, a master of a very different version of Lattice, or a master that loads as many children as it may and has a shorter `OpenTimeout` than the child. | Check the port, and compare the versions of Lattice on both nodes. For a busy master see its [delivery settings](replication.md#delivery-settings-on-the-master). |
 | A `TimeoutException`, which is not `TimedOut` | Something took the connection and then said nothing: another program, or a master that loads as many children as it may. | Check the port. For a busy master see its [delivery settings](replication.md#delivery-settings-on-the-master). |
-| `AddressAlreadyInUse` or `NoBufferSpaceAvailable` | Windows on the child's own machine had no port left for the connection. | Find the program there that opens and ends very many connections. Windows remembers each for up to two minutes, so open the child again after that. |
+| `AddressAlreadyInUse` or `NoBufferSpaceAvailable` | Windows on the child's own machine had no port left for the connection. | Find the program there that opens and ends very many connections. Windows remembers each for up to two minutes. A child that was open comes back by itself after that; if its first open failed, open a new one. |
 
 If a name has several addresses, the error is the one of the last address tried.
 
@@ -620,7 +634,7 @@ services:
 If descriptors run short all the same, the master keeps the last quarter of them free of connections
 that say nothing, by accepting new ones one at a time. A child then waits its turn, and its open
 fails with `Unavailable` if that takes longer than its `OpenTimeout`. Keep the client away from the
-port, then open the child again.
+port, then open a new child.
 
 This does not cover:
 

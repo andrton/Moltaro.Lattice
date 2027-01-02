@@ -152,7 +152,7 @@ internal sealed class Follower
         {
             if (!await ApplyNextAsync(reading, ready: false, cancellationToken).ConfigureAwait(false))
             {
-                throw new LatticeException(LatticeErrorEnum.Unavailable, "The master closed before this child had applied the transactions up to its readiness position.");
+                throw new LatticeException(LatticeErrorEnum.Unavailable, "The master closed or became Faulted before this child had applied the transactions up to its readiness position.");
             }
         }
 

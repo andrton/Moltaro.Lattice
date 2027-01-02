@@ -13,11 +13,10 @@ namespace Moltaro.Lattice.Engine.Delivery;
 // sender sends every reply recorded before it frames its next transaction, which it looks for only after
 // it has read that the transaction is there. DeliveryTail publishes the completed sequence with release
 // semantics. A sender that sees it with an acquire read sees the reply as well. A refusal belongs to no
-// transaction and is recorded outside the lock of the writes, before the write leaves the barrier of the close
-// (Writes.ForwardedOrigin.Refuse), or by the receiver for a request it refuses itself; its record wakes the
-// senders, since no publication will. So once the barrier of a closing master has drained, every reply of
-// a write it admitted is recorded, and the sender sends them before the frame Closed
-// (Children.ChildConnection).
+// transaction and is recorded outside the lock of the writes, or by the receiver for a request it refuses
+// itself; its record wakes the senders, since no publication will. A write lets go of its registration with the
+// connection once its reply is recorded (Writes.ForwardedOrigin), so when a master ends and none is registered any
+// more, every reply is here, and the sender sends them before the frame Closed (Children.ChildConnection.FinishAsync).
 //
 // Any thread can record a reply, including the publishing thread under the lock of the writes. The sender of
 // this connection takes them to send; the thread that ends the connection takes those left and drops them
@@ -56,6 +55,12 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
     }
 
     public LockReplies? Locks { get; init; }
+
+    // Ends the connection at once, outside the lock of the writes: what is left when a reply cannot be recorded.
+    public Action? Reset { get; init; }
+
+    // For the tests of the engine: EngineTestInputs.BeforeReplyRecord.
+    public Action? BeforeRecord { get; init; }
 
     // The charge of the reply of a request whose updates carry the count of commands given: its place, and an outcome
     // of one bit for each command.
@@ -184,22 +189,28 @@ internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
 
     private void Record(in RecordedReply reply)
     {
+        bool ended;
         lock (_gate)
         {
+            ended = _ended;
+            if (!ended)
+            {
+                BeforeRecord?.Invoke();
+                _queue.Enqueue(reply);
+            }
+
+            // Last: a reply that the queue could not take is still owed, and another is recorded in its place.
             if (reply.Charge == 0)
             {
                 _unsent.Add();
                 _unanswered.Remove();
             }
-
-            if (!_ended)
-            {
-                _queue.Enqueue(reply);
-                return;
-            }
         }
 
-        Release(reply);
+        if (ended)
+        {
+            Release(reply);
+        }
     }
 
     // Under the lock of the queue: a count, and the signal of the receiver that waits until it is zero.

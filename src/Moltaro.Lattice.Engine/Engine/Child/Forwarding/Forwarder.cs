@@ -34,12 +34,15 @@ internal sealed class Forwarder
 
     private readonly DeleteReserve _deleteReserve;
 
+    // Why the child did not reach a master at its last attempt (Following.FollowingLoop).
+    private readonly Func<Exception?>? _attemptFailure;
+
     // The sender of the connection while the child follows its master; null before, and from a loss until the child is back
     // (Following.Follower). A call keeps the sender it began with, so that it never finds the queue of a later connection.
     private volatile ChildSender? _sender;
 
     public Forwarder(PositionClock clock, InstanceLifecycle lifecycle, TimeSpan synchronizationTimeout, TimeSpan slowPeerTimeout,
-        MemoryBudget budget, EngineTestInputs? testInputs)
+        MemoryBudget budget, EngineTestInputs? testInputs, Func<Exception?>? attemptFailure = null)
     {
         _clock = clock;
         _lifecycle = lifecycle;
@@ -48,6 +51,7 @@ internal sealed class Forwarder
         _testInputs = testInputs;
         _deliveryTime = testInputs?.DeliveryTime ?? TimeProvider.System;
         _deleteReserve = new DeleteReserve(budget, slowPeerTimeout, _deliveryTime);
+        _attemptFailure = attemptFailure;
     }
 
     // The follower publishes the master's current generation between
@@ -328,8 +332,8 @@ internal sealed class Forwarder
             Limit = LatticeLimitEnum.Memory,
         };
 
-    private static LatticeException NoMaster() =>
-        new(LatticeErrorEnum.Unavailable, "This child has no connection to its master: the write was not executed.");
+    private LatticeException NoMaster() =>
+        NotExecutedFailure.Because("This child has no connection to its master.", _attemptFailure?.Invoke());
 
     // A refusal before anything is queued, as the task of the call: cancelled for its token, failed otherwise.
     private static ValueTask<LatticeWriteResult> Refused(Exception exception, CancellationToken cancellationToken) =>

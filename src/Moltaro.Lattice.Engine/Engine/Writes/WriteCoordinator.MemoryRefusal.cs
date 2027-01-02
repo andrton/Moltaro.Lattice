@@ -363,7 +363,7 @@ internal sealed partial class WriteCoordinator
                 _refusal = null;
                 if (coordinator._lifecycle.Read().IsFaulted)
                 {
-                    coordinator.DecideFailure(write, InstanceLifecycle.FaultedRefusal(), ref hold);
+                    coordinator.DecideFailure(write, NotExecutedFailure.OfFault(), ref hold);
                 }
                 else if (cancelled is not null)
                 {

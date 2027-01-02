@@ -29,7 +29,11 @@ public enum LatticeStatusReasonEnum
     /// <summary>The child has paused replication until a slot for an entity becomes available.</summary>
     RootSlots = 3,
 
-    /// <summary>The child received and validated an orderly close from the master.</summary>
+    /// <summary>
+    /// The master told the child that it ends, because it closed or became
+    /// <see cref="LatticeDatabaseStateEnum.Faulted"/>. The child connects again by itself, to this master once it is opened
+    /// again or to another one at its address.
+    /// </summary>
     MasterClosed = 4,
 
     /// <summary>The transport failed. This does not identify a cause on the master.</summary>

@@ -892,7 +892,7 @@ acknowledgments passing between its frames, and the master reads no frame of tha
 while it checks the batch and prepares and publishes it. The reply of a forwarded write, a
 refusal as a success, is recorded before the write leaves
 the master's write path and reaches the child before the transaction of that write. A
-master that closes ends each connection in order: its recorded replies, what it holds
+master that closes or faults ends each connection in order: its recorded replies, what it holds
 for that child, one frame Closed, the end of its sending side; then it waits for the
 child to end its side, within a bound. A valid Closed confirms that the
 master did not execute unanswered requests and never will. The child
@@ -949,28 +949,34 @@ a child reaches. The sockets are exclusive (`ExclusiveAddressUse`), as they alwa
 Windows would otherwise let a master listen at a wildcard while another program has the port at one
 address, and the children that connect there would reach that program.
 
-**Accepting.** Each socket has a task of its own that accepts until the close. A failure
+**Accepting.** Each socket has a task of its own that accepts until the master ends. A failure
 that concerns one connection, reset by its peer before it was accepted or not set up, ends
 that connection, and the next is accepted at once. After any other failure of a socket, such
 as the system running out of sockets or buffers for a moment, its task pauses 100 ms and
 tries again, so that a failure that lasts keeps no processor busy. A connection that comes
 meanwhile waits in the queue of the system. The master stays Ready; a child it cannot accept
 fails its open after its own OpenTimeout, and nothing else reports it, because the engine has
-no diagnostics of the listener yet. A fault that keeps the master from accounting for every
-outcome aborts all connections at once.
+no diagnostics of the listener yet.
 
-The close ends the connections, waits until each accept has ended and only then closes the
-sockets. Closed under an accept that has just taken a connection, a listening socket of
-Windows can leave that connection open with nobody to serve it: 39 of 125 connections in a
-probe that made them at that moment, and none when the accept ended first. The child would
-wait for its answer until its OpenTimeout.
+**The stop.** A close or a fault of the master stops the listener. There is one stop: whoever comes
+first begins it, and every later call joins its task (ChildListener.StopAsync). It runs on the thread
+pool, so the thread that faults waits for no connection and carries out nothing of one. A fault after
+which the master cannot account for every outcome, its retirement being uncertain, resets every
+connection at once, also when the orderly stop has begun.
+
+The stop ends the connections, waits until each accept has ended and only then closes the
+sockets, so the address is free for another master although a Faulted one is not closed.
+Closed under an accept that has just taken a connection, a listening socket of Windows can
+leave that connection open with nobody to serve it: 39 of 125 connections in a probe that made them at
+that moment, and none when the accept ended first. The child would wait for its answer until its
+OpenTimeout.
 
 **The reserve of descriptors.** Connections that say nothing leave the last quarter of the
 descriptors of the process free, because the .NET runtime ends a process that has none left.
 A new descriptor gets the lowest free number, so the number of an accepted socket says how
 full the table of the whole process is at least, whoever opened the others: another instance
 or the application. When it lies in the last quarter of the limit, the task of that socket
-accepts no other connection until this one has said its Hello or has ended; the close ends
+accepts no other connection until this one has said its Hello or has ended; the stop ends
 it too. The task waits for that very connection: waiting for any silent one would take one
 descriptor more than was freed, each time. The master refuses nothing: the others wait in the
 queue of the system, and only once that queue is full can a connect fail. The other sockets of
@@ -1054,12 +1060,12 @@ For a child that loads:
    also carry lock messages and heartbeats. Waiting for a grant or settlement leaves the
    receiver free. The two run as two tasks, one
    sending and one receiving on the connection; the end of either ends both, but for the
-   close of the master.
+   end of the master.
 
 Every end of the connection ends the registration, whatever the step and whatever the
 reason: the child closed or vanished, a send or a receive failed, a frame was not valid,
 the child acknowledged what it cannot have applied or forwarded a write that is not valid,
-or the master closes. What it leaves depends on how it ended:
+or the master closes or faults. What it leaves depends on how it ended:
 
 - A child that ended the connection in order has closed. It leaves nothing: the master holds
   no change for it. Therefore a child ends its connection in order only when its instance
@@ -1084,7 +1090,7 @@ or the master closes. What it leaves depends on how it ended:
   a load: behind a proxy that ends a lost connection in order, or when a socket is destroyed on the
   Linux host of the master.
 
-A master that closes drops all claims with its last connection.
+A master that closes or faults drops all claims with its last connection.
 
 **Write replies.** The sender sends every write reply recorded for the connection before it frames its
 next transaction, and between the frames of a transaction, since a reply has priority
@@ -1093,32 +1099,38 @@ a write it forwarded before that write's reply (Delivery.RecordedReplies, "The o
 matters"). A reply is sent whole: the frames of one reply are not interleaved with those
 of another.
 
-**The close of the master.** The listener tells each connection to finish (Finish) once its
-barrier has closed and the admitted writes have ended, each with its reply recorded
-([write path](write-path.md#forwarded-writes)). A connection in its stream has its sender
+**The end of the master.** The stop of the listener begins at a close once the barrier has drained,
+and at a fault right after its mark. It tells each connection to finish
+(ChildConnection.FinishAsync). The connection registers no further write and waits until every
+registered one has let go, which it does once its reply is recorded
+([write path](write-path.md#forwarded-writes)). Then a connection in its stream has its sender
 do its ordinary work to the end — the replies recorded, then what the tail holds for the
-child, which no write changes any more — and then add one frame Closed: the master closed
-in order, and every write of the connection not answered before it was not executed and
+child, which no write changes any more — and add one frame Closed: the master closed or
+faulted, and every write of the connection not answered before it was not executed and
 will not be. Then it ends its sending side in order, which the child reads as the end of
 the stream; the receiver goes on until the child ends its side, and from Closed on it
 reads every frame of a request and drops it, with no reply. A connection before its stream
-ends at once. The listener gives all connections one shared SlowPeerTimeout to finish,
-then resets remaining sockets and joins their tasks. A previously started
+ends at once. The listener gives all connections one shared SlowPeerTimeout from the beginning of
+the stop, then resets remaining sockets and joins their tasks. A previously started
 send or history deadline, or the silence of the child, can end the connection
 sooner.
 
-**Why Closed is true when it is sent.** It is sent after the barrier of the close has drained:
-every write that entered it, forwarded ones included, had its reply recorded before it
-left, and the sender has sent every reply recorded before it read the close
-(DeliverAsync). A request that did not enter the barrier was not executed, and none is
-executed after the drain. A reply the receiver records itself after the sender has sent
-its last one, the refusal of a request that came too late, is not sent; its request was
-not executed. An ordinary publication fault can still satisfy that proof.
-The master records an indeterminate outcome for the affected writes
-already dispatched and refuses those it will never dispatch. When a
-failure leaves [retirement integrity uncertain](arena-protocol.md#reclamation-and-relocation),
-the master ends replication without sending Closed. The child cannot infer
-nonexecution from the absence of a reply.
+**Why Closed is true when it is sent.** A forwarded write is registered with its connection before it
+is submitted, and lets go only once its reply is recorded (Locks.MasterLockConnection,
+Writes.ForwardedOrigin). The connection ends its registrations first. So once none is left, every
+write it submitted has its reply recorded, and the sender sends all of them before Closed, because it
+reads the finish before it reads the replies (DeliverAsync). When no reply of a write can be recorded
+at all, for want of memory, the connection is reset at once, before the write lets go, and never says
+Closed (Writes.ForwardedOrigin.Tell). A request that was not registered was never submitted. A reply
+the receiver records itself after the sender has sent its last one, the refusal of a request that
+came too late, is not sent; its request was not executed.
+
+At a close the drained barrier has ended every write already. At a fault the connection waits for
+them, and the wait ends: a write that may be in the store gets an indeterminate outcome, the others
+are refused, and a call to the store ends with its attempt. Should it last longer than the shared
+time all the same, the connection is reset without Closed. So it is, at once, when a failure leaves
+[retirement integrity uncertain](arena-protocol.md#reclamation-and-relocation). The child cannot
+infer nonexecution from the absence of a reply.
 
 **The waits.** A third of SlowPeerTimeout bounds the Hello. A child sends it as soon as it
 has connected; OpenTimeout, raised for a long recovery or for children that wait for a turn,
@@ -1130,7 +1142,7 @@ It cannot extend the time to confirm application. A child that builds its
 indexes reads nothing, so a send to it can stand still for as long as that
 takes. Therefore the bound rests from LoadEnd until the first Applied of a
 child that loads (PeerDeadline.Suspend); a send that stands still then has the
-whole interval again. The bound of a close counts on.
+whole interval again. The shared bound of the stop counts on.
 
 `PeerSilenceTimeout`
 bounds each wait for the next byte of a child in the stream (ReadProgress, by
@@ -1192,9 +1204,10 @@ child's value is two thirds of the master's or less, as the defaults of 20 s and
   heard its master until then and learns of its loss up to its whole timeout
   after the lock may have gone on.
 - The master ends the connection sooner than by silence: for a change left
-  unconfirmed for its `SlowPeerTimeout`, because its system gave up a send, or
-  for more history than its `PendingDeliveryByteLimit`, as a burst of writes
-  right after the cut leaves even for a healthy child.
+  unconfirmed for its `SlowPeerTimeout`, because its system gave up a send, for
+  a reply it had no memory to record, or for more history than its
+  `PendingDeliveryByteLimit`, as a burst of writes right after the cut leaves
+  even for a healthy child.
 - The master stops, faults or is replaced. Its locks end with it, and the next
   master can grant them as soon as it is open.
 
@@ -1226,10 +1239,10 @@ next send does. Revocation needs that lock either way.
 Acknowledgement at or past the deadline cannot renew a claim.
 
 **How the connection ends.** In order, when the master refuses the peer, when the child ended
-it, and at the close of the master when the child ended its side within the time the
+it, and at the end of the master when the child ended its side within the time the
 listener gives: what was sent arrives, then the end. By a reset otherwise, so that the end
 of the connection leaves nothing waiting on the side of the master and its port is free
-once the close has completed.
+once the stop of the listener has completed.
 
 ### The requests of a child on the master
 
@@ -1290,7 +1303,8 @@ before the write leaves the barrier of the close ([write
 path](write-path.md#forwarded-writes)): a success by the hold that publishes it, before
 its transaction (Writes.WriteExecutor), a refusal where its outcome is given
 (Writes.ForwardedOrigin.Refuse). The receiver awaits nothing of it. The sender of the
-connection sends them (Delivery.RecordedReplies). A reply holds its bytes of the budget until
+connection sends them (Delivery.RecordedReplies). A status request is answered Unknown while the
+master is not Ready, also once it is faulted or closed. A reply holds its bytes of the budget until
 it is among the frames to send ([the memory
 budget](storage-and-maintenance.md#the-memory-budget)). Two kinds are uncharged: the reply of a
 status request or a single delete read in place while the budget holds no room for it, and the
@@ -1806,7 +1820,7 @@ releases the receive assembler after its last use. Its task ends after everythin
 connection has: the sender, the receiver, the calls and the application of what was received.
 Then the child [comes back](#coming-back).
 
-**The frame Closed.** A master that closes in order sends it after every write reply it owes and
+**The frame Closed.** A master that closes in order or is faulted sends it after every write reply it owes and
 every transaction of its tail. Every write not answered before it was not executed and
 will not be (Children.ChildConnection). The child samples time once.
 For each unanswered write whose deadline has yet to pass, `Closed`
@@ -1894,8 +1908,11 @@ time again. The clock is that of delivery.
   in its text, also after a `Waiting`. If no attempt had failed when the time ran out, the text
   says so.
 - **A child that has been Ready** makes one attempt at a time and never gives up. An attempt
-  that gets no valid answer changes nothing. One that gets the first frame of a load
-  [replaces the database](#loading-again).
+  that gets no valid answer changes nothing of the database. One that gets the first frame of a load
+  [replaces it](#loading-again). The failure of the last attempt, or of the load it led to, is kept until
+  the child is back or a master answers with a refusal, for which the status has a reason
+  (`FollowingLoop.AttemptFailure`). Meanwhile it is the inner exception of the `Unavailable` of a write
+  or a lock request that finds no master.
 
 The pauses begin at `ShortestReconnectPause`, double after each attempt and stop growing at
 `LongestReconnectPause` (Replication.RetryPause). They have no random part: a master takes a
@@ -2232,14 +2249,18 @@ whether it goes on during the reload or after it.
 every lock. After `Closed`: the hook of the tests, the wake of every wait for a position
 (`PositionClock.WakeAll`), the cancellation of the open of a child, and the rest of the
 close (`EngineDatabase.CloseAsync`). After `Faulted`: the hook of the tests
-(`BeforeFaultNotification`), on a master the switch of the tests, and the wake of the waits
-(`EngineDatabase.Fault`); on a child the switch runs under the lock of the writes. A waiter
+(`BeforeFaultNotification`), on a master the switch of the tests and, if it is Durable, the release of
+its store, then the wake of the waits, and on a master the [stop of its
+listener](#the-listener-of-a-master) (`EngineDatabase.Fault`). The fault begins the release and the
+stop and waits for neither, and neither waits for the other; a close joins both. A fault can come before
+the open has set the store or the listener: the open looks at the word right after it sets each, and
+begins that part itself. On a child the switch runs under the lock of the writes. A waiter
 registers under the gate of the clock and reads the word after that, so a mark set before a
 wake reaches every waiter: those registered before it through the wake, those registered
 after it through their read.
 
 When retirement is uncertain, the master resets the links to its children
-instead of reporting an orderly end. A child in that condition ends its
+at once instead of reporting an orderly end. A child in that condition ends its
 forwarded calls using the evidence of delivery, then stops replication.
 Close joins these tasks before releasing storage. See
 [reclamation and relocation](arena-protocol.md#reclamation-and-relocation).
@@ -2328,7 +2349,9 @@ reads again under the lock of the writes, under which a fault is set; otherwise 
 skipped. The open of a child is outside the table and keeps its own outcomes: the caller's
 token, then the close, then its timeout; the close ends it with OCE. The pairs of conditions
 that end in the same type and code are not told apart by their code; the message names the
-cause.
+cause. That of a write which did not run because its master or its connection ended also says that this
+call was not executed and that an earlier one may have run under its ID (`Writes.NotExecutedFailure`):
+neither node knows whether the call repeats one.
 
 ## Schema identity, migration and facade integration
 
@@ -2430,7 +2453,7 @@ refusal, and where it can the database waits or slows down instead of refusing.
 | Durable receipt budget | No limit by default, by the owner's decision of 15 November 2026; an application may set one, with conservative admission reservation and periodic actual-size reconciliation as before |
 | Retry window / generation admission duration | 15 min configurable / 60 s internal |
 | Shared pending replication / per-peer I/O buffer | `PendingDeliveryByteLimit` defaults to min(32 MiB, 20% instance budget). One largest transaction is exempt. Each connection uses fixed frame buffers. An idle child's connection keeps the pieces of the buffer of transactions of several frames, as many as the largest transaction it applied took, charged to the child until it needs memory for its stream or for a write, a lookup or a lock request of its own (Assembly). A root of a write batch above 64 KiB that a child's request refers to is held in whole pieces of 64 KiB, charged by its encoded length, until the request is released |
-| Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, except that of a child that loads, stalled sends and shutdown on the master, a third of it the Hello of a new connection there, and each forwarded write and every send of a child that has its load, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
+| Slow peer deadline | Each node uses its own `SlowPeerTimeout`, 30 s by default. It bounds unconfirmed history, except that of a child that loads, stalled sends and the stop of the listener on the master, a third of it the Hello of a new connection there, and each forwarded write and every send of a child that has its load, a standalone Applied included, on a child. On the master a forwarded write waits for memory at most half of the time its call had left, and a pause of the reading at most half of the master's own. |
 | Silence of a peer | Each node uses its own `PeerSilenceTimeout`, by default 30 s on a master and 20 s on a child, three milliseconds through one day inclusive: a Ready child for its master, a master for each child from the end of its load on. The peer sends a `Heartbeat` after a third of it without a send. |
 | Concurrent child loads | `ConcurrentChildLoadLimit`, 10 by default. A child beyond it waits for a turn before its capture, with the buffers of its handshake only; each turn that frees for another sends it `Waiting`, and the master ends it at its `OpenTimeout` after the last turn that freed. At its turn a load reserves its buffers and waits, oldest first, while the budget cannot hold them |
 | Pauses between the attempts of a child to reach its master | `ShortestReconnectPause`, 100 ms by default, doubled after each attempt up to `LongestReconnectPause`, 5 s by default. An open tries until `OpenTimeout` has passed, a child that has been Ready until it closes. After an answer that a person has to mend every pause is the longest |
@@ -2536,9 +2559,9 @@ open. While that session lives, the open of any other master on the same store f
 once with an error that names the reason. It does not wait, and nothing is taken over
 from the master that holds the store. PostgreSQL releases the lock when the session
 ends, so a master that closed, or whose process died, frees the store without any action
-of the engine. A master that faulted closes its session as soon as the turn of the store in
-progress and the checkpoint in progress end, without waiting to be closed and for no call
-that was given up. The provider
+of the engine. A master that faulted, also before it was Ready, closes its session as soon as the
+turn of the store in progress and the checkpoint in progress end, without waiting to be closed, for
+its children or for a call that was given up. The provider
 asks the server to end a session whose client went silent within about 11 seconds, by
 TCP keepalives and `tcp_user_timeout`, and pins the server settings its reasoning
 assumes ([hosting](../guide/hosting.md)).
@@ -2766,8 +2789,10 @@ process: while its thread pool has none, an open or a close can end as much late
   one that the store did not confirm, and the native memory goes all the same.
 - A Ready master releases its store only after its children have ended or their one `SlowPeerTimeout` has passed.
   Otherwise the next master could grant an advisory lock that a child which does not know of the close still believes
-  to hold. A Faulted master has been releasing its store since its fault, when another master may lead already. There
-  the two times pass side by side, so a child adds nothing to the 40 s by default.
+  to hold. A Faulted master releases its store beside the end of its children's connections, so there that can
+  happen until the child has heard of the fault. This is accepted: such a master has mostly lost its store already, and
+  a wait would only keep it from the next one. The two times pass side by side, so a child adds nothing to the 40 s by
+  default.
 - A recovery that was given up can come to the lock of the writes when the arena is gone
   ([checkpoint and loading](checkpoint-and-load.md#checkpoint)). It gives its memory charge back when the
   provider returns; the close has cleared the budget by then.

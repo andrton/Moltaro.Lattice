@@ -31,6 +31,10 @@ internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock cl
         }
     }
 
+    // After End: completes once every write that registered has let go, which it does only after its reply is recorded, or
+    // after the connection was reset for want of one (Writes.ForwardedOrigin).
+    public Task Settlement => _ended!;
+
     public bool TryRegister(ForwardedOrigin origin)
     {
         lock (_gate)

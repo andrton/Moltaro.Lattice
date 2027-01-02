@@ -256,6 +256,16 @@ internal sealed class OperationReceipts
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    // For a delete that waits for its room.
+    private void ThrowIfEnded()
+    {
+        var state = _lifecycle.Read();
+        if (state.HasEnded)
+        {
+            throw NotExecutedFailure.OfEnd(state);
+        }
+    }
+
     private async ValueTask<bool> WaitForRoomAsync(LinkedListNode<TaskCompletionSource> waiting,
         LatticeOperationId id, long started, ForwardedDeadline? deadline, CancellationToken token)
     {
@@ -268,7 +278,7 @@ internal sealed class OperationReceipts
                 TimeSpan remaining;
                 using (_writes.EnterScope())
                 {
-                    _lifecycle.Read().ThrowIfEnded();
+                    ThrowIfEnded();
                     token.ThrowIfCancellationRequested();
                     remaining = _timeout - _time.GetElapsedTime(started);
                     if (remaining <= TimeSpan.Zero)
@@ -324,7 +334,7 @@ internal sealed class OperationReceipts
                     if (_waiting.First == waiting)
                     {
                         _wake = waiting.Value;
-                        _lifecycle.Read().ThrowIfEnded();
+                        ThrowIfEnded();
                     }
                 }
 

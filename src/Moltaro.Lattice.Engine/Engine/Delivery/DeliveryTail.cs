@@ -315,7 +315,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
         return (block, offset + (int)left);
     }
 
-    // Under Writes, once the master has closed and no connection is left: no child finds its claim here again.
+    // Under Writes, once the master has ended and no connection is left: no child finds its claim here again.
     public void DropClaims()
     {
         if (_cursors.RemoveAll(static cursor => cursor.LostAt is not null) > 0)

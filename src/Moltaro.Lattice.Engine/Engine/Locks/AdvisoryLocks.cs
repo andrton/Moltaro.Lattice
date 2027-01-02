@@ -8,7 +8,9 @@ namespace Moltaro.Lattice.Engine.Locks;
 
 // Each name has one segment. Disposal may take its segment and then the
 // uncertainty gate. No path holds two segments or takes them in reverse order.
-internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLifecycle lifecycle, TimeProvider time) : ILatticeLocks
+// Of a child, attemptFailure says why it did not reach a master at its last attempt (Child.Following.FollowingLoop).
+internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLifecycle lifecycle, TimeProvider time,
+    Func<Exception?>? attemptFailure = null) : ILatticeLocks
 {
     // On ARM64, 32 segments gave four independent names 4.99x the throughput of one gate
     // (median paired ratio) at 360 B per uncontended cycle. Collisions still compare full names ordinally.
@@ -86,10 +88,11 @@ internal sealed class AdvisoryLocks(LatticeDatabaseOptions options, InstanceLife
                 return ValueTask.FromException<ILatticeLockHandle?>(refusal);
             }
 
-            // RequireAsync distinguishes a confirmed Busy from a missing reply.
-            return child is null
+            // RequireAsync distinguishes a confirmed Busy from a missing reply. A cancelled token ranks before a master that
+            // is away.
+            return child is null || (child.HasEnded && !token.IsCancellationRequested)
                 ? ValueTask.FromException<ILatticeLockHandle?>(new LatticeException(LatticeErrorEnum.Unavailable,
-                    "This child has no connection to its master."))
+                    "This child has no connection to its master.", attemptFailure?.Invoke()))
                 : child.AcquireAsync(name, mode, timeout, token);
         }
 
