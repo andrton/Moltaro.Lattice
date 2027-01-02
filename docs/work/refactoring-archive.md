@@ -9,8 +9,8 @@ names.
 
 ## Architect's review after S34F, 2 January 2027
 
-What was taken and is not done yet is in the [backlog](refactoring.md#architects-review-after-s34f-2-january-2027). Sound on inspection: `DurableStore`, `StoreTurn`, `StoreRecovery`, `SessionCall` and
-`LentDecisions`, hard to read, each for a stated reason; `Checkpoint`, `WriteExecutor`, `ChildConnection`, `RequestReceiver`, `FollowingLoop`, `SetOperations`; the provider, where every
+What was taken and is not done yet is in the [backlog](refactoring.md#architects-review-after-s34f-2-january-2027). Sound on inspection:
+`DurableStore`, `StoreTurn`, `StoreRecovery`, `SessionCall` and `LentDecisions`, hard to read, each for a stated reason; `Checkpoint`, `WriteExecutor`, `ChildConnection`, `RequestReceiver`, `FollowingLoop`, `SetOperations`; the provider, where every
 connection, turn and count has one owner and every command ends in one place. The helpers of the tests are a second system, one that can be
 learned: one clock (`ControlledTime`) and one link (`LoopbackLink`) under the others. [S35](epic-1/sprints/s35.md) takes `FailingLink` and writes no fourth.
 
