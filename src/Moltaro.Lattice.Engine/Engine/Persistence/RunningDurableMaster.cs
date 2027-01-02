@@ -87,7 +87,7 @@ internal sealed class RunningDurableMaster(ILatticePersistenceSession session, D
             }
             catch (Exception exception)
             {
-                // Not through InstanceEnd.RunAsync: also when this wait cannot be made, another master waits for the store.
+                // Not through InstanceEnd.WaitAsync: also when this wait cannot be made, another master waits for the store.
                 end.Keep(exception);
             }
 
@@ -99,21 +99,21 @@ internal sealed class RunningDurableMaster(ILatticePersistenceSession session, D
     {
         // The checkpoint reads the arena and calls the session: it ends before either is let go. The
         // worker finishes the checkpoint in progress.
-        await end.RunAsync(_checkpointing).ConfigureAwait(false);
+        await end.WaitAsync(_checkpointing).ConfigureAwait(false);
 
         // So does the master's own work on the store, which calls the session under its turn, and a call in a turn
         // whose caller stopped waiting (DurableStore.InTurnAsync).
-        await end.RunAsync(_watching).ConfigureAwait(false);
+        await end.WaitAsync(_watching).ConfigureAwait(false);
 
         var ending = Store.EndAsync();
-        await end.RunAsync(ending).ConfigureAwait(false);
+        await end.WaitAsync(ending).ConfigureAwait(false);
 
         // With no write left, the close saves what the base is still missing. A store that had ended has just left a call
         // without an answer: a save would cost the close another attempt, and the journal keeps what the base misses. No save
         // either when the store could not be ended.
         if (ending is { IsCompletedSuccessfully: true, Result: true } && _checkpointing is not null)
         {
-            await end.RunAsync(Checkpoint.SaveAtCloseAsync()).ConfigureAwait(false);
+            await end.WaitAsync(Checkpoint.SaveAtCloseAsync()).ConfigureAwait(false);
         }
     }
 

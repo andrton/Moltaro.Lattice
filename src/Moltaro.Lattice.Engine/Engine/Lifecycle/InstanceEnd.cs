@@ -27,7 +27,7 @@ internal sealed class InstanceEnd
 
     // Waits for a step that was started; null when there is none. What this throws is never a failure of the step: the wait
     // itself could not be made, for want of memory, and the step may go on.
-    public async Task RunAsync(Task? step)
+    public async Task WaitAsync(Task? step)
     {
         if (step is null)
         {

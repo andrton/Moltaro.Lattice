@@ -481,8 +481,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // 11. The close completes, with the first failure of a step when one failed: every step from 3 on runs
     //     whatever became of the one before. A failure before the close counts too: of a step of the fault
     //     (Fault), and of the master's own work that faulted it (Persistence.RunningDurableMaster.StartOwnWork). One
-    //     exception: a wait of the close that cannot be made, for want of memory, ends it, and the arena and the store, if
-    //     they are not let go of by then, stay until the process ends. When it is the wait of step 8, only the arena does.
+    //     exception: when the close cannot wait for one of its steps, for want of memory, it ends there, and what it has not
+    //     let go of by then, the network, the arena and the store, can stay until the process ends.
     public ValueTask CloseAsync(CancellationToken cancellationToken = default)
     {
         TaskCompletionSource closed;
@@ -628,7 +628,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 durable = _durable;
             }
 
-            await _end.RunAsync(maintaining).ConfigureAwait(false);
+            await _end.WaitAsync(maintaining).ConfigureAwait(false);
 
             if (durable is not null)
             {
@@ -646,9 +646,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _end.Keep(exception);
             }
 
-            await _end.RunAsync(stopping).ConfigureAwait(false);
+            await _end.WaitAsync(stopping).ConfigureAwait(false);
             await LeaveMasterAsync(loaded).ConfigureAwait(false);
-            await _end.RunAsync(FreeArenaAsync(mark)).ConfigureAwait(false);
+            await _end.WaitAsync(FreeArenaAsync(mark)).ConfigureAwait(false);
 
             lock (_stateLock)
             {
@@ -656,7 +656,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _durable = null;
             }
 
-            await _end.RunAsync(durable?.ReleaseAsync()).ConfigureAwait(false);
+            await _end.WaitAsync(durable?.ReleaseAsync()).ConfigureAwait(false);
 
             // Nothing uses the parts any more: every member reaches them only once it has found the state
             // Ready, through the barrier, which admits nothing now, or through Part. So an instance kept
@@ -699,7 +699,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         MasterLink? master;
         Task? following;
 
-        await _end.RunAsync(loaded).ConfigureAwait(false);
+        await _end.WaitAsync(loaded).ConfigureAwait(false);
 
         // The follower is set before the open ends, so it is known once the open has ended; the close
         // ended its waits when it began, and its task ends at once.
@@ -709,9 +709,12 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             following = _following;
         }
 
-        await _end.RunAsync(following).ConfigureAwait(false);
+        await _end.WaitAsync(following).ConfigureAwait(false);
 
-        _end.Run(master, static master => master?.Dispose(), static master => master?.ReleaseBacking());
+        if (master is not null)
+        {
+            _end.Run(master, static master => master.Dispose(), static master => master.ReleaseBacking());
+        }
     }
 
     // Steps 8 and 9 of the close. When the wait for the reads cannot be made, the step fails and frees nothing.
