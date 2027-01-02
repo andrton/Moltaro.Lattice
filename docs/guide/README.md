@@ -6,7 +6,7 @@ pages add what you need once the first program runs.
 
 | Page | Read it when |
 | --- | --- |
-| [Schema](schema.md) | You declare entity types: binding a class, text settings, nested values, keys with several fields, versions, open enums, unique indexes, the compiled form |
+| [Schema](schema.md) | You declare entity types: binding a class, text settings, nested values, keys with several fields, versions, open enums, indexes over the members of a collection, unique indexes, the compiled form |
 | [Reading](reading.md) | You read data: owned copies, reading in place, searching an index, waiting for the position of a write before you read |
 | [Writes and their outcomes](writes-and-outcomes.md) | You write data: batches, partial updates, versions, and what to do when a write fails or its reply is lost |
 | [Named advisory locks](advisory-locks.md) | Callers on different nodes need to coordinate an edit across reads and writes |

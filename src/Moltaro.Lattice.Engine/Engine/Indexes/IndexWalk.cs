@@ -210,7 +210,7 @@ internal ref struct IndexWalk
     // The lower end of the search: its leading values and the lower bound of its range, before every entry
     // they equal when the bound is inclusive and after every one when it is exclusive; the leading values
     // alone, before every entry they equal, without a lower bound.
-    private static SearchKey Lower(IndexLayout layout, in IndexKey bound, Span<byte> scratch) =>
+    public static SearchKey Lower(IndexLayout layout, in IndexKey bound, Span<byte> scratch) =>
         bound.From is { } from
             ? new SearchKey(layout, bound, from, nullNext: false, from.IsInclusive ? KeyEdgeEnum.BeforeEvery : KeyEdgeEnum.AfterEvery, scratch)
             : new SearchKey(layout, bound, null, nullNext: false, KeyEdgeEnum.BeforeEvery, scratch);
@@ -219,7 +219,7 @@ internal ref struct IndexWalk
     // they equal when the bound is inclusive and before every one when it is exclusive; for a range without
     // an upper end on a part that can be null, the null of that part, before every entry of it, since a
     // null is in no range; the leading values alone, after every entry they equal, otherwise.
-    private static SearchKey Upper(IndexLayout layout, in IndexKey bound, Span<byte> scratch)
+    public static SearchKey Upper(IndexLayout layout, in IndexKey bound, Span<byte> scratch)
     {
         if (bound.To is { } to)
         {

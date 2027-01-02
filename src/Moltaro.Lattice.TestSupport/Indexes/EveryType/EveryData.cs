@@ -11,6 +11,8 @@ internal sealed class EveryData<TKey>
 
     private readonly Random _random;
 
+    private readonly EverySearchMaker _searches;
+
     // The few values of each field the rows choose from.
     private readonly Dictionary<string, object[]> _values = [];
 
@@ -21,6 +23,7 @@ internal sealed class EveryData<TKey>
     public EveryData(int seed, int rows, string keyType, Func<int, TKey> keyOf)
     {
         _random = new Random(seed);
+        _searches = new EverySearchMaker(_random, field => _values[field.Name]);
         _keyOf = keyOf;
         Seed = seed;
         Encoding = seed % 2 == 0 ? "Utf8" : "Utf16";
@@ -88,7 +91,7 @@ internal sealed class EveryData<TKey>
         var row = _rows[_random.Next(_rows.Count)];
         var width = index.Fields.Count;
 
-        return SearchOf(index, row, _random.Next(2) == 0 ? width : _random.Next(1, width + 1));
+        return _searches.Around(index, index.KeyOf(row), _random.Next(2) == 0 ? width : _random.Next(1, width + 1));
     }
 
     // A search and one to three conditions for it, most of them with the values of one row and over few fields, so that many
@@ -96,14 +99,14 @@ internal sealed class EveryData<TKey>
     public (EverySearch Search, IReadOnlyList<EverySearch> Conditions) NextWithConditions()
     {
         var row = _rows[_random.Next(_rows.Count)];
-        var search = _random.Next(3) == 0 ? WholeOf(AnyIndex()) : NextOf(row);
+        var search = _random.Next(3) == 0 ? EverySearchMaker.Whole(AnyIndex()) : NextOf(row);
 
         return (search, [.. Enumerable.Range(0, _random.Next(1, 4)).Select(_ => NextCondition(row))]);
     }
 
     private EverySearch NextCondition(EveryRow row) => _random.Next(10) switch
     {
-        0 => WholeOf(AnyIndex()),
+        0 => EverySearchMaker.Whole(AnyIndex()),
         1 => new EverySearch(AnyIndex(), [], [], [], null, null),
         2 => NextOf(_rows[_random.Next(_rows.Count)]),
         _ => NextOf(row),
@@ -114,63 +117,10 @@ internal sealed class EveryData<TKey>
         var index = AnyIndex();
         var width = index.Fields.Count;
 
-        return SearchOf(index, row, _random.Next(3) == 0 ? width : _random.Next(1, Math.Min(width, 2) + 1));
+        return _searches.Around(index, index.KeyOf(row), _random.Next(3) == 0 ? width : _random.Next(1, Math.Min(width, 2) + 1));
     }
-
-    private static EverySearch WholeOf(EveryIndex index) => new(index, [], null, [], null, null);
 
     private EveryIndex AnyIndex() => Indexes[_random.Next(Indexes.Count)];
-
-    // By the values of the row in the first fields of the index, one of them in a set of others most of the time.
-    private EverySearch SearchOf(EveryIndex index, EveryRow row, int count)
-    {
-        object?[] values = [.. index.Fields.Take(count).Select(field => row[field])];
-        var hasSet = _random.Next(5) != 0;
-        var place = hasSet ? _random.Next(count) : count;
-        var ranged = count < index.Fields.Count && _random.Next(5) < 2;
-
-        return new EverySearch(
-            index,
-            values[..place],
-            hasSet ? SetWith(index.Fields[place], values[place]) : null,
-            hasSet ? values[(place + 1)..] : [],
-            ranged ? End(index.Fields[count], isNeeded: false) : null,
-            ranged ? End(index.Fields[count], isNeeded: true) : null);
-    }
-
-    private object?[] SetWith(EveryField field, object? value)
-    {
-        if (_random.Next(25) == 0)
-        {
-            return [];
-        }
-
-        var set = new List<object?>();
-
-        if (_random.Next(8) != 0)
-        {
-            set.Add(value);
-        }
-
-        for (var more = _random.Next(6); more >= 0; more--)
-        {
-            set.Add(_random.Next(4) switch
-            {
-                0 => field.Pool[_random.Next(field.Pool.Length)],
-                1 when field.Nullable => null,
-                _ => _values[field.Name][_random.Next(_values[field.Name].Length)],
-            });
-        }
-
-        var values = set.ToArray();
-        _random.Shuffle(values);
-
-        return values;
-    }
-
-    // The upper end is there always, the lower one half of the time.
-    private RangeEnd? End(EveryField field, bool isNeeded) =>
-        isNeeded || _random.Next(2) == 0 ? new RangeEnd(field.Pool[_random.Next(field.Pool.Length)], Inclusive: _random.Next(2) == 0) : null;
 
     private EveryIndex[] MakeIndexes()
     {

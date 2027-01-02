@@ -249,11 +249,11 @@ internal sealed class StructureLayout
     public ReadOnlySpan<int> ValuesToCheck => _valuesToCheck;
 
     // The layout of the structure of the fields of an entity type, after the header of its root block. The
-    // places the paths indexed lead to, as LatticeIndexPart.Path gives them, are parts of a secondary index:
+    // places the parts given lead to are parts of a secondary index, in a root or in the entry of a collection:
     // a field of an owned type that stands at two positions is indexed at the one its path names. Refuses,
     // with LatticeException, InvalidSchema and the entity type named, the record of an element of a List that
     // does not fit one chunk.
-    public static StructureLayout OfRoot(LatticeEntityType entityType, IReadOnlyList<IReadOnlyList<LatticeField>> indexed) =>
+    public static StructureLayout OfRoot(LatticeEntityType entityType, IReadOnlyCollection<LatticeIndexPart> indexed) =>
         Compile(entityType, BlockHeader.Size, [.. entityType.Fields.Select(field => (field, field.Declaration))], indexed, collection: null);
 
     // The position of the place a path leads to, a path as LatticeIndexPart.Path gives one, from a member of
@@ -287,14 +287,35 @@ internal sealed class StructureLayout
         return position;
     }
 
-    // The layout of the entry of a collection. Both members of a Map name the enclosing field.
-    private static StructureLayout OfElement(LatticeEntityType entityType, LatticeField field, LatticeValueDeclaration declaration)
+    // For the entry of a collection: the position of the value a part of an index over its members ends at.
+    public int PositionOfMember(LatticeIndexPart part) => PositionOf(part, _children, inEntry: true);
+
+    // The position of the place a part of an index leads to, down through owned values: in the entry of a collection the
+    // value of a member, from the member its word names, since the key and the value of a Map name one field; in a root the
+    // value itself, or the collection a part over members goes through.
+    private static int PositionOf(LatticeIndexPart part, IReadOnlyList<int> children, bool inEntry)
     {
-        // An index path never crosses a collection.
+        var ofMembers = part.CollectionStep >= 0;
+        var (position, step, end) = inEntry
+            ? (part.Member == CollectionMemberEnum.Value ? 1 : 0, part.CollectionStep + 1, part.Path.Count)
+            : (part.Path[0].Ordinal, 1, ofMembers ? part.CollectionStep + 1 : part.Path.Count);
+
+        for (; step < end; step++)
+        {
+            position = children[position] + part.Path[step].Ordinal;
+        }
+
+        return position;
+    }
+
+    // The layout of the entry of a collection. Both members of a Map name the enclosing field. The parts indexed are those
+    // that go through this collection.
+    private static StructureLayout OfElement(LatticeEntityType entityType, LatticeField field, LatticeValueDeclaration declaration, IReadOnlyCollection<LatticeIndexPart> indexed)
+    {
         (LatticeField Field, LatticeValueDeclaration Declaration)[] members = declaration.Map is null
             ? [(field, declaration.Element!)]
             : [(field, declaration.Key!), (field, declaration.Value!)];
-        var element = Compile(entityType, 0, members, [], declaration);
+        var element = Compile(entityType, 0, members, indexed, declaration);
         var room = element.Size + (element.HoldsDescriptors ? ValueBlocks.InlineLimit * element.DescriptorCount : 0);
 
         if (room > ValueBlocks.ChunkPayload)
@@ -311,7 +332,7 @@ internal sealed class StructureLayout
         LatticeEntityType entityType,
         int start,
         (LatticeField Field, LatticeValueDeclaration Declaration)[] members,
-        IReadOnlyList<IReadOnlyList<LatticeField>> indexed,
+        IReadOnlyCollection<LatticeIndexPart> indexed,
         LatticeValueDeclaration? collection)
     {
         var fields = new List<(LatticeField Field, LatticeValueDeclaration Declaration)>();
@@ -347,7 +368,8 @@ internal sealed class StructureLayout
 
         Allocate(members, -1, []);
 
-        var indexedPositions = Enumerable.Range(0, fields.Count).Where(position => indexed.Any(path => path.SequenceEqual(paths[position]))).ToHashSet();
+        var inEntry = collection is not null;
+        var indexedPlaces = indexed.ToLookup(part => PositionOf(part, children, inEntry));
 
         // The positions in the order of the paths of the field identities, each with whether a nullable owned
         // value lies above it.
@@ -431,11 +453,11 @@ internal sealed class StructureLayout
 
             if (type is StoredTypeEnum.Owned or StoredTypeEnum.CompositeReference)
             {
-                places[position] = new StoredField(field, declaration, type, 0, 0, nullBits[position], indexed: false);
+                places[position] = new StoredField(field, declaration, type, 0, 0, nullBits[position], indexed: false, inEntry);
             }
             else if (!IsDescriptor(type))
             {
-                places[position] = new StoredField(field, declaration, type, width, offset, nullBits[position], indexedPositions.Contains(position));
+                places[position] = new StoredField(field, declaration, type, width, offset, nullBits[position], indexedPlaces.Contains(position), inEntry);
                 offset = checked(offset + width);
             }
         }
@@ -452,13 +474,13 @@ internal sealed class StructureLayout
                 // The reference determines placement. Its target's dictionary policy does not travel
                 // with the text, but an indexed reference shares each long part with its index.
                 var owner = position < paths.Count ? position : parents[position];
-                places[position] = new StoredField(field, fields[owner].Declaration, type, width, offset, nullBits[position], indexedPositions.Contains(owner));
+                places[position] = new StoredField(field, fields[owner].Declaration, type, width, offset, nullBits[position], indexedPlaces.Contains(owner), inEntry);
                 descriptors.Add(position);
                 offset = checked(offset + width);
 
                 if (IsCollection(type))
                 {
-                    elements[position] = OfElement(entityType, field, declaration);
+                    elements[position] = OfElement(entityType, field, declaration, [.. indexedPlaces[position]]);
                 }
             }
         }

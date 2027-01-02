@@ -1247,13 +1247,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var views = new ResidentViews(arena, schema.StringEncoding);
             var tables = new EntityTables([.. schema.EntityTypes.Select(entityType =>
                 EntityTable.Open(entityType, schema, arena, roots, epochs, retired, clock, views, _seed, prepared))]);
-            var changes = new ChangePublisher(arena, roots, retired, clock, tables);
-
-            if (!child)
+            var changes = new ChangePublisher(arena, roots, retired, clock, tables)
             {
-                Headroom.HoldDeleteNodeBlocks(arena, tables);
-            }
-
+                DeleteDemand = child ? null : DeleteDemand.Hold(arena, tables),
+            };
             var executor = new WriteExecutor(arena, roots, retired, clock, changes, delivery,
                 child ? null : new BlockImport(arena, descriptors: tables.MostDescriptors));
             var coordinator = new WriteCoordinator(

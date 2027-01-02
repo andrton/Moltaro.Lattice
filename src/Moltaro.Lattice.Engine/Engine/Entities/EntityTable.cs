@@ -62,6 +62,7 @@ internal sealed class EntityTable
     // The entries of the index a round of a step of a search walks at most inside the protection of
     // reads, the matches it skips by Offset and the hints it passes over included, so that no round holds
     // back what writes retire for longer than a bounded piece of work however many entries a step passes.
+    // The members it looks at count with them (SecondaryIndex.MembersOfAnEntry).
     // 64, 256 and 1,024 were measured on a rented ARM64 machine of 16 cores, by the walk lines of
     // index-search: no difference outside the spread of two builds of one commit, and 64 about 3 % lower at
     // Offset 10,000; a larger round holds retired memory longer for nothing shown.
@@ -104,25 +105,34 @@ internal sealed class EntityTable
         _epochs = epochs;
         _clock = clock;
         _index = new PrimaryIndex(retired);
-        _indexes = [.. entityType.Indexes.Select(index => SecondaryIndex.Open(index, layout, arena, retired, prepared?[index]))];
+        _indexes = [.. entityType.Indexes.OrderBy(index => index.CollectionPart is not null).Select(index => SecondaryIndex.Open(index, layout, arena, retired, prepared?[index]))];
         HasUniqueIndex = _indexes.Any(index => index.IsUnique);
         _views = views;
+
+        var plain = entityType.Indexes.Count(index => index.CollectionPart is null);
+
+        _plainIndexes = plain == _indexes.Length ? _indexes : _indexes[..plain];
     }
 
     public LatticeEntityType EntityType { get; }
 
     public RootLayout Layout { get; }
 
-    // The secondary indexes of the entity type, in the order the schema declares them. Declared after the
-    // properties above, because the runtime lays out the references of a class in the order of their
-    // declaration: so this one and _views, which a read by key never loads, lie after the references it
-    // loads, Layout among them, which keep their offsets in the table (JIT listing at full optimization).
-    // Only Keys, held by value and so after every reference, moves by the 8 bytes of each one added.
+    // The secondary indexes of the entity type: those over its fields in the order the schema declares them, then
+    // those over the members of a collection, in the same order. Declared after the properties above, because
+    // the runtime lays out the references of a class in the order of their declaration: so the three arrays and
+    // views from here on, which a read by key never loads, lie after the references it loads, Layout among them,
+    // which keep their offsets in the table (JIT listing at full optimization). Only Keys, held by value and so
+    // after every reference, moves by the 8 bytes of each one added.
     private readonly SecondaryIndex[] _indexes;
 
     // What a protected view reads a root through, one for all the tables. A read by key never loads it, so it
     // lies after _indexes.
     private ResidentViews _views;
+
+    // The first part of _indexes, and the same array when no index goes through a collection, so that an index over
+    // fields has one place in both.
+    private readonly SecondaryIndex[] _plainIndexes;
 
     // What the primary index holds, in bytes, and what it is building while it grows. For the publishing
     // thread and the counters.
@@ -130,9 +140,15 @@ internal sealed class EntityTable
 
     public long ReplacementIndexBytes => _index.ReplacementBytes;
 
-    // The secondary indexes of the entity type, in the order the schema declares them, each kept with the
-    // data (Indexes.SecondaryIndex).
+    // The secondary indexes of the entity type, each kept with the data (Indexes.SecondaryIndex): those over its fields
+    // first, then those over the members of a collection. A place is one of these wherever it is used.
     public ReadOnlySpan<SecondaryIndex> Indexes => _indexes;
+
+    // Those over the fields, one entry for each entity; each stands at its place in Indexes.
+    public ReadOnlySpan<SecondaryIndex> PlainIndexes => _plainIndexes;
+
+    // Those over the members of a collection, an entry for each different key of an entity.
+    public ReadOnlySpan<SecondaryIndex> MemberIndexes => _indexes.AsSpan(_plainIndexes.Length);
 
     // Whether one of the secondary indexes is unique, so that a write that sets a value of it is checked
     // (Entities.ChangePublisher.TryReserve).
@@ -590,7 +606,7 @@ internal sealed class EntityTable
         where TResult : class =>
         search.EndsAt != 0
             ? StepWithoutWalk(index, ref search, out sequence, out next, cancellationToken)
-            : Step<TCopy, TResult>(index, key, ref search, ref copy, copies: true, out sequence, out next, cancellationToken);
+            : StepThrough<TCopy, TResult>(index, key, ref search, ref copy, copies: true, out sequence, out next, cancellationToken);
 
     // For Find with options, once it has returned its Limit: whether a match follows where the search stands, by a
     // step that copies nothing and moves nothing; false without a descent when a step saw the end of the
@@ -604,7 +620,7 @@ internal sealed class EntityTable
 
         var none = default(NoCopy);
 
-        return Step<NoCopy, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
+        return StepThrough<NoCopy, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
     }
 
     // The same for a search with conditions, of which there may be none.
@@ -617,7 +633,35 @@ internal sealed class EntityTable
 
         var none = new MatchingCopy<NoCopy, object>(default, conditions);
 
-        return Step<MatchingCopy<NoCopy, object>, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
+        return StepThrough<MatchingCopy<NoCopy, object>, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
+    }
+
+    // The step of a search by the kind of its index. Inlined: for an index over fields it is the test and the step.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool StepThrough<TCopy, TResult>(SecondaryIndex index, in IndexKey key, ref IndexSearch search, ref TCopy copy, bool copies, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next, CancellationToken cancellationToken)
+        where TCopy : struct, IRootCopy<TResult>
+        where TResult : class =>
+        index.IsOverMembers
+            ? StepThroughMembers<TCopy, TResult>(index, key, ref search, ref copy, copies, out sequence, out next, cancellationToken)
+            : Step<TCopy, TResult>(index, key, ref search, ref copy, copies, out sequence, out next, cancellationToken);
+
+    // The step compiled for an index over members (IOverMembers). What the copy made and rented goes back to the caller's,
+    // also when the step fails.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool StepThroughMembers<TCopy, TResult>(SecondaryIndex index, in IndexKey key, ref IndexSearch search, ref TCopy copy, bool copies, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next, CancellationToken cancellationToken)
+        where TCopy : struct, IRootCopy<TResult>
+        where TResult : class
+    {
+        var ofMembers = new MemberCopy<TCopy, TResult>(copy);
+
+        try
+        {
+            return Step<MemberCopy<TCopy, TResult>, TResult>(index, key, ref search, ref ofMembers, copies, out sequence, out next, cancellationToken);
+        }
+        finally
+        {
+            copy = ofMembers.Copied;
+        }
     }
 
     // A step of a search that has nothing to walk: one whose step before saw its end, which ends at the
@@ -701,6 +745,12 @@ internal sealed class EntityTable
         var firstHash = 0u;
         var firstWords = (First: 0L, Second: 0L);
 
+        // Of a search over members, the state its conditions rejected last, which they reject at the entries that follow too.
+        // Without it, and with the members looked at before the conditions, 13 searches that rejected an entity of 20,000
+        // members took two and a half minutes, and with 4,000 members 6 s (Release, a CI runner).
+        var rejected = default(RootHandle);
+        var rejectedStamp = MutationInProgress;
+
         sequence = 0;
         next = search.Place;
 
@@ -774,7 +824,21 @@ internal sealed class EntityTable
 
                         var reader = new RootReader(_arena, Layout, root);
 
-                        if (!(full ? index.HasKey(reader, walk.Key) : index.HasKeyOf(reader, entry)))
+                        // The walk meets an entity at each of its members the search finds. One just rejected and not written
+                        // since, or returned before, is passed over without a look at its members.
+                        if (default(TCopy) is IOverMembers)
+                        {
+                            if (stamp == rejectedStamp && identity == rejected)
+                            {
+                                continue;
+                            }
+
+                            if (search.Progress is { } met && met.Returned.Contains(Keys.StoredHash(reader), reader))
+                            {
+                                continue;
+                            }
+                        }
+                        else if (!(full ? index.HasKey(reader, walk.Key) : index.HasKeyOf(reader, entry)))
                         {
                             continue;
                         }
@@ -783,7 +847,19 @@ internal sealed class EntityTable
                         // one without the key: not counted by Offset and not remembered. The type is asked first, which the JIT
                         // answers and drops: a call of the copy of a class is not inlined, since all classes share its code (JIT
                         // listing of Step over ClassCopy: no byte more than without the test, 274 more when every copy is asked).
-                        if (default(TCopy) is IHasConditions && !copy.Accepts(reader, identity))
+                        if (default(TCopy) is IHasConditions && !copy.Accepts(reader, identity, ref passed))
+                        {
+                            if (default(TCopy) is IOverMembers)
+                            {
+                                rejected = identity;
+                                rejectedStamp = stamp;
+                            }
+
+                            continue;
+                        }
+
+                        // After the conditions: the members can be many, and an entity rejected is met at each of them.
+                        if (default(TCopy) is IOverMembers && !index.HasMemberWithKeyOf(reader, entry, ref passed))
                         {
                             continue;
                         }
@@ -792,7 +868,7 @@ internal sealed class EntityTable
                         var progress = search.Progress;
                         var hash = progress is null ? 0 : Keys.StoredHash(reader);
 
-                        if (progress is not null && progress.Returned.Contains(hash, reader))
+                        if (default(TCopy) is not IOverMembers && progress is not null && progress.Returned.Contains(hash, reader))
                         {
                             continue;
                         }
@@ -915,6 +991,14 @@ internal sealed class EntityTable
                 if (keySize is not null || entrySize.Length > 0)
                 {
                     search.Progress ??= new WalkProgress(Keys);
+
+                    // The round begun again has to stop where this one did. It does not when it passes over the entity rejected
+                    // last, and the rooms of two entries, of which one is in segments, would replace each other for ever.
+                    if (default(TCopy) is IOverMembers && search.Progress.ReplacesRoomFor(entrySize))
+                    {
+                        rejected = default;
+                    }
+
                     search.MakeRoom(keySize, entrySize, cancellationToken, entityName, indexName);
                 }
             }
@@ -1252,7 +1336,7 @@ internal sealed class EntityTable
     // value type, so that the step is compiled for it without virtual dispatch, as for every copy.
     private struct NoCopy : IRootCopy<object>
     {
-        public readonly bool Accepts(in RootReader reader, RootHandle identity) => true;
+        public readonly bool Accepts(in RootReader reader, RootHandle identity, ref int passed) => true;
 
         public readonly void Copy(in RootReader reader, in RevisionParts state)
         {

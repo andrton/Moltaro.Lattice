@@ -919,6 +919,21 @@ public sealed class LatticeDatabaseOptions
     /// it waits. The number of waiting writes has no limit of its own.
     /// </para>
     /// <para>
+    /// An index over the members of a collection takes memory for every member that comes or goes, and a
+    /// batch takes it for all its entities at once: submit an import that is refused for memory in smaller
+    /// batches. For a single delete, which is not refused for memory, the engine keeps a reserve inside the
+    /// budget. It grows with the most members one entity has in an index, and the write that raises it may
+    /// be refused itself. The reserve does not fall until the database is opened again, also when the
+    /// entity is deleted, or when the write that raised the reserve was cancelled or failed. A write
+    /// refused for memory does not raise it.
+    /// </para>
+    /// <para>
+    /// Opening a database again can need more memory than writing its data did. The open builds the indexes one
+    /// after another and sorts the entries of each beside the data: at least 24 bytes for each entity, or for
+    /// each member in an index over a collection. Raise the limit when a database that has filled it does not
+    /// open.
+    /// </para>
+    /// <para>
     /// A value set smaller than 4 MiB (4,194,304 bytes) is refused by <see cref="Validate"/>.
     /// A standard native segment takes 4 MiB before its managed backing is counted.
     /// A budget of exactly 4 MiB therefore cannot fund a standard segment and its backing.

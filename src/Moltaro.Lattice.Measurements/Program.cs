@@ -7,10 +7,12 @@ using Moltaro.Lattice.Measurements.Node.Driver;
 using Moltaro.Lattice.Measurements.Node.Runs;
 using Moltaro.Lattice.Measurements.Scenarios.Children;
 using Moltaro.Lattice.Measurements.Scenarios.Collections;
+using Moltaro.Lattice.Measurements.Scenarios.Data;
 using Moltaro.Lattice.Measurements.Scenarios.Dictionaries;
 using Moltaro.Lattice.Measurements.Scenarios.Footprint;
 using Moltaro.Lattice.Measurements.Scenarios.Identity;
 using Moltaro.Lattice.Measurements.Scenarios.Indexes;
+using Moltaro.Lattice.Measurements.Scenarios.Indexes.Members;
 using Moltaro.Lattice.Measurements.Scenarios.Persistence;
 using Moltaro.Lattice.Measurements.Scenarios.Reads;
 using Moltaro.Lattice.Measurements.Scenarios.Remote;
@@ -26,6 +28,12 @@ using Moltaro.Lattice.Measurements.Scenarios.Writes;
 // .local/measurements in the current directory: from src, that is src/.local, which Git ignores,
 // because raw output is never committed. Exit code 0 is a completed run, 2 a command line it does
 // not understand.
+//
+// The scenarios of a catalog of products with indexes over the members of their collections, index-members-load, -search, -writes,
+// -batches and -reserve, also take the number of products, 50,000 when it is left out, and index-members-batches after it the
+// sizes of its batches, a fiftieth and a fifth of the products when left out:
+//
+//   dotnet run -c Release --project Moltaro.Lattice.Measurements -- index-members-batches development 50000 1000 10000
 //
 // The single-node runs of the gates have a command of their own, which drives containers from the host
 // (NodeDriver) and writes under .local/node:
@@ -130,10 +138,18 @@ if (manifest is null)
 bool churn = scenario is BudgetChurnScenario.Plan or BudgetChurnScenario.Preflight or BudgetChurnScenario.Control or BudgetChurnScenario.Tight;
 bool timed = scenario is BudgetChurnScenario.Control or BudgetChurnScenario.Tight;
 bool reload = scenario is ChildReloadScenario.Name or ChildReloadPressureScenario.Name;
+bool members = scenario is MembersLoadScenario.Name or MembersSearchScenario.Name or MembersWritesScenario.Name or MembersBatchesScenario.Name or MembersReserveScenario.Name;
 int arguments = reload || scenario == BudgetChurnScenario.Tight ? 3 : 2;
-if (args.Length != arguments)
+if (args.Length != arguments && !members)
 {
     return Refuse($"{Usage}. Tight churn also takes a preset path, and {ChildReloadScenario.Name} and {ChildReloadPressureScenario.Name} the number of users.");
+}
+
+var products = ProductCatalog.Count;
+int[] batches = [products / 50, products / 5];
+if (members && !TakeProducts(args[2..], scenario == MembersBatchesScenario.Name, ref products, ref batches))
+{
+    return Refuse($"{scenario} takes the number of products, at least 1,000, and {MembersBatchesScenario.Name} after it the sizes of its batches, each at most that number.");
 }
 
 var userCount = 0;
@@ -188,6 +204,14 @@ IReadOnlyList<string>? results = scenario switch
     NestedIndexReadScenario.CollectionName => NestedIndexReadScenario.Run(associative: true),
     MapLookupScenario.Name => MapLookupScenario.Run(),
     IndexWritesScenario.Name => IndexWritesScenario.Run(),
+    MembersLoadScenario.Name => MembersLoadScenario.Run(products),
+    MembersSearchScenario.Name => MembersSearchScenario.Run(products),
+    MembersWritesScenario.Name => MembersWritesScenario.Run(products),
+    MembersBatchesScenario.Name => MembersBatchesScenario.Run(products, batches),
+    MembersReserveScenario.Name => MembersReserveScenario.Run(products),
+    MembersConditionsScenario.Name => MembersConditionsScenario.Run(),
+    MembersRejectedScenario.Name => MembersRejectedScenario.Run(),
+    MembersLargeWritesScenario.Name => MembersLargeWritesScenario.Run(),
     ReadByUniqueKeyScenario.Name => ReadByUniqueKeyScenario.Run(),
     IndexReadByKeyScenario.Name => IndexReadByKeyScenario.Run(),
     IndexBuildScenario.Name => IndexBuildScenario.Run(),
@@ -212,7 +236,7 @@ IReadOnlyList<string>? results = scenario switch
 
 if (results is null)
 {
-    return Refuse($"There is no scenario {scenario}. Scenarios: {RootBytesScenario.Name}, {ReadByKeyScenario.Name}, {ViewByKeyScenario.Name}, {ReadByTextKeyScenario.Name}, {ReadByKeyThreadsScenario.Name}, {PrimaryIndexScenario.Name}, {EnumerateScenario.Name}, {WriteCallersScenario.Name}, {LargeWritesScenario.Name}, {ChildLoadScenario.Name}, {ChildUnderWritesScenario.Name}, {ChildReturnScenario.Name}, {ChildReloadScenario.Name}, {ChildReloadPressureScenario.Name}, {FollowingChildrenScenario.Name}, {FollowingChildrenScenario.DefaultLimitName}, {LargeWriteChildScenario.Name}, {ReadersBesideChildScenario.Name}, {ClockWaitersScenario.Name}, {ForwardingScenario.Name}, {ForwardingCostsScenario.Name}, {ForwardingHeldScenario.Name}, {QueuedBurstScenario.Name}, {DictionaryReadsScenario.Name}, {DictionaryWritesScenario.Name}, {DictionaryMemoryScenario.Name}, {DictionaryChildScenario.Name}, {IndexSearchScenario.Name}, {IndexSearchPartsScenario.Name}, {IndexSearchSetsScenario.Name}, {IndexSearchConditionsScenario.Name}, {IndexWritesScenario.Name}, {ReadByUniqueKeyScenario.Name}, {IndexReadByKeyScenario.Name}, {IndexBuildScenario.Name}, {IndexLongTextScenario.Name}, {IndexLeavesScenario.Name}, {UniqueWritesScenario.Name}, {BatchWritesScenario.Name}, {ReadsBesideBatchesScenario.Name}, {ReadsUnderLeadershipsScenario.Name}, {FullFormUsersScenario.Name}, {DurableReopenScenario.Name}, {DurableReopenGraphsScenario.Name}, {DurableWriteScenario.Name}, {DurableSizesScenario.CommitsName}, {DurableSizesScenario.SavesName}, {NestedIndexReadScenario.Name}, {NestedIndexReadScenario.CollectionName}, {MapLookupScenario.Name}, {ChurnScenario.Name}, {ChurnScenario.OffName}, {IdentityReadsScenario.Name}, {BudgetChurnScenario.Plan}, {BudgetChurnScenario.Preflight}, {BudgetChurnScenario.Control}, {BudgetChurnScenario.Tight}.");
+    return Refuse($"There is no scenario {scenario}. Scenarios: {RootBytesScenario.Name}, {ReadByKeyScenario.Name}, {ViewByKeyScenario.Name}, {ReadByTextKeyScenario.Name}, {ReadByKeyThreadsScenario.Name}, {PrimaryIndexScenario.Name}, {EnumerateScenario.Name}, {WriteCallersScenario.Name}, {LargeWritesScenario.Name}, {ChildLoadScenario.Name}, {ChildUnderWritesScenario.Name}, {ChildReturnScenario.Name}, {ChildReloadScenario.Name}, {ChildReloadPressureScenario.Name}, {FollowingChildrenScenario.Name}, {FollowingChildrenScenario.DefaultLimitName}, {LargeWriteChildScenario.Name}, {ReadersBesideChildScenario.Name}, {ClockWaitersScenario.Name}, {ForwardingScenario.Name}, {ForwardingCostsScenario.Name}, {ForwardingHeldScenario.Name}, {QueuedBurstScenario.Name}, {DictionaryReadsScenario.Name}, {DictionaryWritesScenario.Name}, {DictionaryMemoryScenario.Name}, {DictionaryChildScenario.Name}, {IndexSearchScenario.Name}, {IndexSearchPartsScenario.Name}, {IndexSearchSetsScenario.Name}, {IndexSearchConditionsScenario.Name}, {IndexWritesScenario.Name}, {MembersLoadScenario.Name}, {MembersSearchScenario.Name}, {MembersWritesScenario.Name}, {MembersBatchesScenario.Name}, {MembersReserveScenario.Name}, {MembersConditionsScenario.Name}, {MembersRejectedScenario.Name}, {MembersLargeWritesScenario.Name}, {ReadByUniqueKeyScenario.Name}, {IndexReadByKeyScenario.Name}, {IndexBuildScenario.Name}, {IndexLongTextScenario.Name}, {IndexLeavesScenario.Name}, {UniqueWritesScenario.Name}, {BatchWritesScenario.Name}, {ReadsBesideBatchesScenario.Name}, {ReadsUnderLeadershipsScenario.Name}, {FullFormUsersScenario.Name}, {DurableReopenScenario.Name}, {DurableReopenGraphsScenario.Name}, {DurableWriteScenario.Name}, {DurableSizesScenario.CommitsName}, {DurableSizesScenario.SavesName}, {NestedIndexReadScenario.Name}, {NestedIndexReadScenario.CollectionName}, {MapLookupScenario.Name}, {ChurnScenario.Name}, {ChurnScenario.OffName}, {IdentityReadsScenario.Name}, {BudgetChurnScenario.Plan}, {BudgetChurnScenario.Preflight}, {BudgetChurnScenario.Control}, {BudgetChurnScenario.Tight}.");
 }
 
 var finished = DateTimeOffset.UtcNow;
@@ -249,6 +273,31 @@ static int Refuse(string message)
     Console.Error.WriteLine(message);
 
     return 2;
+}
+
+// The products of a catalog and the sizes of the batches, from the arguments given; those left out follow the products.
+static bool TakeProducts(string[] given, bool takesBatches, ref int products, ref int[] batches)
+{
+    var numbers = new List<int>();
+
+    foreach (var text in given)
+    {
+        if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number == 0)
+        {
+            return false;
+        }
+
+        numbers.Add(number);
+    }
+
+    if (numbers.Count > 0)
+    {
+        products = numbers[0];
+    }
+
+    batches = numbers.Count > 1 ? [.. numbers.Skip(1)] : [products / 50, products / 5];
+
+    return products >= 1_000 && (numbers.Count <= 1 || takesBatches) && batches.Max() <= products;
 }
 
 static bool MatchesDevelopmentFive(string manifest)

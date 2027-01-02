@@ -1,3 +1,4 @@
+using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Storage;
 
 namespace Moltaro.Lattice.Engine.Entities;
@@ -21,7 +22,7 @@ namespace Moltaro.Lattice.Engine.Entities;
 // Plain fields, not readonly: the record of a write on a master writes its change in place, one field at a
 // time, where the change lies (Writes.PreparedWrite.WriteChange), and lets go of its references alone
 // (Writes.PreparedWrite.LetGo), so that a write neither builds the change elsewhere and copies it nor
-// clears more than it must. Nothing changes a field after the preparation.
+// clears more than it must. Nothing changes a field after the preparation, but Members, when its memory goes back.
 internal struct PreparedChange
 {
     // The last bit of a mask, which every index at place 63 or above shares (IndexChanges).
@@ -66,6 +67,7 @@ internal struct PreparedChange
     //   deletes and the root it publishes, by the same test (ChangePublisher.ChangeAt): neither root changes
     //   between the preparation and the publication or the withdrawal of the change, so the decision taken
     //   again cannot differ from the one the reservation took.
+    // The places count the indexes over fields alone; those over the members of a collection have Members.
     public ulong IndexChanges;
 
     // Among the indexes a replace changes, those whose entry it rewrites at its place, an equal key by the
@@ -73,6 +75,12 @@ internal struct PreparedChange
     // for each place from 0 to 62; bit 63 is never set here, since an index at place 63 or above is decided
     // again whole, a move or a rewrite with it. 0 for an insert and a delete.
     public ulong IndexRewrites;
+
+    // What the change does to each index over the members of a collection of its entity type, by its place among those
+    // (EntityTable.MemberIndexes); null when it changes none. Held from the reservation until the change is published or
+    // given back, and null again then, which is why a record used again for another change does not write it
+    // (ChangePublisher.ReleaseMembers).
+    public MemberChange[]? Members;
 
     public PreparedChange(ChangeKindEnum kind, EntityTable table, in EntityKey key, RootHandle handle, ArenaAddress root, ArenaAddress replaced)
     {
@@ -84,6 +92,7 @@ internal struct PreparedChange
         Replaced = replaced;
         IndexChanges = 0;
         IndexRewrites = 0;
+        Members = null;
     }
 
     // The bit of the masks for the index at the place given, from 0: bit i for each place i from 0 to 62,

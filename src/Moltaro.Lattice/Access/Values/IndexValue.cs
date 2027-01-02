@@ -140,11 +140,8 @@ internal readonly struct IndexValue
     // The value as the field holds it, by the remarks of IndexKey and the allowlist of docs/decisions/queries.md, Q07.3.6;
     // ArgumentException, for the parameter named, for a value they refuse, in the words of the validation of a write. A null
     // given as an object is returned as it is: whether the part can be null is the caller's check.
-    public IndexValue Bind(LatticeField field, string parameterName) =>
-        Bind(field.Declaration, field.Name, parameterName);
-
-    // The same binding for nested positions. The enclosing field gives the name for errors, while
-    // the key or member has its own declaration.
+    // The declaration is that of the field, or of the element, key or value of the collection it holds;
+    // the name of the field is for errors.
     public IndexValue Bind(LatticeValueDeclaration declaration, string fieldName, string parameterName)
     {
         if (_type == declaration.ScalarType)

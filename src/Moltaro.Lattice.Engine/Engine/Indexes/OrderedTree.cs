@@ -418,6 +418,9 @@ internal sealed partial class OrderedTree
     // from the tree as it is, the nodes they take and the places they use (NodePool.Bounds).
     public (long Nodes, long Places) BoundsOf(int inserts, int removes) => _pool.BoundsAt(inserts, removes);
 
+    // Under the lock of the writes: the most levels the tree has once what waits is published (NodePool).
+    public int MostLevelsOnceWritten => _pool.MostLevelsOnceWritten;
+
     // For the tests of the engine: the credits of a leaf and of an inner node of the index (NodePool).
     public (int Leaf, int Inner) Credits => (_pool.LeafCredit, _pool.InnerCredit);
 

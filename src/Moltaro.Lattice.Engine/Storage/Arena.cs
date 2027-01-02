@@ -322,10 +322,11 @@ internal sealed unsafe class Arena : IDisposable
     // the class that is freed, once the class has that node, while it holds fewer than its target is held in
     // place of being freed (Free). A required allocation of an index node takes one back only while the
     // reserve for one delete is open on its thread, when its class has no free slot, before any region or
-    // segment (TryAllocatePrepared).
+    // segment (TryAllocatePrepared). The count is 0 for a size a delete needs blocks of only once an entity
+    // has members (TryRaiseHeld).
     public void HoldNodeBlocks(int payloadLength, int count)
     {
-        Debug.Assert(count > 0, "A class holds blocks for one delete only for an index.");
+        Debug.Assert(count >= 0, "The blocks of one delete are counted.");
 
         var sizeClass = SizeClasses.IndexFor(payloadLength);
         var held = HeldIndexOf(sizeClass);
@@ -341,6 +342,65 @@ internal sealed unsafe class Arena : IDisposable
 
         _held = [.. _held, new HeldNodeBlocks { SizeClass = sizeClass, Target = count }];
         _heldWaiting++;
+    }
+
+    // Under the lock of the writes, when a delete can need more blocks of the class of this payload than it holds
+    // (Engine.Entities.DeleteDemand): its target rises to the one given and the blocks come with it, from where any required
+    // allocation takes them; added says how many. Blocks a delete took stay out and come back by Free as before. A class
+    // without a node takes the target alone, and its first node brings the blocks. False, with nothing changed, when the
+    // arena cannot hold them; an OutOfMemoryException of the native allocator changes nothing either.
+    public bool TryRaiseHeld(int payloadLength, long target, out int added)
+    {
+        ref var held = ref _held[HeldIndexOf(SizeClasses.IndexFor(payloadLength))];
+        var more = target - held.Target;
+
+        added = 0;
+
+        if (more <= 0)
+        {
+            return true;
+        }
+
+        if (target > int.MaxValue)
+        {
+            return false;
+        }
+
+        try
+        {
+            while (added < more && (!held.NodeAllocated || TryLinkAnother(ref held, required: true)))
+            {
+                held.Target++;
+                added++;
+            }
+
+            return added == more;
+        }
+        finally
+        {
+            if (added < more)
+            {
+                Lower(ref held, added);
+                added = 0;
+            }
+        }
+    }
+
+    // Takes back what TryRaiseHeld added, before anything else of the class changed.
+    public void LowerHeld(int payloadLength, int added) => Lower(ref _held[HeldIndexOf(SizeClasses.IndexFor(payloadLength))], added);
+
+    // The target and the blocks together, as they rose, so that a class is short of its target by as many as before.
+    private void Lower(ref HeldNodeBlocks blocks, int count)
+    {
+        for (; count > 0; count--)
+        {
+            blocks.Target--;
+
+            if (blocks.NodeAllocated)
+            {
+                Free(Unlink(ref blocks), holds: false);
+            }
+        }
     }
 
     // For TryAllocatePrepared, after it allocated an index node: when the node is the first of a class that
@@ -360,25 +420,19 @@ internal sealed unsafe class Arena : IDisposable
             return true;
         }
 
-        var blockSize = SizeClasses.SizeOf(sizeClass);
-        var header = new BlockHeader { Kind = BlockKindEnum.IndexNode, PayloadLength = (uint)(blockSize - BlockHeader.Size) };
         var taken = 0;
 
         try
         {
             while (_held[held].Count < _held[held].Target)
             {
-                if (_regionsWithFreeSlot[sizeClass] == NoRegion && !TryTakeRegion(sizeClass, required))
+                if (!TryLinkAnother(ref _held[held], required))
                 {
                     GiveBackFirstNode(ref _held[held], taken, node);
 
                     return false;
                 }
 
-                var address = TakePreparedSlot(sizeClass, header, _regionsWithFreeSlot[sizeClass]);
-
-                _tally.PreparedBytes -= blockSize;
-                Hold(ref _held[held], address);
                 taken++;
             }
         }
@@ -394,13 +448,32 @@ internal sealed unsafe class Arena : IDisposable
         return true;
     }
 
+    // A new block joins those the class holds, from its free slots, a region or a segment; false when the arena has none.
+    private bool TryLinkAnother(ref HeldNodeBlocks blocks, bool required)
+    {
+        var sizeClass = blocks.SizeClass;
+
+        if (_regionsWithFreeSlot[sizeClass] == NoRegion && !TryTakeRegion(sizeClass, required))
+        {
+            return false;
+        }
+
+        var header = new BlockHeader { Kind = BlockKindEnum.IndexNode, PayloadLength = (uint)(SizeClasses.SizeOf(sizeClass) - BlockHeader.Size) };
+        var address = TakePreparedSlot(sizeClass, header, _regionsWithFreeSlot[sizeClass]);
+
+        _tally.PreparedBytes -= SizeClasses.SizeOf(sizeClass);
+        Link(ref blocks, address);
+
+        return true;
+    }
+
     // For TryHoldBesideFirstNode, which cannot have every block of the class: the blocks it held, the last
     // ones linked, and the node are freed, past the held blocks, which would take them back.
     private void GiveBackFirstNode(ref HeldNodeBlocks blocks, int taken, ArenaAddress node)
     {
         for (; taken > 0; taken--)
         {
-            Free(Unhold(ref blocks), holds: false);
+            Free(Unlink(ref blocks), holds: false);
         }
 
         Free(node, holds: false);
@@ -427,20 +500,25 @@ internal sealed unsafe class Arena : IDisposable
         return true;
     }
 
-    // The block linked first among the held blocks of a class leaves them, prepared still: its slot leaves
-    // HeldBytes for PreparedBytes, and a class that has its first node and was whole is short.
+    // A delete takes a block of a class, which is short of its target from the first one on.
     private ArenaAddress Unhold(ref HeldNodeBlocks blocks)
     {
-        var address = blocks.Head;
-        var blockSize = SizeClasses.SizeOf(blocks.SizeClass);
-
-        blocks.Head = MemoryMarshal.Read<ArenaAddress>(Payload(address));
-
         if (blocks.NodeAllocated && blocks.Count == blocks.Target)
         {
             _heldShort++;
         }
 
+        return Unlink(ref blocks);
+    }
+
+    // The block linked first among the held blocks of a class leaves them, prepared still: its slot leaves
+    // HeldBytes for PreparedBytes.
+    private ArenaAddress Unlink(ref HeldNodeBlocks blocks)
+    {
+        var address = blocks.Head;
+        var blockSize = SizeClasses.SizeOf(blocks.SizeClass);
+
+        blocks.Head = MemoryMarshal.Read<ArenaAddress>(Payload(address));
         blocks.Count--;
         _tally.HeldBytes -= blockSize;
         _tally.PreparedBytes += blockSize;
@@ -494,10 +572,20 @@ internal sealed unsafe class Arena : IDisposable
         return true;
     }
 
-    // A prepared block of an index node, whose slot no counter holds, is held for one delete: an index node of
-    // no root, linked first, with its whole slot in HeldBytes; a class that has its first node and is whole
-    // again is short no longer.
+    // A block comes back to a class short of its target, which is short no longer once it is whole.
     private void Hold(ref HeldNodeBlocks blocks, ArenaAddress address)
+    {
+        Link(ref blocks, address);
+
+        if (blocks.NodeAllocated && blocks.Count == blocks.Target)
+        {
+            _heldShort--;
+        }
+    }
+
+    // A prepared block of an index node, whose slot no counter holds, is held for one delete: an index node of
+    // no root, linked first, with its whole slot in HeldBytes.
+    private void Link(ref HeldNodeBlocks blocks, ArenaAddress address)
     {
         var blockSize = SizeClasses.SizeOf(blocks.SizeClass);
 
@@ -506,11 +594,6 @@ internal sealed unsafe class Arena : IDisposable
         blocks.Head = address;
         blocks.Count++;
         _tally.HeldBytes += blockSize;
-
-        if (blocks.NodeAllocated && blocks.Count == blocks.Target)
-        {
-            _heldShort--;
-        }
     }
 
     // The entry of the size class among the classes that hold blocks for one delete, -1 when it has none.

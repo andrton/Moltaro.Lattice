@@ -35,8 +35,7 @@ The database never reads or writes a marked property. In an object a read return
 property has the value the class's constructor gives it. A get-only property needs no mark.
 A mark on a property that has a field is refused with `BindingFailed`. To store a new
 property, add its field to the schema and remove the mark. For a durable store that is a
-change of the schema, and there is no migration yet ([status](../../README.md#status)): the
-next open with the changed schema is refused with `InvalidSchema`.
+[change of the schema](#changing-the-schema-of-a-durable-store).
 
 A [generated view](reading.md#generated-views-for-a-class) built without a schema file has
 no member for a marked property, and the view needs no mark of its own for it. A view built
@@ -68,7 +67,8 @@ A field may hold more than one value:
 
 An owned type does not contain itself, and a declaration nests at most 32 deep, counted
 through collections and owned types together. An index may cover a field inside an owned
-value: its part is written as the path of field identities to it, such as `[5, 1]`.
+value: its part is written as the path of field identities to it, such as `[5, 1]`. An index may also
+cover [the members of a collection](#indexes-over-the-members-of-a-collection).
 
 Without a .NET class such an entity is a `LatticeRecord` that holds `LatticeOwnedValue`s and
 collections. A record copies what is set into it. See the
@@ -97,6 +97,13 @@ are stored.
 The saved form ends with a digest of itself: a file changed in any byte is refused when it is
 loaded. A compiled schema saved by an older format is refused with `InvalidSchema`;
 regenerate it from the JSON descriptor.
+
+## Changing the schema of a durable store
+
+A durable store keeps the schema it was created with, and there is no migration yet
+([status](../../README.md#status)). An open with any other schema is refused with
+`InvalidSchema`, also when you only added an index or renamed a field. So declare the indexes
+you will need before you create the store.
 
 ## Keys with several fields
 
@@ -175,6 +182,71 @@ including unknown bits in Flags. Include a default case when you switch on an op
 Indexes order codes numerically. A bound .NET enum still has to match the schema's declared
 names, values, backing type and Flags setting. `LatticeEnumType.IsOpen` says which rule the
 schema uses.
+
+## Indexes over the members of a collection
+
+An index can find an entity by what is in one of its Lists, Sets or Maps: a product by any of its barcodes. In the path of an
+index part, the field of the collection is followed by the word that declares what you mean:
+
+| The collection | The word | Finds the entity by |
+| --- | --- | --- |
+| List or Set | `"Element"` | Each element |
+| Map | `"Key"` | Each key |
+| Map | `"Value"` | Each value |
+
+This is the whole descriptor of a catalog:
+
+```json
+{
+  "OwnedTypes": [
+    {
+      "Id": 1, "Name": "Characteristic",
+      "Fields": [
+        { "Id": 1, "Name": "Feature", "Type": "Int32" },
+        { "Id": 2, "Name": "Number", "Type": "Decimal", "Nullable": true },
+        { "Id": 3, "Name": "Text", "Type": "String", "Nullable": true }
+      ]
+    }
+  ],
+  "EntityTypes": [
+    {
+      "Id": 1, "Name": "Product",
+      "Fields": [
+        { "Id": 1, "Name": "Id", "Type": "Int64" },
+        { "Id": 2, "Name": "Kind", "Type": "String" },
+        { "Id": 3, "Name": "Name", "Type": "String" },
+        { "Id": 4, "Name": "Barcodes", "Type": "Set", "Element": { "Type": "String" } },
+        { "Id": 5, "Name": "Words", "Type": "Set", "Element": { "Type": "String", "Comparison": "OrdinalIgnoreCase" } },
+        { "Id": 6, "Name": "Characteristics", "Type": "List", "Element": { "Type": "Owned", "OwnedType": "Characteristic" } },
+        { "Id": 7, "Name": "Prices", "Type": "Map", "Key": { "Type": "String" }, "Value": { "Type": "Decimal" } }
+      ],
+      "PrimaryKey": [1],
+      "Indexes": [
+        { "Id": 1, "Name": "ByBarcode", "Fields": [[4, "Element"]] },
+        { "Id": 2, "Name": "ByWord", "Fields": [[5, "Element"]] },
+        { "Id": 3, "Name": "ByKindAndNumber", "Fields": [2, [6, "Element", 1], [6, "Element", 2]] },
+        { "Id": 4, "Name": "ByText", "Fields": [[6, "Element", 1], [6, "Element", 3]] },
+        { "Id": 5, "Name": "ByPrice", "Fields": [[7, "Key"], [7, "Value"]] }
+      ]
+    }
+  ]
+}
+```
+
+- The `Fields` of an index are its parts in their order. A part that goes into a collection is a list itself:
+  `[4, "Element"]` is the field 4, `Barcodes`, and then each of its elements.
+- After `"Element"` or `"Value"` the path goes on into an owned type: `[6, "Element", 1]` is the field 1 of a
+  characteristic, `Feature`.
+- A characteristic has a number or a text, so both are `Nullable`.
+- The `Comparison` of the members stands inside `Element`: `Words` ignores case.
+- Fields of the entity may stand beside those of a member, in any place.
+- All parts that go into a collection have to go into the same one. A path goes into one collection, not into a List inside a List.
+- Such an index cannot be `Unique`.
+- A schema that breaks one of these rules is refused with `InvalidSchema`, which names the index.
+
+[How to search by such an index, and what it costs](reading.md#one-of-several-values-an-entity-has). The
+[catalog sample](../../src/Moltaro.Lattice.Samples/Indexes/CatalogSample.cs) runs this schema with a class. To add such
+an index to a durable store later is a [change of its schema](#changing-the-schema-of-a-durable-store).
 
 ## Unique indexes
 

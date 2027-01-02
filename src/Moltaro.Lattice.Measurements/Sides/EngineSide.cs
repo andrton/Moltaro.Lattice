@@ -131,9 +131,12 @@ internal sealed class EngineSide : IFixtureSide, IAsyncDisposable
     // completes when nothing is retired or queued. A sweep is run by a maintenance of its own, which starts
     // at the first region of the arena, so that a sweep is known to have covered every region; it takes
     // the turns of the instance's own maintenance under the same lock, between two writes.
-    public async Task SettleAsync(CancellationToken cancellationToken)
+    public Task SettleAsync(CancellationToken cancellationToken) => SettleAsync(Database, cancellationToken);
+
+    // The same for a database that is no side.
+    public static async Task SettleAsync(EngineDatabase database, CancellationToken cancellationToken)
     {
-        Database.DrainRetired();
+        database.DrainRetired();
 
         while (true)
         {
@@ -146,7 +149,7 @@ internal sealed class EngineSide : IFixtureSide, IAsyncDisposable
 
                 MaintenanceTurnSample sample = default;
 
-                if (!Database.TryRunMaintenanceStep(parts => sample = sweep.Step(parts)))
+                if (!database.TryRunMaintenanceStep(parts => sample = sweep.Step(parts)))
                 {
                     await Task.Yield();
                     continue;
@@ -162,7 +165,7 @@ internal sealed class EngineSide : IFixtureSide, IAsyncDisposable
                 }
             }
 
-            Database.DrainRetired();
+            database.DrainRetired();
 
             if (!worked)
             {

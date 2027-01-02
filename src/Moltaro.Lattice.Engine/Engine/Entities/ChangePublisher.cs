@@ -20,7 +20,8 @@ namespace Moltaro.Lattice.Engine.Entities;
 // loads they wait, and it builds them once before the node is ready (DeferIndexes, BuildIndexes). What a
 // change does to each index is decided once, by the reservation, from the two roots, which stay as they
 // are until the change is published or given back, and recorded with the change
-// (PreparedChange.IndexChanges). The callers keep the standing reserve of each index (TopUp,
+// (PreparedChange.IndexChanges); an index over the members of a collection takes the same steps beside them
+// (ChangePublisher.Members.cs). The callers keep the standing reserve of each index (TopUp,
 // GiveBackReserves). docs/design/ordered-index.md, "The entries of one write", "The reservation" and "The
 // standing reserve", says how and why.
 //
@@ -45,7 +46,7 @@ namespace Moltaro.Lattice.Engine.Entities;
 // Project Developers (see THIRD-PARTY-NOTICES.md). EntityTable, whose reads they pair with, describes the
 // protocol, and docs/design/arena-protocol.md, "The stamp of a root entry", says what differs from the
 // source. The rest of the type is the engine's own.
-internal sealed class ChangePublisher
+internal sealed partial class ChangePublisher
 {
     // The most entries of the managed room of one publication that a node keeps for the next: the scratch of a
     // reservation of several changes here, and the list of the changes and the set of the keys of a transaction
@@ -91,6 +92,9 @@ internal sealed class ChangePublisher
     // Whether the secondary indexes wait for their build: from DeferIndexes to BuildIndexes.
     private bool _indexesDeferred;
 
+    // On a master with an index over members, what raises the reserve for one delete as its entities grow; null elsewhere.
+    public DeleteDemand? DeleteDemand { get; init; }
+
     public ChangePublisher(Arena arena, RootTable roots, RetiredMemory retired, PositionClock clock, EntityTables tables)
     {
         _arena = arena;
@@ -98,6 +102,7 @@ internal sealed class ChangePublisher
         _retired = retired;
         _clock = clock;
         _tables = tables;
+        _overMembers = tables.InSchemaOrder.Any(table => !table.MemberIndexes.IsEmpty);
     }
 
     // Under the lock of the writes, at the end of the preparation of the changes of one publication, once
@@ -128,7 +133,9 @@ internal sealed class ChangePublisher
             return ReservationEnum.Reserved;
         }
 
-        return TryReserveWithIndexes(changes, checksUnique, out taken, claims);
+        return _overMembers
+            ? TryReserveWithMembers(changes, checksUnique, out taken, claims)
+            : TryReserveWithIndexes(changes, checksUnique, out taken, claims);
     }
 
     // The decision, the check and the reservation of the changes of one publication, in three steps in one
@@ -163,7 +170,7 @@ internal sealed class ChangePublisher
         {
             for (; reservedTables < tables.Length; reservedTables++)
             {
-                var indexes = tables[reservedTables].Indexes;
+                var indexes = tables[reservedTables].PlainIndexes;
 
                 for (reservedIndexes = 0; reservedIndexes < indexes.Length; reservedIndexes++)
                 {
@@ -201,7 +208,7 @@ internal sealed class ChangePublisher
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void Decide(ref PreparedChange change)
     {
-        var indexes = change.Table.Indexes;
+        var indexes = change.Table.PlainIndexes;
 
         if (indexes.IsEmpty)
         {
@@ -226,7 +233,7 @@ internal sealed class ChangePublisher
     // The decision of a replace (Decide), for each index from the two roots.
     private void DecideReplace(ref PreparedChange change)
     {
-        var indexes = change.Table.Indexes;
+        var indexes = change.Table.PlainIndexes;
         var layout = change.Table.Layout;
         var old = new RootReader(_arena, layout, change.Replaced);
         var current = new RootReader(_arena, layout, change.Root);
@@ -275,7 +282,7 @@ internal sealed class ChangePublisher
     // unique index in which it sets a value.
     private bool FindTakenOfOne(in PreparedChange change, out TakenValue taken)
     {
-        var indexes = change.Table.Indexes;
+        var indexes = change.Table.PlainIndexes;
         var current = new RootReader(_arena, change.Table.Layout, change.Root);
 
         for (var index = 0; index < indexes.Length; index++)
@@ -317,9 +324,9 @@ internal sealed class ChangePublisher
                 continue;
             }
 
-            for (var index = 0; index < table.Indexes.Length; index++)
+            for (var index = 0; index < table.PlainIndexes.Length; index++)
             {
-                if (table.Indexes[index].IsUnique)
+                if (table.PlainIndexes[index].IsUnique)
                 {
                     FindTakenInIndex(changes, table, index, ref found, claims);
                 }
@@ -500,7 +507,7 @@ internal sealed class ChangePublisher
             return false;
         }
 
-        var indexes = change.Table.Indexes;
+        var indexes = change.Table.PlainIndexes;
         var layout = change.Table.Layout;
         var mine = new RootReader(_arena, layout, change.Root);
         var theirs = new RootReader(_arena, layout, other.Root);
@@ -591,8 +598,13 @@ internal sealed class ChangePublisher
             {
                 TopUpIndexes(changes);
 
-                return;
+                break;
             }
+        }
+
+        if (_overMembers)
+        {
+            TopUpMembers(changes);
         }
     }
 
@@ -603,7 +615,8 @@ internal sealed class ChangePublisher
     // Under the lock of the writes, once a node has loaded and before it is ready: builds every secondary index
     // from the live roots (Indexes.SecondaryIndex.Build), after what is retired is freed, and keeps them for every
     // change from then on. Then a value of a unique index held by two entities is ValidationFailed.
-    // BudgetRefusedException when the memory of the instance cannot hold an index.
+    // BudgetRefusedException when the memory of the instance cannot hold an index, or what a delete of the entities
+    // loaded can take.
     public void BuildIndexes()
     {
         _retired.Drain();
@@ -617,6 +630,7 @@ internal sealed class ChangePublisher
         }
 
         _indexesDeferred = false;
+        DeleteDemand?.RaiseAfterBuild();
 
         foreach (var table in _tables.InSchemaOrder)
         {
@@ -649,7 +663,7 @@ internal sealed class ChangePublisher
     {
         foreach (var table in TablesOf(changes))
         {
-            var indexes = table.Indexes;
+            var indexes = table.PlainIndexes;
 
             for (var index = 0; index < indexes.Length; index++)
             {
@@ -687,6 +701,11 @@ internal sealed class ChangePublisher
         var tables = TablesOf(changes);
 
         ReleaseIndexes(changes, tables, tables.Length, 0);
+
+        if (_overMembers)
+        {
+            WithdrawMembers(changes, tables);
+        }
 
         for (var index = changes.Length - 1; index >= 0; index--)
         {
@@ -753,6 +772,11 @@ internal sealed class ChangePublisher
             }
         }
 
+        if (_overMembers)
+        {
+            InstallMembers(changes);
+        }
+
         OfferPublicationSwitch(PublicationPointEnum.AfterNewEntries);
 
         for (var place = 0; place < changes.Length; place++)
@@ -797,7 +821,7 @@ internal sealed class ChangePublisher
         {
             ref readonly var change = ref changes[place];
 
-            Debug.Assert(change.Kind == ChangeKindEnum.Insert && change.IndexChanges == 0);
+            Debug.Assert(change.Kind == ChangeKindEnum.Insert && change.IndexChanges == 0 && change.Members is null);
             Install(change.Table, change.Key, change.Handle, change.Root, change.Member, stamps[place]);
         }
 
@@ -813,8 +837,9 @@ internal sealed class ChangePublisher
     // the changes are a root of a load, whose position the end of the load sets: after every entity of the
     // changes is stored with it, so that a read that sees the position finds every one of them in its new
     // state, and none before (arena-protocol.md, "What a read sees"). Then the stores after it:
-    // RemoveReplaced and RemoveDeleted, each of which takes the old entries of the secondary indexes away
-    // before it retires the root they belong to. With no change it publishes only the position, as a delete
+    // the old entries of the indexes over members go, of every change, and then RemoveReplaced and RemoveDeleted,
+    // each of which takes the old entries of the other secondary indexes away before it retires the root they
+    // belong to. With no change it publishes only the position, as a delete
     // of a key that is absent does. The caller wakes the waits for a position once it has released the lock
     // (PositionClock.Wake). An entry an index refuses to take away (Indexes.OrderedTree.Remove) fails the
     // publication as in PublishBeforePosition.
@@ -826,6 +851,11 @@ internal sealed class ChangePublisher
         }
 
         OfferPublicationSwitch(PublicationPointEnum.AfterPosition);
+
+        if (_overMembers)
+        {
+            RemoveMembers(changes);
+        }
 
         foreach (ref readonly var change in changes)
         {
@@ -839,6 +869,11 @@ internal sealed class ChangePublisher
                     RemoveDeleted(change);
                     break;
             }
+        }
+
+        if (_overMembers)
+        {
+            ReleaseMembers(changes);
         }
 
         // A scratch grown past KeptRoom, by this publication or by a reservation refused since the last one, is
@@ -902,7 +937,7 @@ internal sealed class ChangePublisher
     // The new entries of the change in the indexes it changes, before the stores of its root.
     private void InstallNew(in PreparedChange change)
     {
-        var indexes = change.Table.Indexes;
+        var indexes = change.Table.PlainIndexes;
 
         for (var index = 0; index < indexes.Length; index++)
         {
@@ -919,7 +954,7 @@ internal sealed class ChangePublisher
     // were made from, replaced or deleted, is retired.
     private void RemoveOld(in PreparedChange change)
     {
-        var indexes = change.Table.Indexes;
+        var indexes = change.Table.PlainIndexes;
 
         for (var index = 0; index < indexes.Length; index++)
         {
@@ -1034,7 +1069,7 @@ internal sealed class ChangePublisher
     {
         for (var table = 0; table < tables.Length && table <= wholeTables; table++)
         {
-            var indexes = tables[table].Indexes;
+            var indexes = tables[table].PlainIndexes;
             var count = table < wholeTables ? indexes.Length : indexesOfTheNext;
 
             for (var index = 0; index < count; index++)

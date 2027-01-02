@@ -18,9 +18,10 @@ namespace Moltaro.Lattice.Engine.Entities;
 internal interface IRootCopy<out TResult>
     where TResult : class
 {
-    // For a search, inside the epoch, of a root that has the key of the search: whether it matches everything else asked. True for
-    // every copy but the marked one (IHasConditions).
-    bool Accepts(in RootReader reader, RootHandle identity);
+    // For a search, inside the epoch, of a root it met: whether the root matches everything asked beside the key of the search.
+    // True for every copy but the marked one (IHasConditions). Adds the members it looks at to what the round of the step has
+    // passed (SecondaryIndex.MembersOfAnEntry).
+    bool Accepts(in RootReader reader, RootHandle identity, ref int passed);
 
     void Copy(in RootReader reader, in RevisionParts state);
 

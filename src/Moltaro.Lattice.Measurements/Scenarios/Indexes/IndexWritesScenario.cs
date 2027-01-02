@@ -118,5 +118,5 @@ internal static class IndexWritesScenario
 
     private static string IndexesOf(int indexes) => $"{indexes} {(indexes == 1 ? "index" : "indexes")}";
 
-    private static string CallersOf(int callers) => $"{callers} {(callers == 1 ? "caller" : "callers")}";
+    internal static string CallersOf(int callers) => $"{callers} {(callers == 1 ? "caller" : "callers")}";
 }

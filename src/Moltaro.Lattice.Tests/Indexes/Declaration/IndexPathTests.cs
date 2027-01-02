@@ -3,9 +3,9 @@ namespace Moltaro.Lattice.Tests.Indexes.Declaration;
 // A part of an index may be a field inside an owned value. In the descriptor such a part is a
 // list of field identities, from a field of the entity type down to the indexed field, in
 // place of one identity. Every step of the path but the last is an Owned field, and the last
-// is a field an index may have; a path never passes through a List, a Map or a Set. A search
-// key may give null for a part exactly when a value of that part can be null: the indexed
-// field is nullable, or an owned value on its path is.
+// is a field an index may have; a path goes through a List, a Map or a Set only with a word that
+// names its members (CollectionMembers). A search key may give null for a part exactly when a
+// value of that part can be null: the indexed field is nullable, or an owned value on its path is.
 public sealed class IndexPathTests
 {
     [Fact]

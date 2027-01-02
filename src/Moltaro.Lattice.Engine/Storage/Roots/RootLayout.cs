@@ -66,9 +66,7 @@ internal sealed class RootLayout
             throw new ArgumentException($"The entity type {entityType.Name} is not an entity type of the given schema.", nameof(entityType));
         }
 
-        // The places that are part of an index, by their paths: a field of the entity type, or a field inside
-        // an owned value of it.
-        var indexed = entityType.Indexes.SelectMany(index => index.Parts).Select(part => part.Path).ToList();
+        var indexed = entityType.Indexes.SelectMany(index => index.Parts).ToList();
         var requiredFields = new byte[BitBytes(entityType.Fields.Count)];
 
         foreach (var field in entityType.Fields)
