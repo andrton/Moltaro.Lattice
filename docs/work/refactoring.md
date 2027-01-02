@@ -61,9 +61,6 @@ parts each have one job and one owner. It is worst where a Durable master begins
 is in the [archive](refactoring-archive.md#architects-review-after-s34f-2-january-2027); what it said of the older entries stands with each of them. The
 faults it met are mended by [S34G](epic-1/sprints/s34g.md). Paths are in `src/Moltaro.Lattice.Engine/Engine`.
 
-- **B31, taken ([S34R](epic-1/sprints/s34r.md)).** Seven fields of `EngineDatabase.Persistence.cs` are set together when a Durable master becomes Ready, used
-  together, and copied out, awaited and cleared one by one in the close, which repeats its error handling for each step. One type with the two
-  moments the close needs, and one helper that runs a step and keeps the first failure.
 - **B32, joined to [S44](epic-1/sprints/s44.md), its first commit.** The engine takes what is not Durable for MemoryOnly (`WriteCoordinator`) or asks whether a
   provider is there (`EngineDatabase`); only the options refuse an unknown mode. A third mode let in there would open as MemoryOnly and accept
   writes. A `switch` where a master opens, and a coordinator that is told what it has.
@@ -154,19 +151,6 @@ Paths are in `src/Moltaro.Lattice.Engine`, lines at `b5f31376`.
   decides whether a parameter goes with its comment: the capture of a child's load still passes
   one to `Enter`.
 
-## Review of 21 December 2026
-
-From the [review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-2026). Paths are in
-`src/Moltaro.Lattice.Engine`.
-
-- **B11, taken ([S34R](epic-1/sprints/s34r.md)): the store's own work moves to `DurableStore`; any further split is refused, since the rest shares one lock and one state.** `WriteCoordinator` has about
-  3,400 lines in five partial files that share all their private state (`_group`, `_groupPending`,
-  `_prepared`, `_running`), so the split draws no boundary. `WriteCoordinator.Durable.cs` also does
-  the store's own work beside coordinating writes: the rotation of admission generations, the
-  retirement of receipts, the check of the leadership and the lookups of a status. After
-  [S33S](epic-1/sprints/s33s.md) gives the store's turn one way, that work moves to `DurableStore`
-  or to one type of its own in `Engine/Writes`, and `WriteCoordinator` keeps the admission,
-  preparation and publication of writes.
 ## Review of 18 December 2026
 
 From the independent review of `0730040f`, part "architecture, code health and tests"

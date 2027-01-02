@@ -9,11 +9,14 @@ names.
 
 ## Architect's review after S34F, 2 January 2027
 
-What was taken is in the [backlog](refactoring.md#architects-review-after-s34f-2-january-2027). Sound on inspection: `DurableStore`, `StoreTurn`, `StoreRecovery`, `SessionCall` and
+What was taken and is not done yet is in the [backlog](refactoring.md#architects-review-after-s34f-2-january-2027). Sound on inspection: `DurableStore`, `StoreTurn`, `StoreRecovery`, `SessionCall` and
 `LentDecisions`, hard to read, each for a stated reason; `Checkpoint`, `WriteExecutor`, `ChildConnection`, `RequestReceiver`, `FollowingLoop`, `SetOperations`; the provider, where every
 connection, turn and count has one owner and every command ends in one place. The helpers of the tests are a second system, one that can be
 learned: one clock (`ControlledTime`) and one link (`LoopbackLink`) under the others. [S35](epic-1/sprints/s35.md) takes `FailingLink` and writes no fourth.
 
+- **B31, done in [S34R](epic-1/sprints/s34r.md).** Seven fields of `EngineDatabase.Persistence.cs` are set together when a Durable master becomes Ready, used
+  together, and copied out, awaited and cleared one by one in the close, which repeats its error handling for each step. One type with the two
+  moments the close needs, and one helper that runs a step and keeps the first failure.
 - **Refused: one place for all outcomes of writes.** For forwarded writes `ForwardedOrigin` is that place. The others differ for a reason: a call that
   ends in its own hold has no task, a success is recorded inside the publication, a told group lets go later, and `SessionCall` ends a call of
   the provider, not a write.
@@ -31,8 +34,8 @@ learned: one clock (`ControlledTime`) and one link (`LoopbackLink`) under the ot
 - **B30, done in [S34G](epic-1/sprints/s34g.md#record); tests, not a refactoring.** The breaker named five of his classes as worth keeping; no fault stands behind them:
   `LateCountProbes` and `LateBehindACountProbes` (a save given up that arrives late, against the count of the next
   one), the commands of `TokenAtAnyMomentProbes` (a token at any moment of every call), `CloseBesideALookupProbes` and
-  `OpenBehindAnOpenTransactionProbes`. They are on the branch `probes/s34e-part2-breaker`. Whether a test of the product has
-  them already was not looked into. Wanted: the shortest case of each as a test, or the name of the test that has it. The branch goes then.
+  `OpenBehindAnOpenTransactionProbes`. They were on the branch `probes/s34e-part2-breaker`, which is gone. Whether a test of the product has
+  them already was not looked into. Wanted: the shortest case of each as a test, or the name of the test that has it.
 
   | Probe | Test of the product |
   | --- | --- |
@@ -122,6 +125,14 @@ Found by the reviews of [S33E](epic-1/sprints/s33e.md), outside its brief. Paths
 
 From the [review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-2026). Paths are in `src/Moltaro.Lattice.Engine`.
 
+- **B11, done in [S34R](epic-1/sprints/s34r.md): the store's own work moves to `DurableStore`; any further split is refused, since the rest shares one lock and one state.** `WriteCoordinator` has about
+  3,400 lines in five partial files that share all their private state (`_group`, `_groupPending`,
+  `_prepared`, `_running`), so the split draws no boundary. `WriteCoordinator.Durable.cs` also does
+  the store's own work beside coordinating writes: the rotation of admission generations, the
+  retirement of receipts, the check of the leadership and the lookups of a status. After
+  [S33S](epic-1/sprints/s33s.md) gives the store's turn one way, that work moves to `DurableStore`
+  or to one type of its own in `Engine/Writes`, and `WriteCoordinator` keeps the admission,
+  preparation and publication of writes.
 - **B12, refused.** `Storage/Arena.cs` has 1,437
   lines: the allocator, the directory of segments, the slot protocol of cold lookups and the
   search for the destinations of relocation and evacuation (about lines 548–760). The search for
