@@ -48,9 +48,9 @@ internal sealed class ToldGroup
         }
     }
 
-    // After the lock, the first moment: gives each caller its one answer. None of these steps fails, so that each caller has
-    // its own whatever becomes of the one before (ForwardedOrigin.Tell, PendingWrite.CompleteCall). beforeAnswer is for the
-    // tests of the engine (EngineTestInputs.BeforeToldAnswer).
+    // After the lock, the first moment: gives each caller its one answer. An answer that cannot be given is no failure here
+    // (ForwardedOrigin.Tell, PendingWrite.CompleteCall), so the callers behind it have theirs. beforeAnswer is for the tests
+    // of the engine (EngineTestInputs.BeforeToldAnswer).
     public void Tell(Action? beforeAnswer)
     {
         foreach (var (write, answer) in _writes)
