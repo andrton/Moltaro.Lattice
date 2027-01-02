@@ -292,8 +292,8 @@ internal sealed class PositionClock
         }
     }
 
-    // One registration for each line of leaderships it is decided with, and for each clock, as a child that loads again has
-    // a new one; its budget runs from the call, over all of them.
+    // One registration for each line of leaderships it is decided with, for each clock, as a child that loads again has a
+    // new one, and for each wake that took its target unreached; its budget runs from the call, over all of them.
     // One method, since a forwarded write waits here for its own position: a second asynchronous one adds 160 bytes to 616.
     private static async Task WaitForLaterAsync(PositionClock clock, LatticePosition position, TimeSpan timeout, CancellationToken cancellationToken)
     {
@@ -331,12 +331,14 @@ internal sealed class PositionClock
                 while (true)
                 {
                     long? reachedAt;
+                    bool taken;
                     TimeSpan remaining;
 
                     // Reaching the target and observing an expired budget are ordered by the same gate.
                     lock (clock._lock)
                     {
                         reachedAt = target.ReachedAt;
+                        taken = target.Taken;
                         remaining = reachedAt.HasValue ? TimeSpan.Zero : timeout - clock._time.GetElapsedTime(started);
                     }
 
@@ -348,6 +350,12 @@ internal sealed class PositionClock
                     if (clock.Decide(position, timeout, started, reachedAt, remaining, cancellationToken))
                     {
                         return;
+                    }
+
+                    // Undecided, so the target was not reached: no publication reaches one that a wake has taken.
+                    if (taken)
+                    {
+                        break;
                     }
 
                     try

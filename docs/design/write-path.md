@@ -364,7 +364,10 @@ every registered wait. Each goes on with the next clock and is decided again: it
 to, and otherwise registers within the budget it began with. The new clock publishes while the
 load is still incomplete, so a wait registered during the reload has the target 2^64 - 1. Once
 the child is Ready all waits are completed once more and registered with their own target. So a
-wait succeeds only when the reads of the new load see its position.
+wait succeeds only when the reads of the new load see its position. A wait that begins when the
+child is Ready and before that wake is completed by it too, though nothing has changed for it.
+Its target has left the clock, where no publication reaches it any more, so a completed wait
+whose target was not reached registers again, within the budget it began with.
 
 Close sets `Closed` in the lifecycle word first; from then on new reads, and new
 submissions to the forwarder of a child, are refused. Then it takes the read mark, and
