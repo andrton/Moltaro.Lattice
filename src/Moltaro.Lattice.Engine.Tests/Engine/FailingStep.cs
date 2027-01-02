@@ -1,8 +1,9 @@
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
-// A step of the engine, reached through a callback of EngineTestInputs, that fails once: at the call of the number given,
-// counted from the moment the test names it. Every call before and after it passes.
-internal sealed class FailingStep(string failure)
+// A step of the engine, reached through a callback of EngineTestInputs, that fails once each time the test says so: at the
+// call of the number given, counted from that moment. Every other call passes. What the test does at the failure is done
+// before it is thrown.
+internal sealed class FailingStep(string failure, Action? failed = null)
 {
     private int _left;
     private bool _hasFailed;
@@ -16,6 +17,7 @@ internal sealed class FailingStep(string failure)
         if (Interlocked.Decrement(ref _left) == 0)
         {
             Volatile.Write(ref _hasFailed, true);
+            failed?.Invoke();
             throw new OutOfMemoryException(failure);
         }
     }

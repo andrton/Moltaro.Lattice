@@ -16,7 +16,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
     private readonly HeldEngineCallback _reply = new();
 
     // What is about to be recorded in the place of the reply that failed is held.
-    private readonly FailingRecord _record;
+    private readonly FailingStep _record;
 
     private bool _armed;
 
@@ -31,7 +31,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
     private HeldReplyNodes(FaultKindEnum kind)
     {
         Faulting = new FaultingMaster(kind);
-        _record = new FailingRecord(failed: () => Volatile.Write(ref _armed, true));
+        _record = new FailingStep("The queue of the replies could not grow.", failed: () => Volatile.Write(ref _armed, true));
     }
 
     public FaultingMaster Faulting { get; }
@@ -82,7 +82,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
     // As above, once the record of the outcome itself has failed: what the master is about to record takes its place.
     public async Task<Task<T>> HoldTheReplyAfterAFailedRecordAsync<T>(Func<EngineDatabase, Task<T>> write)
     {
-        _record.FailNext();
+        _record.FailAt(1);
         var writing = write(Child);
         await _reply.ReachedAsync(writing);
         return writing;
@@ -124,7 +124,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
     // The master cannot record the held reply either, and has no other to take its place.
     public void LoseTheReply()
     {
-        _record.FailNext();
+        _record.FailAt(1);
         _reply.Release();
     }
 
@@ -174,7 +174,7 @@ internal sealed class HeldReplyNodes : IAsyncDisposable
             ChildSilenceTime = new StillTime(),
             BeforeFaultNotification = () => BeforeFaultNotification?.Invoke(),
             BeforeForwardedReply = HoldOnceArmed,
-            BeforeReplyRecord = _record.BeforeRecord,
+            BeforeReplyRecord = _record.Reach,
             DisableBackgroundMaintenance = true,
         });
         _link = FrameRelay.Start(Master.ListenUri!);

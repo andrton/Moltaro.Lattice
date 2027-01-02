@@ -196,21 +196,21 @@ public sealed class RepliesBeforeTheEndTests
     [Fact]
     public async Task A_child_whose_refusal_a_Ready_master_could_not_record_loses_its_connection_comes_back_by_itself_and_has_its_next_write_stored()
     {
-        var record = new FailingRecord();
+        var record = new FailingStep("The queue of the replies could not grow.");
         await using var faulting = new FaultingMaster(FaultKindEnum.ReplacedMaster);
         var master = await faulting.OpenAsync(new EngineTestInputs
         {
             Time = TimeProvider.System,
             OperationTime = faulting.Operations,
             LeadershipTime = faulting.Leadership,
-            BeforeReplyRecord = record.BeforeRecord,
+            BeforeReplyRecord = record.Reach,
             DisableBackgroundMaintenance = true,
         });
         await using var link = ReturningLink.Start(master.ListenUri!);
         await using var child = await Returning.OpenChildAsync(link, Returning.ReturningByItself());
         await Returning.InsertAsync(child, 1);
 
-        record.FailNext();
+        record.FailAt(1);
         var refused = Returning.InsertAsync(child, 1);
 
         var failure = Assert.IsType<LatticeException>(await Eventually.EndsAsync(refused));
@@ -229,9 +229,9 @@ public sealed class RepliesBeforeTheEndTests
     {
         await using var faulting = new FaultingMaster(FaultKindEnum.FailedPublication);
         var master = await faulting.OpenAsync();
-        var record = new FailingRecord();
-        var replies = new RecordedReplies(master.Parts!.Delivery, master.Budget) { BeforeRecord = record.BeforeRecord };
-        record.FailNext();
+        var record = new FailingStep("The queue of the replies could not grow.");
+        var replies = new RecordedReplies(master.Parts!.Delivery, master.Budget) { BeforeRecord = record.Reach };
+        record.FailAt(1);
         replies.Owe();
         Assert.Throws<OutOfMemoryException>(() => replies.Succeed(1, charge: 0, default));
         Assert.False(replies.WhenAnswered().IsCompleted, "A reply that was not recorded counts as recorded.");
