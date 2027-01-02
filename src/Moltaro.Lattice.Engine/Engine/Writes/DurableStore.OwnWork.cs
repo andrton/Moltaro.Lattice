@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Writes.Calls;
+using Moltaro.Lattice.Replication;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
@@ -149,6 +150,42 @@ internal sealed partial class DurableStore
             {
                 Leave();
             }
+        }
+    }
+
+    // For the check of the leadership: waits for the next one; false once the close has begun.
+    private ValueTask<bool> WaitForCheckAsync() => WaitAsync(interval, leadershipTime);
+
+    // For the rotation of the master's own work: waits until the current generation is due by the UTC clock, or a
+    // generation duration when it is due already or not within one, and no longer than until an absence of the store ends
+    // with a rotation due (ConfirmAsync); false once the close has begun. The clock, not Now, which stands still while the
+    // clock is behind the confirmed floor; the bound measures again a clock that is far behind or is corrected.
+    private async ValueTask<bool> WaitForRotationAsync()
+    {
+        var left = _state.UntilDue(time.GetUtcNow().UtcTicks);
+        var period = WriteCoordinator.GenerationDuration;
+        var delay = left > 0 && left < period.Ticks ? TimeSpan.FromTicks(left) : period;
+        using var timer = new CancellationTokenSource(PeerDeadline.TimerDelay(delay), time);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(closing, timer.Token);
+        await _rotation.WaitAsync(either.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        return !closing.IsCancellationRequested;
+    }
+
+    // For the retirement of the master's own work: waits a generation duration; false once the close has begun.
+    private ValueTask<bool> WaitForRetirementAsync() => WaitAsync(WriteCoordinator.GenerationDuration, time);
+
+    private async ValueTask<bool> WaitAsync(TimeSpan delay, TimeProvider clock)
+    {
+        try
+        {
+            // Task.Delay with a TimeProvider truncates to whole milliseconds: a rest below one would end at once, and
+            // a rotation due in less than a millisecond would loop without a timer until that time.
+            await Task.Delay(PeerDeadline.TimerDelay(delay), clock, closing).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
     }
 }
