@@ -163,7 +163,7 @@ internal sealed partial class WriteCoordinator
         }
         else
         {
-            FaultStore(ref hold);
+            FaultAndReject(ref hold);
         }
     }
 

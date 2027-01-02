@@ -156,10 +156,10 @@ internal sealed class RunningDurableMaster(ILatticePersistenceSession session, D
     }
 
     // Also for an open that fails before it is Ready.
-    public static Task CloseSessionAsync(ILatticePersistenceSession session, CancellationToken end, TimeSpan rest, TimeProvider time) =>
+    public static Task CloseSessionAsync(ILatticePersistenceSession session, CancellationToken deadline, TimeSpan rest, TimeProvider time) =>
         ProviderCall.MakeAsync(async call =>
         {
             await session.CloseAsync(call.Token).ConfigureAwait(false);
             return true;
-        }, end, rest, time);
+        }, deadline, rest, time);
 }

@@ -110,8 +110,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // Where the reads of a child wait while it loads again. Nothing waits there on a master.
     private readonly ReloadWaits _reloads;
 
-    // The close, once a call has begun it: completes when the arena has been freed. Set under the lock
-    // of the state by the call that sets Closed, and never changed afterwards.
+    // The close, once a call has begun it: completes at its end. Set under the lock of the state by the call that sets
+    // Closed, and never changed afterwards.
     private TaskCompletionSource? _closed;
 
     private readonly InstanceEnd _end = new();
@@ -449,7 +449,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     }
 
     // The close is one operation: the first call, of this or of DisposeAsync, begins it, and every later one waits for the
-    // same task, so no call completes before the arena is freed. The token ends only the wait of its call. How the network
+    // same task, so no call completes before the close has ended. The token ends only the wait of its call. How the network
     // ends is said in Children.ChildListener and Child.Forwarding.Forwarder. A suspension of the application held at the
     // close does not keep it from completing.
     //
@@ -481,8 +481,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // 11. The close completes, with the first failure of a step when one failed: every step from 3 on runs
     //     whatever became of the one before. A failure before the close counts too: of a step of the fault
     //     (Fault), and of the master's own work that faulted it (Persistence.RunningDurableMaster.StartOwnWork). One
-    //     exception: when a wait of FreeAfterOperationsAsync itself cannot be made, for want of memory, nothing behind it
-    //     runs, and the arena and the store stay as they are until the process ends.
+    //     exception: a wait of the close that cannot be made, for want of memory, ends it, and the arena and the store, if
+    //     they are not let go of by then, stay until the process ends. When it is the wait of step 8, only the arena does.
     public ValueTask CloseAsync(CancellationToken cancellationToken = default)
     {
         TaskCompletionSource closed;
@@ -608,7 +608,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // is in progress it runs to its end before it returns. The wait for the reads runs on a thread of the
     // pool, because a read may be held by a test while its caller goes on; it ends as
     // ReadEpochs.WaitForReadsBefore says. What needs the lock of the writes runs there too while another thread holds it. A
-    // step that fails does not keep the next from running, and the close reports the first failure once everything is freed.
+    // step that fails does not keep the next from running; a wait that cannot be made does (step 11).
     private async Task FreeAfterOperationsAsync(Task operationsEnded, long mark, TaskCompletionSource closed)
     {
         try
@@ -678,8 +678,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            // A wait here could not be made, for want of memory. A step that failed is over, so the next one may run; such a
-            // wait says nothing about what it waited for, so nothing behind it may be freed.
+            // A wait of the close could not be made, for want of memory. A step that failed is over, so the next one may run;
+            // such a wait says nothing about what it was for, so nothing behind it may be freed.
             _end.Keep(exception);
         }
 
@@ -714,7 +714,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         _end.Run(master, static master => master?.Dispose(), static master => master?.ReleaseBacking());
     }
 
-    // Steps 8 and 9 of the close.
+    // Steps 8 and 9 of the close. When the wait for the reads cannot be made, the step fails and frees nothing.
     private async Task FreeArenaAsync(long mark)
     {
         // The parts are set only when the open, or a later load, published them; one that the close

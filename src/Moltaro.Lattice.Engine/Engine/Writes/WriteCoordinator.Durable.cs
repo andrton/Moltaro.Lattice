@@ -356,7 +356,7 @@ internal sealed partial class WriteCoordinator
                     _running = false;
                     if (store.Ended)
                     {
-                        FaultStore(ref hold);
+                        FaultAndReject(ref hold);
                     }
                     else
                     {
@@ -410,7 +410,7 @@ internal sealed partial class WriteCoordinator
 
                     if (store.Admissions.HasWaiting || !_prepared.IsEmpty)
                     {
-                        FaultStore(ref hold);
+                        FaultAndReject(ref hold);
                     }
 
                     _running = false;
@@ -433,7 +433,7 @@ internal sealed partial class WriteCoordinator
         {
             lock (_writes)
             {
-                FaultStore(ref hold);
+                FaultAndReject(ref hold);
             }
         }
         finally
@@ -447,7 +447,7 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    private void FaultStore(ref Hold hold)
+    private void FaultAndReject(ref Hold hold)
     {
         if (_lifecycle.TryFault())
         {
@@ -529,7 +529,7 @@ internal sealed partial class WriteCoordinator
 
                 if (store.Ended)
                 {
-                    FaultStore(ref hold);
+                    FaultAndReject(ref hold);
                 }
                 else
                 {
@@ -546,7 +546,7 @@ internal sealed partial class WriteCoordinator
             // prepared for a store that has ended.
             if (store.Ended)
             {
-                FaultStore(ref hold);
+                FaultAndReject(ref hold);
             }
 
             foreach (var attempt in attempts)
