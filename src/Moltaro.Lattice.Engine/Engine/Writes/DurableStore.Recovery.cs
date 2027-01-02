@@ -96,7 +96,7 @@ internal sealed partial class DurableStore
     // Under the turn, for the check of the leadership: returns while this session leads, also after taking the leadership
     // back, and at the first answer that the store does not confirm, since writes wait for the turn; throws when the store
     // has ended or the turn was not had in time.
-    public async ValueTask CheckLeadershipAsync()
+    private async ValueTask CheckLeadershipAsync()
     {
         await _turn.EnterAsync(leadershipTime, closing).ConfigureAwait(false);
 

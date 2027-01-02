@@ -841,7 +841,7 @@ instance refuses subsequent writes and still closes.
 A broken retirement reservation or unexpected failure inside automatic
 maintenance can also fault an instance. So does a failure that ends the work a
 Durable master does for itself, on its store or for its base
-(`WriteCoordinator.StartOwnWork`), since nobody does that work again. A
+(`RunningDurableMaster.StartOwnWork`), since nobody does that work again. A
 dispatched group stays inside the close barrier until storage returns. Even on a successful return
 the engine refuses publication and reports `IndeterminateOutcome` for
 those writes. In that case there is no storage failure to attach.

@@ -2264,8 +2264,11 @@ stop and waits for neither, and neither waits for the other; a close joins both.
 the open has set the store or the listener: the open looks at the word right after it sets each, and
 begins that part itself. Each step of a fault and of a close runs whatever became of the one before,
 and the close reports the first failure of them all. The store is let go also when it could not be ended
-before, and what could not begin at the fault begins at the close. On a child the switch runs under the
-lock of the writes. A waiter
+before, and what could not begin at the fault begins at the close. One exception: when the
+close cannot wait for one of its steps, for want of memory, it ends there. What it has not let go of by
+then, the network, the arena and the store, can stay until the process ends, because what was to be
+waited for may still use it. On a child the
+switch runs under the lock of the writes. A waiter
 registers under the gate of the clock and reads the word after that, so a mark set before a
 wake reaches every waiter: those registered before it through the wake, those registered
 after it through their read.
