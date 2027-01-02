@@ -628,11 +628,27 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 durable = _durable;
             }
 
-            await _end.RunAsync(maintaining, static maintaining => maintaining).ConfigureAwait(false);
-            await _end.RunAsync(durable, static durable => durable?.FinishWorkAsync()).ConfigureAwait(false);
-            await _end.RunAsync(listener, static listener => listener?.StopAsync()).ConfigureAwait(false);
-            await _end.RunAsync(loaded, LeaveMasterAsync).ConfigureAwait(false);
-            await _end.RunAsync(mark, FreeArenaAsync).ConfigureAwait(false);
+            await _end.RunAsync(maintaining).ConfigureAwait(false);
+
+            if (durable is not null)
+            {
+                await durable.FinishWorkAsync().ConfigureAwait(false);
+            }
+
+            Task? stopping = null;
+            try
+            {
+                stopping = listener?.StopAsync();
+            }
+            catch (Exception exception)
+            {
+                // A stop that did not begin is a step that failed.
+                _end.Keep(exception);
+            }
+
+            await _end.RunAsync(stopping).ConfigureAwait(false);
+            await LeaveMasterAsync(loaded).ConfigureAwait(false);
+            await _end.RunAsync(FreeArenaAsync(mark)).ConfigureAwait(false);
 
             lock (_stateLock)
             {
@@ -640,7 +656,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _durable = null;
             }
 
-            await _end.RunAsync(durable, static durable => durable?.ReleaseAsync()).ConfigureAwait(false);
+            await _end.RunAsync(durable?.ReleaseAsync()).ConfigureAwait(false);
 
             // Nothing uses the parts any more: every member reaches them only once it has found the state
             // Ready, through the barrier, which admits nothing now, or through Part. So an instance kept
@@ -683,10 +699,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         MasterLink? master;
         Task? following;
 
-        if (loaded is not null)
-        {
-            await loaded.ConfigureAwait(false);
-        }
+        await _end.RunAsync(loaded).ConfigureAwait(false);
 
         // The follower is set before the open ends, so it is known once the open has ended; the close
         // ended its waits when it began, and its task ends at once.
@@ -696,13 +709,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             following = _following;
         }
 
-        if (following is not null)
-        {
-            await following.ConfigureAwait(false);
-        }
+        await _end.RunAsync(following).ConfigureAwait(false);
 
-        master?.Dispose();
-        master?.ReleaseBacking();
+        _end.Run(master, static master => master?.Dispose(), static master => master?.ReleaseBacking());
     }
 
     // Steps 8 and 9 of the close.

@@ -25,12 +25,20 @@ internal sealed class InstanceEnd
         }
     }
 
-    // Runs one step that may have to be waited for. One that gives no task is done when it returns.
-    public async Task RunAsync<T>(T part, Func<T, Task?> step)
+    // Waits for a step that was started; null when there is none. What this throws is never a failure of the step: the wait
+    // itself could not be made, for want of memory, and the step may go on.
+    public async Task RunAsync(Task? step)
     {
+        if (step is null)
+        {
+            return;
+        }
+
+        await step.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
         try
         {
-            await (step(part) ?? Task.CompletedTask).ConfigureAwait(false);
+            step.GetAwaiter().GetResult();
         }
         catch (Exception exception)
         {
