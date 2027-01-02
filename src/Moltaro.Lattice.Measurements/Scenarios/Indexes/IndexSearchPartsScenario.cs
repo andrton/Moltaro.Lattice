@@ -6,9 +6,9 @@ using Moltaro.Lattice.Measurements.Scenarios.Timing;
 namespace Moltaro.Lattice.Measurements.Scenarios.Indexes;
 
 // Searches of indexes of several fields over CompositeItems, alone and through the class: by the first value, by two
-// values, by the full key, and by a value and a range on the second field. Each finds the ten items of its key, or one
-// by a value for every field, enumerates its result to the end and checks the count. The windows are those of
-// index-search. A run takes about a minute.
+// values, by the full key, and by a value and a range on the second field, or the beginning of its text beside the range an
+// application builds for one. Each finds the ten items of its key, or one by a value for every field, enumerates its result to
+// the end and checks the count. The windows are those of index-search. A run takes a bit more than a minute.
 internal static class IndexSearchPartsScenario
 {
     public const string Name = "index-search-parts";
@@ -45,12 +45,17 @@ internal static class IndexSearchPartsScenario
             .. Lines("three texts of 8 bytes, two values", threeTexts, texts, places, item => IndexKey.Equal(item.Group, item.Part), CompositeItems.Ten),
             .. Lines("three texts of 8 bytes, the full key", threeTexts, texts, places, item => IndexKey.Equal(item.Group, item.Part, item.Number), 1),
             .. Lines("three texts of 8 bytes, the first value and a range on the second", threeTexts, texts, places, item => IndexKey.Equal(item.Group).Range(IndexBound.Inclusive(item.Part), IndexBound.Inclusive(item.Part)), CompositeItems.Ten),
+            .. Lines("three texts of 8 bytes, the first value and the first 7 bytes of the second", threeTexts, texts, places, item => IndexKey.Equal(item.Group).ThenStartsWith(item.Part[..7]), CompositeItems.Ten),
+            .. Lines("three texts of 8 bytes, the first value and a range from the first 7 bytes of the second to those after them", threeTexts, texts, places, item => IndexKey.Equal(item.Group).Range(IndexBound.Inclusive(item.Part[..7]), IndexBound.Exclusive(After(item.Part[..7]))), CompositeItems.Ten),
             "",
 
             // Equal takes four values; the range of one value gives the fifth in a build without ThenEqual too.
             .. Lines("five fixed fields, four values and a range of one value on the fifth", fiveNumbers, numbers, places, item => IndexKey.Equal(item.Group, item.Branch, item.Section, item.Part).Range(IndexBound.Inclusive(item.Number), IndexBound.Inclusive(item.Number)), 1),
         ];
     }
+
+    // The first text after every one that begins with the text given, whose last character is a digit.
+    private static string After(string beginning) => beginning[..^1] + (char)(beginning[^1] + 1);
 
     // The series of one form of a search, on each count of readers.
     private static IEnumerable<string> Lines<TEntity>(string title, ILatticeIndex<TEntity> index, TEntity[] items, int[] places, Func<TEntity, IndexKey> keyOf, int found)
