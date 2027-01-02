@@ -132,6 +132,7 @@ When a page filters by more than one value, the filter decides what to use:
 | You filter by | Use |
 | --- | --- |
 | One field, any of several values | A [set of values](#any-of-several-values): `IndexKey.In` |
+| The beginning of a text | `IndexKey.StartsWith` |
 | Two fields, each with its own index | `Find` on the index whose order you need, and a [condition](#several-conditions-at-once) on the other |
 | Two fields that each match many entities but together few | One index over both fields |
 | One of several values an entity has, such as its barcodes | An index [over the members of a collection](#one-of-several-values-an-entity-has) |
@@ -276,10 +277,10 @@ the number. Each order counts once, and none is copied:
 var found = orders.Index("ByRegionAndCreated").Count(IndexKey.Equal("EU"), newOrPaid);
 ```
 
-- It looks at every match of its key, as a search to the end does, however short the page is. So it takes the longer
-  the more there are: call it on the index with the fewest matches.
-- Often "more than 1,000" is enough. Search with an `Offset` of 1,000 and a `Limit` of 1 instead: an order comes when
-  there are more, and the rest is not looked at.
+- It looks at every match of its key, as a search to the end does, however short the page is. So the more matches, the
+  longer it takes: call it on the index with the fewest matches.
+- Often "more than 1,000" is enough. First search with an `Offset` of 1,000 and a `Limit` of 1. If an order comes back,
+  show "more than 1,000". If none does, `Count` gives the exact number.
 - The page and the number are two calls, and neither is a snapshot. They can differ when orders are written in between.
   To offer a next page, look at `HasMore` and not at the number.
 - If you set `ReadTimeLimit` or `ReadMemoryLimit`, a count beyond it fails with `ReadLimitExceeded` and gives no number.
@@ -353,16 +354,17 @@ var page = byWord.Find(typed, new LatticeFindOptions { Limit = 20 }, other);
 var found = byWord.Count(typed, other);
 ```
 
-- Every word begins with the empty text. When nothing is typed yet, show what you show without a search, and do not
-  make a condition of an empty word.
+- Split what was typed with `text.Split(' ', StringSplitOptions.RemoveEmptyEntries)`. If no word is left, do not search:
+  `StartsWith("")` finds every product that has a word.
 - Which products match does not depend on the word you search, but the time does: take the one you expect in the
   fewest products, as a rule the longest. One index over both words is not possible, since a key is compared with one member.
-- One letter can match most of the products. The page is there at once all the same, but
-  [the number](#how-many-match) has to look at every one of them. Ask for it from the second or third letter on, or when
-  the typing stops.
+- One letter can match most of the products. The page of a single word is still there at once, but
+  [the number](#how-many-match) has to look at every one of them. With a further word that few products have, the page takes
+  long too. Ask for the number from the second or third letter on, or when the typing stops.
 - To find whole words only, take `IndexKey.Equal` in place of `StartsWith`.
-- The products come in no particular order. To have them by name, search an index over the name with `IndexKey.All`
-  and make every word a condition. The search then looks at the products in the order of their names until the page is full.
+- The products come in the order of the words that match, "scraper" before "screw", which means little to a reader of the
+  page. To have them by name, search an index over the name with `IndexKey.All` and make every word a condition. The search
+  then looks at the products in the order of their names until the page is full.
 
 What to know about every such index:
 

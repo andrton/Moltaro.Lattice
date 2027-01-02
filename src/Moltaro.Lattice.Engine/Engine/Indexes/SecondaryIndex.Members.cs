@@ -252,7 +252,6 @@ internal sealed partial class SecondaryIndex
             return false;
         }
 
-        EndsWritten?.Invoke();
         keys.StandAt(0);
 
         if (IndexWalk.IsFullKey(Layout, keys.Key))
@@ -267,6 +266,7 @@ internal sealed partial class SecondaryIndex
 
         Span<byte> ends = stackalloc byte[2 * SearchKey.ScratchBytes];
 
+        EndsWritten?.Invoke();
         var lower = IndexWalk.Lower(Layout, keys.Key, ends[..SearchKey.ScratchBytes]);
         var upper = IndexWalk.Upper(Layout, keys.Key, ends[SearchKey.ScratchBytes..]);
 
@@ -291,6 +291,8 @@ internal sealed partial class SecondaryIndex
     private bool HasMemberWithKey(ref MemberReader reader, in IndexKey bound)
     {
         Span<byte> scratch = stackalloc byte[SearchKey.ScratchBytes];
+
+        EndsWritten?.Invoke();
         var key = new SearchKey(Layout, bound, default, scratch);
 
         for (var ordinal = 0; ordinal < reader.Count; ordinal++)
@@ -312,6 +314,8 @@ internal sealed partial class SecondaryIndex
     {
         Span<byte> scratch = stackalloc byte[SearchKey.ScratchBytes];
         Span<byte> written = stackalloc byte[Layout.WidestEntryBytes];
+
+        EndsWritten?.Invoke();
         var beginning = IndexWalk.Upper(Layout, bound, scratch);
 
         for (var ordinal = 0; ordinal < reader.Count; ordinal++)

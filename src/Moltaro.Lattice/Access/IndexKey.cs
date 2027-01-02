@@ -72,7 +72,7 @@ namespace Moltaro.Lattice.Access;
 /// value for an Enum field is its integer, and it has to be one the enum type allows; a .NET
 /// enum value is not accepted. A String value that is not well-formed
 /// text, with a surrogate without its pair, is an <see cref="ArgumentException"/> when the key
-/// is used, as a value of another type is; half a character is no beginning of a text either. A key
+/// is used, as a value of another type is. The same holds for the beginning of a text. A key
 /// that an index cannot serve, such as a value for the second field without one for the first or more
 /// values than the index has fields, is rejected when it is used; nothing falls back to reading every
 /// entity.

@@ -243,7 +243,7 @@ public interface ILatticeIndex<TEntity>
     /// counted or not. So a count and a page read one after the other may differ.
     /// </para>
     /// <para>
-    /// It looks at every match, as a search to the end does, so it takes the longer the more there are. To
+    /// It looks at every match, as a search to the end does. So the more matches, the longer it takes. To
     /// show "more than 1,000", search with an <see cref="LatticeFindOptions.Offset"/> of 1,000 and a
     /// <see cref="LatticeFindOptions.Limit"/> of 1 instead: an entity comes when there are more.
     /// </para>
