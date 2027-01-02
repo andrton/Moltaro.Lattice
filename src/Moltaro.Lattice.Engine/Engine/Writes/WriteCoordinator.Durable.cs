@@ -445,19 +445,36 @@ internal sealed partial class WriteCoordinator
                     return;
                 }
 
-                var hold = default(Hold);
-                lock (_writes)
-                {
-                    FaultStore(ref hold);
-                }
-
-                CarryOutDecisions(ref hold);
+                FaultStore(leavesTurn: false);
                 return;
             }
             catch (Exception)
             {
                 // The close, or a turn not had within its deadline: the next check tries again.
             }
+        }
+    }
+
+    // Faults the master, because its store has ended or work it does for itself has failed, and carries out what the fault
+    // decided, once it has left the turn of the store for a caller that holds it. Nothing is allocated before the mark.
+    public void FaultStore(bool leavesTurn)
+    {
+        var hold = default(Hold);
+        try
+        {
+            lock (_writes)
+            {
+                FaultStore(ref hold);
+            }
+        }
+        finally
+        {
+            if (leavesTurn)
+            {
+                _store!.Leave();
+            }
+
+            CarryOutDecisions(ref hold);
         }
     }
 
@@ -691,13 +708,7 @@ internal sealed partial class WriteCoordinator
             _keepFailure(exception);
             if (!_lifecycle.Read().IsClosed)
             {
-                var hold = default(Hold);
-                lock (_writes)
-                {
-                    FaultStore(ref hold);
-                }
-
-                CarryOutDecisions(ref hold);
+                FaultStore(leavesTurn: false);
             }
 
             throw;
@@ -779,7 +790,7 @@ internal sealed partial class WriteCoordinator
     // which a write waits for; a failure that ended the store faults the master.
     private async Task<T> RunInTurnAsync<T>(DurableStore store, Func<ValueTask<T>> work)
     {
-        var hold = default(Hold);
+        var faults = false;
         try
         {
             if (_lifecycle.Read().IsFaulted)
@@ -791,20 +802,19 @@ internal sealed partial class WriteCoordinator
         }
         catch (Exception exception)
         {
-            if (store.Ended)
-            {
-                lock (_writes)
-                {
-                    FaultStore(ref hold);
-                }
-            }
-
+            faults = store.Ended;
             throw store.StorageFailure(exception, dispatched: false);
         }
         finally
         {
-            store.Leave();
-            CarryOutDecisions(ref hold);
+            if (faults)
+            {
+                FaultStore(leavesTurn: true);
+            }
+            else
+            {
+                store.Leave();
+            }
         }
     }
 
