@@ -1094,9 +1094,9 @@ internal sealed partial class WriteCoordinator
 
     // Under the lock: the next group, from the head of the queue of the prepared writes; false when no
     // write was taken. A prepared write whose token is cancelled is withdrawn here instead of being
-    // taken into the group, whether or not the thread of the pool its cancellation went to has run (see
-    // the class, "Cancellation"); the next write of its entity becomes ready, and StartReadyAndCommit
-    // starts it. MemoryOnly hands the group to IPersistence in this hold. For Durable the group owns
+    // taken into the group, whether or not the thread of the pool its cancellation went to has run
+    // (docs/design/write-path.md, "Cancellation"); the next write of its entity becomes ready, and
+    // StartReadyAndCommit starts it. MemoryOnly hands the group to IPersistence in this hold. For Durable the group owns
     // the writes during encoding and checks cancellation again just before handing the effects to the
     // provider; an admitted write never expires before its outcome. From the first write taken the
     // group holds prepared memory (_groupPending), so that a write withdrawn after it, whose end may
@@ -1499,8 +1499,8 @@ internal sealed partial class WriteCoordinator
     // leaves the barrier of the close last. A forwarded write has no call: its refusal is recorded as its
     // reply here, and its success was recorded by the hold that published it (docs/design/write-path.md, "Forwarded
     // writes"). The record is the source of the task of the call, which the caller may keep after its
-    // outcome, so it lets go of the inputs of the write first, the roots of a batch among them (see the
-    // class, "What a write allocates").
+    // outcome, so it lets go of the inputs of the write first, the roots of a batch among them
+    // (docs/design/write-path.md, "What a write allocates").
     private void GiveOutcome(PendingWrite write)
     {
         write.Registration.Unregister();
