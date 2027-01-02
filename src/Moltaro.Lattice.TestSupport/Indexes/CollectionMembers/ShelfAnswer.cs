@@ -4,7 +4,7 @@ using Moltaro.Lattice.Access;
 namespace Moltaro.Lattice.TestSupport.Indexes.CollectionMembers;
 
 // Holds the answers of a node to one search of its shelves, with the conditions given or none, against the model (IndexModel):
-// by name and through a class, one by one and in pages, in both directions.
+// by name and through a class, one by one and in pages, in both directions, and counted.
 internal static class ShelfAnswer
 {
     // How many shelves the conditions leave, and how many they reject.
@@ -62,6 +62,13 @@ internal static class ShelfAnswer
 
         var matches = search.Answer(shelves, reverse: false).Count;
         var left = search.Answer(kept, reverse: false).Count;
+
+        if (BeginningsAndCounts.AreBuilt)
+        {
+            var counted = (access.Count(node, search.Ask(random), Asked()), ShelfAccess.CountByName(node, search.Ask(random), Asked()));
+
+            IndexModel.Check(counted == (left, left), () => $"{what}: counted {counted.Item1} and by name {counted.Item2}, not {left}.");
+        }
 
         return (left, matches - left);
 

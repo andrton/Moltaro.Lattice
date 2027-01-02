@@ -11,6 +11,7 @@ namespace Moltaro.Lattice.Tests.Indexes.Model;
 //   order; HasMore is false without a Limit;
 // - the pages after an Offset and within a Limit of each page search, through the class and by name in
 //   both directions, with HasMore true exactly when a match follows the page;
+// - the count of each search, through the class and by name, is the number of its matches;
 // - every entity returned holds what it was stored with, bit for bit, as a read returns it: a
 //   DateTimeOffset at the offset zero (IndexModel.AsRead).
 // A failure names the cell, which says the type and its seed, the node, the search and the form.
@@ -133,6 +134,13 @@ internal static class ModelRun
         {
             Expect(table, expected, Read(table, byClass.Find(key)), $"{name}, by the lazy Find through the class");
             Expect(table, expected, Read(table, byName.Find(key)), $"{name}, by the lazy Find by name");
+
+            if (BeginningsAndCounts.AreBuilt)
+            {
+                var counted = (byClass.Count(key), byName.Count(key));
+
+                IndexModel.Check(counted == (expected.Count, expected.Count), () => $"{name} counted {counted.Item1} through the class and {counted.Item2} by name, not {expected.Count}.");
+            }
         }
     }
 

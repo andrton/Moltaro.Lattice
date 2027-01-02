@@ -33,6 +33,52 @@ public sealed class IndexModelTests
     }
 
     [Fact]
+    public void Text_begins_with_another_by_the_rule_of_equality_over_as_many_characters_as_that_has()
+    {
+        object?[] words = ["scr", "Screw", "sc", "SCREEN", "scs", "crew", null];
+
+        Assert.Equal(["scr"], Beginning("scr", words, IndexModel.Ordinal));
+        Assert.Equal(["scr", "SCREEN", "Screw"], Beginning("scr", words, IndexModel.WithoutCase));
+        Assert.Equal(["Screw", "SCREEN", "scr"], Beginning("SCR", words, IndexModel.WithoutCase, reverse: true));
+        Assert.Empty(Beginning("STRASSE", ["straße", "Straße 7", "stras"], IndexModel.WithoutCase));
+        Assert.Equal(["ſtart", "STOP"], Beginning("st", ["STOP", "ſtart", "s"], IndexModel.WithoutCase));
+        Assert.Equal(["i", "Im"], Beginning("ı", ["Im", "i", "l"], IndexModel.WithoutCase));
+    }
+
+    [Fact]
+    public void Every_text_and_no_null_begins_with_the_empty_text()
+    {
+        object?[] words = ["b", null, "", "a", null];
+
+        Assert.Equal(["", "a", "b"], Beginning("", words, IndexModel.Ordinal));
+        Assert.Equal(["b", "a", ""], Beginning("", words, IndexModel.WithoutCase, reverse: true));
+    }
+
+    // Nothing stands above every text that begins with one, and half of U+1F600 is no character, so not U+FFFD either.
+    [Fact]
+    public void Last_characters_follow_a_beginning_and_none_is_cut_in_two()
+    {
+        object?[] texts = ["b", "a\uFFFF\uFFFF", "a\U0010FFFF", "a", "a\uFFFF"];
+
+        Assert.Equal(["a", "a\U0010FFFF", "a\uFFFF", "a\uFFFF\uFFFF"], Beginning("a", texts, IndexModel.Ordinal));
+        Assert.Equal(["a\uFFFF", "a\uFFFF\uFFFF"], Beginning("A\uFFFF", texts, IndexModel.WithoutCase));
+        Assert.Equal(["\uFFFDb"], Beginning("\uFFFD", ["\U0001F600", "\uFFFDb"], IndexModel.WithoutCase));
+    }
+
+    [Fact]
+    public void Beginning_is_asked_of_the_part_after_the_leading_values_and_the_set_among_them()
+    {
+        var model = new IndexModel(IndexModel.ByValue, IndexModel.Ordinal);
+        ModelEntry[] entries = [new(1, [1, "ab"]), new(2, [2, "ab"]), new(3, [1, "b"]), new(4, [1, null]), new(5, [3, "a"])];
+
+        Assert.Equal([1L], Found(new ModelSearch([1], null, null, Reverse: false, "a")));
+        Assert.Equal([2L, 1L], Found(new ModelSearch([new ModelSet([2, 1])], null, null, Reverse: true, "a")));
+        Assert.Equal([1L, 3L], Found(new ModelSearch([1], null, null, Reverse: false, "")));
+
+        IEnumerable<long> Found(ModelSearch search) => model.Answer(entries, search).Select(entry => entry.Id);
+    }
+
+    [Fact]
     public void Exclusive_end_leaves_its_value_out_of_the_range_and_an_inclusive_one_does_not()
     {
         object?[] numbers = [1, 2, 3, 4];
@@ -105,6 +151,9 @@ public sealed class IndexModelTests
             Assert.ThrowsAny<XunitException>(() => IndexModel.ExpectStored("Another", [new(1, [stored])], [new(1, [returned])]));
         }
     }
+
+    private static List<object?> Beginning(string beginning, object?[] values, IComparer<object> order, bool reverse = false) =>
+        Answer(order, values, new ModelSearch([], null, null, reverse, beginning));
 
     // The values an index of one part finds.
     private static List<object?> Answer(IComparer<object> order, object?[] values, ModelSearch search) =>

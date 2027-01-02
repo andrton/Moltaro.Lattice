@@ -77,7 +77,7 @@ internal sealed class IndexModel
     }
 
     // Whether an entity with the key matches the search: each leading part equals the value given or one of the set, a null
-    // a null, and the next part lies in the range, which holds no null.
+    // a null, and the next part lies in the range or begins with the text given, which no null does.
     public bool Matches(ModelSearch search, IReadOnlyList<object?> key)
     {
         for (var part = 0; part < search.Leading.Count; part++)
@@ -92,7 +92,11 @@ internal sealed class IndexModel
             }
         }
 
-        return !search.HasRange || InRange(search.Leading.Count, key[search.Leading.Count], search.From, search.To);
+        var next = search.Leading.Count;
+
+        return search.Beginning is { } beginning
+            ? BeginsWith(next, key[next], beginning)
+            : !search.HasRange || InRange(next, key[next], search.From, search.To);
     }
 
     // The answer of the search over the entries: its matches in the order of the index, or in the exact reverse of it, an
@@ -204,6 +208,22 @@ internal sealed class IndexModel
 
             return $"{search} returned the ids of other entities than the model: in ascending order, at {place}, {found} where the model has {model}.{Environment.NewLine}{Listing(actual)}";
         });
+    }
+
+    // Whether the first characters of the text, as many as the beginning has, are equal to it by the rule of the part. No case
+    // mapping changes the number of code units of a character (CaseRule), so they have as many units as the beginning, unless
+    // that many would end inside a character, which then is none of them.
+    private bool BeginsWith(int part, object? value, string beginning)
+    {
+        if (value is not string text || text.Length < beginning.Length)
+        {
+            return false;
+        }
+
+        var length = beginning.Length;
+        var endsInside = length > 0 && length < text.Length && char.IsSurrogatePair(text[length - 1], text[length]);
+
+        return !endsInside && ComparePart(part, text[..length], beginning) == 0;
     }
 
     private bool InRange(int part, object? value, RangeEnd? from, RangeEnd? to)

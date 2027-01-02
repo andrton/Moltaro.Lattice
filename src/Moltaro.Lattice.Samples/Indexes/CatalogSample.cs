@@ -68,6 +68,7 @@ internal static class CatalogSample
         FindByPrice(products);
         FindByWords(products);
         await ChangeBarcodeAsync(products);
+        FindWhileTyping(products);
         Console.WriteLine();
     }
 
@@ -129,6 +130,21 @@ internal static class CatalogSample
 
         Console.WriteLine($"The old barcode: {Describe(byBarcode.Find(IndexKey.Equal("4006381333931")))}");
         Console.WriteLine($"The new barcode: {Describe(byBarcode.Find(IndexKey.Equal("4006381333948")))}");
+    }
+
+    // What a search box asks at every letter: each word typed so far begins a word of the product, in any order. The page has
+    // the first twenty, and Count says how many there are and copies none of them. Every word begins with the empty text, so
+    // an empty box asks nothing instead.
+    private static void FindWhileTyping(ILatticeSet<Product> products)
+    {
+        var byWord = products.Index("ByWord");
+        string[] typed = ["scr", "HE"];
+        var first = IndexKey.StartsWith(typed[0]);
+        var others = typed[1..].Select(word => byWord.Condition(IndexKey.StartsWith(word))).ToArray();
+        var page = byWord.Find(first, new LatticeFindOptions { Limit = 20 }, others);
+        var found = byWord.Count(first, others);
+
+        Console.WriteLine($"\"{string.Join(' ', typed)}\": {found} found, {Describe(page.Items)}");
     }
 
     private static async Task FillAsync(ILatticeSet<Product> products)
