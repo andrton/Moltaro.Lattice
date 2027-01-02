@@ -28,7 +28,7 @@ public sealed class ConditionByABeginningTests
         }
         """);
 
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Ends_of_a_beginning_are_written_once_for_an_entity_however_many_members_it_has()
     {
         const int Entities = 3;

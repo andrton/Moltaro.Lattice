@@ -89,6 +89,10 @@ internal sealed class IndexOrder
         return order == 0 && probe.Parts < _parts ? -1 : order;
     }
 
+    // Whether an entry has the parts the key gives, the last of them a beginning or not. For a condition by the beginning of a
+    // text, which one comparison answers in place of one with each of its ends (SecondaryIndex).
+    public bool HasParts(scoped in SearchKey probe, ReadOnlySpan<byte> entry) => CompareKey(probe, entry) == 0;
+
     // Whether the two roots contribute entries of equal keys by the order (CompareKeys). For the publishing
     // thread, which tells a key that moves from one equal by the order in other bytes
     // (SecondaryIndex.ChangeOf); under the lock of the writes. Inlined, so that a decision makes one call for
@@ -291,7 +295,8 @@ internal sealed class IndexOrder
     }
 
     // The parts a search key gives against those of an entry (see the class): the fixed parts of the key
-    // are stored values in its scratch, its texts as they were given.
+    // are stored values in its scratch, its texts as they were given. To the upper end of a beginning every text that begins
+    // with it is equal; the key is asked whether it is one only once its text is found to end where that of the entry goes on.
     private int CompareKey(scoped in SearchKey probe, ReadOnlySpan<byte> entry)
     {
         var parts = _layout.Parts;
@@ -320,7 +325,7 @@ internal sealed class IndexOrder
 
             if (order != 0)
             {
-                return order;
+                return order == ValueComparer.LeftEndsFirst && probe.EndsBeginning(part) ? 0 : order;
             }
 
             offset += part.IsText ? IndexLayout.TextPartBytes(entry[offset]) : part.Width;

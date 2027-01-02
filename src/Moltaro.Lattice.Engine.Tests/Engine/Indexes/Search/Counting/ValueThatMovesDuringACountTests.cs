@@ -10,7 +10,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.Counting;
 // also while a batch gives the value to another entity: the old entry and the new one are both in the index then.
 public sealed class ValueThatMovesDuringACountTests
 {
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Count_by_the_full_key_of_a_unique_index_is_one_while_a_batch_gives_the_value_to_another_entity()
     {
         await using var database = await ItemSchema.OpenAsync(ItemSchema.Items(3));

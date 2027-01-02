@@ -10,21 +10,8 @@ namespace Moltaro.Lattice.Access.Sets;
 // prepared for. A refusal is an ArgumentException for the parameter "key".
 internal static class IndexCriteria
 {
-    // For a search and a condition: the key as Bind returns it.
+    // For a search and a condition: checks that the index can serve the key and brings its values to the field types.
     public static IndexKey Prepare(LatticeIndex index, in IndexKey key)
-    {
-        var bound = Bind(index, key);
-
-        if (bound.HasPrefix)
-        {
-            throw new NotSupportedException($"A search for the beginning of a text, here in index '{index.Name}', is not implemented yet.");
-        }
-
-        return bound;
-    }
-
-    // Checks that the index can serve the key and brings its values to the field types.
-    private static IndexKey Bind(LatticeIndex index, in IndexKey key)
     {
         if (key.IsDefault)
         {
@@ -50,23 +37,23 @@ internal static class IndexCriteria
 
         if (key.Count == parts.Count)
         {
-            var what = key.HasPrefix ? "the beginning of a text" : "a range";
-
-            throw new ArgumentException($"Index '{index.Name}' has no field left for {what}: the key gives a value to every field.", nameof(key));
+            throw new ArgumentException(
+                key.HasPrefix
+                    ? $"Index '{index.Name}' has no field left for the beginning of a text: the key gives a value to every field."
+                    : $"Index '{index.Name}' has no field left for a range: the key gives a value to every field.",
+                nameof(key));
         }
 
         var ranged = parts[key.Count];
-        var from = Range(ranged, key.From);
-        var to = key.HasPrefix ? from : Range(ranged, key.To);
 
-        return new IndexKey(key.Count, value1, value2, value3, value4, from, to, key.HasSet, key.HasPrefix);
+        return new IndexKey(key.Count, value1, value2, value3, value4, Range(ranged, key.From), Range(ranged, key.To), key.HasSet, key.HasPrefix);
     }
 
-    // Checks as Bind does, and that at most one entity can match: the index is unique and every field of it has a
+    // Checks as Prepare does, and that at most one entity can match: the index is unique and every field of it has a
     // value that is not null, since a unique index lets any number of entities share a key with a null.
     public static IndexKey PrepareUnique(LatticeIndex index, in IndexKey key)
     {
-        var bound = Bind(index, key);
+        var bound = Prepare(index, key);
 
         if (!index.IsUnique)
         {

@@ -168,6 +168,10 @@ internal readonly ref struct SearchKey
 
     public ReadOnlySpan<char> TextAt(in EntryPart part) => part.TextOf(ValueAt(part.FieldPosition));
 
+    // Whether the text of the part is the beginning the search asks for and the key is its upper end, which comes after every
+    // text that begins with it. The lower end is the text itself, as that of a range.
+    public bool EndsBeginning(in EntryPart part) => _key.HasPrefix && part.FieldPosition == _key.Count && From == AfterEvery;
+
     // Only a scalar text can have its UTF-8 bytes in the scratch.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryTextBytes(in EntryPart part, out ReadOnlySpan<byte> bytes)

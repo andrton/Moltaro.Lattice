@@ -135,12 +135,9 @@ internal static class ModelRun
             Expect(table, expected, Read(table, byClass.Find(key)), $"{name}, by the lazy Find through the class");
             Expect(table, expected, Read(table, byName.Find(key)), $"{name}, by the lazy Find by name");
 
-            if (BeginningsAndCounts.AreBuilt)
-            {
-                var counted = (byClass.Count(key), byName.Count(key));
+            var counted = (byClass.Count(key), byName.Count(key));
 
-                IndexModel.Check(counted == (expected.Count, expected.Count), () => $"{name} counted {counted.Item1} through the class and {counted.Item2} by name, not {expected.Count}.");
-            }
+            IndexModel.Check(counted == (expected.Count, expected.Count), () => $"{name} counted {counted.Item1} through the class and {counted.Item2} by name, not {expected.Count}.");
         }
     }
 

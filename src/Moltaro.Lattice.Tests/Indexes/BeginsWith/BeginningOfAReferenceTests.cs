@@ -28,7 +28,7 @@ public sealed class BeginningOfAReferenceTests
         }
         """);
 
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Reference_to_a_text_key_is_found_by_the_beginning_of_that_key()
     {
         await using var database = await TestDatabases.OpenMasterAsync(Parts);

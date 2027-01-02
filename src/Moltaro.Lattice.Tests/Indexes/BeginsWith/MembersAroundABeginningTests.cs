@@ -18,7 +18,7 @@ public sealed class MembersAroundABeginningTests
         ("Region", "Utf8", "ByElement"),
     ];
 
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [MemberData(nameof(Places))]
     public async Task Search_and_a_condition_by_the_beginning_of_a_member_find_what_the_model_does(string member, string encoding, string name)
     {

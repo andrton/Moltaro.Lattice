@@ -18,7 +18,7 @@ public sealed class StoppedCountTests
         new MatrixTheoryData<string, string, bool>(["close", "fault", "time"], ["the full key", "a set", "every tag"], [false, true]);
 
     // With the condition every item is rejected, so that the count remembers none.
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Count_over_many_rounds_fails_within_one_round_when_the_database_or_its_time_ends(string end, string by, bool withCondition)
     {

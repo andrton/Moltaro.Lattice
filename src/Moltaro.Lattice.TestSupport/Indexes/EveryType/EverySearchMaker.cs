@@ -10,7 +10,7 @@ internal sealed class EverySearchMaker(Random random, Func<EveryField, object[]>
     // then by the beginning of the last of them, when it is a text.
     public EverySearch Around(EveryIndex index, IReadOnlyList<object?> key, int count)
     {
-        var beginning = BeginningsAndCounts.AreBuilt && random.Next(3) == 0 ? BeginningOf(index.Fields[count - 1], key[count - 1]) : null;
+        var beginning = random.Next(3) == 0 ? BeginningOf(index.Fields[count - 1], key[count - 1]) : null;
         count -= beginning is null ? 0 : 1;
 
         object?[] values = [.. key.Take(count)];

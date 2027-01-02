@@ -27,12 +27,9 @@ internal static class EveryAnswer
         ExpectMatches(what, search, rows, expected, found);
         ExpectSame($"{what} by name", found, Find(byName, search.Key(random), othersByName).Select(record => record["Id"]!));
 
-        if (BeginningsAndCounts.AreBuilt)
-        {
-            var counted = (Count(byClass, search.Key(random), others), Count(byName, search.Key(random), othersByName));
+        var counted = (Count(byClass, search.Key(random), others), Count(byName, search.Key(random), othersByName));
 
-            Assert.True((expected.Count, expected.Count) == counted, $"{what}: counted {counted.Item1} and by name {counted.Item2}, not {expected.Count}.");
-        }
+        Assert.True((expected.Count, expected.Count) == counted, $"{what}: counted {counted.Item1} and by name {counted.Item2}, not {expected.Count}.");
 
         var values = 0;
 

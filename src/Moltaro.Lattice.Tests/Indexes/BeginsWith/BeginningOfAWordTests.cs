@@ -10,7 +10,7 @@ public sealed class BeginningOfAWordTests
     private const int Material = 1;
     private const int Coating = 2;
 
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Product_is_found_by_the_beginning_of_any_of_its_words_in_any_case()
     {
         await using var database = await OpenAsync();
@@ -23,7 +23,7 @@ public sealed class BeginningOfAWordTests
         ExpectFound(database, "ByWord", IndexKey.All.ThenStartsWith("hex"), [1, 2, 4]);
     }
 
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Products_are_found_in_which_each_typed_word_begins_a_word_in_whatever_order_they_are_typed()
     {
         await using var database = await OpenAsync();
@@ -40,7 +40,7 @@ public sealed class BeginningOfAWordTests
         Assert.Equal(0, byWord.Count(IndexKey.StartsWith("bolt"), hex, scr, st));
     }
 
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Barcode_finds_its_product_from_the_first_digits_typed_until_one_too_many()
     {
         await using var database = await OpenAsync();
@@ -57,7 +57,7 @@ public sealed class BeginningOfAWordTests
     }
 
     // The fourth product is of stainless steel, and zinc is the coating of the first, not its material.
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Beginning_after_a_value_or_a_set_is_asked_of_the_same_member()
     {
         await using var database = await OpenAsync();
@@ -70,7 +70,7 @@ public sealed class BeginningOfAWordTests
         ExpectFound(database, "ByText", IndexKey.In<int>([Coating, Material]).ThenStartsWith("b"), [3]);
     }
 
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Beginning_of_the_first_field_finds_every_value_of_the_fields_after_it()
     {
         await using var database = await OpenAsync();
@@ -81,7 +81,7 @@ public sealed class BeginningOfAWordTests
     }
 
     // In the order of the index: scratched of the third, screw of the first, screwdriver of the fourth, Screws of the third.
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Product_with_several_words_that_begin_so_comes_once_at_the_first_of_them_in_the_direction_of_the_search()
     {
         await using var database = await OpenAsync();

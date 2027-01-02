@@ -1123,6 +1123,46 @@ bytes more. What follows is about two or more different values, or none.
    when that step would begin a value, and values bound before the reload are never looked
    for in the new data. An enumeration begun after the reload is a search of its own.
 
+## The beginning of a text
+
+A key can ask for the texts that begin with a given one, on a field or on a member, where a range could stand
+(`IndexKey.StartsWith`, `ThenStartsWith`). It is walked as a range whose two bounds are that text.
+
+1. **Its ends.** The lower end is the text itself, before every entry of it. The upper end is the same text after every
+   entry of it, and to that end an entry whose text goes on after it is equal (`SearchKey.EndsBeginning`). In the order of
+   the index the texts that begin with one text follow it at once and lie together: by code units, by the bytes of UTF-8
+   as the comparison turns them, and without case by the code units of the mapped texts. So what lies between the two ends
+   begins with the text, and nothing else does. Every text begins with the empty one, and a null is no text.
+2. **No end is computed.** An application that builds such a range needs the first text that no longer begins with the
+   given one, and has to find it by the order of the index. After a text of U+FFFF alone there is none. The engine needs
+   no such text.
+3. **Where it is asked.** The comparison of two texts says of a text that ended whether the other one goes on
+   (`ValueComparer.LeftEndsFirst`), as a number of its own among the results below zero. `IndexOrder.CompareKey` asks the
+   search key whether it ends a beginning only when it has that number. So any other search pays one comparison with a
+   constant for each comparison of keys that differ, and the order of two entries knows nothing of a beginning.
+4. **What is read.** Of a text that lies in one place under Ordinal in UTF-8, the bytes as far as the shorter one goes.
+   Without case and in UTF-16 both are read by pieces of 256 code units, at most one piece further than the beginning goes:
+   a letter can take more bytes in one case than in the other, so their lengths in bytes say nothing. No text is copied.
+5. **A condition** by a beginning over members compares one key with the entry of each member, since both ends are the same
+   text (`SecondaryIndex.HasMemberWithBeginning`). Over fields it compares the two ends, as for a range: an entity is asked
+   once, and a test there would be paid by every condition.
+
+## A count
+
+`ILatticeIndex.Count` is a search that returns nothing (`SearchByKeys.Count`): it passes over every match as Offset does,
+and asks whether one follows when there is none left to pass over. So a match is taken by its stamp and held against the key
+and the conditions as ever, and no entity is copied. The round of 256 entries, the read limits, a close, a fault and a child
+that loads again hold as they do for a search.
+
+1. **Each once.** A count remembers the keys of the entities it counted, as the search by the same key does ("The keys a
+   read has returned", below). It does so for a full key too, by which an entity has one entry: a write that deletes an
+   entity and creates it again puts another root, with the same key, ahead of the count.
+2. **A value of a unique index** has one owner at most, but while a batch moves the value the index holds the entries of two
+   entities. A search by the value ends at the entity it returns, and so a value counts one at most. When it is the only
+   one the count looks for, nothing is remembered. With a set of values, what one of them counted is remembered for the
+   others, since a write may move the entity from one to the next.
+3. **The cost** is linear in the matches. The tree keeps no counts of what lies below a node.
+
 ## Conditions on several indexes
 
 A search can be given conditions, each a key of an index of the same entity type that an entity
@@ -1217,7 +1257,8 @@ the entry and the member share it.
 6. **A condition** accepts an entity when one of its members gives an entry between the two ends of its key. The
    ends are written once for an entity, then the entry of each member is compared until one fits. A key that gives
    every field one value has no need of ends: it is written once and compared with each member where it lies, with
-   no entry written. Of a set of values each member finds its own by halving.
+   no entry written. Of a set of values each member finds its own by halving. The beginning of a text takes one
+   comparison for a member ("The beginning of a text", 5, above).
 7. **The place of an index in its entity type.** The indexes over fields stand first, in the order of
    their declaration, and those over members after them (`EntityTable.PlainIndexes`,
    `EntityTable.MemberIndexes`). The masks of a write count the former alone ("The entries of one
@@ -1389,7 +1430,7 @@ nothing is repaired.
 ## What the structure does not do
 
 - No posting lists: an entry names one entity, and the key repeats in each entry of a run.
-- No counts per subtree: Offset is linear in the entries it passes.
+- No counts per subtree: Offset and a count are linear in the entries they pass.
 - No suffix truncation and no prefix compression: a separator is a whole entry.
 - No run of descending keys: an entry placed before the one the last insert of its leaf
   placed is treated as random, and descending keys split leaves in the middle.

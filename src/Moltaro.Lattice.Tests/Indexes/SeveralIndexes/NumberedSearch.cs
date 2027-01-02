@@ -48,10 +48,7 @@ internal sealed record NumberedSearch(string Index, ModelSearch Asked)
 
         Model.Expect(what, Model.Answer(left, Asked), [.. index(Index).Find(Key(), made).Select(entryOf)]);
 
-        if (BeginningsAndCounts.AreBuilt)
-        {
-            Assert.True(index(Index).Count(Key(), made) == Model.Answer(left, Asked).Count, $"{what} counted another number than {Model.Answer(left, Asked).Count}.");
-        }
+        Assert.True(index(Index).Count(Key(), made) == Model.Answer(left, Asked).Count, $"{what} counted another number than {Model.Answer(left, Asked).Count}.");
 
         foreach (var reverse in new[] { false, true })
         {

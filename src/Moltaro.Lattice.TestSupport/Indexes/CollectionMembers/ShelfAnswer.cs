@@ -63,12 +63,9 @@ internal static class ShelfAnswer
         var matches = search.Answer(shelves, reverse: false).Count;
         var left = search.Answer(kept, reverse: false).Count;
 
-        if (BeginningsAndCounts.AreBuilt)
-        {
-            var counted = (access.Count(node, search.Ask(random), Asked()), ShelfAccess.CountByName(node, search.Ask(random), Asked()));
+        var counted = (access.Count(node, search.Ask(random), Asked()), ShelfAccess.CountByName(node, search.Ask(random), Asked()));
 
-            IndexModel.Check(counted == (left, left), () => $"{what}: counted {counted.Item1} and by name {counted.Item2}, not {left}.");
-        }
+        IndexModel.Check(counted == (left, left), () => $"{what}: counted {counted.Item1} and by name {counted.Item2}, not {left}.");
 
         return (left, matches - left);
 

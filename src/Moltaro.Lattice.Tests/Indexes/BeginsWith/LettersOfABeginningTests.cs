@@ -37,7 +37,7 @@ public sealed class LettersOfABeginningTests
         { ["e\u0301t", "\u00E9t", "et"], "\u00C9", ["\u00E9t"] },
     };
 
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [MemberData(nameof(WithoutCase))]
     public async Task Beginning_without_case_is_compared_character_by_character(string[] stored, string beginning, string[] expected)
     {
@@ -50,7 +50,7 @@ public sealed class LettersOfABeginningTests
     }
 
     // What lies between the beginning and its end has no greatest text: after a come the texts of the greatest characters too.
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [MemberData(nameof(Encodings))]
     public async Task Text_that_goes_on_with_the_greatest_characters_is_found_in_both_directions(string encoding)
     {
@@ -74,7 +74,7 @@ public sealed class LettersOfABeginningTests
     }
 
     // Each text is one character that has another case, or is the other case of one, before an x.
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [MemberData(nameof(Encodings))]
     public async Task Every_letter_begins_the_texts_whose_first_letter_is_equal_to_it_without_case(string encoding)
     {

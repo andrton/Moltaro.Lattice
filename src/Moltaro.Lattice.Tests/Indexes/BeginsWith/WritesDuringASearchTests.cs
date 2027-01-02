@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Tests.Indexes.BeginsWith;
 // where the texts no longer begin so, as a search by a range does (docs/design/ordered-index.md, "How a range is walked").
 public sealed class WritesDuringASearchTests
 {
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [InlineData("s")]
     [InlineData("mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm")]
     public async Task Search_goes_on_after_writes_between_its_steps_and_ends_with_the_last_text_that_begins_so(string beginning)

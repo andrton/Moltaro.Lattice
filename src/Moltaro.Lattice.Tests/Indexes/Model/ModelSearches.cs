@@ -39,10 +39,7 @@ internal static class ModelSearches
                         searches.AddRange(BothWays(values, from, to));
                     }
 
-                    if (BeginningsAndCounts.AreBuilt)
-                    {
-                        searches.AddRange(BeginningsOf(bounds).SelectMany(beginning => BothWays(values, null, null, beginning)));
-                    }
+                    searches.AddRange(BeginningsOf(bounds).SelectMany(beginning => BothWays(values, null, null, beginning)));
                 }
             }
         }

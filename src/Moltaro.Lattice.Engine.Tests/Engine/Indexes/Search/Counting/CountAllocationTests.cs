@@ -19,7 +19,7 @@ public sealed class CountAllocationTests
 
     public static TheoryData<string> Keys => [.. ItemSchema.Keys];
 
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [MemberData(nameof(Keys))]
     public async Task Count_allocates_nothing_for_an_entity_but_the_key_it_remembers(string by)
     {
@@ -44,7 +44,7 @@ public sealed class CountAllocationTests
 
     // The kept ones lie after the others in every index. Both counts go over more than one round of a step, and so keep the place
     // they stand at between two of them.
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [MemberData(nameof(Keys))]
     public async Task Count_allocates_nothing_for_an_entity_that_a_condition_rejects(string by)
     {
@@ -63,7 +63,7 @@ public sealed class CountAllocationTests
             ItemSchema.OpenAsync([.. ItemSchema.Items(rejected), .. ItemSchema.Items(Kept, firstId: 100_000)]);
     }
 
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Count_by_the_full_key_of_a_unique_index_allocates_the_same_whatever_the_entity()
     {
         await using var few = await ItemSchema.OpenAsync(ItemSchema.Items(Few));

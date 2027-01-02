@@ -11,7 +11,7 @@ public sealed class CountTests
     private const long Limit = 64 * 1024;
 
     // A step of a search goes over 256 entries at once.
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(255)]
@@ -53,7 +53,7 @@ public sealed class CountTests
     }
 
     // Each product has the price of 300 currencies, and the first two no barcode.
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Entity_with_many_matching_members_counts_once()
     {
         await using var database = await TestDatabases.OpenMasterAsync(CatalogSchema.Schema);
@@ -80,7 +80,7 @@ public sealed class CountTests
         Assert.Equal(1, byBarcode.Count(IndexKey.Equal("400")));
     }
 
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Count_follows_every_write_on_the_master_and_on_a_child_that_loaded_before_them()
     {
         await using var master = await TestDatabases.OpenListeningMasterAsync(WalkSchema.Utf8);
@@ -123,7 +123,7 @@ public sealed class CountTests
 
     // What the answer of a search by options takes, a count does not, and the keys it remembers it does: those of 2,000 rows fit
     // in the limit and those of 20,000 do not. A count that was refused leaves nothing behind.
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Count_needs_memory_for_the_keys_it_remembers_and_none_for_the_entities()
     {
         await using var database = await WalkSchema.OpenAsync("Utf8", readMemoryLimit: Limit);
@@ -148,7 +148,7 @@ public sealed class CountTests
         }
     }
 
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Count_after_the_close_is_ObjectDisposedException()
     {
         var database = await WalkSchema.OpenWithAsync("Utf8", [WalkRows.Of(1, a: 1)]);

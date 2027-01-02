@@ -9,7 +9,7 @@ public sealed class CountMemoryTests
 {
     public static TheoryData<string> Keys => [.. ItemSchema.Keys];
 
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [MemberData(nameof(Keys))]
     public async Task Count_needs_the_keys_it_remembers_and_no_more_than_the_search_that_returns_the_entities_one_by_one(string by)
     {
@@ -24,7 +24,7 @@ public sealed class CountMemoryTests
     }
 
     // One of them counts the values of a set, and the other nothing; what they reject is not remembered.
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Count_with_conditions_needs_the_values_of_their_sets_and_nothing_for_what_they_reject()
     {
         const int Kept = 3;
@@ -42,7 +42,7 @@ public sealed class CountMemoryTests
             database.Set<Item>().Index("ByNumberAndTag").Count(IndexKey.Equal(ItemSchema.Counted), database.Set<Item>().Index("ByNumberAndCode").Condition(condition));
     }
 
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Count_by_the_full_key_of_a_unique_index_remembers_nothing()
     {
         await using var database = await ItemSchema.OpenAsync(ItemSchema.Items(20, note: 2_000), memoryLimit: 1);

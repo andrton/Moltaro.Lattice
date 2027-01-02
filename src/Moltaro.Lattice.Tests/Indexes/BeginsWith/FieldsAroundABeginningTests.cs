@@ -22,7 +22,7 @@ public sealed class FieldsAroundABeginningTests
 
     public static TheoryData<string, string> Fields => new MatrixTheoryData<string, string>(["Exact", "Folded"], ["Utf8", "Utf16"]);
 
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [MemberData(nameof(Places))]
     public async Task Search_by_the_beginning_of_a_text_finds_what_the_model_does(string name, string encoding, string place)
     {
@@ -52,7 +52,7 @@ public sealed class FieldsAroundABeginningTests
     }
 
     // The entities come by another index, and the beginning is asked of each.
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [MemberData(nameof(Fields))]
     public async Task Condition_by_the_beginning_of_a_text_leaves_what_the_model_does(string name, string encoding)
     {

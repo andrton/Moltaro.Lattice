@@ -32,7 +32,7 @@ public sealed class MetAgainDuringACountTests
         { EveryCode, false },
     };
 
-    [Theory(Skip = BeginningsAndCounts.SkipReason)]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task Entity_that_a_write_puts_ahead_of_a_count_counts_once(string by, bool isCreatedAgain)
     {

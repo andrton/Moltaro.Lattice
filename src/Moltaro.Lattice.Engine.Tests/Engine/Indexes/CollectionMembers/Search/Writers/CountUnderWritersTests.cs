@@ -13,7 +13,7 @@ public sealed class CountUnderWritersTests(ITestOutputHelper output)
 
     private const int Writes = 2_000;
 
-    [Fact(Skip = BeginningsAndCounts.SkipReason)]
+    [Fact]
     public async Task Count_beside_a_writer_lies_between_what_was_there_the_whole_time_and_what_was_there_at_some_time()
     {
         await using var master = await ReplicationNodes.OpenMasterAsync(ShelfAccess.Of("Int64").Compile("Utf8"));
