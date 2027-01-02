@@ -14,10 +14,15 @@ public sealed class CloseOnTheThreadOfItsCallerTests
     public async Task A_close_with_nothing_in_progress_is_complete_when_its_call_returns()
     {
         var database = await OpenAsync();
+        await database.Set<StampSchema.Stamp>().InsertAsync(StampSchema.StampOf(1, number: 1));
+        var freeing = 0;
+        _allocator.HoldLastFree(() => freeing = Environment.CurrentManagedThreadId);
+        var calling = Environment.CurrentManagedThreadId;
 
         var closing = database.CloseAsync();
 
         Assert.True(closing.IsCompletedSuccessfully, "The close was not complete when its call returned.");
+        Assert.Equal(calling, freeing);
         _allocator.ExpectEverythingReturned();
     }
 
@@ -50,6 +55,7 @@ public sealed class CloseOnTheThreadOfItsCallerTests
 
         held.Release();
         Assert.Null(await Eventually.EndsAsync(closing, "the close of the database"));
+        Assert.Null(await Eventually.EndsAsync(holding));
         _allocator.ExpectEverythingReturned();
     }
 
