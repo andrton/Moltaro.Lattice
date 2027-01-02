@@ -80,8 +80,17 @@ internal sealed class RunningDurableMaster(ILatticePersistenceSession session, D
         BeginEnd();
         _releasing ??= InstanceWorker.Start(async () =>
         {
-            // Side by side: each waits for a call of its own to end or to be given up.
-            await end.RunAsync(this, static master => Task.WhenAll(master.Store.EndAsync(), master.Checkpoint.StopAsync())).ConfigureAwait(false);
+            try
+            {
+                // Side by side: each waits for a call of its own to end or to be given up.
+                await Task.WhenAll(Store.EndAsync(), Checkpoint.StopAsync()).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                // Not through InstanceEnd.RunAsync: also when this wait cannot be made, another master waits for the store.
+                end.Keep(exception);
+            }
+
             await ReleaseLeadershipAsync().ConfigureAwait(false);
         });
     }
