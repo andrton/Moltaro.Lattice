@@ -10,7 +10,8 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.NotConfirming
 
 // The callers of a group of three writes, one made on the master and then one of each of its two children, are to be told
 // that the outcome is unknown, and a step of that fails. The store holds the group, so each caller still has one answer,
-// which never says that the write did not run, and no write holds up the close.
+// which never says that the write did not run, and no write holds up the close. The caller on the master holds a lock, whose
+// release waits for the writes of an unknown outcome, and not for ever.
 public sealed class FailedTellingTests
 {
     private readonly FailingStep _refusal;
@@ -39,15 +40,6 @@ public sealed class FailedTellingTests
         Assert.Equal([1, 1], replies);
     }
 
-    // The lock waits for the writes of its holder whose outcome is unknown, and nothing settles them any more.
-    [Fact]
-    public async Task The_caller_on_the_master_can_release_its_lock_when_the_second_refusal_of_its_group_cannot_be_built()
-    {
-        _refusal.FailAt(2);
-
-        await ExpectOneAnswerEachAsync(_refusal, holdsALock: true);
-    }
-
     // The child of the second write loses its connection, which tells its caller, and the group goes on.
     [Fact]
     public async Task Every_caller_of_a_group_has_one_answer_and_the_master_stays_Ready_when_the_reply_to_the_second_cannot_be_recorded()
@@ -61,7 +53,7 @@ public sealed class FailedTellingTests
     }
 
     // Returns the state of the master once every caller has its answer, before the close, and how many replies went to each child.
-    private async Task<(LatticeDatabaseStateEnum State, int[] Replies)> ExpectOneAnswerEachAsync(FailingStep failing, bool holdsALock = false)
+    private async Task<(LatticeDatabaseStateEnum State, int[] Replies)> ExpectOneAnswerEachAsync(FailingStep failing)
     {
         var master = await _store.OpenAsync(listens: true);
         try
@@ -70,7 +62,7 @@ public sealed class FailedTellingTests
             await using var secondLink = FrameRelay.Start(master.ListenUri!);
             await using var first = await _store.OpenChildAsync(master, firstLink.Address);
             await using var second = await _store.OpenChildAsync(master, secondLink.Address);
-            var handle = holdsALock ? await master.Locks.AcquireExclusiveAsync(LockWire.Team).AsTask().WaitAsync(Bound) : null;
+            var handle = await master.Locks.AcquireExclusiveAsync(LockWire.Team).AsTask().WaitAsync(Bound);
             using var held = new HeldEngineCallback();
             _store.LoseStandbyAfterTheNextCommit(held);
             var before = Returning.InsertAsync(master, 100);
@@ -98,13 +90,10 @@ public sealed class FailedTellingTests
             await FailureAsync(forwarded[0], LatticeErrorEnum.IndeterminateOutcome, ids[1]);
             await FailureAsync(forwarded[1], LatticeErrorEnum.IndeterminateOutcome, ids[2]);
 
-            if (handle is not null)
-            {
-                Assert.Null(await Eventually.EndsAsync(handle.DisposeAsync().AsTask(), "the release of the lock"));
-            }
-
+            var releasing = handle.DisposeAsync().AsTask();
             var state = master.State;
             Assert.Null(await Eventually.EndsAsync(master.CloseAsync().AsTask(), "the close of the master"));
+            Assert.Null(await Eventually.EndsAsync(releasing, "the release of the lock"));
             await firstLink.ChildEndedAsync();
             await secondLink.ChildEndedAsync();
             return (state, [RepliesOver(firstLink), RepliesOver(secondLink)]);

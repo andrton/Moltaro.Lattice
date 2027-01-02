@@ -28,7 +28,7 @@ public sealed class CloseAfterAFailureTests
         await ExpectClosedAsync(master);
     }
 
-    // The end of the store fails after it, which the close does not report.
+    // A step of the fault fails after it, and so does the end of the store, which the close does not report.
     [Fact]
     public async Task A_close_after_the_own_work_of_the_master_on_its_store_has_failed_reports_that_failure_and_leaves_nothing_behind()
     {
@@ -37,7 +37,8 @@ public sealed class CloseAfterAFailureTests
         {
             Allocator = _allocator,
             LeadershipTime = leadership,
-            BeforeStoreEnds = () => throw new InvalidOperationException("The test failed a later step too."),
+            BeforeFaultNotification = () => throw new InvalidOperationException("The test failed a step of the fault too."),
+            BeforeStoreEnds = () => throw new InvalidOperationException("The test failed the end of the store too."),
             DisableBackgroundMaintenance = true,
         });
         await DurableMaster.WatchingAsync(leadership, waits: 1);

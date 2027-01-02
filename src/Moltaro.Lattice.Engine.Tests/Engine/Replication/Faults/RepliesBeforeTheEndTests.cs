@@ -230,7 +230,11 @@ public sealed class RepliesBeforeTheEndTests
         await using var faulting = new FaultingMaster(FaultKindEnum.FailedPublication);
         var master = await faulting.OpenAsync();
         var record = new FailingStep("The queue of the replies could not grow.");
-        var replies = new RecordedReplies(master.Parts!.Delivery, master.Budget) { BeforeRecord = record.Reach };
+        var replies = new RecordedReplies(master.Parts!.Delivery, master.Budget)
+        {
+            Reset = static () => Assert.Fail("No connection stands behind these replies."),
+            BeforeRecord = record.Reach,
+        };
         record.FailAt(1);
         replies.Owe();
         Assert.Throws<OutOfMemoryException>(() => replies.Succeed(1, charge: 0, default));
