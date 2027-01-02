@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search;
 // A search whose Offset lies past its last match ends a few rounds after its walk is exhausted, whatever another
 // entity type publishes meanwhile, with no token and no ReadTimeLimit to end it (docs/design/ordered-index.md,
 // "How a range is walked", 7). The test counts the rounds of the step (ReadRounds) and makes a publication land
-// inside every round that takes a root (PublicationAtEachTake).
+// inside every round that takes a root (ReadsThatMeetWrites).
 public sealed class OffsetUnderWritesTests
 {
     // The rounds a step may walk after the round that exhausts its walk.
@@ -54,7 +54,7 @@ public sealed class OffsetUnderWritesTests
         var pastTheBound = () => rounds.Readings - quiet > RoundsAfterTheEnd;
         var stop = false;
 
-        PublicationAtEachTake.Arm(database, waits: () => !pastTheBound());
+        ReadsThatMeetWrites.Arm(database, waits: () => !pastTheBound());
 
         var writer = OwnThread.Run(() =>
         {

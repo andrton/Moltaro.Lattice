@@ -1,12 +1,11 @@
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 
 // A master that holds piece 1, and a child of it behind a link, whose pauses run on a clock of the test.
 internal sealed class PausedNodes : ReturningNodes
 {
-    public static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
-
     public ControlledTime Delivery { get; } = new();
 
     // The clock of the reads that wait while the child loads its database again: they keep their time while the pauses pass.

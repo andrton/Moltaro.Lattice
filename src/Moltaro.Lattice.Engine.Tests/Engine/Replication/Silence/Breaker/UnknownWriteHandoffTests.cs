@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.ChildSilence;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
@@ -80,7 +81,7 @@ public sealed class UnknownWriteHandoffTests
                 storage.Hold();
             }
 
-            Advance(silence, ChildSilence.Tick);
+            Advance(silence, Tick);
             var write = old.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Patterned(Key, 100_000)).AsTask();
             await Eventually.HoldsAsync(() => link.SentBytes - sent > PassedOfPart && Volatile.Read(ref frames) > 0, "The write did not reach the master.");
             var waiting = await QueueAsync(other, operations);
@@ -96,7 +97,7 @@ public sealed class UnknownWriteHandoffTests
 
                 // The master waits for the other child since its request for the lock: the next wait at a later time shows
                 // that the child has confirmed the change.
-                await silence.AdvanceOnceArmedAsync(SilenceTimeout, ChildSilence.Tick);
+                await silence.AdvanceOnceArmedAsync(SilenceTimeout, Tick);
                 await master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
                 await MasterWaitsAsync(silence);
                 Advance(delivery, new LatticeDatabaseOptions().SlowPeerTimeout);

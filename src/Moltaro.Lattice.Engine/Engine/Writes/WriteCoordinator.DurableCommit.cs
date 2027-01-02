@@ -10,7 +10,7 @@ internal sealed partial class WriteCoordinator
 {
     // One session turn and one provider transaction: the admissions, effects and receipts of
     // the group commit together. The group owns its unpublished roots while the provider borrows
-    // the encoded records. No other group can reserve an ID or publish until this turn installs
+    // the encoded records. No other group can number a lifetime or publish until this turn installs
     // the confirmed counter, gives the group back after a definite failure or faults the instance. A
     // failure of another kind is recovered inside the store within its window (DurableStore), and a group that may be in a
     // store that does not confirm is settled here, in as many windows as it takes (SettleAsync).
@@ -31,7 +31,7 @@ internal sealed partial class WriteCoordinator
         }
 
         var decisions = new LentDecisions(_group.Writes.Count, _budget);
-        var lastRoot = 0L;
+        var lastNumber = 0L;
         var dispatched = false;
 
         // Set once the store confirmed the group: a failure after it, in publication, is never definite.
@@ -55,9 +55,9 @@ internal sealed partial class WriteCoordinator
                     StartReadyAndCommit(ref hold);
                 }
 
-                lastRoot = store.LastRootId;
+                lastNumber = store.LastNumber;
                 expected = _clock.Sequence;
-                EncodeGroup(store, state, decisions, ref lastRoot, ref expected, ref hold);
+                EncodeGroup(store, state, decisions, ref lastNumber, ref expected, ref hold);
                 if (hold.HasReady)
                 {
                     StartReadyAndCommit(ref hold);
@@ -72,7 +72,7 @@ internal sealed partial class WriteCoordinator
             if (_group.Writes.Count != 0)
             {
                 dispatched = true;
-                var confirmed = await store.CommitAsync(state, lastRoot, decisions).ConfigureAwait(false);
+                var confirmed = await store.CommitAsync(state, lastNumber, decisions).ConfigureAwait(false);
                 committed = true;
                 if (confirmed != expected)
                 {
@@ -90,7 +90,7 @@ internal sealed partial class WriteCoordinator
                 }
                 else
                 {
-                    wake = PublishConfirmed(store, lastRoot, decisions, ref hold);
+                    wake = PublishConfirmed(store, lastNumber, decisions, ref hold);
                 }
 
                 StartReadyAndCommit(ref hold);
@@ -107,7 +107,7 @@ internal sealed partial class WriteCoordinator
         {
             // What was withdrawn before the group was sent does not wait for it.
             CarryOutDecisions(ref hold);
-            await SettleAsync(store, unsettled, lastRoot, decisions).ConfigureAwait(false);
+            await SettleAsync(store, unsettled, lastNumber, decisions).ConfigureAwait(false);
             return default;
         }
         catch (Exception error)
@@ -122,9 +122,9 @@ internal sealed partial class WriteCoordinator
     }
 
     // Under the lock, for a group the store holds: publishes it. True when the checkpoint is to be woken.
-    private bool PublishConfirmed(DurableStore store, long lastRoot, LentDecisions decisions, ref Hold hold)
+    private bool PublishConfirmed(DurableStore store, long lastNumber, LentDecisions decisions, ref Hold hold)
     {
-        store.LastRootId = lastRoot;
+        store.LastNumber = lastNumber;
         var wake = RecordUnsaved(store, decisions);
         PublishGroup(_clock.Sequence + 1, ref hold);
         return wake;
@@ -172,7 +172,7 @@ internal sealed partial class WriteCoordinator
     // the state has let go (AdmissionState.Admit) withdraws a write here; the admission comes first, so that a write it
     // refuses has encoded nothing.
     private void EncodeGroup(DurableStore store, AdmissionState state, LentDecisions decisions,
-        ref long lastRoot, ref ulong sequence, ref Hold hold)
+        ref long lastNumber, ref ulong sequence, ref Hold hold)
     {
         for (var index = 0; index < _group.Writes.Count;)
         {
@@ -193,7 +193,7 @@ internal sealed partial class WriteCoordinator
                     var outcome = DurableOutcome.Encode(answer);
                     var next = checked(sequence + 1);
                     var effects = Journal.Encode(prepared, write.OperationId, next, _clock.Leaderships.Current,
-                        store.SchemaVersion, store.Arena, store.Roots, ref lastRoot);
+                        store.SchemaVersion, store.Arena, store.Roots, ref lastNumber);
                     decisions.Add(new(admission, outcome, effects));
                     sequence = next;
                 }
@@ -245,7 +245,7 @@ internal sealed partial class WriteCoordinator
             {
                 if (change.Kind == ChangeKindEnum.Delete)
                 {
-                    store.Unsaved.Record(store.Roots.Entry(change.Handle).StoredRootId, position);
+                    store.Unsaved.Record(store.Roots.Entry(change.Handle).LifetimeNumber, position);
                 }
             }
         }

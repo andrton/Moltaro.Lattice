@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Faults;
 

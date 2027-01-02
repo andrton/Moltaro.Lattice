@@ -112,6 +112,9 @@ internal sealed class ReturnedKeys
 
     // Whether the key the root stores has been returned. The hash is the one of the entry of the index
     // that led to the root. Inside the protection of reads, as the root reader is.
+    // Inlined into the step of a search, whose inline budget left it out of line (JIT listing of EntityTable.Step).
+    // Once the search remembers keys, a step asks it for each match, and over members for each entity it meets.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Contains(uint hash, in RootReader stored)
     {
         if (_kind is KeyKindEnum.Text or KeyKindEnum.Composite)

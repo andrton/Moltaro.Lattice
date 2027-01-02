@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Admission;
@@ -13,7 +14,7 @@ public sealed class DurableWaiterTests
     {
         var provider = new ControlledProvider();
         await using var master = EngineDatabase.Create(provider.Options(PieceSchema.Schema),
-            new EngineTestInputs { InitialStoredRootId = long.MaxValue, DisableBackgroundMaintenance = true });
+            new EngineTestInputs { InitialLastNumber = long.MaxValue, DisableBackgroundMaintenance = true });
         await master.OpenAsync();
         provider.Head = provider.Head with { LastRootId = long.MaxValue };
         var pieces = master.Set<PieceSchema.Piece>();
@@ -24,7 +25,7 @@ public sealed class DurableWaiterTests
         var blocker = pieces.DeleteAsync(9L).AsTask();
         await first.ReachedAsync(blocker);
 
-        // The insert can prepare, but cannot reserve its durable root ID.
+        // The insert can prepare, but cannot reserve the number of its lifetime.
         // Both forms of dependent wait until that reservation fails.
         var insert = pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask();
         using var writes = master.CreateWriteBatch();
@@ -58,7 +59,7 @@ public sealed class DurableWaiterTests
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
-        var retention = TimeSpan.FromTicks(1);
+        var retention = Tick;
         var id = default(LatticeOperationId);
         await using var master = await OpenAsync(provider, time, value => id = value, retention);
         using var held = new HeldEngineCallback();

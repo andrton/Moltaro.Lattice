@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Writes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Admission;
@@ -103,7 +104,7 @@ public sealed class HeldPastWindowTests
 
         var offset = side switch
         {
-            "a tick before" => -TimeSpan.FromTicks(1),
+            "a tick before" => -Tick,
             "at" => TimeSpan.Zero,
             _ => 3 * Period,
         };

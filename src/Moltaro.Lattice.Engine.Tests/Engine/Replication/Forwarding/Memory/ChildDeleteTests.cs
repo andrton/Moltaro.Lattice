@@ -5,6 +5,7 @@ using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Schema;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory;
@@ -136,11 +137,11 @@ public sealed class ChildDeleteTests
             }
             else
             {
-                nodes.ChildTime.Advance(ForwardingNodes.TimeLeft - ForwardingNodes.Tick);
+                nodes.ChildTime.Advance(ForwardingNodes.TimeLeft - Tick);
                 nodes.ChildTime.DeliverDueTimers();
                 Assert.False(second.IsCompleted, "The second delete ended before its deadline.");
 
-                nodes.ChildTime.Advance(ForwardingNodes.Tick);
+                nodes.ChildTime.Advance(Tick);
                 await Eventually.HoldsAsync(() =>
                 {
                     nodes.ChildTime.DeliverDueTimers();

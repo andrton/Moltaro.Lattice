@@ -114,12 +114,13 @@ out-of-line branches. Repacking an edited collection may prepare new record bloc
 rebuild its local lookup. Full Save prepares a complete replacement without automatic diff.
 
 Use segmented managed arrays of 4,096 root entries. Initial logical entry fields:
-root address (8), last mutation position (8), key-descriptor address (8), stored-root
-ID (8), generation (4), type ID (4), state (4), reserved (4): 48 bytes before CLR alignment checks.
-The stored-root ID numbers each lifetime in the order of its insert, in every mode, before the
-lifetime is published: a Durable master's journal reserves it ("Independent base, journal and
-recovery"), and a MemoryOnly master and a child count their own as they take the entry. An
-enumeration skips a lifetime numbered after it began ([an enumeration](arena-protocol.md#an-enumeration)).
+root address (8), last mutation position (8), key-descriptor address (8), lifetime
+number (8), generation (4), type ID (4), state (4), reserved (4): 48 bytes before CLR alignment checks.
+Each lifetime is numbered in the order of its insert, in every mode, before it is published: a
+Durable master's journal reserves the number, which is the stored root ID of the root in its store
+("Independent base, journal and recovery"), and a MemoryOnly master and a child count their own as
+they take the entry. An enumeration skips a lifetime numbered after it began
+([an enumeration](arena-protocol.md#an-enumeration)).
 Assert actual layout in implementation tests; do not silently rely on an estimated
 struct size. Root handle = generation UInt32 plus slot UInt32. Increment generation
 on reuse; permanently retire a slot on generation exhaustion. Entry-array growth
@@ -1120,7 +1121,7 @@ send or history deadline, or the silence of the child, can end the connection
 sooner.
 
 **Why Closed is true when it is sent.** A forwarded write is registered with its connection before it
-is submitted, and lets go only once its reply is recorded (Locks.MasterLockConnection,
+is submitted, and lets go only once its reply is recorded (Locks.ConnectionHoldings,
 Writes.ForwardedOrigin). The connection ends its registrations first. So once none is left, every
 write it submitted has its reply recorded, and the sender sends all of them before Closed, because it
 reads the finish before it reads the replies (DeliverAsync). When no reply of a write can be recorded
@@ -1221,7 +1222,7 @@ after the last byte it received.
 
 No write over that connection takes effect after its locks have gone on. The end
 of the connection and the registration of a forwarded write take one gate
-(Locks.MasterLockConnection): a write is registered before the end, and the locks
+(Locks.ConnectionHoldings): a write is registered before the end, and the locks
 wait until it is published or definitely refused, or it is never submitted.
 Behind a replaced Durable master the store ensures it: opening waits for the
 transactions of the earlier master that hold the leadership number and then
@@ -2345,9 +2346,9 @@ read are taken as the table says.
 | --- | --- |
 | Position wait, at the call | cancelled OCE > Closed ODE > Faulted, or not Ready and not Reloading, U > another history, or a leadership the position does not belong to, `HistoryMismatch` > reached and not Reloading, success |
 | Position wait, registered | Another line of leaderships or another load has come: `HistoryMismatch` when the position does not belong to it, else registered again within the same budget. Otherwise Closed U > Faulted U > cancelled OCE > reached within its budget, success > timed out ST |
-| A read, at its entry | Closed ODE > Faulted U > Reloading: it waits, and U once the time of the reload is up. The token counts only while the read waits for a free slot |
+| A read, at its entry | Closed ODE > Faulted U > Reloading: it waits, and U once the time of the reload is up. A read takes no token |
 | An enumeration or a search, at a later step | Closed ODE > Faulted U > its load has ended U |
-| A read inside the protection that waits for a publication in progress | Faulted U > cancelled OCE. Closed is no condition: the close waits for the read and for that publication |
+| A read inside the protection that waits for a publication in progress | Faulted U. A capture for the load of a child and the checkpoint have a token: Faulted U > cancelled OCE. Closed is no condition: the close waits for the read and for that publication |
 | Write of a master, at the call, and a batch whose parts the close let go of | cancelled OCE > Closed ODE (the barrier refuses, or `ExecuteAsync` finds no parts) |
 | Write of a master, inside the barrier, before dispatch | Faulted U > cancelled OCE > another history `HistoryMismatch`. For a durable call waiting for admission capacity, see the next row. Otherwise the close waits for the write. A fault ends every write admitted and not handed to storage with U, and so does the end of a window in which the store did not confirm, which leaves the master Ready |
 | Write of a master, waiting for durable admission capacity | Closed U > Faulted U > cancelled OCE > end of a window in which the store did not confirm U > admission timeout U. Recheck the lifecycle on wake before starting the attempt. Already admitted writes drain during close. |
@@ -2592,12 +2593,10 @@ An open refused for the stored catalog changes nothing (decided by the owner on
 19 December 2026). Once the provider holds the store exclusively it reads the catalog
 and calls the engine's check (`ILatticePersistenceProvider.OpenAsync`), and only then
 advances the leadership number. A catalog that is unreadable, of another database name
-or of another schema ends the open there: the provider's transaction rolls back, the
-lock is released, and the error reaches the caller unchanged. The leadership number is
-the one it was, so a master running on the store, or taking its leadership back after
-its session ended, keeps leading. The PostgreSQL provider reads the catalog alone, after
-the check of the layout. It then has PostgreSQL confirm a commit that changes no value (What
-an open has confirmed, below), and enters the leadership and reads the head after the advance.
+or of another schema ends the open there: the provider releases the lock, and the error
+reaches the caller unchanged. The leadership number is the one it was, so a master running on
+the store, or taking its leadership back after its session ended, keeps leading (How the
+provider opens a store, below).
 
 The number has two halves of 32 bits. The high one advances at each open, from 1 in a new
 store. The low one is random, drawn by the engine for the open, so that a leadership lost by a
@@ -2983,14 +2982,39 @@ there proves nothing.
 A new connection of the base counts only once the transaction by which it advances the count is
 confirmed.
 
+**How the provider opens a store.** On its connection, in this order, in which no step may change places with
+another. The statements of steps 1 to 3 stand alone, each its own transaction; steps 4 to 6 are one transaction.
+
+1. The advisory lock, which the session holds from here on, between the transactions too. Nobody else opens the
+   store or advances its leadership number meanwhile. It does not hold back a transaction that an earlier master
+   still has under way.
+2. The layout, and then the stored catalog, which the engine checks. Both only read. The catalog is written only
+   when the store is created, so it is what the open would read later.
+3. A commit that changes no value. A server that does not confirm it keeps its number, as said below.
+4. BEGIN, and the advance of the number. It waits for every transaction of an earlier master that holds the
+   number, a move of the base among them, and no later one of that master can commit.
+5. The entry of the leadership, and then the head. Each is a statement after the advance, so its snapshot holds
+   what the earlier master committed while the advance waited. A snapshot taken before would hold an older base
+   position, behind partitions that the earlier master may drop after its move.
+6. COMMIT.
+7. The partitions of the journal that the next commits need and that are missing, each in a transaction of its own.
+
+What a refusal leaves in the store: at steps 1 and 2 nothing has changed. At step 3 no value has. At steps 4 and
+5 the transaction rolls back, and the number with it; so it does when PostgreSQL refuses the COMMIT with an
+error. A COMMIT that is not confirmed may stand, and at step 7 it does: the store then has the number of an open
+that leads nobody, and the next open goes on from there.
+
+A schema that does not exist has nothing to check and no row for step 3. One transaction creates it, takes its
+lock and writes an empty store; a refusal there leaves no schema, unless the COMMIT was not confirmed. Step 7
+follows.
+
 **What an open has confirmed.** An open leads only once each of its commits is confirmed; otherwise it
 fails with `Unavailable`. When its own token fired while a commit waited, the open of the provider ends as
 cancelled, and the engine tells an open that ran out of time as `Unavailable`. Both name the standby that
 may be away, the engine by the inner exception.
 
-The first of these commits is the one of step 3, once at each open, after the check of the catalog and
-before the leadership number advances. It needs no check of the number, which nobody advances without the
-lock that the open holds. A server that does not confirm it keeps its number, so an open that is refused
+The first of these commits is step 3 of the open. It needs no check of the number, which nobody advances
+without the lock that the open holds. A server that does not confirm it keeps its number, so an open that is refused
 there ends no master: not the one that runs while a second instance tries to open, nor the one that later
 meets an old primary on which an open was tried.
 

@@ -277,15 +277,14 @@ internal sealed class SetOperations : IUpdateExecutor
 
     // The next item of the pass, built from its copy outside the protection of reads and only then
     // committed to the pass, so that an item whose build throws is not taken as returned; null at the
-    // end. The token of an asynchronous enumeration is honored inside the
-    // step (EntityTable.TryReadNext); the synchronous one gives none.
-    public TResult? Next<TCopy, TResult>(EntityPass pass, TCopy copy, CancellationToken cancellationToken = default)
+    // end.
+    public TResult? Next<TCopy, TResult>(EntityPass pass, TCopy copy)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
         try
         {
-            if (!Table.TryReadNext<TCopy, TResult>(pass, ref copy, cancellationToken))
+            if (!Table.TryReadNext<TCopy, TResult>(pass, ref copy))
             {
                 return null;
             }
@@ -308,13 +307,13 @@ internal sealed class SetOperations : IUpdateExecutor
     // search before that entity and the next step reads it again, while what the step spent of the read
     // limits and a failure it recorded stay; null at the end
     // (Entities.IndexSearch).
-    public TResult? Next<TCopy, TResult>(ref IndexSearch search, SecondaryIndex index, in IndexKey key, TCopy copy, CancellationToken cancellationToken = default)
+    public TResult? Next<TCopy, TResult>(ref IndexSearch search, SecondaryIndex index, in IndexKey key, TCopy copy)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
         try
         {
-            if (!Table.TrySearch<TCopy, TResult>(index, key, ref search, ref copy, out var sequence, out var next, cancellationToken))
+            if (!Table.TrySearch<TCopy, TResult>(index, key, ref search, ref copy, out var sequence, out var next))
             {
                 return null;
             }
@@ -333,12 +332,12 @@ internal sealed class SetOperations : IUpdateExecutor
 
     // For Find with options once it has returned its Limit: whether a match follows where the search stands
     // (Entities.EntityTable.SearchHasMore).
-    public bool HasMore(ref IndexSearch search, SecondaryIndex index, in IndexKey key, CancellationToken cancellationToken) =>
-        Table.SearchHasMore(index, key, ref search, cancellationToken);
+    public bool HasMore(ref IndexSearch search, SecondaryIndex index, in IndexKey key) =>
+        Table.SearchHasMore(index, key, ref search);
 
     // The same for a search with conditions.
-    public bool HasMore(ref IndexSearch search, SecondaryIndex index, in IndexKey key, SearchCondition[] conditions, CancellationToken cancellationToken) =>
-        Table.SearchHasMore(index, key, ref search, conditions, cancellationToken);
+    public bool HasMore(ref IndexSearch search, SecondaryIndex index, in IndexKey key, SearchCondition[] conditions) =>
+        Table.SearchHasMore(index, key, ref search, conditions);
 
     // The capacity to which Find with options grows its full list, as List<T> grows it, to 4 and then by doubling. The
     // search grows the list, so that the growth counts against the memory limit before it is made (Hold;
@@ -353,10 +352,7 @@ internal sealed class SetOperations : IUpdateExecutor
     // search remembers; before that, an answer of one entity whose step saw the end and that passed over no
     // match by Offset, nothing of it counts, as a read by key does not, and nothing is counted without a
     // memory limit. Over the limit the search fails with ReadLimitExceeded and lets go of what it remembers.
-    // The check looks at the token first, as every look at a limit does (Entities.ReadLimits), so that a
-    // cancellation is reported before the limit is, also one the code of the application made while it built
-    // the entity just added.
-    public void Hold(ref IndexSearch search, SecondaryIndex index, long bytes, CancellationToken cancellationToken)
+    public void Hold(ref IndexSearch search, SecondaryIndex index, long bytes)
     {
         if (search.Progress is not { } progress || !search.Limits.LimitsMemory)
         {
@@ -364,7 +360,7 @@ internal sealed class SetOperations : IUpdateExecutor
         }
 
         progress.Hold(bytes);
-        search.CheckMemory(progress.Bytes + progress.Held, cancellationToken, Table.EntityType.Name, index.Definition.Name);
+        search.CheckMemory(progress.Bytes + progress.Held, Table.EntityType.Name, index.Definition.Name);
     }
 
     // Refuses a collection above its bound among the values a write took, with ValidationFailed

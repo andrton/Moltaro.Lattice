@@ -12,6 +12,9 @@ namespace Moltaro.Lattice.TestSupport.Concurrency;
 // resources they use, just as a system timer does.
 internal sealed class ControlledTime : TimeProvider
 {
+    // The least the clock can move by: a test of a bound stands one before it, then at it.
+    public static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
+
     private readonly Lock _gate = new();
     private readonly HashSet<Expiry> _timers = [];
     private Action? _beforeNextTimestamp;

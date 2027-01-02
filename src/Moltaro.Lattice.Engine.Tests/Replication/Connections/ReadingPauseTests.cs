@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
 
@@ -9,7 +10,6 @@ public sealed class ReadingPauseTests
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan Quarter = Interval / 4;
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     private readonly ControlledTime _time = new();
     private int _resets;

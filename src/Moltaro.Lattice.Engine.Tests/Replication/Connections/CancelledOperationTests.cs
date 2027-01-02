@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using Moltaro.Lattice.Engine.Tests.Engine;
 using Moltaro.Lattice.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
@@ -13,8 +14,6 @@ namespace Moltaro.Lattice.Engine.Tests.Replication.Connections;
 public sealed class CancelledOperationTests
 {
     private static readonly TimeSpan Silence = TimeSpan.FromSeconds(30);
-
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     [Theory]
     [InlineData(ConnectionOperationEnum.ReceiveAhead)]

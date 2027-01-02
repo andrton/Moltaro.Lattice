@@ -8,7 +8,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Enumeration;
 // (docs/design/arena-protocol.md, "An enumeration"), so under a writer that never pauses (UnpausedWriter) it ends
 // within the rounds of the same pass on a quiet database (ReadRounds) and returns every entity present throughout
 // once. A publication lands in the round that reached the end of the table, where the pass offers the switch of the
-// engine with a default handle (PublicationAtEachTake).
+// engine with a default handle (ReadsThatMeetWrites).
 public sealed class PassEndUnderWritesTests
 {
     // 63 entities and the key of the writer, 64 entries, lie in 16 main buckets, since the main table doubles only once
@@ -93,7 +93,7 @@ public sealed class PassEndUnderWritesTests
         var stop = false;
         Task? writer = null;
 
-        PublicationAtEachTake.Arm(database, waits: () =>
+        ReadsThatMeetWrites.Arm(database, waits: () =>
         {
             if (RoundsInsideAStep(rounds, returned) - quiet > bound)
             {

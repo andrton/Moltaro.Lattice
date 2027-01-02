@@ -2,6 +2,7 @@ using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
@@ -16,8 +17,6 @@ public sealed class LostClaimTests
     private const int PieceData = 16 * 1024;
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
-
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     // One change is kept, and more than PendingDeliveryByteLimit are not. No write waits or fails for it.
     [Theory]

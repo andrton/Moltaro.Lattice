@@ -939,7 +939,8 @@ the sequence s installs the new entries of the secondary indexes of every member
 stores every member with the stamp s, and only then publishes the position s ([the write
 path](write-path.md#how-a-publication-is-made)). A read that meets a member before the
 position finds the mark or the stamp s above the position and waits, inside the protection,
-until the position is published or the instance has faulted, or its token ends the wait;
+until the position is published or the instance has faulted (the token of a capture or
+of the checkpoint ends its wait too);
 the position of its answer is the one it read once the wait ended, s or later. A read of an
 entity that is no member is never held, and nothing drains. A read by key is exact. A
 search or an enumeration that runs across the publication may return some members as they

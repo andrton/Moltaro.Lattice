@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Positions;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
@@ -8,7 +9,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
 public sealed class LockDeadlineTests
 {
     private const string Name = "dispatch";
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
     private static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(4);
 
     [Theory]

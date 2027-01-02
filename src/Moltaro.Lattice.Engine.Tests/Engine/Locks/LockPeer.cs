@@ -51,7 +51,7 @@ internal sealed class LockPeer
 
     public int Retirements => Volatile.Read(ref _retirements);
 
-    public static MasterLockConnection Connect(EngineDatabase master) =>
+    public static ConnectionHoldings Connect(EngineDatabase master) =>
         new((Moltaro.Lattice.Engine.Locks.AdvisoryLocks)master.Locks, master.Parts!.Clock, master.Budget);
 
     public static LockRequest Acquire(ulong id, string name = "team",

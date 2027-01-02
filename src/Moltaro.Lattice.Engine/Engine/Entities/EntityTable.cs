@@ -360,7 +360,7 @@ internal sealed class EntityTable
             // The switch of the tests, after the read found its root and before it copies it.
             _epochs.OfferReadSwitch(new RootHandle(entry.Generation, slot));
 
-            return TryCopy<TCopy, TResult>(ref entry, ref copy, out revision, CancellationToken.None) ? ReadOutcomeEnum.Found : ReadOutcomeEnum.NotFound;
+            return TryCopy<TCopy, TResult>(ref entry, ref copy, out revision) ? ReadOutcomeEnum.Found : ReadOutcomeEnum.NotFound;
         }
         finally
         {
@@ -468,11 +468,8 @@ internal sealed class EntityTable
     // build failed, finds it again at its next step. ObjectDisposedException after the close, at every
     // call, and LatticeException with Unavailable once the load the pass began in has ended;
     // LatticeException with ReadLimitExceeded from a call that would exceed a read limit and from
-    // every call after it (EntityPass). The token of an asynchronous enumeration ends the wait of a
-    // round for a slot of the protection, and every look at a limit looks at it first (ReadLimits), so a
-    // cancellation is reported before a limit is and takes effect between two rounds;
-    // OperationCanceledException then, with the pass as it was before the call.
-    public bool TryReadNext<TCopy, TResult>(EntityPass pass, ref TCopy copy, CancellationToken cancellationToken = default)
+    // every call after it (EntityPass).
+    public bool TryReadNext<TCopy, TResult>(EntityPass pass, ref TCopy copy)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
@@ -489,11 +486,11 @@ internal sealed class EntityTable
                 PartSizes? room = null;
 
                 // This table was taken before the protection of the pass admits the round, so both are of one load.
-                var protection = pass.Epochs.Enter(cancellationToken);
+                var protection = pass.Epochs.Enter();
 
                 try
                 {
-                    pass.CheckRound(started, cancellationToken);
+                    pass.CheckRound(started);
 
                     var table = _index.TableAndVersion(out var current);
 
@@ -516,7 +513,7 @@ internal sealed class EntityTable
                         // the word that names its slot, which TryFindNext loaded with acquire semantics: by Add,
                         // or by Journal.Encode over the 0 Add left, both under the lock the publication takes
                         // after them. A published entry is never numbered 0, and 0 is never skipped.
-                        if (entry.StoredRootId > pass.Mark)
+                        if (entry.LifetimeNumber > pass.Mark)
                         {
                             continue;
                         }
@@ -541,7 +538,7 @@ internal sealed class EntityTable
                             break;
                         }
 
-                        if (!TryCopy<TCopy, TResult>(ref entry, ref copy, out _, cancellationToken))
+                        if (!TryCopy<TCopy, TResult>(ref entry, ref copy, out _))
                         {
                             continue;
                         }
@@ -567,13 +564,12 @@ internal sealed class EntityTable
                     pass.Epochs.Exit(protection);
                 }
 
-                // Outside the protection: the room is counted against the memory limit, whose check looks at
-                // the token first, then made.
+                // Outside the protection: the room is counted against the memory limit, then made.
                 if (room is { } size)
                 {
                     if (pass.LimitsMemory)
                     {
-                        pass.CheckMemory(pass.Returned.BytesWithRoomFor(size), cancellationToken);
+                        pass.CheckMemory(pass.Returned.BytesWithRoomFor(size));
                     }
 
                     pass.Returned.MakeRoom(size);
@@ -594,61 +590,59 @@ internal sealed class EntityTable
     // so the next step reads that entity again (SetOperations.Next). False at the end.
     // ObjectDisposedException after the close, LatticeException with Unavailable once the load of the index has
     // ended, whichever load this table belongs to, and with ReadLimitExceeded from a
-    // step that would exceed a read limit and from every step after it (ReadLimits). The token ends the wait
-    // of a round for a slot of the protection, and every look at a limit looks at it first (ReadLimits), so
-    // a cancellation is reported before a limit is; OperationCanceledException then. Allocates nothing but
+    // step that would exceed a read limit and from every step after it (ReadLimits). Allocates nothing but
     // what the copy makes and what WalkProgress holds, which room made outside the protection grows.
     //
     // docs/design/ordered-index.md, "How a range is walked", says what a step does and why it returns an
     // entity at most once, every entity that keeps its key, and its entities in the order of the walk.
-    public bool TrySearch<TCopy, TResult>(SecondaryIndex index, in IndexKey key, ref IndexSearch search, ref TCopy copy, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next, CancellationToken cancellationToken)
+    public bool TrySearch<TCopy, TResult>(SecondaryIndex index, in IndexKey key, ref IndexSearch search, ref TCopy copy, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class =>
         search.EndsAt != 0
-            ? StepWithoutWalk(index, ref search, out sequence, out next, cancellationToken)
-            : StepThrough<TCopy, TResult>(index, key, ref search, ref copy, copies: true, out sequence, out next, cancellationToken);
+            ? StepWithoutWalk(index, ref search, out sequence, out next)
+            : StepThrough<TCopy, TResult>(index, key, ref search, ref copy, copies: true, out sequence, out next);
 
     // For Find with options, once it has returned its Limit: whether a match follows where the search stands, by a
     // step that copies nothing and moves nothing; false without a descent when a step saw the end of the
     // search. For a count, which gives the search an Offset that no number of matches uses up (Sets.SearchByKeys.Count).
-    public bool SearchHasMore(SecondaryIndex index, in IndexKey key, ref IndexSearch search, CancellationToken cancellationToken)
+    public bool SearchHasMore(SecondaryIndex index, in IndexKey key, ref IndexSearch search)
     {
         if (search.EndsAt != 0)
         {
-            return StepWithoutWalk(index, ref search, out _, out _, cancellationToken);
+            return StepWithoutWalk(index, ref search, out _, out _);
         }
 
         var none = default(NoCopy);
 
-        return StepThrough<NoCopy, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
+        return StepThrough<NoCopy, object>(index, key, ref search, ref none, copies: false, out _, out _);
     }
 
     // The same for a search with conditions, of which there may be none.
-    public bool SearchHasMore(SecondaryIndex index, in IndexKey key, ref IndexSearch search, SearchCondition[] conditions, CancellationToken cancellationToken)
+    public bool SearchHasMore(SecondaryIndex index, in IndexKey key, ref IndexSearch search, SearchCondition[] conditions)
     {
         if (search.EndsAt != 0)
         {
-            return StepWithoutWalk(index, ref search, out _, out _, cancellationToken);
+            return StepWithoutWalk(index, ref search, out _, out _);
         }
 
         var none = new MatchingCopy<NoCopy, object>(default, conditions);
 
-        return StepThrough<MatchingCopy<NoCopy, object>, object>(index, key, ref search, ref none, copies: false, out _, out _, cancellationToken);
+        return StepThrough<MatchingCopy<NoCopy, object>, object>(index, key, ref search, ref none, copies: false, out _, out _);
     }
 
     // The step of a search by the kind of its index. Inlined: for an index over fields it is the test and the step.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool StepThrough<TCopy, TResult>(SecondaryIndex index, in IndexKey key, ref IndexSearch search, ref TCopy copy, bool copies, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next, CancellationToken cancellationToken)
+    private bool StepThrough<TCopy, TResult>(SecondaryIndex index, in IndexKey key, ref IndexSearch search, ref TCopy copy, bool copies, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class =>
         index.IsOverMembers
-            ? StepThroughMembers<TCopy, TResult>(index, key, ref search, ref copy, copies, out sequence, out next, cancellationToken)
-            : Step<TCopy, TResult>(index, key, ref search, ref copy, copies, out sequence, out next, cancellationToken);
+            ? StepThroughMembers<TCopy, TResult>(index, key, ref search, ref copy, copies, out sequence, out next)
+            : Step<TCopy, TResult>(index, key, ref search, ref copy, copies, out sequence, out next);
 
     // The step compiled for an index over members (IOverMembers). What the copy made and rented goes back to the caller's,
     // also when the step fails.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool StepThroughMembers<TCopy, TResult>(SecondaryIndex index, in IndexKey key, ref IndexSearch search, ref TCopy copy, bool copies, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next, CancellationToken cancellationToken)
+    private bool StepThroughMembers<TCopy, TResult>(SecondaryIndex index, in IndexKey key, ref IndexSearch search, ref TCopy copy, bool copies, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
@@ -656,7 +650,7 @@ internal sealed class EntityTable
 
         try
         {
-            return Step<MemberCopy<TCopy, TResult>, TResult>(index, key, ref search, ref ofMembers, copies, out sequence, out next, cancellationToken);
+            return Step<MemberCopy<TCopy, TResult>, TResult>(index, key, ref search, ref ofMembers, copies, out sequence, out next);
         }
         finally
         {
@@ -670,7 +664,7 @@ internal sealed class EntityTable
     // protection of reads; it looks at what the protection refuses by, so that a step after the close, the
     // fault or the end of the load is refused as every step is and the search lets go of what it remembers, and
     // it looks at the limits as every round does.
-    private bool StepWithoutWalk(SecondaryIndex index, ref IndexSearch search, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next, CancellationToken cancellationToken)
+    private bool StepWithoutWalk(SecondaryIndex index, ref IndexSearch search, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next)
     {
         next = search.Place;
 
@@ -687,7 +681,7 @@ internal sealed class EntityTable
                 search.RefuseForState(state);
             }
 
-            search.CheckRound(started, cancellationToken, EntityType.Name, index.Definition.Name);
+            search.CheckRound(started, EntityType.Name, index.Definition.Name);
             sequence = search.EndsAt;
 
             return false;
@@ -701,9 +695,11 @@ internal sealed class EntityTable
     // Enters the protection of the reads of the load the index belongs to, for a round of a step of the search. After the
     // close, once the database is faulted and once that load has ended, every step fails here, so the search is over for
     // good and lets go of what it remembers, as when a read limit fails it.
-    private static int EnterProtection(SecondaryIndex index, ref IndexSearch search, CancellationToken cancellationToken)
+    // Inlined into the step, whose inline budget left it out of line: a call for every round (JIT listing of Step).
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int EnterProtection(SecondaryIndex index, ref IndexSearch search)
     {
-        var protection = index.Epochs.TryEnter(cancellationToken);
+        var protection = index.Epochs.TryEnter();
 
         if (protection == ReadEpochs.Refused)
         {
@@ -730,7 +726,7 @@ internal sealed class EntityTable
     // is made in one place of the frame, which every round writes anew: the frame of a step is zeroed at
     // every call for the references in it, so each place in it costs every step.
     [SkipLocalsInit]
-    private bool Step<TCopy, TResult>(SecondaryIndex index, in IndexKey key, ref IndexSearch search, ref TCopy copy, bool copies, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next, CancellationToken cancellationToken)
+    private bool Step<TCopy, TResult>(SecondaryIndex index, in IndexKey key, ref IndexSearch search, ref TCopy copy, bool copies, out ulong sequence, out (RootHandle From, ulong EndsAt, FirstKey? First) next)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
@@ -763,7 +759,7 @@ internal sealed class EntityTable
             // now, outside the protection, and begins it with that key.
             if (search.First is { } first)
             {
-                BeginSet(ref search, first, cancellationToken, entityName, indexName);
+                BeginSet(ref search, first, entityName, indexName);
             }
 
             while (true)
@@ -780,11 +776,11 @@ internal sealed class EntityTable
                 var walk = new IndexWalk(index, key, full, search.Reverse, search.From, after, scratch, segments);
 
                 // As in a pass: this table was taken before.
-                var protection = EnterProtection(index, ref search, cancellationToken);
+                var protection = EnterProtection(index, ref search);
 
                 try
                 {
-                    search.CheckRound(started, cancellationToken, entityName, indexName);
+                    search.CheckRound(started, entityName, indexName);
 
                     var passed = 0;
                     var exhausted = true;
@@ -815,7 +811,7 @@ internal sealed class EntityTable
                         // as they were before it and others as after
                         // (docs/design/ordered-index.md, "How a range is walked").
                         ref var rootEntry = ref _roots.EntryOfSlot(identity.Slot);
-                        var stamp = TakeEntry(ref rootEntry, _epochs, _clock, cancellationToken, out var state, out var root, out var memberMark, out var at);
+                        var stamp = TakeEntry(ref rootEntry, _epochs, _clock, CancellationToken.None, out var state, out var root, out var memberMark, out var at);
 
                         if (state != RootStateEnum.Live)
                         {
@@ -919,14 +915,13 @@ internal sealed class EntityTable
                         }
 
                         // An entity of the answer Find with options holds counts against the memory limit when it is
-                        // added, by everything stored for it, before it is copied; the check looks at the token
-                        // first, which another thread may have cancelled while the round was inside. Nothing of
-                        // it is measured without a memory limit.
+                        // added, by everything stored for it, before it is copied. Nothing of it is
+                        // measured without a memory limit.
                         if (progress is not null && search.HoldsAnswer && search.Limits.LimitsMemory)
                         {
                             var held = reader.EntityBytes();
 
-                            search.CheckMemory(progress.Bytes + progress.Held + held, cancellationToken, entityName, indexName);
+                            search.CheckMemory(progress.Bytes + progress.Held + held, entityName, indexName);
                             progress.StageHeld(held);
                         }
 
@@ -986,7 +981,7 @@ internal sealed class EntityTable
                     // first entity included.
                     if (search.Limits.LimitsMemory)
                     {
-                        search.CheckMemory(FirstKey.Bytes, cancellationToken, entityName, indexName);
+                        search.CheckMemory(FirstKey.Bytes, entityName, indexName);
                     }
 
                     next = (next.From, next.EndsAt, new FirstKey(firstHash, firstWords.First, firstWords.Second));
@@ -994,8 +989,7 @@ internal sealed class EntityTable
                     return true;
                 }
 
-                // Outside the protection: what the round ended for is counted against the memory limit, whose
-                // check looks at the token first, then made.
+                // Outside the protection: what the round ended for is counted against the memory limit, then made.
                 if (keySize is not null || entrySize.Length > 0)
                 {
                     search.Progress ??= new WalkProgress(Keys);
@@ -1007,7 +1001,7 @@ internal sealed class EntityTable
                         rejected = default;
                     }
 
-                    search.MakeRoom(keySize, entrySize, cancellationToken, entityName, indexName);
+                    search.MakeRoom(keySize, entrySize, entityName, indexName);
                 }
             }
         }
@@ -1020,13 +1014,13 @@ internal sealed class EntityTable
     // Outside the protection, at the second step of a search that kept the key of its first entity: makes the
     // set of the keys the walk returns, counted against the memory limit as any room a walk makes, with the key
     // kept beside it, which is live until the set holds it, and begins the set with that key.
-    private void BeginSet(ref IndexSearch search, FirstKey first, CancellationToken cancellationToken, string entityName, string indexName)
+    private void BeginSet(ref IndexSearch search, FirstKey first, string entityName, string indexName)
     {
         var made = new WalkProgress(Keys);
 
         if (search.Limits.LimitsMemory)
         {
-            search.CheckMemory(made.Returned.BytesWithRoomFor(0) + FirstKey.Bytes, cancellationToken, entityName, indexName);
+            search.CheckMemory(made.Returned.BytesWithRoomFor(0) + FirstKey.Bytes, entityName, indexName);
         }
 
         made.Returned.MakeRoom(default);
@@ -1219,13 +1213,12 @@ internal sealed class EntityTable
     //   MutationInProgress or the stamp of a later write, never S again: every write stores a sequence
     //   greater than the entry's.
     // The sequence of the database is read between the two loads of the stamp, right after the first, and no
-    // stamp above it is taken (TakeEntry; arena-protocol.md, "What a read sees"). The token of an
-    // asynchronous read ends a wait for the position of a publication.
-    private bool TryCopy<TCopy, TResult>(ref RootEntry entry, ref TCopy copy, out LatticeRevision revision, CancellationToken cancellationToken)
+    // stamp above it is taken (TakeEntry; arena-protocol.md, "What a read sees").
+    private bool TryCopy<TCopy, TResult>(ref RootEntry entry, ref TCopy copy, out LatticeRevision revision)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
     {
-        var stamp = TakeEntry(ref entry, _epochs, _clock, cancellationToken, out var state, out var root, out var memberMark, out _);
+        var stamp = TakeEntry(ref entry, _epochs, _clock, CancellationToken.None, out var state, out var root, out var memberMark, out _);
 
         if (state != RootStateEnum.Live)
         {
@@ -1286,7 +1279,8 @@ internal sealed class EntityTable
     // not take it, and waits as it waits at the mark, so no entity of a publication is taken in its new state
     // before its position. The root entry of an insert whose root a publication has not
     // stored yet holds the mark, as its preparation left it (Storage.Roots.RootTable.Add), so it is waited
-    // for as well. The token ends the wait, with OperationCanceledException.
+    // for as well. The token, which only a capture and the checkpoint have, ends the wait, with
+    // OperationCanceledException.
     private static ulong TakeEntry(ref RootEntry entry, ReadEpochs epochs, PositionClock clock, CancellationToken cancellationToken, out RootStateEnum state, out ArenaAddress root, out uint memberMark, out ulong at)
     {
         var backoff = default(SpinWait);

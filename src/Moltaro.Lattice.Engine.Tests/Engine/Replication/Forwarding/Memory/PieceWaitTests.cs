@@ -2,6 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory;
@@ -36,7 +37,7 @@ public sealed class PieceWaitTests
             status = nodes.Child.GetOperationStatusAsync(nodes.LastOperation).AsTask();
             var armed = nodes.Time.ArmedTimers;
 
-            nodes.Time.Advance(ForwardingNodes.Deadline - ForwardingNodes.Tick);
+            nodes.Time.Advance(ForwardingNodes.Deadline - Tick);
 
             Assert.Equal(0, nodes.Time.DeliverDueTimers());
             Assert.Equal(armed, nodes.Time.ArmedTimers);

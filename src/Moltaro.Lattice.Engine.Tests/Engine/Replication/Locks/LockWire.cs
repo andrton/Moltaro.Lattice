@@ -11,7 +11,6 @@ internal static class LockWire
     public const FrameKindEnum Request = (FrameKindEnum)16;
     public const FrameKindEnum Reply = (FrameKindEnum)17;
     public const string Team = "department:42";
-    public static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     // Applied can precede a lock request in the same send. Consume one
     // complete frame per hook call so that the next frame is inspected too.

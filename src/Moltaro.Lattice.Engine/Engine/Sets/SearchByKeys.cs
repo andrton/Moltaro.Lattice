@@ -99,7 +99,7 @@ internal struct SearchByKeys
     {
         do
         {
-            if (_operations.HasMore(ref _search, _indexOfLoad!, _keys.Key, _conditions!, default))
+            if (_operations.HasMore(ref _search, _indexOfLoad!, _keys.Key, _conditions!))
             {
                 return true;
             }
@@ -124,7 +124,7 @@ internal struct SearchByKeys
         do
         {
             _search.Offset = int.MaxValue;
-            _operations.HasMore(ref _search, _indexOfLoad!, _keys.Key, _conditions!, default);
+            _operations.HasMore(ref _search, _indexOfLoad!, _keys.Key, _conditions!);
             counted += int.MaxValue - _search.Offset;
         }
         while (TryStartNextKey());
@@ -133,7 +133,7 @@ internal struct SearchByKeys
     }
 
     // Counts bytes the answer of Find with options holds (SetOperations.Hold).
-    public void Hold(long bytes) => _operations.Hold(ref _search, _indexOfLoad!, bytes, default);
+    public void Hold(long bytes) => _operations.Hold(ref _search, _indexOfLoad!, bytes);
 
     // Lets go of the keys, the conditions and what the search remembers. A step after it walks nothing and is refused as the
     // last was.

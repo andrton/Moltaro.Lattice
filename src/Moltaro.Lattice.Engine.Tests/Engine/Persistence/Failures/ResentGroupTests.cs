@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Access;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures;
@@ -53,11 +54,11 @@ public sealed class ResentGroupTests
         _leadership.Advance(Recovery + Step);
         _leadership.DeliverDueTimers();
         _provider.CommitProgress!();
-        _time.Advance(Attempt - TimeSpan.FromTicks(1));
+        _time.Advance(Attempt - Tick);
         _time.DeliverDueTimers();
         Assert.False(token.IsCancellationRequested, "The send ended before PersistenceAttemptTimeout from its last progress.");
 
-        _time.Advance(TimeSpan.FromTicks(1));
+        _time.Advance(Tick);
         _time.DeliverDueTimers();
         await FailureAsync(write, LatticeErrorEnum.IndeterminateOutcome, _ids[0]);
         Assert.Equal(2, _provider.Commits.Count);

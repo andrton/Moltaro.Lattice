@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Moltaro.Lattice.Access;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Options;
@@ -73,8 +72,8 @@ internal static class Program
         {
             await using var edit = await child.Locks.AcquireExclusiveAsync(NodeLock.Name, TestWait.Bound);
             using var batch = child.CreateWriteBatch();
-            batch.Insert(Item(items, 1, 21));
-            batch.Insert(Item(items, 2, 34));
+            batch.Insert(DurableSchema.Item(items, 1, 1, 21));
+            batch.Insert(DurableSchema.Item(items, 1, 2, 34));
             await batch.CommitAsync();
             Console.WriteLine(JsonSerializer.Serialize(child.Position.ToString()));
             Console.ReadLine();
@@ -164,36 +163,29 @@ internal static class Program
         {
             for (var product = 1; product <= 3000; product++)
             {
-                batch.Insert(Item(items, product, product));
+                batch.Insert(DurableSchema.Item(items, 1, product, product));
             }
 
             await batch.CommitAsync();
         }
 
         await provider.Held.WaitAsync(TestWait.Bound);
-        await items.ReplaceAsync(Item(items, 1, 5000));
-        await items.ReplaceAsync(Item(items, 3000, 7000));
+        await items.ReplaceAsync(DurableSchema.Item(items, 1, 1, 5000));
+        await items.ReplaceAsync(DurableSchema.Item(items, 1, 3000, 7000));
         await items.DeleteAsync(PrimaryKey.Create(1, 10));
         await items.DeleteAsync(PrimaryKey.Create(1, 2500));
-        await items.InsertAsync(Item(items, 3001, 11));
+        await items.InsertAsync(DurableSchema.Item(items, 1, 3001, 11));
         using (var batch = master.CreateWriteBatch())
         {
-            batch.Replace(Item(items, 5, 1));
-            batch.Replace(Item(items, 2999, 1));
-            batch.Insert(Item(items, 10, 13));
+            batch.Replace(DurableSchema.Item(items, 1, 5, 1));
+            batch.Replace(DurableSchema.Item(items, 1, 2999, 1));
+            batch.Insert(DurableSchema.Item(items, 1, 10, 13));
             await batch.CommitAsync();
         }
 
         Console.WriteLine(JsonSerializer.Serialize(Report(master, provider.Catalog)));
         Console.ReadLine();
     }
-
-    private static LatticeRecord Item(ILatticeSet items, int product, int quantity) => new(items.EntityType)
-    {
-        ["Warehouse"] = 1,
-        ["Product"] = product,
-        ["Quantity"] = quantity,
-    };
 
     private static MasterReport Report(ILatticeDatabase master, byte[] catalog)
     {

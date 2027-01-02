@@ -7,6 +7,7 @@ using Moltaro.Lattice.Engine.Writes.Journaling;
 using Moltaro.Lattice.Storage.Budgeting;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.UnlistedDeletes.UnlistedDeleteMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Checkpoints.UnlistedDeletes;
@@ -198,7 +199,7 @@ public sealed class UnlistedDeleteReadTests
         var provider = new ControlledProvider();
         await using var master = await OpenAsync(provider, attempt: attempt, time: time);
         var deleted = await DeleteFourUnlistedAsync(master, provider);
-        provider.ReadingEntry = SecondEntryAfter(time, attempt - TimeSpan.FromTicks(1));
+        provider.ReadingEntry = SecondEntryAfter(time, attempt - Tick);
         var reads = provider.JournalReads.Count;
 
         await master.CheckpointAsync().WaitAsync(Bound);

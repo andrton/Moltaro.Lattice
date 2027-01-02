@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
@@ -17,8 +18,6 @@ public sealed class LoadMemoryWaitTests
     private const long Limit = 8L * InstanceBudget.Segment;
 
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromMinutes(10);
-
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     // The first child is held in the middle of its load, at the send of its roots (HeldMasterSend).
     [Fact]

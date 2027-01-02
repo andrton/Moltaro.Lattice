@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
@@ -19,8 +20,6 @@ internal static class ChildSilence
 
     // A third of the timeout.
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(7);
-
-    internal static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     internal static LatticeDatabaseOptions MasterOptions(LatticeSchema schema, TimeSpan? timeout = null, long? memoryLimit = null) => new()
     {

@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.TestSupport.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures;
 
@@ -21,12 +22,12 @@ public sealed class LeadershipCheckTests
         await Eventually.HoldsAsync(() => leadership.ArmCount > 0, "The master armed no check of its leadership.");
         provider.Confirming = _ => Task.FromResult(false);
 
-        leadership.Advance(Interval - TimeSpan.FromTicks(1));
+        leadership.Advance(Interval - Tick);
         leadership.DeliverDueTimers();
         Assert.Equal(0, provider.Confirmations);
         Assert.Equal(LatticeDatabaseStateEnum.Ready, master.State);
 
-        leadership.Advance(TimeSpan.FromTicks(1));
+        leadership.Advance(Tick);
         leadership.DeliverDueTimers();
         await Eventually.HoldsAsync(() => master.State == LatticeDatabaseStateEnum.Faulted,
             "The master did not fault after another master took its store.");

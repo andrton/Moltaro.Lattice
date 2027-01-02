@@ -11,6 +11,7 @@ using Moltaro.Lattice.Replication.Locks;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
@@ -28,8 +29,6 @@ internal sealed class ForwardingNodes : IAsyncDisposable
     public static readonly TimeSpan TimeLeft = TimeSpan.FromSeconds(10);
 
     public static readonly TimeSpan Deadline = TimeLeft / 2;
-
-    public static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     private readonly ConcurrentQueue<long> _loads = new();
 

@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Tests.Storage;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Operations;
@@ -54,13 +55,13 @@ public sealed class OperationRetentionTests
         Assert.Equal(first, await items.DeleteAsync(1L, first.OperationId));
         Assert.Equal(second, await items.DeleteAsync(1L, second.OperationId));
 
-        time.Advance(TimeSpan.FromMinutes(15) - TimeSpan.FromSeconds(1) - TimeSpan.FromTicks(1));
+        time.Advance(TimeSpan.FromMinutes(15) - TimeSpan.FromSeconds(1) - Tick);
         foreach (var result in admitted)
         {
             Assert.Equal(result, await items.DeleteAsync(1L, result.OperationId));
         }
 
-        time.Advance(TimeSpan.FromTicks(1));
+        time.Advance(Tick);
         foreach (var result in admitted)
         {
             await ExpectExpiredAsync(node, result.OperationId, 1L);
@@ -109,11 +110,11 @@ public sealed class OperationRetentionTests
         await ExpectExpiredAsync(node, second.OperationId, 2L);
         time.AdjustUtc(TimeSpan.FromSeconds(1));
 
-        time.Advance(TimeSpan.FromMinutes(15) - TimeSpan.FromSeconds(1) - TimeSpan.FromTicks(1));
+        time.Advance(TimeSpan.FromMinutes(15) - TimeSpan.FromSeconds(1) - Tick);
         Assert.Equal(first, await items.DeleteAsync(1L, first.OperationId));
-        time.Advance(TimeSpan.FromTicks(1));
+        time.Advance(Tick);
         await ExpectExpiredAsync(node, first.OperationId, 1L);
-        time.Advance(TimeSpan.FromTicks(1));
+        time.Advance(Tick);
         MaintenanceStep.RunTurn(node);
         time.AdjustUtc(TimeSpan.FromMinutes(-15));
         await ExpectExpiredAsync(node, first.OperationId, 1L);

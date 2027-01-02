@@ -254,7 +254,7 @@ public sealed class RootTableTests
 
         for (var index = 0; index < handles.Count; index++)
         {
-            table.Entry(handles[index]).StoredRootId = 1_000 + index;
+            table.Entry(handles[index]).LifetimeNumber = 1_000 + index;
         }
 
         ref var first = ref table.Entry(handles[0]);
@@ -281,7 +281,7 @@ public sealed class RootTableTests
 
         for (var index = 0; index < pages * RootTable.EntriesPerPage; index++)
         {
-            Assert.Equal(1_000 + index, table.Entry(handles[index]).StoredRootId);
+            Assert.Equal(1_000 + index, table.Entry(handles[index]).LifetimeNumber);
         }
     }
 
@@ -318,7 +318,7 @@ public sealed class RootTableTests
         Assert.True(entry.Root.IsNull);
         Assert.Equal(0ul, entry.LastMutationSequence);
         Assert.True(entry.KeyDescriptor.IsNull);
-        Assert.Equal(0L, entry.StoredRootId);
+        Assert.Equal(0L, entry.LifetimeNumber);
         Assert.Equal(0u, entry.MemberMark);
     }
 
@@ -329,7 +329,7 @@ public sealed class RootTableTests
         entry.Root = new ArenaAddress(1, 64);
         entry.LastMutationSequence = 5;
         entry.KeyDescriptor = new ArenaAddress(1, 128);
-        entry.StoredRootId = 9;
+        entry.LifetimeNumber = 9;
         entry.TypeId = 77;
         entry.State = RootStateEnum.Live;
         entry.MemberMark = 2;

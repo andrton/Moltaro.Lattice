@@ -1,5 +1,6 @@
 using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Commits;
@@ -42,7 +43,7 @@ public sealed class AttemptProgressTests
         }
 
         provider.CommitProgress!();
-        time.Advance(Attempt - TimeSpan.FromTicks(1));
+        time.Advance(Attempt - Tick);
         time.DeliverDueTimers();
         Assert.False(token.IsCancellationRequested, "The attempt ended before PersistenceAttemptTimeout from its last progress.");
 

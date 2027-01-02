@@ -1,6 +1,7 @@
 using Moltaro.Lattice.TestSupport.Lanes;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Breaker;
 
@@ -12,8 +13,6 @@ public sealed class AttemptLadderProbes(ITestOutputHelper output)
     private static readonly TimeSpan Shortest = TimeSpan.FromSeconds(1);
 
     private static readonly TimeSpan Longest = TimeSpan.FromSeconds(30);
-
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     // Raised by hand for a long run.
     private static readonly int Runs = LongRun.Number("LATTICE_BREAKER_RUNS", 1);

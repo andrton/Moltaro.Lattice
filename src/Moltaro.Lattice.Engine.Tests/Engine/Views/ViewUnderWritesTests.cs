@@ -7,7 +7,7 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Views;
 // A view looks its key up once, as a read by key does, and a miss is its answer (docs/design/arena-protocol.md, "What
 // a read sees"), so a writer that never pauses (UnpausedWriter) cannot hold it back. After each lookup that missed, a
 // view offers the switch of the engine with a default handle: the test makes a publication land there
-// (PublicationAtEachTake) and counts those offers. A view of a key present throughout, which a writer of its entity
+// (ReadsThatMeetWrites) and counts those offers. A view of a key present throughout, which a writer of its entity
 // type replaces, finds it, with a publication landing between its lookup and its take of the root.
 public sealed class ViewUnderWritesTests
 {
@@ -33,7 +33,7 @@ public sealed class ViewUnderWritesTests
         var misses = 0;
         var pastTheBound = () => Volatile.Read(ref misses) > OffersOfAMiss;
 
-        PublicationAtEachTake.Arm(database, waits: handle =>
+        ReadsThatMeetWrites.Arm(database, waits: handle =>
         {
             if (handle.Equals(default(RootHandle)))
             {

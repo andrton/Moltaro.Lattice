@@ -1,4 +1,5 @@
 using Moltaro.Lattice.Engine.Entities;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Entities;
@@ -89,7 +90,7 @@ public sealed class ReturnedKeysPagesTests
             {
                 for (var checkpoint = 0; checkpoint < reached.Length - 1; checkpoint++)
                 {
-                    time.Advance(Bound - TimeSpan.FromTicks(1));
+                    time.Advance(Bound - Tick);
                     time.DeliverDueTimers();
                     released[checkpoint].SetResult();
                     await reached[checkpoint + 1].Task.WaitAsync(Bound);
@@ -135,7 +136,7 @@ public sealed class ReturnedKeysPagesTests
         var time = new ControlledTime(afterFirstTimer: timerArmed.SetResult);
         var progress = KeyPass(time);
         var work = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        time.Advance(Bound - TimeSpan.FromTicks(1));
+        time.Advance(Bound - Tick);
         var watching = OwnThread.Run(() => progress.ForAsync(work.Task));
 
         try

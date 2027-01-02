@@ -26,7 +26,7 @@ internal sealed class RequestReceiver : IDisposable
     private readonly RecordedReplies _replies;
 
     private readonly MessageAssembler _requests;
-    private readonly MasterLockConnection _locks;
+    private readonly ConnectionHoldings _holdings;
     private readonly Action _reset;
     private readonly EngineTestInputs? _inputs;
 
@@ -68,7 +68,7 @@ internal sealed class RequestReceiver : IDisposable
 
     // Takes the import, which the receiver disposes.
     public RequestReceiver(ForwardedWrites writes, BlockImport import, RecordedReplies replies, LoadTurn line,
-        FrameConnection connection, ReadingPause pause, TimeSpan peerTimeout, MasterLockConnection locks, Action reset, EngineTestInputs? inputs)
+        FrameConnection connection, ReadingPause pause, TimeSpan peerTimeout, ConnectionHoldings holdings, Action reset, EngineTestInputs? inputs)
     {
         _writes = writes;
         _import = import;
@@ -78,7 +78,7 @@ internal sealed class RequestReceiver : IDisposable
         _pause = pause;
         _peerTimeout = peerTimeout;
         _observeFrame = inputs?.ObserveMasterRequestFrame;
-        _locks = locks;
+        _holdings = holdings;
         _reset = reset;
         _inputs = inputs;
         _requests = new MessageAssembler(writes.Budget);
@@ -569,7 +569,7 @@ internal sealed class RequestReceiver : IDisposable
         var input = inPlace ? 0 : _charged - LockBudget.RegistrationBytes;
         var origin = new ForwardedOrigin(_replies, correlationId, root, _writes.Budget, input, estimate, operation, deadline);
         _inputs?.BeforeForwardedRegistration?.Invoke(_reset);
-        var accepted = _locks.TryRegister(origin);
+        var accepted = _holdings.TryRegister(origin);
         if (accepted)
         {
             Volatile.Write(ref _charged, 0);

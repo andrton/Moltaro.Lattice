@@ -6,10 +6,12 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Locks;
 
-// A connection ends once. Its gate orders registration, release and end.
-// Publication may enter the gate under the writes lock. The gate can enter
-// a name segment, never the writes lock. No segment calls back into this gate.
-internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock clock, MemoryBudget budget)
+// What one connection of a child holds on this master: its advisory locks and its forwarded writes that are not settled.
+// One gate serves both: the end refuses new writes, takes those registered and retires the locks in one step, and a
+// lock goes on only once every write registered before its release, or before the end if it is still held then, is settled.
+// So no write of the connection is published after the end has let its locks go on. Lock order: the writes lock, this
+// gate, a name segment, never the reverse.
+internal sealed class ConnectionHoldings(AdvisoryLocks locks, PositionClock clock, MemoryBudget budget)
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<ulong, MasterClaim> _claims = [];

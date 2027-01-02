@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.ChildSilence;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
@@ -9,8 +10,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
 // sign of life by itself: the test says when each speaks. Time counts from the last byte the master had of the child.
 internal sealed class SeveredPair : IAsyncDisposable
 {
-    private static readonly TimeSpan Tick = ChildSilence.Tick;
-
     // The wait of the master for the child, and that of the child for the master.
     private readonly ControlledTime _forChild = new();
     private readonly ControlledTime _forMaster = new();

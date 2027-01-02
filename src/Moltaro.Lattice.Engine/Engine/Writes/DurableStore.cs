@@ -50,9 +50,9 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     public RootTable Roots => parts.Roots;
     public int SchemaVersion => parts.Schema.Version;
 
-    // Set under the coordinator's write lock: the last stored root ID the journal gave, set before the roots it
+    // Set under the coordinator's write lock: the last number the journal gave a lifetime, set before the roots it
     // numbered are published. The root table holds it as the mark a pass takes (RootTable.LastNumber).
-    public long LastRootId
+    public long LastNumber
     {
         get => parts.Roots.LastNumber;
         set => parts.Roots.LastNumber = value;
@@ -148,7 +148,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
             candidate = Candidate(floor);
         }
 
-        await CommitAsync(candidate, LastRootId, decisions: null).ConfigureAwait(false);
+        await CommitAsync(candidate, LastNumber, decisions: null).ConfigureAwait(false);
     }
 
     // Under the turn: marks retired, by a commit of its own, the generations the candidate state has let go, before
@@ -163,7 +163,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
         if (candidate.Retirable > _state.Retired)
         {
-            await CommitAsync(candidate.Retire(candidate.Retirable), LastRootId, decisions: null).ConfigureAwait(false);
+            await CommitAsync(candidate.Retire(candidate.Retirable), LastNumber, decisions: null).ConfigureAwait(false);
         }
     }
 
@@ -209,7 +209,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     // and NotConfirmedException when the window ended, the store does not confirm and nothing can be in it.
     // UnsettledGroupException for a group that can be in it. Once the store has ended, IndeterminateOutcome when the
     // transaction may have committed, otherwise Unavailable.
-    public async ValueTask<ulong> CommitAsync(AdmissionState state, long lastRoot, LentDecisions? decisions)
+    public async ValueTask<ulong> CommitAsync(AdmissionState state, long lastNumber, LentDecisions? decisions)
     {
         ThrowIfEnded();
         var expected = parts.Clock.Sequence;
@@ -239,7 +239,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
                             "The storage recovery wait passed before the write could be sent again.");
                     }
 
-                    var call = new CommitCall(session, expected, lastRoot, encoded, decisions);
+                    var call = new CommitCall(session, expected, lastNumber, encoded, decisions);
                     try
                     {
                         var committed = await CallAsync(call, recovery, CancellationToken.None).ConfigureAwait(false);

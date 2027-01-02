@@ -48,7 +48,7 @@ internal sealed class RootTable
     private readonly int _pageLimit;
 
     // Whether Add numbers each lifetime it gives out from a count of the table: on a MemoryOnly master and a
-    // child. On a Durable master the journal numbers its lifetimes instead (Engine.Writes.DurableStore.LastRootId).
+    // child. On a Durable master the journal numbers its lifetimes instead (Engine.Writes.DurableStore.LastNumber).
     private readonly bool _countsLifetimes;
 
     // The pages in the order they were added; the directory holds references to them, and growing
@@ -121,7 +121,7 @@ internal sealed class RootTable
         entry.Root = default;
         entry.LastMutationSequence = 0;
         entry.KeyDescriptor = default;
-        entry.StoredRootId = _countsLifetimes ? NextNumber() : 0;
+        entry.LifetimeNumber = _countsLifetimes ? NextNumber() : 0;
         entry.Generation = generation;
         entry.TypeId = typeId;
         entry.MemberMark = 0;
@@ -208,7 +208,7 @@ internal sealed class RootTable
 
     // The mark a pass takes at its start without a lock (Engine.Entities.EntityPass): no lifetime published so far
     // is numbered above it. Add raises it when the table counts its lifetimes; otherwise the journal of a Durable
-    // master sets it to the last ID it gave before it publishes what it numbered. It never falls.
+    // master sets it to the last number it gave before it publishes what it numbered. It never falls.
     public long LastNumber
     {
         get => Volatile.Read(ref _counts.LastNumber);

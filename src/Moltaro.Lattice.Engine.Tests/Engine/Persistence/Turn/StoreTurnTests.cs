@@ -2,6 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.TestSupport;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Turn;
@@ -131,7 +132,7 @@ public sealed class StoreTurnTests
             write = pieces.InsertAsync(PieceSchema.Of(2, 4)).AsTask();
             await waits.BegunAsync(begun, "The write did not wait for the turn.");
 
-            time.Advance(TurnBound - TimeSpan.FromTicks(1));
+            time.Advance(TurnBound - Tick);
             time.DeliverDueTimers();
         }
         finally

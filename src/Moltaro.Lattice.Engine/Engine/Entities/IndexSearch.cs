@@ -86,20 +86,17 @@ internal struct IndexSearch
     // saw, and no key kept of a first entity.
     public readonly (RootHandle From, ulong EndsAt, FirstKey? First) Place => (From, EndsAt, null);
 
-    // The look of a round of the step that started at the timestamp (ReadLimits.FailureOfRound): the token, a
+    // The look of a round of the step that started at the timestamp (ReadLimits.FailureOfRound): a
     // failure the search kept and the time limit. On a failure of a limit it lets go of what the search
     // remembers: a search that failed returns nothing more, and every later step fails at the failure the
     // read limits keep before it would read it.
     //
-    // Not inlined. Inlined into the step of a search (EntityTable.Step) with the look of the read limits inside
-    // it, it takes the room the JIT gives to inlining there, and the look into the keys a lazy Find returned
-    // (ReturnedKeys.Contains), made for every entity it meets, becomes a call. In the JIT listing of a Release
-    // build of the step over RecordCopy, inlined: 5,372 bytes and a call of Contains; called: 4,953 bytes with
-    // Contains inline, and this one call for a round of the step.
+    // Not inlined: inlining would save the step of a search (EntityTable.Step) one call for a round, and no
+    // measurement has said that it is faster.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public void CheckRound(long started, CancellationToken cancellationToken, string entityName, string? indexName)
+    public void CheckRound(long started, string entityName, string? indexName)
     {
-        if (Limits.FailureOfRound(started, cancellationToken, entityName, indexName) is { } failure)
+        if (Limits.FailureOfRound(started, entityName, indexName) is { } failure)
         {
             Progress = null;
 
@@ -130,23 +127,23 @@ internal struct IndexSearch
 
     // Outside read protection. Check the joint peak before allocating
     // either the returned key or the position that goes with it.
-    public void MakeRoom(PartSizes? key, PartSizes entry, CancellationToken cancellationToken, string entityName, string indexName)
+    public void MakeRoom(PartSizes? key, PartSizes entry, string entityName, string indexName)
     {
         var progress = Progress!;
         if (Limits.LimitsMemory)
         {
-            CheckMemory(progress.BytesWithRoomFor(key, entry), cancellationToken, entityName, indexName);
+            CheckMemory(progress.BytesWithRoomFor(key, entry), entityName, indexName);
         }
 
         progress.MakeRoom(key, entry);
     }
 
-    // The look at the memory (ReadLimits.FailureOfMemory): the token, then whether the search would hold more
+    // The look at the memory (ReadLimits.FailureOfMemory): whether the search would hold more
     // bytes than the memory limit; on a failure of the limit it lets go of what it remembers, as CheckRound
     // does. Every place a search looks at the memory limit looks through here.
-    public void CheckMemory(long bytes, CancellationToken cancellationToken, string entityName, string? indexName)
+    public void CheckMemory(long bytes, string entityName, string? indexName)
     {
-        if (Limits.FailureOfMemory(bytes, cancellationToken, entityName, indexName) is { } failure)
+        if (Limits.FailureOfMemory(bytes, entityName, indexName) is { } failure)
         {
             Progress = null;
 

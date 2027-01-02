@@ -7,6 +7,26 @@ backlog. Where a review still has live entries, its introduction and those entri
 the backlog, and the section here holds the rest. Line numbers are those each section
 names.
 
+## Left by S43, 2 January 2027
+
+- **B36, done in [S43R](epic-1/sprints/s43r.md#record); tests, not a refactoring.** Seven classes of the breaker are worth keeping as short tests; no fault stands behind them now:
+  `DeletesNearTheLimitProbes` (random writes near the memory limit, where no single delete may be refused),
+  `MembersUnderEveryWriterProbes` (searches beside several writers and compaction, on a master and a child that loads again),
+  `GrowingMembersProbes` (a collection in every form) and `EqualSpellingsProbes`. They are on the branch `probes/s43-breaker`. The first found a fault that no test of
+  the product had seen. Three more are on the branch `probes/s43-breaker-2`: `BeginningsProbes` (searches, conditions and counts by the beginning of a text against a
+  model), `CountsBesideWritersProbes` and `WhatACountHoldsProbes`. Wanted: a case of each that runs in a few seconds, or the name of the test that has it. The branches go then.
+  Done by `84d88c16`, `2d7d3609`, `db00b114`, `95ec58c7`.
+
+  | Probe | Test of the product |
+  | --- | --- |
+  | `DeletesNearTheLimitProbes` | `HeldBlocksAfterRandomWritesTests`, `HeldBlocksAfterADeleteTests`, `DeleteOfManyMembersTests` |
+  | `MembersUnderEveryWriterProbes` | `MembersThatGoDuringAWalkTests`, `MembersUnderWritersTests`, `MembersAfterAReloadTests`, `MembersUnderCompactionTests` with a new case |
+  | `GrowingMembersProbes` | `MembersInSeveralChunksTests`, `EntriesAfterWritesTests`, `GrowingCollectionTests`, `ManyMembersTests` |
+  | `EqualSpellingsProbes` | `EqualMembersTests`, `EntriesAfterWritesTests`, `UntouchedEntriesTests` with a new case |
+  | `BeginningsProbes` | `MembersAroundABeginningTests`, `TextSearchModelTests`, `FieldsAroundABeginningTests` with a new place, `BeginningOfAWordTests` with a new case |
+  | `CountsBesideWritersProbes` | `CountUnderWritersTests`, `MetAgainDuringACountTests`, `CountOverAReloadTests`, `ValueThatMovesDuringACountTests` |
+  | `WhatACountHoldsProbes` | `ProtectionAfterARefusalTests`, new; `StoppedCountTests`, `RoundsOfAStepTests`, `CountMemoryTests` |
+
 ## Architect's review after S34F, 2 January 2027
 
 What was taken and is not done yet is in the [backlog](refactoring.md#architects-review-after-s34f-2-january-2027). Sound on inspection:
@@ -21,6 +41,10 @@ learned: one clock (`ControlledTime`) and one link (`LoopbackLink`) under the ot
   ends in its own hold has no task, a success is recorded inside the publication, a told group lets go later, and `SessionCall` ends a call of
   the provider, not a write.
 - **Refused: a further split of `WriteCoordinator`.** Without B11 the rest shares one lock and one state.
+- **B33, done in [S43R](epic-1/sprints/s43r.md#record).** Two comments of `WriteCoordinator.cs` point to sections that are gone, and `Locks/MasterLockConnection` no longer says by its name that it also
+  counts the unsettled writes of a child. A name that says it, and why one lock serves both. Moving the count to a type of its own is refused: it
+  needs the same lock.
+  Done by `6e7cfd6a`, `ee2b1011`, `dfa0379d`.
 
 ## Left by S34E, 1 January 2027
 
@@ -107,6 +131,25 @@ Named by the implementer of [S34, part 2](epic-1/sprints/s34.md#record) as the p
 - **B22, done in [S34D](epic-1/sprints/s34d.md).** What a session saw confirmed lies in four fields in two files: `_stored` and
   `_sent` in `PostgreSqlSession.cs`, `_confirmedBase` and `_confirmedCommits` in `PostgreSqlSession.Base.cs`. Some are compared for
   equality and others for "at least", and the reason is told in two places. One place should hold them with their rule.
+- **B23, done in [S43R](epic-1/sprints/s43r.md#record).** `LatticePostgreSqlProvider.ReopenAsync` is right only by the order of its statements: the stored catalog is
+  checked before the number of the leadership advances, so that a refused open changes nothing, and the head is read in a
+  statement after that advance, which waits for an earlier master. Each step gives its own reason, spread over 140 lines
+  of SQL; no place states the order as a whole. Since [S34D](epic-1/sprints/s34d.md) the transactions of an open are spread over two
+  methods too: `OpenAsync` sends the BEGIN and the last COMMIT, `ReopenAsync` a COMMIT and a BEGIN between them, and the first of
+  the two transactions protects nothing. Plainer, for as many round trips: the small commit as one statement of its own, and the BEGIN
+  only before what has to be one transaction. Named by the last review of that sprint; not tried.
+  Done by `3c1aba2a`, `4720fabe`, `fae748ef`, `7cf0f89e`.
+
+## Found in S34B, 23 December 2026
+
+Found by the implementer, the reviews and the breaker of [S34B](epic-1/sprints/s34b.md), outside its
+brief. Paths are in `src/Moltaro.Lattice.Engine/Engine` unless a path says otherwise.
+
+- **B21, done in [S43R](epic-1/sprints/s43r.md#record); 27 files by now.** `Tick = TimeSpan.FromTicks(1)` is declared in sixteen files of
+  `src/Moltaro.Lattice.Engine.Tests`, for example `Replication/Forwarding/ForwardingDeadline.cs`,
+  `Locks/LockDeadlineTests.cs` and `Replication/Delivery/DeliveryDeadlineTests.cs`; one shared place
+  would serve them all.
+  Done by `cd6c4ca3`.
 
 ## Found in S33E, 22 December 2026
 
@@ -120,6 +163,37 @@ Found by the reviews of [S33E](epic-1/sprints/s33e.md), outside its brief. Paths
   takes a slot never given out (`TakeUnusedSlot`). `RootTableCounts` keeps the other stores of an insert off
   that line; this one predates S33E, and no figure has shown its cost.
   Refused on 2 January 2027: true as read, and no figure has shown a cost since.
+- **B14, done in [S43R](epic-1/sprints/s43r.md#record).** Since S33E the field `RootEntry.StoredRootId` numbers every lifetime in insert order in
+  every mode, and an enumeration skips by it; only a Durable master stores it. A name for what it holds,
+  the number of the lifetime, would read plainly at both its users: `RootTable`, `Journal`,
+  `DurableRecovery`, `Checkpoint` and `DurableStore.LastRootId` on one side, `EntityPass` and
+  `EntityTable.TryReadNext` on the other.
+  Done by `1d89cd7a`, `adf9235e`.
+- **B16, done in [S43R](epic-1/sprints/s43r.md#record).** `PublicationAtEachTake` at the root of `src/Moltaro.Lattice.Engine.Tests/Engine` is
+  named for its mechanism; a name for what it does for a test (it lets a writer publish once at each
+  take of a read's protection) would say why a test uses it.
+  Done by `a45e8651`, `2f5be5ac`.
+- **B17, done in [S43R](epic-1/sprints/s43r.md#record), with a fifth copy in `src/Moltaro.Lattice.TestNode/Program.cs`.** `TestSupport/Persistence/DurableSchema.Item` builds a record of the Durable test schema since
+  S33E; older inline copies of it remain in `src/Moltaro.Lattice.PostgreSql.Tests/Failures/FailureMaster.cs`,
+  `src/Moltaro.Lattice.Engine.Tests/Persistence/DurableIsolationTests.cs`,
+  `src/Moltaro.Lattice.Engine.Tests/Storage/Probes/JournalPartitionProbes.cs` and
+  `src/Moltaro.Lattice.TestSupport/Persistence/DurableNaming.cs`.
+  Done by `54a14e25`.
+
+## Found in S33C, 21 December 2026
+
+Found by the implementer and the reviewer of [S33C](epic-1/sprints/s33c.md), outside its brief.
+Paths are in `src/Moltaro.Lattice.Engine`, lines at `b5f31376`.
+
+- **B13, done in [S43R](epic-1/sprints/s43r.md#record).** *(No search and no enumeration passes a token any more, and 22 signatures still carry one; `TakeEntry` and `Enter` keep theirs for a capture and the checkpoint.)* Since S33F, part 5 no read and no enumeration of the contract is asynchronous,
+  yet comments still speak of the token of an asynchronous read or enumeration:
+  `Engine/Entities/EntityTable.cs` about lines 395 and 940, `Engine/Protection/ReadEpochs.cs`
+  about line 112, `Engine/Sets/SetOperations.cs` about line 134, and two sentences of
+  [exception X6](exceptions.md#x6-waits-inside-the-engine-that-have-no-timeout). Which callers
+  still pass a token to `ReadEpochs.Enter`, `EntityTable.TakeEntry` and `SetOperations.Next`
+  decides whether a parameter goes with its comment: the capture of a child's load still passes
+  one to `Enter`.
+  Done by `7a023514`, `9028fad4`, `2d46378a`, `653bc650`.
 
 ## Review of 21 December 2026
 

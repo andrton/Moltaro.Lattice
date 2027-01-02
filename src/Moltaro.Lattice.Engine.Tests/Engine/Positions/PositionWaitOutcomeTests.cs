@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.TestSupport.Positions;
 using static Moltaro.Lattice.Engine.Tests.Engine.Batches.BatchSchema;
 using static Moltaro.Lattice.Engine.Tests.Replication.Forwarding.ForwardPayload;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Positions;
@@ -87,7 +88,7 @@ public sealed class PositionWaitOutcomeTests
             Assert.True(cancellation.IsCancellationRequested);
             Assert.Equal(initial, master.Position);
 
-            time.Advance(deadline + TimeSpan.FromTicks(1));
+            time.Advance(deadline + Tick);
             time.DeliverDueTimers();
 
             var timedOut = await Assert.ThrowsAsync<LatticeException>(() => otherWait.WaitAsync(Bound));
@@ -198,7 +199,7 @@ public sealed class PositionWaitOutcomeTests
         Assert.NotEqual(initial, committed);
         Assert.Equal(initial, child.Position);
 
-        time.Advance(deadline + TimeSpan.FromTicks(1));
+        time.Advance(deadline + Tick);
         suspension.Dispose();
         await published.ReachedAsync();
         Assert.Equal(committed, child.Position);

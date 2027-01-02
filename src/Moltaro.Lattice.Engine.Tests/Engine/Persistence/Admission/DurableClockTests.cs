@@ -1,4 +1,5 @@
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Admission;
@@ -10,22 +11,21 @@ public sealed class DurableClockTests
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
-        var tick = TimeSpan.FromTicks(1);
-        await using var master = await OpenAsync(provider, time, retention: 2 * tick);
+        await using var master = await OpenAsync(provider, time, retention: 2 * Tick);
         var pieces = master.Set("Piece");
         var old = await pieces.DeleteAsync(1L).AsTask().WaitAsync(Bound);
-        time.Advance(tick);
+        time.Advance(Tick);
         using var held = new HeldEngineCallback();
         provider.Committing = _ => held.HoldAsync();
         var blocker = pieces.DeleteAsync(3L).AsTask();
         await held.ReachedAsync(blocker);
         var expired = pieces.DeleteAsync(1L, old.OperationId).AsTask();
 
-        time.Advance(tick);
+        time.Advance(Tick);
         provider.Committing = _ =>
         {
             provider.Committing = null;
-            time.AdjustUtc(-tick);
+            time.AdjustUtc(-Tick);
             return Task.CompletedTask;
         };
         held.Release();
@@ -34,7 +34,7 @@ public sealed class DurableClockTests
         Assert.Equal(2, provider.Journal.Count);
         await master.CloseAsync().AsTask().WaitAsync(Bound);
 
-        await using var next = await OpenAsync(provider, time, retention: 2 * tick);
+        await using var next = await OpenAsync(provider, time, retention: 2 * Tick);
         Assert.Equal(LatticeOperationStateEnum.Expired, (await next.GetOperationStatusAsync(old.OperationId).AsTask().WaitAsync(Bound)).State);
     }
 

@@ -509,7 +509,7 @@ public sealed class ForwardedLockSettlementTests
         rival.End();
     }
 
-    private static async Task<MasterLockConnection> OwnerAsync(EngineDatabase master)
+    private static async Task<ConnectionHoldings> OwnerAsync(EngineDatabase master)
     {
         var connection = Connect(master);
         Assert.Equal(LockReplyKindEnum.Granted, (await connection.AcceptAsync(Acquire(1))).Kind);

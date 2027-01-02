@@ -27,14 +27,14 @@ internal static class Journal
     // (BlockExport), not its field values.
     public const int Version = 3;
 
-    // Under the write lock: reserves stored root IDs for the unpublished insertions, and stores each in the entry
+    // Under the write lock: numbers the lifetimes of the unpublished insertions, and stores each number in the entry
     // RootTable.Add left at 0, before anything publishes the entry. Until commit, no published root or committed
-    // counter changes; the master sets the last ID as the mark of a pass before it publishes the group
-    // (DurableStore.LastRootId). The buffer takes over the charge the preparation reserved for the entry
+    // counter changes; the master sets the last number as the mark of a pass before it publishes the group
+    // (DurableStore.LastNumber). The buffer takes over the charge the preparation reserved for the entry
     // (Length), or is not charged when the entry has a fixed envelope (HasFixedEnvelope). An entry not as long as
     // the preparation measured is a defect of the encoding and fails the write (LengthDefect).
     public static ReadOnlySequence<byte> Encode(PreparedWrite prepared, LatticeOperationId operationId, ulong sequence,
-        long leadership, int schemaVersion, Arena arena, RootTable roots, ref long lastRootId)
+        long leadership, int schemaVersion, Arena arena, RootTable roots, ref long lastNumber)
     {
         var changes = prepared.Changes;
         var charged = !HasFixedEnvelope(changes);
@@ -45,13 +45,13 @@ internal static class Journal
             Span<byte> header = stackalloc byte[HeaderSize];
             WriteHeader(header, schemaVersion, sequence, leadership, operationId, length - HeaderSize - SHA256.HashSizeInBytes, changes.Length);
             output.Write(header);
-            var reserved = lastRootId;
+            var reserved = lastNumber;
             foreach (ref readonly var change in changes)
             {
                 ref var entry = ref roots.Entry(change.Handle);
                 if (change.Kind == ChangeKindEnum.Insert)
                 {
-                    entry.StoredRootId = checked(++reserved);
+                    entry.LifetimeNumber = checked(++reserved);
                 }
 
                 WriteEffect(output, change, entry, prepared.Updates?.EffectOf(change.Member), arena);
@@ -64,7 +64,7 @@ internal static class Journal
                 throw LengthDefect();
             }
 
-            lastRootId = reserved;
+            lastNumber = reserved;
             return output.Sequence;
         }
         catch
@@ -154,7 +154,7 @@ internal static class Journal
         effect = default;
         if (!input.TryRead(out var code) || !input.TryReadLittleEndian(out int typeId) ||
             !input.TryReadLittleEndian(out int member) || member < 0 ||
-            !input.TryReadLittleEndian(out long rootId) || !input.TryReadLittleEndian(out long lastMutation))
+            !input.TryReadLittleEndian(out long lifetimeNumber) || !input.TryReadLittleEndian(out long lastMutation))
         {
             return false;
         }
@@ -178,7 +178,7 @@ internal static class Journal
         }
 
         var kind = code == Update ? ChangeKindEnum.Replace : (ChangeKindEnum)code;
-        effect = new JournalEffect(kind, code == Update, (uint)typeId, (uint)member, rootId, lastMutation, body);
+        effect = new JournalEffect(kind, code == Update, (uint)typeId, (uint)member, lifetimeNumber, lastMutation, body);
         return true;
     }
 
@@ -223,7 +223,7 @@ internal static class Journal
         envelope[0] = update.HasValue ? Update : (byte)change.Kind;
         BinaryPrimitives.WriteInt32LittleEndian(envelope[1..], change.Table.EntityType.Id);
         BinaryPrimitives.WriteUInt32LittleEndian(envelope[5..], change.Member);
-        BinaryPrimitives.WriteInt64LittleEndian(envelope[9..], entry.StoredRootId);
+        BinaryPrimitives.WriteInt64LittleEndian(envelope[9..], entry.LifetimeNumber);
         BinaryPrimitives.WriteUInt64LittleEndian(envelope[17..], entry.LastMutationSequence);
         output.Advance(EffectSize);
 

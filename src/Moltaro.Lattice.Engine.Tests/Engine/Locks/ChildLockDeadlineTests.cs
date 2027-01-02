@@ -1,14 +1,13 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Locks.LockPeer;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
 
 public sealed class ChildLockDeadlineTests
 {
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
-
     [Theory]
     [InlineData(true, 0)]
     [InlineData(false, 0)]

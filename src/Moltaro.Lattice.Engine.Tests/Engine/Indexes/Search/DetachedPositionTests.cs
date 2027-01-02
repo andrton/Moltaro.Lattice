@@ -141,16 +141,16 @@ public sealed class DetachedPositionTests
             var held = walk.Bytes;
             Assert.Equal(peak, walk.BytesWithRoomFor(null, size));
             var limited = Search(peak - 1);
-            var refusal = Assert.Throws<LatticeException>(() => limited.MakeRoom(null, size, default, "Item", "ByLink"));
+            var refusal = Assert.Throws<LatticeException>(() => limited.MakeRoom(null, size, "Item", "ByLink"));
             Assert.Equal(LatticeErrorEnum.ReadLimitExceeded, refusal.Error);
             Assert.Equal(LatticeLimitEnum.ReadMemory, refusal.Limit);
             Assert.Null(limited.Progress);
             Assert.Equal(held, walk.Bytes);
-            var again = Assert.Throws<LatticeException>(() => limited.CheckRound(0, default, "Item", "ByLink"));
+            var again = Assert.Throws<LatticeException>(() => limited.CheckRound(0, "Item", "ByLink"));
             Assert.Equal(refusal.Limit, again.Limit);
 
             var enough = Search(peak);
-            enough.MakeRoom(null, size, default, "Item", "ByLink");
+            enough.MakeRoom(null, size, "Item", "ByLink");
         }
 
         IndexSearch Search(long limit) => new()

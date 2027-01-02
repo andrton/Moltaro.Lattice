@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.Concurrency;
 using Moltaro.Lattice.TestSupport.Options;
@@ -87,7 +86,7 @@ internal static class DurableNaming
 
         for (var product = 1; product <= 3; product++)
         {
-            await items.InsertAsync(new LatticeRecord(items.EntityType) { ["Warehouse"] = 1, ["Product"] = product, ["Quantity"] = product });
+            await items.InsertAsync(DurableSchema.Item(items, 1, product, product));
         }
 
         return master.Position;

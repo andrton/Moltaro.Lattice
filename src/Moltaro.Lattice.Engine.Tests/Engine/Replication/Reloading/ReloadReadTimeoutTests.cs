@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Moltaro.Lattice.TestSupport.Diagnostics;
-using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reloading;

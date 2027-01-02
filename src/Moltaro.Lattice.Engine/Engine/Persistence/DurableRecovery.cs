@@ -22,20 +22,20 @@ namespace Moltaro.Lattice.Engine.Persistence;
 // data, so it reaches the data only in a hold, and each hold looks at the token first.
 internal sealed class DurableRecovery
 {
-    private static readonly IEqualityComparer<(long Id, RootHandle Handle)> ById =
-        EqualityComparer<(long Id, RootHandle Handle)>.Create(
-            static (left, right) => left.Id == right.Id,
-            static pair => pair.Id.GetHashCode());
+    private static readonly IEqualityComparer<(long Number, RootHandle Handle)> ByNumber =
+        EqualityComparer<(long Number, RootHandle Handle)>.Create(
+            static (left, right) => left.Number == right.Number,
+            static pair => pair.Number.GetHashCode());
 
     private readonly DatabaseParts _parts;
 
     private readonly UnsavedChanges _unsaved;
 
-    // The reverse lookup from stored root ID to handle, one handle per live lifetime, so that a delete of a key
-    // of any length takes a fixed journal record. Only recovery holds it.
-    private readonly ChargedSet<(long Id, RootHandle Handle)> _live;
+    // The reverse lookup from the number of a lifetime to its handle, one handle per live lifetime, so that a delete
+    // of a key of any length takes a fixed journal record. Only recovery holds it.
+    private readonly ChargedSet<(long Number, RootHandle Handle)> _live;
 
-    // The stored root IDs whose state the base lost and whose delete the journal still owes.
+    // The numbers of the lifetimes whose state the base lost and whose delete the journal still owes.
     private readonly ChargedSet<long> _missing;
 
     private readonly BlockImport _import;
@@ -48,11 +48,11 @@ internal sealed class DurableRecovery
 
     private readonly TransactionKeys _runKeys;
 
-    // The stored root IDs given out up to the position of the base, and since, as the journal gives them.
+    // The last number given to a lifetime up to the position of the base, and since, as the journal gives them.
     // Unlike the lookup, the counter counts deleted lifetimes too.
-    private readonly long _baseLastRootId;
+    private readonly long _baseLastNumber;
 
-    private long _lastRootId;
+    private long _lastNumber;
 
     // By entity type, the inserts less the deletes of the journal replayed, those the rule skipped included.
     private readonly Dictionary<uint, long> _journalCounts = [];
@@ -65,18 +65,18 @@ internal sealed class DurableRecovery
 
     private long _skipped;
 
-    private DurableRecovery(DatabaseParts parts, UnsavedChanges unsaved, long baseLastRootId)
+    private DurableRecovery(DatabaseParts parts, UnsavedChanges unsaved, long baseLastNumber)
     {
         _parts = parts;
         _unsaved = unsaved;
-        _live = new(ById, parts.Arena.Budget);
+        _live = new(ByNumber, parts.Arena.Budget);
         _missing = new(EqualityComparer<long>.Default, parts.Arena.Budget);
         _import = new(parts.Arena);
         _runChanges = parts.Arena.Budget.Allocate<PreparedChange>(CheckpointBatch.MostRoots);
         _runStamps = parts.Arena.Budget.Allocate<ulong>(CheckpointBatch.MostRoots);
         _runKeys = new(CheckpointBatch.MostRoots, parts.Arena.Budget);
-        _baseLastRootId = baseLastRootId;
-        _lastRootId = baseLastRootId;
+        _baseLastNumber = baseLastNumber;
+        _lastNumber = baseLastNumber;
     }
 
     // One call to the provider (ProviderCall), from the first row to the end of the journal, with no change of thread for a row
@@ -170,7 +170,7 @@ internal sealed class DurableRecovery
             lock (parts.Writes)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (parts.Clock.Sequence != head.Sequence || recovery._lastRootId != head.LastRootId || recovery._missing.Count != 0 ||
+                if (parts.Clock.Sequence != head.Sequence || recovery._lastNumber != head.LastRootId || recovery._missing.Count != 0 ||
                     !recovery.HasEveryRoot(state))
                 {
                     throw Damaged();
@@ -254,7 +254,7 @@ internal sealed class DurableRecovery
             }
 
             var handle = _parts.Roots.Add(row.TypeId);
-            _parts.Roots.Entry(handle).StoredRootId = row.RootId;
+            _parts.Roots.Entry(handle).LifetimeNumber = row.RootId;
             _live.Add((row.RootId, handle));
             var root = PlaceImage(received, handle);
             changes[index] = new PreparedChange(ChangeKindEnum.Insert, table, key, handle, root, default) { Member = row.MemberMark };
@@ -369,13 +369,13 @@ internal sealed class DurableRecovery
             CollectionsMarshal.GetValueRefOrAddDefault(_journalCounts, effect.TypeId, out _) += kind == ChangeKindEnum.Insert ? 1 : -1;
         }
 
-        var id = effect.RootId;
+        var number = effect.LifetimeNumber;
         var mutation = effect.LastMutation;
         var body = effect.Body;
-        var live = _live.TryGet((id, default), out var found);
+        var live = _live.TryGet((number, default), out var found);
         if (kind == ChangeKindEnum.Insert)
         {
-            if (mutation != 0 || id != checked(++_lastRootId))
+            if (mutation != 0 || number != checked(++_lastNumber))
             {
                 throw Damaged();
             }
@@ -393,7 +393,7 @@ internal sealed class DurableRecovery
                 return false;
             }
 
-            return PrepareInsert(table, body, id, sequence, member, ref change);
+            return PrepareInsert(table, body, number, sequence, member, ref change);
         }
 
         if (mutation == 0)
@@ -404,19 +404,19 @@ internal sealed class DurableRecovery
         if (!live)
         {
             // A root the base lost: one that was there at its position, or whose insert was skipped.
-            if (!_missing.Contains(id) && id > _baseLastRootId)
+            if (!_missing.Contains(number) && number > _baseLastNumber)
             {
                 throw Damaged();
             }
 
             if (kind == ChangeKindEnum.Delete)
             {
-                _missing.Remove(id);
-                _unsaved.Record(id, sequence);
+                _missing.Remove(number);
+                _unsaved.Record(number, sequence);
             }
             else
             {
-                _missing.Add(id);
+                _missing.Add(number);
                 CheckSkipped(table, body, effect.IsUpdate);
             }
 
@@ -451,8 +451,8 @@ internal sealed class DurableRecovery
         var key = StoredKey(table, previous);
         if (kind == ChangeKindEnum.Delete)
         {
-            _live.Remove((id, handle));
-            _unsaved.Record(id, sequence);
+            _live.Remove((number, handle));
+            _unsaved.Record(number, sequence);
             change = new PreparedChange(kind, table, key, handle, default, previous) { Member = member };
             return true;
         }
@@ -485,7 +485,7 @@ internal sealed class DurableRecovery
 
     // An insert of a key the base does not hold places its root; one whose key a root of the base holds at
     // this sequence or later is skipped, and its lifetime is missing until its delete.
-    private bool PrepareInsert(EntityTable table, ReadOnlySequence<byte> body, long id, ulong sequence, uint member,
+    private bool PrepareInsert(EntityTable table, ReadOnlySequence<byte> body, long number, ulong sequence, uint member,
         ref PreparedChange change)
     {
         var key = CheckImage(table, body, out var received);
@@ -497,13 +497,13 @@ internal sealed class DurableRecovery
             }
 
             _import.CheckSkippedCollections(received);
-            _missing.Add(id);
+            _missing.Add(number);
             return false;
         }
 
         var handle = _parts.Roots.Add((uint)table.EntityType.Id);
-        _parts.Roots.Entry(handle).StoredRootId = id;
-        _live.Add((id, handle));
+        _parts.Roots.Entry(handle).LifetimeNumber = number;
+        _live.Add((number, handle));
         change = new PreparedChange(ChangeKindEnum.Insert, table, key, handle, PlaceImage(received, handle), default) { Member = member };
         return true;
     }

@@ -2,6 +2,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
@@ -14,8 +15,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 public sealed class ChildTurnTimeoutTests
 {
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(10);
-
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     [Fact]
     public async Task A_child_sent_Waiting_more_often_than_its_OpenTimeout_waits_longer_than_it_in_all_and_opens_when_its_turn_comes()

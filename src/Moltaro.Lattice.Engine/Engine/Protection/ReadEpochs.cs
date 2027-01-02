@@ -135,18 +135,16 @@ internal sealed class ReadEpochs
     // An owned read holds its slot for one engine step. A protected view holds its slot while the
     // application callback runs. The caller keeps that callback short because all slots can be held
     // by viewers (exception X6 and docs/design/arena-protocol.md, "Protected views").
-    // The token of an asynchronous read ends the wait with OperationCanceledException. It is
-    // checked only after every slot was found held.
-    //
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int TryEnter(CancellationToken cancellationToken = default) => Claim(closeRefuses: true, mark: 0, cancellationToken);
+    public int TryEnter() => Claim(closeRefuses: true, mark: 0, CancellationToken.None);
 
     // Enters a view as TryEnter does. A call of its own: inlined into a view, it leaves the compiler no room to inline the
     // lookup by the key.
     [MethodImpl(MethodImplOptions.NoInlining)]
     public int TryEnterView() => Claim(closeRefuses: true, OfView, CancellationToken.None);
 
-    // Enters a read as TryEnter does, and throws the refusal.
+    // Enters a read as TryEnter does, and throws the refusal. The token of a capture (Children.Capture) ends the
+    // wait for a slot with OperationCanceledException; it is looked at only after every slot was found held.
     public int Enter(CancellationToken cancellationToken = default)
     {
         var slot = Claim(closeRefuses: true, mark: 0, cancellationToken);

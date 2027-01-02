@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
@@ -137,7 +138,7 @@ public sealed class ReconnectLoopTests
         await nodes.PassPauseAsync(800);
         await ResumedAsync(nodes.Child, nodes.Link, pass: 3);
         await Eventually.AtAsync(nodes.Child, missed.Position);
-        nodes.Pass(TimeSpan.FromMilliseconds(Longest) - PausedNodes.Tick);
+        nodes.Pass(TimeSpan.FromMilliseconds(Longest) - Tick);
         await nodes.LoseAsync(nextPause: 1_600);
         await nodes.PassPauseAsync(1_600);
 

@@ -246,7 +246,7 @@ internal sealed class Checkpoint
                     $"The durable store has not returned from {MostCallsOut} calls of earlier checkpoints.");
             }
 
-            state = BaseState.Write(_session.Catalog.Span, position, _store.LastRootId, _parts.Arena.Counters.LiveBytes,
+            state = BaseState.Write(_session.Catalog.Span, position, _store.LastNumber, _parts.Arena.Counters.LiveBytes,
                 _parts.Arena.Texts.Count, _parts.Tables.InSchemaOrder);
             fence = _parts.Roots.SlotExtent;
 
@@ -451,10 +451,10 @@ internal sealed class Checkpoint
                 return false;
             }
 
-            // The type and the stored root ID of a lifetime found live, which stays that lifetime while the
-            // protection is held.
+            // The type and the number of a lifetime found live, which stays that lifetime while the protection
+            // is held. In the base the number is the stored root ID of the row.
             var table = _parts.Tables.Stored(entry.TypeId);
-            batch.Add(table, entry.StoredRootId, lastMutation, memberMark, root, _parts.Arena);
+            batch.Add(table, entry.LifetimeNumber, lastMutation, memberMark, root, _parts.Arena);
         }
         finally
         {

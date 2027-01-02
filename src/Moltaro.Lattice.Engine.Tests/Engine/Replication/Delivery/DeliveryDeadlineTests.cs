@@ -1,12 +1,12 @@
 using Moltaro.Lattice.Engine.Delivery;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery.DeliveryTransactions;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 
 public sealed class DeliveryDeadlineTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     [Theory]
     [InlineData(-1, true)]

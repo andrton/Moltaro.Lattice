@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Delivery;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery.DeliveryTransactions;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 
@@ -10,7 +11,6 @@ public sealed class ReturnedAgeTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     private readonly Guid _instance = Guid.NewGuid();
     private readonly ControlledTime _time = new();

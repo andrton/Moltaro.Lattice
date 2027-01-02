@@ -20,12 +20,8 @@ internal static class FailureMaster
             OperationSubmitting = capture,
         };
 
-    public static LatticeRecord Item(ILatticeSet items, int product, int quantity) => new(items.EntityType)
-    {
-        ["Warehouse"] = 1,
-        ["Product"] = product,
-        ["Quantity"] = quantity,
-    };
+    public static LatticeRecord Item(ILatticeSet items, int product, int quantity) =>
+        DurableSchema.Item(items, warehouse: 1, product, quantity);
 
     public static PrimaryKey Key(int product) => PrimaryKey.Create(1, product);
 

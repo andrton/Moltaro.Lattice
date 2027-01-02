@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.ChildSilence;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
@@ -12,8 +13,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
 // The clock of the operations is apart from that of the silence: a request for a lock is seen by the timer it arms there.
 public sealed class SeveredHolderProbes
 {
-    private static readonly TimeSpan Tick = ChildSilence.Tick;
-
     [Theory]
     [InlineData("insert")]
     [InlineData("upsert")]
