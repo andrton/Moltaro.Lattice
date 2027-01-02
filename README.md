@@ -267,10 +267,12 @@ foreach (var row in bySectionAndName.Find(IndexKey.Equal("ui", "theme")))
 ```
 
 `IndexKey.Equal` matches up to four leading fields of the index, `ThenEqual` each field after them,
-and a range can follow on the next field. One field can have several values, any of which matches:
-`IndexKey.In(["ui", "mail"])` finds the settings of both sections. A search can take conditions on
-other indexes too ([several conditions at once](docs/guide/reading.md#several-conditions-at-once)).
-Searches page in either direction and return each entity at most once.
+and a range or the beginning of a text can follow on the next field. One field can have several
+values, any of which matches: `IndexKey.In(["ui", "mail"])` finds the settings of both sections. A
+search can take conditions on other indexes too
+([several conditions at once](docs/guide/reading.md#several-conditions-at-once)).
+Searches page in either direction and return each entity at most once. `Count` gives the number of
+matches without copying them.
 
 Use `Find` when several entities can match. When an index is unique, for example one on a login,
 `Get(IndexKey.Equal("ada"))` on it reads the one account with that login; it returns null when nobody

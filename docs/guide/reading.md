@@ -114,6 +114,9 @@ Console.WriteLine($"{page.Items.Count} settings, more follow: {page.HasMore}");
 - `IndexKey.Equal` matches one to four leading fields in index order, and each `ThenEqual` after
   it one field more, as many as the index has. A key of fewer fields matches a prefix. Add
   `Range` on the next field, or use `IndexKey.All.Range` for a range on the first field.
+- `IndexKey.StartsWith("ui.")` matches the texts that begin with what you give, in the first field of an index, and
+  `ThenStartsWith` in the next one. It stands where a range could, so nothing can follow it. Whether case matters is what
+  the field declares.
 - Results follow index order, with missing values last, or its exact reverse (not exact
   [over the members of a collection](#one-of-several-values-an-entity-has)). Each matching
   entity comes at most once, even across deletion and re-creation.
@@ -155,8 +158,8 @@ if (account is null)
 - While a batch moves the login to another account, you get the old owner or the new one, never
   null.
 - The call throws `ArgumentException` when more than one entity could match: the index is not
-  unique, or the key leaves out a field or has a null, several values or a range. Check what a
-  user typed for null before you make the key.
+  unique, or the key leaves out a field or has a null, several values, a range or only the beginning
+  of a text. Check what a user typed for null before you make the key.
 - Text is compared as its field declares. To find `ada` when someone types `Ada`, declare the login
   with `OrdinalIgnoreCase` ([schema](schema.md#the-descriptor)).
 - `TryGet` also returns the entity's revision.
@@ -264,6 +267,24 @@ many matches the key of `Find` has:
 
 See the [sample of several conditions](../../src/Moltaro.Lattice.Samples/Indexes/SeveralConditionsSample.cs).
 
+### How many match
+
+The page shows twenty orders, and above them "312 orders". `Count` takes the key and the conditions of `Find` and gives
+the number. Each order counts once, and none is copied:
+
+```csharp
+var found = orders.Index("ByRegionAndCreated").Count(IndexKey.Equal("EU"), newOrPaid);
+```
+
+- It looks at every match of its key, as a search to the end does, however short the page is. So it takes the longer
+  the more there are: call it on the index with the fewest matches.
+- Often "more than 1,000" is enough. Search with an `Offset` of 1,000 and a `Limit` of 1 instead: an order comes when
+  there are more, and the rest is not looked at.
+- The page and the number are two calls, and neither is a snapshot. They can differ when orders are written in between.
+  To offer a next page, look at `HasMore` and not at the number.
+- If you set `ReadTimeLimit` or `ReadMemoryLimit`, a count beyond it fails with `ReadLimitExceeded` and gives no number.
+  Show the page without one. Without these options nothing bounds a count but the number of matches.
+
 ### One of several values an entity has
 
 Someone scans a barcode. A product has several of them, one on the box and one on each piece, and keeps them
@@ -318,22 +339,30 @@ var tenToTwenty = IndexKey.Equal("EUR").Range(IndexBound.Inclusive(10), IndexBou
 var affordable = products.Index("ByPrice").Find(tenToTwenty);
 ```
 
-**Two typed words.** Someone types "hex steel" into a search box. Keep the words a product should be found by in
-a Set that ignores case. The database does not split text: fill the Set yourself, and again when the name changes.
-Search one of the words, and make each further one a condition on the same index:
+**What somebody types.** A search box shows the first twenty products while someone types, and how many there are. So far
+it says "scr he", and each of the two should begin a word of the product: "Hex screw M4" is one. Keep the words a product
+should be found by in a Set that ignores case. The database does not split text: fill the Set yourself, and again when the
+name changes. Search by one of the typed words, and make each further one a condition on the same index:
 
 ```csharp
 var byWord = products.Index("ByWord");
-var alsoSteel = byWord.Condition(IndexKey.Equal("steel"));
-var page = byWord.Find(IndexKey.Equal("hex"), new LatticeFindOptions { Limit = 20 }, alsoSteel);
+var typed = IndexKey.StartsWith("scr");
+var other = byWord.Condition(IndexKey.StartsWith("he"));
+
+var page = byWord.Find(typed, new LatticeFindOptions { Limit = 20 }, other);
+var found = byWord.Count(typed, other);
 ```
 
+- Every word begins with the empty text. When nothing is typed yet, show what you show without a search, and do not
+  make a condition of an empty word.
 - Which products match does not depend on the word you search, but the time does: take the one you expect in the
-  fewest products. One index over both words is not possible, since a key is compared with one member.
+  fewest products, as a rule the longest. One index over both words is not possible, since a key is compared with one member.
+- One letter can match most of the products. The page is there at once all the same, but
+  [the number](#how-many-match) has to look at every one of them. Ask for it from the second or third letter on, or when
+  the typing stops.
+- To find whole words only, take `IndexKey.Equal` in place of `StartsWith`.
 - The products come in no particular order. To have them by name, search an index over the name with `IndexKey.All`
   and make every word a condition. The search then looks at the products in the order of their names until the page is full.
-- This finds whole words. A search for the words that begin with what was typed, and a count of the matches, are planned
-  and not built yet. `HasMore` says whether more follow.
 
 What to know about every such index:
 
@@ -342,10 +371,10 @@ What to know about every such index:
 - A product without any member is not in the index. Even `IndexKey.All` leaves it out. To find the products without
   a barcode, keep a field that says so.
 - Equal members count once.
-- A key takes [several values](#any-of-several-values) or a range as on any index. It has one range. For a price
-  below 10 and a stock above 5 of the same supplier, search by the price and check the stock on the copies, without a
-  `Limit`, which would count those you drop. Do not make the stock a condition: another supplier of the product could
-  meet it.
+- A key takes [several values](#any-of-several-values), a range or the beginning of a text as on any index. It has one
+  range. For a price below 10 and a stock above 5 of the same supplier, search by the price and check the stock on the
+  copies, without a `Limit`, which would count those you drop. Do not make the stock a condition: another supplier of the
+  product could meet it.
 
 **What it costs.** The index has an entry for each member of each product. 50,000 products with 20 words
 make a million entries. A write changes only the entries of members that came or went, but a new value in a field that
