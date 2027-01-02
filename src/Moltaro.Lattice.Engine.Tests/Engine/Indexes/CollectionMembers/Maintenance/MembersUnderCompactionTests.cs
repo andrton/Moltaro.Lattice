@@ -15,10 +15,12 @@ public sealed class MembersUnderCompactionTests
 {
     private const int Region = Arena.MaxBlockSize;
 
-    // A text of this length takes a slot of 512 bytes, and no other block of the test does.
+    private const int SlotBytes = 512;
+
+    // A text of this length takes a slot of SlotBytes, and no other block does unless a test says so.
     private const int TextLength = 480;
 
-    private const int SlotsOfARegion = Region / 512;
+    private const int SlotsOfARegion = Region / SlotBytes;
 
     private static readonly LatticeSchema Tagged = LatticeSchema.Compile($$"""
         {
@@ -49,12 +51,8 @@ public sealed class MembersUnderCompactionTests
         var fillers = database.Set("Filler");
         var text = new string('z', TextLength);
 
-        for (var id = 1L; id <= SlotsOfARegion; id++)
-        {
-            await fillers.InsertAsync(new LatticeRecord(fillers.EntityType) { ["Id"] = id, ["Tag"] = $"{id:D4}".PadRight(TextLength, 't') });
-        }
-
-        await tagged.InsertAsync(RecordOf(1, text, []));
+        await FillARegionAsync(fillers);
+        await tagged.InsertAsync(RecordOf(tagged, 1, text, []));
         await fillers.DeleteAsync(1L);
         database.DrainRetired();
         var textId = TextIds(database, "Tagged", "Label", [1L])[1L];
@@ -64,7 +62,7 @@ public sealed class MembersUnderCompactionTests
 
         try
         {
-            var write = tagged.InsertAsync(RecordOf(2, "", [text, "short"])).AsTask();
+            var write = tagged.InsertAsync(RecordOf(tagged, 2, "", [text, "short"])).AsTask();
             await persistence.NextAsync();
             Assert.False(write.IsCompleted, "The write was published before the test let it go.");
 
@@ -108,8 +106,50 @@ public sealed class MembersUnderCompactionTests
 
             return address;
         });
+    }
 
-        LatticeRecord RecordOf(long id, string label, List<string> tags) => new(tagged.EntityType) { ["Id"] = id, ["Label"] = label, ["Tags"] = tags };
+    // The search is held where a condition has taken the members of the entity and compared none of them: it reads the block they
+    // lay in then, which waits for it, whatever has moved since.
+    [Fact]
+    public async Task Search_that_stands_at_the_members_of_an_entity_reads_them_where_they_lay_though_compaction_has_moved_them()
+    {
+        var moved = 0;
+        await using var database = await EngineMaster.OpenAsync(Tagged, Inputs(observe: turn => moved += turn.SlotBytes));
+        var tagged = database.Set("Tagged");
+        var fillers = database.Set("Filler");
+        await FillARegionAsync(fillers);
+
+        // A member takes 4 bytes and a descriptor of 16, so that all of them take TextLength bytes and a slot as a filler does.
+        await tagged.InsertAsync(RecordOf(tagged, 1, "label", [.. Enumerable.Range(0, 24).Select(tag => $"t{tag:D3}")]));
+        await fillers.DeleteAsync(1L);
+        database.DrainRetired();
+
+        using var held = new HeldEngineCallback();
+
+        foreach (var index in database.Parts!.Tables.Stored(1).MemberIndexes)
+        {
+            index.EndsWritten = held.Hold;
+        }
+
+        var ofTheLast = tagged.Index("ByTag").Condition(IndexKey.Equal("t023"));
+        var search = OwnThread.Run(() => tagged.Index("ByLabel").Find(IndexKey.Equal("label"), ofTheLast).Select(found => found.Get<long>("Id")).ToList());
+        await held.ReachedAsync(search);
+
+        for (var turn = 0; moved == 0; turn++)
+        {
+            Assert.True(turn < 40_000, "The members did not move.");
+            MaintenanceStep.RunTurn(database);
+        }
+
+        database.DrainRetired();
+
+        var waiting = database.Counters.Arena.RetiredBytes;
+        Assert.False(held.HasContinued, "The search went on before the test let it go.");
+        held.Release();
+
+        Assert.Equal([1L], await search.WaitAsync(Bound));
+        Assert.Equal((SlotBytes, SlotBytes), (moved, waiting));
+        Assert.Equal(0, database.DrainedCounters().Arena.RetiredBytes);
     }
 
     [Theory]
@@ -165,6 +205,17 @@ public sealed class MembersUnderCompactionTests
             }
         }
     }
+
+    private static async Task FillARegionAsync(ILatticeSet fillers)
+    {
+        for (var id = 1L; id <= SlotsOfARegion; id++)
+        {
+            await fillers.InsertAsync(new LatticeRecord(fillers.EntityType) { ["Id"] = id, ["Tag"] = $"{id:D4}".PadRight(TextLength, 't') });
+        }
+    }
+
+    private static LatticeRecord RecordOf(ILatticeSet tagged, long id, string label, List<string> tags) =>
+        new(tagged.EntityType) { ["Id"] = id, ["Label"] = label, ["Tags"] = tags };
 
     private static EngineTestInputs Inputs(HeldPersistence? persistence = null, Action<MaintenanceTurnSample>? observe = null) => new()
     {
