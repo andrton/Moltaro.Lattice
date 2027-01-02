@@ -91,9 +91,8 @@ internal struct IndexSearch
     // remembers: a search that failed returns nothing more, and every later step fails at the failure the
     // read limits keep before it would read it.
     //
-    // Not inlined. Inlined into the step of a search (EntityTable.Step), it would save the step one call for a
-    // round and make it larger: over RecordCopy 5,448 bytes instead of 5,241 (x64 JIT listing of a Release
-    // build). No measurement has said which of the two is faster.
+    // Not inlined: inlining would save the step of a search (EntityTable.Step) one call for a round, and no
+    // measurement has said that it is faster.
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void CheckRound(long started, string entityName, string? indexName)
     {

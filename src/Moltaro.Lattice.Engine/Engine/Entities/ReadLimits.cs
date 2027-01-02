@@ -82,8 +82,8 @@ internal struct ReadLimits
 
     // The look at the memory: whether the read would hold more bytes than the memory limit, which fails the
     // step; the failure is kept and returned, as by FailureOfRound, null when the read may hold the bytes.
-    // Inlined into the step of a search, which looks for an entity it returns and whose inline budget left it out
-    // of line (JIT listing of EntityTable.Step).
+    // Inlined into the step of a search, which makes this look for each entity it returns and whose inline budget
+    // left it out of line (JIT listing of EntityTable.Step).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LatticeException? FailureOfMemory(long bytes, string entityName, string? indexName)
     {
