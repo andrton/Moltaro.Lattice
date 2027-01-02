@@ -1121,7 +1121,7 @@ send or history deadline, or the silence of the child, can end the connection
 sooner.
 
 **Why Closed is true when it is sent.** A forwarded write is registered with its connection before it
-is submitted, and lets go only once its reply is recorded (Locks.MasterLockConnection,
+is submitted, and lets go only once its reply is recorded (Locks.ConnectionHoldings,
 Writes.ForwardedOrigin). The connection ends its registrations first. So once none is left, every
 write it submitted has its reply recorded, and the sender sends all of them before Closed, because it
 reads the finish before it reads the replies (DeliverAsync). When no reply of a write can be recorded
@@ -1222,7 +1222,7 @@ after the last byte it received.
 
 No write over that connection takes effect after its locks have gone on. The end
 of the connection and the registration of a forwarded write take one gate
-(Locks.MasterLockConnection): a write is registered before the end, and the locks
+(Locks.ConnectionHoldings): a write is registered before the end, and the locks
 wait until it is published or definitely refused, or it is never submitted.
 Behind a replaced Durable master the store ensures it: opening waits for the
 transactions of the earlier master that hold the leadership number and then

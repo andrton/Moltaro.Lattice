@@ -149,8 +149,8 @@ internal sealed class ChildConnection
                 return;
             }
 
-            // End and registration share the lock connection gate. The order
-            // here is writes, connection, name segment, never the reverse.
+            // End and registration share the gate of the holdings. The order
+            // here is writes, holdings, name segment, never the reverse.
             _holdings.End();
             _ended = true;
 

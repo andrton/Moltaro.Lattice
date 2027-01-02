@@ -2,8 +2,8 @@ using Moltaro.Lattice.Storage.Budgeting;
 
 namespace Moltaro.Lattice.Engine.Writes;
 
-// A release seals the group of attempts preceding it. Under the connection
-// gate each attempt leaves once, after a joined original if necessary.
+// A release seals the group of attempts preceding it. Under the gate of
+// Locks.ConnectionHoldings each attempt leaves once, after a joined original if necessary.
 internal sealed class ForwardedAttemptGroup(Lock gate, Action<ForwardedAttemptGroup, bool> retire)
 {
     private TaskCompletionSource? _settled;
@@ -35,7 +35,7 @@ internal sealed class ForwardedAttemptGroup(Lock gate, Action<ForwardedAttemptGr
         }
     }
 
-    // Under the connection gate, like Complete.
+    // Under the gate, like Complete.
     public void Register()
     {
         Reusable = false;
