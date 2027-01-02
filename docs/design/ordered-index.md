@@ -748,11 +748,12 @@ and no other root did ([unique indexes](../decisions/unique-indexes.md): non-nul
 equality has at most one matching root). A root a later step could meet took the value
 after it, when the owner moved away between two steps, and the search would return two
 owners of one value. So a search by the full key of a unique index, with no part null,
-returns at most one entity, also when writes move the value while it runs. Whether a
-search ends so is decided once, when it starts (`IndexSearch`), for every form that steps:
-the lazy search and `Find` with options, its Offset and its Limit, through a class and by
-name; a step that returns an entity only reads that choice. A key with a null part, a key
-of leading parts and a range end as any search does.
+returns at most one entity, also when writes move the value while it runs, and none when its
+Offset passes over the owner. Whether a search ends so is decided once, when it starts
+(`IndexSearch`), for every form that steps: the lazy search and `Find` with options, its
+Offset and its Limit, through a class and by name; a step that returns an entity or passes
+over one by Offset only reads that choice. A key with a null part, a key of leading parts
+and a range end as any search does.
 
 An answer reports no position. A caller that depends on a write waits for its position
 before the search, and the search then sees that position or a later one; it is no
@@ -1158,9 +1159,10 @@ that loads again hold as they do for a search.
    read has returned", below). It does so for a full key too, by which an entity has one entry: a write that deletes an
    entity and creates it again puts another root, with the same key, ahead of the count.
 2. **A value of a unique index** has one owner at most, but while a batch moves the value the index holds the entries of two
-   entities. A search by the value ends at the entity it returns, and so a value counts one at most. When it is the only
-   one the count looks for, nothing is remembered. With a set of values, what one of them counted is remembered for the
-   others, since a write may move the entity from one to the next.
+   entities. A search by the value ends at the entity it returns or passes over by Offset ("The search by a full key",
+   above), so the value counts one at most, and the count needs no rule of its own. When it is the only value the count
+   looks for, nothing is remembered. With a set of values, what one of them counted is remembered for the others, since a
+   write may move the entity from one to the next.
 3. **The cost** is linear in the matches. The tree keeps no counts of what lies below a node.
 
 ## Conditions on several indexes

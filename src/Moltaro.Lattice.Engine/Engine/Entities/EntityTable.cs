@@ -907,6 +907,14 @@ internal sealed class EntityTable
                             progress!.Remember(hash, reader, bound);
                             search.Offset--;
 
+                            // The value has no other owner: another root with it took it from this one.
+                            if (search.EndsAtItsEntity)
+                            {
+                                search.EndsAt = at;
+
+                                return false;
+                            }
+
                             continue;
                         }
 

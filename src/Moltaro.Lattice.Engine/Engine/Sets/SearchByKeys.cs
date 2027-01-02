@@ -110,8 +110,7 @@ internal struct SearchByKeys
     }
 
     // How many entities the keys find, each once. An Offset passes over matches and copies none, so a count is a search whose
-    // Offset never runs out. A value of a unique index counts one entity at most, as a search by it returns one: while a batch
-    // moves the value, the index holds the entries of two.
+    // Offset never runs out.
     public int Count()
     {
         // Nothing can be met again after the one entity of the only key, so that it is not remembered.
@@ -124,11 +123,9 @@ internal struct SearchByKeys
 
         do
         {
-            var most = _search.EndsAtItsEntity ? 1 : int.MaxValue;
-
-            _search.Offset = most;
+            _search.Offset = int.MaxValue;
             _operations.HasMore(ref _search, _indexOfLoad!, _keys.Key, _conditions!, default);
-            counted += most - _search.Offset;
+            counted += int.MaxValue - _search.Offset;
         }
         while (TryStartNextKey());
 
