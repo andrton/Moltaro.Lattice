@@ -1334,6 +1334,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 KeepFailure)
             {
                 BeforeToldRefusal = _testInputs?.BeforeToldRefusal,
+                BeforeToldAnswer = _testInputs?.BeforeToldAnswer,
             };
             var received = child
                 ? new ReceivedChanges(arena, roots, retired, clock, epochs, tables, changes, _writes, _barrier, Fault,

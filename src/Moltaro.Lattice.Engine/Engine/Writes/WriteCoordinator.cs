@@ -237,6 +237,9 @@ internal sealed partial class WriteCoordinator
     // For the tests of the engine: EngineTestInputs.BeforeToldRefusal.
     public Action? BeforeToldRefusal { get; init; }
 
+    // For the tests of the engine: EngineTestInputs.BeforeToldAnswer.
+    public Action? BeforeToldAnswer { get; init; }
+
     // The clock of admissions and of the deadlines of forwarded writes.
     public TimeProvider OperationTime => _operationTime;
 

@@ -317,6 +317,10 @@ internal sealed class EngineTestInputs
     // group it has sent is built: a test fails that.
     public Action? BeforeToldRefusal { get; init; }
 
+    // As above, outside the lock, once for each caller of the group made on the master, where its call takes the answer: a
+    // test fails that before the answer is stored.
+    public Action? BeforeToldAnswer { get; init; }
+
     // On the receiving task, outside all locks, before the delivery tail is given a sequence the child
     // acknowledged: once for each hold of the lock of the writes an acknowledgement takes.
     public Action<ulong>? BeforeMasterAcknowledgement { get; init; }

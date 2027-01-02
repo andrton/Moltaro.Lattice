@@ -311,7 +311,8 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
 
     public void CompleteCall() => CompleteCall(Failure);
 
-    public void CompleteCall(Exception? failure)
+    // beforeFailure is for the tests of the engine (EngineTestInputs.BeforeToldAnswer).
+    public void CompleteCall(Exception? failure, Action? beforeFailure = null)
     {
         var wasPending = IsCallPending;
         try
@@ -322,6 +323,7 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
             }
             else
             {
+                beforeFailure?.Invoke();
                 _completion.SetException(failure);
             }
         }

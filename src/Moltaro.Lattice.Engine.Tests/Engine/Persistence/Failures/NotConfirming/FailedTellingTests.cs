@@ -16,6 +16,7 @@ public sealed class FailedTellingTests
 {
     private readonly FailingStep _refusal;
     private readonly FailingStep _record = new("The queue of the replies could not grow.");
+    private readonly FailingStep _answer = new("The answer could not be stored.");
     private readonly StoreWithStandby _store;
 
     // The call of the write made on the master, which is over at once when the master completes it.
@@ -25,7 +26,7 @@ public sealed class FailedTellingTests
     public FailedTellingTests()
     {
         _refusal = new FailingStep("The refusal could not be built.", failed: () => _toldBeforeTheFailure = _own.IsCompleted);
-        _store = new StoreWithStandby { BeforeToldRefusal = _refusal.Reach, BeforeReplyRecord = _record.Reach };
+        _store = new StoreWithStandby { BeforeToldRefusal = _refusal.Reach, BeforeReplyRecord = _record.Reach, BeforeToldAnswer = _answer.Reach };
     }
 
     [Fact]
@@ -52,8 +53,20 @@ public sealed class FailedTellingTests
         Assert.Equal([0, 1], replies);
     }
 
+    // The call on the master has no memory for its answer, and stays without one.
+    [Fact]
+    public async Task Every_caller_behind_the_first_has_one_answer_and_the_master_stays_Ready_when_the_first_on_the_master_cannot_be_told()
+    {
+        _answer.FailAt(1);
+
+        var (state, replies) = await ExpectOneAnswerEachAsync(_answer, tellsTheFirst: false);
+
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, state);
+        Assert.Equal([1, 1], replies);
+    }
+
     // Returns the state of the master once every caller has its answer, before the close, and how many replies went to each child.
-    private async Task<(LatticeDatabaseStateEnum State, int[] Replies)> ExpectOneAnswerEachAsync(FailingStep failing)
+    private async Task<(LatticeDatabaseStateEnum State, int[] Replies)> ExpectOneAnswerEachAsync(FailingStep failing, bool tellsTheFirst = true)
     {
         var master = await _store.OpenAsync(listens: true);
         try
@@ -82,11 +95,16 @@ public sealed class FailedTellingTests
 
             held.Release();
             await before.WaitAsync(Bound);
-            await _store.DriveAsync(() => _own.IsCompleted && forwarded.TrueForAll(write => write.IsCompleted), "A caller of the group has no answer.");
+            await _store.DriveAsync(() => (_own.IsCompleted || !tellsTheFirst) && forwarded.TrueForAll(write => write.IsCompleted),
+                "A caller of the group has no answer.");
 
             Assert.True(failing.HasFailed);
             Assert.Equal(ids, _store.Provider.Commits[^1]);
-            await FailureAsync(_own.AsTask(), LatticeErrorEnum.IndeterminateOutcome, ids[0]);
+            if (tellsTheFirst)
+            {
+                await FailureAsync(_own.AsTask(), LatticeErrorEnum.IndeterminateOutcome, ids[0]);
+            }
+
             await FailureAsync(forwarded[0], LatticeErrorEnum.IndeterminateOutcome, ids[1]);
             await FailureAsync(forwarded[1], LatticeErrorEnum.IndeterminateOutcome, ids[2]);
 

@@ -49,8 +49,9 @@ internal sealed class ToldGroup
     }
 
     // After the lock, the first moment: gives each caller its one answer. None of these steps fails, so that each caller has
-    // its own whatever becomes of the one before (ForwardedOrigin.Tell, PendingWrite.CompleteCall).
-    public void Tell()
+    // its own whatever becomes of the one before (ForwardedOrigin.Tell, PendingWrite.CompleteCall). beforeAnswer is for the
+    // tests of the engine (EngineTestInputs.BeforeToldAnswer).
+    public void Tell(Action? beforeAnswer)
     {
         foreach (var (write, answer) in _writes)
         {
@@ -61,7 +62,7 @@ internal sealed class ToldGroup
             else
             {
                 _batchInputs += write.Keys?.Charge?.TakeAll() ?? 0;
-                write.CompleteCall(answer.Refusal);
+                write.CompleteCall(answer.Refusal, beforeAnswer);
             }
         }
     }

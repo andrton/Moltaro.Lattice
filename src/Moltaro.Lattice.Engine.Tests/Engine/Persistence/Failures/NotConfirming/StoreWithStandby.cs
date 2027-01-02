@@ -63,6 +63,8 @@ internal sealed class StoreWithStandby
 
     public Action? BeforeToldRefusal { get; init; }
 
+    public Action? BeforeToldAnswer { get; init; }
+
     // The clock of the admissions, of the attempts and of the generations.
     public ControlledTime Time { get; } = new();
 
@@ -154,6 +156,7 @@ internal sealed class StoreWithStandby
             WaitingForTurn = () => Interlocked.Increment(ref _turnWaits),
             BeforeReplyRecord = BeforeReplyRecord,
             BeforeToldRefusal = BeforeToldRefusal,
+            BeforeToldAnswer = BeforeToldAnswer,
             DisableBackgroundMaintenance = true,
         });
 
