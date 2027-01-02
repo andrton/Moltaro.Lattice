@@ -109,7 +109,6 @@ internal sealed class ChildConnection
             Locks = _lockReplies,
             Reset = Reset,
             BeforeRecord = testInputs?.BeforeReplyRecord,
-            BeforeWake = testInputs?.BeforeReplyWake,
         };
     }
 

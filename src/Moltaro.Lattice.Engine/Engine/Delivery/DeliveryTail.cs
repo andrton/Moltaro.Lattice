@@ -27,6 +27,9 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
 
     public TimeProvider Time { get; } = time;
 
+    // For the tests of the engine: EngineTestInputs.BeforeSendersWake.
+    public Action? BeforeSignal { get; init; }
+
     private DeliveryHistory? _history;
     private ITimer? _expiry;
     private ulong? _scheduled;
@@ -518,6 +521,7 @@ internal sealed class DeliveryTail(long byteLimit, TimeSpan timeout, Lock writes
 
     public void Wake()
     {
+        BeforeSignal?.Invoke();
         Interlocked.Exchange(ref _signal, null)?.TrySetResult();
         ResetRevoked();
     }

@@ -1243,6 +1243,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             var delivery = !child && _options.ListenUri is not null
                 ? new DeliveryTail(_options.PendingDeliveryByteLimit ?? Math.Min(DeliveryTail.DefaultCeiling, _budget.Limit / 5),
                     _options.SlowPeerTimeout, _writes, DeliveryTime)
+                {
+                    BeforeSignal = _testInputs?.BeforeSendersWake,
+                }
                 : new DeliveryTail();
             var views = new ResidentViews(arena, schema.StringEncoding);
             var tables = new EntityTables([.. schema.EntityTypes.Select(entityType =>
@@ -1274,7 +1277,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 Fault)
             {
                 BeforeToldRefusal = _testInputs?.BeforeToldRefusal,
-                BeforeToldLocks = _testInputs?.BeforeToldLocks,
             };
             var received = child
                 ? new ReceivedChanges(arena, roots, retired, clock, epochs, tables, changes, _writes, _barrier, Fault,

@@ -308,18 +308,14 @@ internal sealed class EngineTestInputs
     // next one: a test fails the record there, as a queue that cannot grow does.
     public Action? BeforeReplyRecord { get; init; }
 
-    // On a master, once a refusal, the result of a repeat or a status is recorded as a reply, and before the senders are woken
-    // for it: a test fails that wake. Under the lock of the writes for a repeat found in the store, otherwise outside it. Not
-    // for a success, whose publication wakes them.
-    public Action? BeforeReplyWake { get; init; }
+    // On a listening master, before each wake of the senders of its children: for a publication, and so for the success of a
+    // forwarded write too, for a refusal, the result of a repeat or a status recorded as a reply, for a reply of the locks and
+    // for a new generation. A test fails the wake there.
+    public Action? BeforeSendersWake { get; init; }
 
     // On a Durable master whose store does not confirm, outside the lock of the writes, before the answer of each write of a
     // group it has sent is built: a test fails that.
     public Action? BeforeToldRefusal { get; init; }
-
-    // In the same group, for a write made on the master: before its caller is told, where the locks of that caller are given
-    // what their release waits for (ToldGroup.Tell). A test fails that, as a set that cannot grow does.
-    public Action? BeforeToldLocks { get; init; }
 
     // On the receiving task, outside all locks, before the delivery tail is given a sequence the child
     // acknowledged: once for each hold of the lock of the writes an acknowledgement takes.

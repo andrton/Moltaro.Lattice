@@ -42,7 +42,7 @@ internal sealed partial class WriteCoordinator
         ToldGroup told;
         lock (_writes)
         {
-            told = new ToldGroup(_group.Writes, store.Arena.Budget) { BeforeRefusal = BeforeToldRefusal, BeforeLocks = BeforeToldLocks };
+            told = new ToldGroup(_group.Writes, store.Arena.Budget) { BeforeRefusal = BeforeToldRefusal };
         }
 
         told.Tell(unsettled.InnerException, _uncertainJoin);

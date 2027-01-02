@@ -16,10 +16,8 @@ internal sealed class ToldGroup
     // What the inputs of the batches made here are charged, which their calls would give back when they end.
     private long _batchInputs;
 
-    // For the tests of the engine: EngineTestInputs.BeforeToldRefusal and BeforeToldLocks.
+    // For the tests of the engine: EngineTestInputs.BeforeToldRefusal.
     public Action? BeforeRefusal { get; init; }
-
-    public Action? BeforeLocks { get; init; }
 
     // Under the lock. The writes stay dispatched.
     public ToldGroup(IReadOnlyList<PreparedWrite> group, MemoryBudget budget)
@@ -48,7 +46,6 @@ internal sealed class ToldGroup
             }
             else
             {
-                BeforeLocks?.Invoke();
                 observe(_settled.Task);
                 _batchInputs += write.Keys?.Charge?.TakeAll() ?? 0;
                 write.CompleteCall(failure);

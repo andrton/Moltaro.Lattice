@@ -1,3 +1,5 @@
+using Moltaro.Lattice.Access;
+using Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
@@ -6,88 +8,106 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures.NotConfirming;
 
-// The callers of a group of three writes, one made on the master and then two of its child, are to be told that the outcome
-// is unknown, and a step of that fails. The store holds the group, so each caller still has one answer, which never says that
-// the write did not run, and no write holds up the close.
+// The callers of a group of three writes, one made on the master and then one of each of its two children, are to be told
+// that the outcome is unknown, and a step of that fails. The store holds the group, so each caller still has one answer,
+// which never says that the write did not run, and no write holds up the close.
 public sealed class FailedTellingTests
 {
-    private readonly FailingStep _refusal = new("The refusal could not be built.");
+    private readonly FailingStep _refusal;
     private readonly FailingStep _record = new("The queue of the replies could not grow.");
-    private readonly FailingStep _locks = new("The locks of the caller could not take in what they wait for.");
     private readonly StoreWithStandby _store;
 
-    public FailedTellingTests() => _store = new StoreWithStandby
+    // The call of the write made on the master, which is over at once when the master completes it.
+    private ValueTask<LatticeWriteResult> _own;
+    private bool _toldBeforeTheFailure;
+
+    public FailedTellingTests()
     {
-        BeforeToldRefusal = _refusal.Reach,
-        BeforeReplyRecord = _record.Reach,
-        BeforeToldLocks = _locks.Reach,
-    };
+        _refusal = new FailingStep("The refusal could not be built.", failed: () => _toldBeforeTheFailure = _own.IsCompleted);
+        _store = new StoreWithStandby { BeforeToldRefusal = _refusal.Reach, BeforeReplyRecord = _record.Reach };
+    }
 
     [Fact]
     public async Task Every_caller_of_a_group_has_one_answer_and_the_master_faults_when_the_second_refusal_cannot_be_built()
     {
         _refusal.FailAt(2);
 
-        Assert.Equal(LatticeDatabaseStateEnum.Faulted, await ExpectOneAnswerEachAsync(_refusal));
+        var (state, replies) = await ExpectOneAnswerEachAsync(_refusal);
+
+        Assert.False(_toldBeforeTheFailure, "The first caller was told before every refusal was built.");
+        Assert.Equal(LatticeDatabaseStateEnum.Faulted, state);
+        Assert.Equal([1, 1], replies);
     }
 
-    // The first reply of the connection is that of the second write of the group.
+    // The lock waits for the writes of its holder whose outcome is unknown, and nothing settles them any more.
     [Fact]
-    public async Task Every_caller_of_a_group_has_one_answer_when_the_reply_to_the_second_cannot_be_recorded()
+    public async Task The_caller_on_the_master_can_release_its_lock_when_the_second_refusal_of_its_group_cannot_be_built()
+    {
+        _refusal.FailAt(2);
+
+        await ExpectOneAnswerEachAsync(_refusal, holdsALock: true);
+    }
+
+    // The child of the second write loses its connection, which tells its caller, and the group goes on.
+    [Fact]
+    public async Task Every_caller_of_a_group_has_one_answer_and_the_master_stays_Ready_when_the_reply_to_the_second_cannot_be_recorded()
     {
         _record.FailAt(1);
 
-        await ExpectOneAnswerEachAsync(_record);
+        var (state, replies) = await ExpectOneAnswerEachAsync(_record);
+
+        Assert.Equal(LatticeDatabaseStateEnum.Ready, state);
+        Assert.Equal([0, 1], replies);
     }
 
-    [Fact]
-    public async Task Every_caller_of_a_group_has_one_answer_when_the_locks_of_the_one_on_the_master_cannot_take_in_what_they_wait_for()
-    {
-        _locks.FailAt(1);
-
-        await ExpectOneAnswerEachAsync(_locks);
-    }
-
-    // Returns the state of the master once every caller has its answer, before the close.
-    private async Task<LatticeDatabaseStateEnum> ExpectOneAnswerEachAsync(FailingStep failing)
+    // Returns the state of the master once every caller has its answer, before the close, and how many replies went to each child.
+    private async Task<(LatticeDatabaseStateEnum State, int[] Replies)> ExpectOneAnswerEachAsync(FailingStep failing, bool holdsALock = false)
     {
         var master = await _store.OpenAsync(listens: true);
         try
         {
-            await using var link = FrameRelay.Start(master.ListenUri!);
-            await using var child = await _store.OpenChildAsync(master, link.Address);
+            await using var firstLink = FrameRelay.Start(master.ListenUri!);
+            await using var secondLink = FrameRelay.Start(master.ListenUri!);
+            await using var first = await _store.OpenChildAsync(master, firstLink.Address);
+            await using var second = await _store.OpenChildAsync(master, secondLink.Address);
+            var handle = holdsALock ? await master.Locks.AcquireExclusiveAsync(LockWire.Team).AsTask().WaitAsync(Bound) : null;
             using var held = new HeldEngineCallback();
             _store.LoseStandbyAfterTheNextCommit(held);
             var before = Returning.InsertAsync(master, 100);
             await held.ReachedAsync(before);
 
             // The store is asked about the writes of a child first, so that of the master stands before them in the group.
-            var writes = new List<Task>();
-            var ids = new List<LatticeOperationId>();
-            foreach (var node in new[] { master, child, child })
+            _own = master.Set<PieceSchema.Piece>().InsertAsync(PieceSchema.Of(1, 8));
+            var ids = new List<LatticeOperationId> { _store.LastId };
+            await JoinedAsync(master, writes: 1);
+            var forwarded = new List<Task>();
+            foreach (var child in new[] { first, second })
             {
-                writes.Add(Returning.InsertAsync(node, writes.Count + 1));
+                forwarded.Add(Returning.InsertAsync(child, ids.Count + 1));
                 ids.Add(_store.LastId);
-                await Eventually.HoldsAsync(() => master.Counters.QueuedWrites == writes.Count + 1, "A write of the group did not reach the master.");
+                await JoinedAsync(master, ids.Count);
             }
 
             held.Release();
             await before.WaitAsync(Bound);
-            await _store.DriveAsync(() => writes.TrueForAll(write => write.IsCompleted), "A caller of the group has no answer.");
+            await _store.DriveAsync(() => _own.IsCompleted && forwarded.TrueForAll(write => write.IsCompleted), "A caller of the group has no answer.");
 
             Assert.True(failing.HasFailed);
             Assert.Equal(ids, _store.Provider.Commits[^1]);
-            for (var place = 0; place < writes.Count; place++)
+            await FailureAsync(_own.AsTask(), LatticeErrorEnum.IndeterminateOutcome, ids[0]);
+            await FailureAsync(forwarded[0], LatticeErrorEnum.IndeterminateOutcome, ids[1]);
+            await FailureAsync(forwarded[1], LatticeErrorEnum.IndeterminateOutcome, ids[2]);
+
+            if (handle is not null)
             {
-                await FailureAsync(writes[place], LatticeErrorEnum.IndeterminateOutcome, ids[place]);
+                Assert.Null(await Eventually.EndsAsync(handle.DisposeAsync().AsTask(), "the release of the lock"));
             }
 
             var state = master.State;
             Assert.Null(await Eventually.EndsAsync(master.CloseAsync().AsTask(), "the close of the master"));
-            await link.ChildEndedAsync();
-            var answered = link.FromMaster.Where(frame => frame.Kind == FrameKindEnum.WriteReply).Select(frame => frame.CorrelationId).ToList();
-            Assert.Equal(answered.Distinct(), answered);
-            return state;
+            await firstLink.ChildEndedAsync();
+            await secondLink.ChildEndedAsync();
+            return (state, [RepliesOver(firstLink), RepliesOver(secondLink)]);
         }
         finally
         {
@@ -95,4 +115,10 @@ public sealed class FailedTellingTests
             _ = master.CloseAsync().AsTask();
         }
     }
+
+    // The master has the writes of the group so far, behind the one before the group.
+    private static Task JoinedAsync(EngineDatabase master, int writes) =>
+        Eventually.HoldsAsync(() => master.Counters.QueuedWrites == writes + 1, "A write of the group did not reach the master.");
+
+    private static int RepliesOver(FrameRelay link) => link.FromMaster.Count(frame => frame.Kind == FrameKindEnum.WriteReply);
 }

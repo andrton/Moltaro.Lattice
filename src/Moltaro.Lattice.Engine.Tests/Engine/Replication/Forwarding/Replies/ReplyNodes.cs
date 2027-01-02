@@ -89,7 +89,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
 
     // MemoryOnly, or Durable on the store given.
     public static async Task<ReplyNodes> OpenAsync(Func<CancellationToken, ValueTask>? beforeReplyDrain = null, Action? beforeSend = null,
-        ControlledProvider? store = null)
+        ControlledProvider? store = null, Action? beforeReplyRecord = null)
     {
         var operations = new ControlledTime();
         var delivery = new ControlledTime();
@@ -116,6 +116,7 @@ internal sealed class ReplyNodes : IAsyncDisposable
             DisableBackgroundMaintenance = true,
             ObserveMasterRequestFrame = _ => Interlocked.Increment(ref accepted.Value),
             BeforeMasterReplyDrain = beforeReplyDrain,
+            BeforeReplyRecord = beforeReplyRecord,
             BeforeMasterSend = (unsent, _) =>
             {
                 sent.BeforeSend(unsent);
