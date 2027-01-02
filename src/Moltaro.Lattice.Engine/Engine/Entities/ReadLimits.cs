@@ -64,10 +64,8 @@ internal struct ReadLimits
     // go into the message, which is made only when the read fails. A cancellation is thrown here; the
     // failure of a limit is returned, for the holder to let go of what it remembers before it throws it,
     // and null when the round may go on.
-    public LatticeException? FailureOfRound(long started, CancellationToken cancellationToken, string entityName, string? indexName)
+    public LatticeException? FailureOfRound(long started, string entityName, string? indexName)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
         if (_failed is { } failed)
         {
             return Exceeded(failed, entityName, indexName);
@@ -86,10 +84,8 @@ internal struct ReadLimits
     // The look at the memory: the token, then whether the read would hold more bytes than the memory limit,
     // which fails the step; the failure is kept. As FailureOfRound, a cancellation is thrown here and the
     // failure of the limit is returned, null when the read may hold the bytes.
-    public LatticeException? FailureOfMemory(long bytes, CancellationToken cancellationToken, string entityName, string? indexName)
+    public LatticeException? FailureOfMemory(long bytes, string entityName, string? indexName)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
         if (bytes > _settings.MemoryLimit)
         {
             _failed = LatticeLimitEnum.ReadMemory;

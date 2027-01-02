@@ -56,7 +56,7 @@ public sealed class SegmentedWalkTests
         Assert.Equal(peak, progress.BytesWithRoomFor(key, position));
 
         var limited = Search(progress, peak - 1);
-        var error = Assert.Throws<LatticeException>(() => limited.MakeRoom(key, position, default, "Item", "ByText"));
+        var error = Assert.Throws<LatticeException>(() => limited.MakeRoom(key, position, "Item", "ByText"));
         Assert.Equal(LatticeErrorEnum.ReadLimitExceeded, error.Error);
         Assert.Equal(LatticeLimitEnum.ReadMemory, error.Limit);
         Assert.Null(limited.Progress);
@@ -65,7 +65,7 @@ public sealed class SegmentedWalkTests
         Assert.True(progress.Last.IsEmpty);
 
         var exact = Search(progress, peak);
-        exact.MakeRoom(key, position, default, "Item", "ByText");
+        exact.MakeRoom(key, position, "Item", "ByText");
         Assert.Same(progress, exact.Progress);
         progress.StageKey(hash, reader, key);
         progress.StageEntry(layout, item.Arena, entry, handle, position);
@@ -116,7 +116,7 @@ public sealed class SegmentedWalkTests
         var size = index.Layout.DetachedSize(center, Capacity);
         Assert.Equal(3, size.Segments);
         var search = Search(progress, progress.BytesWithRoomFor(null, size));
-        search.MakeRoom(null, size, default, "Item", "ByText");
+        search.MakeRoom(null, size, "Item", "ByText");
         var source = IndexLayout.IdentityOf(center);
         progress.StageEntry(index.Layout, item.Arena, center, reverse ? source : source.Next, size);
         progress.Commit();

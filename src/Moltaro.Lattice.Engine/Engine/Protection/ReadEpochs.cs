@@ -139,7 +139,7 @@ internal sealed class ReadEpochs
     // checked only after every slot was found held.
     //
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int TryEnter(CancellationToken cancellationToken = default) => Claim(closeRefuses: true, mark: 0, cancellationToken);
+    public int TryEnter() => Claim(closeRefuses: true, mark: 0, CancellationToken.None);
 
     // Enters a view as TryEnter does. A call of its own: inlined into a view, it leaves the compiler no room to inline the
     // lookup by the key.

@@ -49,9 +49,9 @@ internal sealed class EntityPass
 
     // The look of a round of the step that started at the timestamp (ReadLimits.FailureOfRound): the token, a
     // failure the pass kept and the time limit; on a failure of a limit the pass lets its keys go.
-    public void CheckRound(long started, CancellationToken cancellationToken)
+    public void CheckRound(long started)
     {
-        if (_limits.FailureOfRound(started, cancellationToken, _entityName, null) is { } failure)
+        if (_limits.FailureOfRound(started, _entityName, null) is { } failure)
         {
             Returned.Clear();
 
@@ -61,9 +61,9 @@ internal sealed class EntityPass
 
     // The look at the memory (ReadLimits.FailureOfMemory): the token, then whether the keys would take more
     // bytes than the memory limit; on a failure of the limit the pass lets its keys go.
-    public void CheckMemory(long bytes, CancellationToken cancellationToken)
+    public void CheckMemory(long bytes)
     {
-        if (_limits.FailureOfMemory(bytes, cancellationToken, _entityName, null) is { } failure)
+        if (_limits.FailureOfMemory(bytes, _entityName, null) is { } failure)
         {
             Returned.Clear();
 

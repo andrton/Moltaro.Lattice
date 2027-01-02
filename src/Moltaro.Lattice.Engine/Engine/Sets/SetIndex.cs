@@ -90,7 +90,7 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
             {
                 var capacity = SetOperations.GrownCapacity(items.Capacity);
 
-                _operations.Hold(ref search, index, (long)(capacity - items.Capacity) * IntPtr.Size, default);
+                _operations.Hold(ref search, index, (long)(capacity - items.Capacity) * IntPtr.Size);
                 items.Capacity = capacity;
             }
 
@@ -99,7 +99,7 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
 
         if (options.Limit is { } most && items.Count == most)
         {
-            hasMore = _operations.HasMore(ref search, index, bound, default);
+            hasMore = _operations.HasMore(ref search, index, bound);
         }
 
         return new LatticeFindResult<TEntity>(items, hasMore);

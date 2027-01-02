@@ -97,9 +97,9 @@ internal struct IndexSearch
     // build of the step over RecordCopy, inlined: 5,372 bytes and a call of Contains; called: 4,953 bytes with
     // Contains inline, and this one call for a round of the step.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public void CheckRound(long started, CancellationToken cancellationToken, string entityName, string? indexName)
+    public void CheckRound(long started, string entityName, string? indexName)
     {
-        if (Limits.FailureOfRound(started, cancellationToken, entityName, indexName) is { } failure)
+        if (Limits.FailureOfRound(started, entityName, indexName) is { } failure)
         {
             Progress = null;
 
@@ -130,12 +130,12 @@ internal struct IndexSearch
 
     // Outside read protection. Check the joint peak before allocating
     // either the returned key or the position that goes with it.
-    public void MakeRoom(PartSizes? key, PartSizes entry, CancellationToken cancellationToken, string entityName, string indexName)
+    public void MakeRoom(PartSizes? key, PartSizes entry, string entityName, string indexName)
     {
         var progress = Progress!;
         if (Limits.LimitsMemory)
         {
-            CheckMemory(progress.BytesWithRoomFor(key, entry), cancellationToken, entityName, indexName);
+            CheckMemory(progress.BytesWithRoomFor(key, entry), entityName, indexName);
         }
 
         progress.MakeRoom(key, entry);
@@ -144,9 +144,9 @@ internal struct IndexSearch
     // The look at the memory (ReadLimits.FailureOfMemory): the token, then whether the search would hold more
     // bytes than the memory limit; on a failure of the limit it lets go of what it remembers, as CheckRound
     // does. Every place a search looks at the memory limit looks through here.
-    public void CheckMemory(long bytes, CancellationToken cancellationToken, string entityName, string? indexName)
+    public void CheckMemory(long bytes, string entityName, string? indexName)
     {
-        if (Limits.FailureOfMemory(bytes, cancellationToken, entityName, indexName) is { } failure)
+        if (Limits.FailureOfMemory(bytes, entityName, indexName) is { } failure)
         {
             Progress = null;
 
