@@ -1,5 +1,4 @@
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Lifecycle;
 using Moltaro.Lattice.Engine.Persistence;
 using Moltaro.Lattice.Engine.Writes;
 using Moltaro.Lattice.Engine.Writes.Calls;
@@ -10,29 +9,9 @@ namespace Moltaro.Lattice.Engine;
 
 internal sealed partial class EngineDatabase
 {
-    // Startup owns the session inside the close barrier until it publishes Ready under
-    // the state lock. Only then does the shared close take responsibility for release.
-    private ILatticePersistenceSession? _persistenceSession;
-
-    // On a Durable master that is Ready: its store, and its checkpoint and the worker that starts it, which the close
-    // waits for before it frees the arena and closes the session. Set under the state lock with the session.
-    private DurableStore? _store;
-
-    private Checkpoint? _checkpoint;
-
-    private Task? _checkpointing;
-
-    // On a Durable master that is Ready: its own work on the store (WriteCoordinator.WatchStoreAsync), which the
-    // close waits for before it closes the session. Set under the state lock with the session.
-    private Task? _watching;
-
-    // After a fault of a Durable master: the release of its store (ReleaseAfterFault), which owns the session from then on;
-    // the close waits for it in place of closing the session. Set under the state lock.
-    private Task? _releasing;
-
-    // Since when this instance ends, by the clock of the delivery: its close or its fault, whichever came first. Set once
-    // under the state lock, before anything of that end is waited for.
-    private long? _endsSince;
+    // On a Durable master: what it has while it runs. Set under the state lock with Ready, until which the open owns the
+    // session, and let go of under it by the close once the arena is freed.
+    private RunningDurableMaster? _durable;
 
     // The clock of an open, of a close and of the delivery to children.
     private TimeProvider DeliveryTime => _testInputs?.DeliveryTime ?? TimeProvider.System;
@@ -84,6 +63,7 @@ internal sealed partial class EngineDatabase
             var checkpoint = new Checkpoint(session, parts, store, _options.CheckpointAge,
                 _options.PersistenceAttemptTimeout, _testInputs?.CheckpointBatchRoots, _testInputs?.BeforeCheckpointCopy,
                 _testInputs?.BeforeCheckpointRemovals);
+            var durable = new RunningDurableMaster(session, store, checkpoint, _options, time, _end);
             CheckDeadline();
             var addresses = await ResolveListenerAsync(token, cancellationToken).ConfigureAwait(false);
             CheckDeadline();
@@ -92,25 +72,14 @@ internal sealed partial class EngineDatabase
             {
                 CheckDeadline();
                 BecomeReady();
-                _persistenceSession = session;
-                _store = store;
-                _checkpoint = checkpoint;
-                if (_testInputs?.DisableBackgroundMaintenance != true)
-                {
-                    _checkpointing = parts.Coordinator.StartOwnWork(() => checkpoint.RunWorkerAsync(_closing.Token));
-                }
-
-                // The check of the leadership and the rotation and retirement of the generations are no maintenance: the
-                // first keeps a master from serving after it lost its store, the others keep the generations a child
-                // stamps admitted and the receipts bounded.
-                _watching = InstanceWorker.Start(parts.Coordinator.WatchStoreAsync);
-
+                _durable = durable;
+                durable.Start(parts.Coordinator, checkpoints: _testInputs?.DisableBackgroundMaintenance != true, _closing.Token);
                 session = null;
 
                 // A child can write before this: a fault that found no store set has left its release to this look.
                 if (_lifecycle.Read().IsFaulted)
                 {
-                    ReleaseAfterFault();
+                    durable.ReleaseAfterFault();
                 }
             }
         }
@@ -150,7 +119,7 @@ internal sealed partial class EngineDatabase
                     : token;
                 try
                 {
-                    await CloseSessionAsync(session, release, rest, time).ConfigureAwait(false);
+                    await RunningDurableMaster.CloseSessionAsync(session, release, rest, time).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -198,13 +167,6 @@ internal sealed partial class EngineDatabase
         }
     }
 
-    private static Task CloseSessionAsync(ILatticePersistenceSession session, CancellationToken end, TimeSpan rest, TimeProvider time) =>
-        ProviderCall.MakeAsync(async call =>
-        {
-            await session.CloseAsync(call.Token).ConfigureAwait(false);
-            return true;
-        }, end, rest, time);
-
     // The leaderships a store gave with an open, checked before anything relies on them: Unavailable when they break the rule
     // of LatticePersistenceHead.Leaderships or do not end with the one this open took.
     private static LeadershipLine LeadershipsOf(in LatticePersistenceHead head, uint nonce)
@@ -218,76 +180,5 @@ internal sealed partial class EngineDatabase
 
         throw new LatticeException(LatticeErrorEnum.Unavailable,
             $"The durable store gave leaderships that break the rule of {nameof(LatticePersistenceHead)}.{nameof(LatticePersistenceHead.Leaderships)}.");
-    }
-
-    // After a fault, which the open can find under the state lock already: a Durable master lets its store go as soon as the
-    // turn in progress and the checkpoint in progress end, or fail to, without waiting for the close, so that another master
-    // can open the store at once. A call that was given up is not waited for. Nothing happens before the open has set the
-    // store, which looks for itself then.
-    private void ReleaseAfterFault()
-    {
-        lock (_stateLock)
-        {
-            if (_persistenceSession is not { } session)
-            {
-                return;
-            }
-
-            _endsSince ??= DeliveryTime.GetTimestamp();
-            var store = _store!;
-            var checkpoint = _checkpoint!;
-            _releasing = InstanceWorker.Start(async () =>
-            {
-                try
-                {
-                    // Side by side: each waits for a call of its own to end or to be given up.
-                    await Task.WhenAll(store.EndAsync(), checkpoint.StopAsync()).ConfigureAwait(false);
-                }
-                catch (Exception exception)
-                {
-                    _end.Keep(exception);
-                }
-
-                await ReleaseLeadershipAsync(session).ConfigureAwait(false);
-            });
-
-            // Only now: a release that could not begin leaves the session to the close.
-            _persistenceSession = null;
-        }
-    }
-
-    // Releases the leadership within OpenTimeout, and discards the connection that held it after that; on the system clock
-    // the deadline, armed once, may end up to a millisecond early. No token of a caller reaches it, so its end is no
-    // cancellation to anyone who waits for the close. A provider that does not return then is waited for one attempt more, or
-    // for what the calls before have left of two: so they all take OpenTimeout and two attempts at most.
-    private async Task ReleaseLeadershipAsync(ILatticePersistenceSession session)
-    {
-        var attempt = _options.PersistenceAttemptTimeout;
-        var left = attempt + attempt - DeliveryTime.GetElapsedTime(_endsSince!.Value);
-        var rest = TimeSpan.FromTicks(Math.Clamp(left.Ticks, 0, attempt.Ticks));
-        CancellationTokenSource? deadline = null;
-        try
-        {
-            deadline = new CancellationTokenSource(_options.OpenTimeout, DeliveryTime);
-        }
-        catch (Exception exception)
-        {
-            // The release then has no time of its own: the provider discards its connection at once, within the attempt.
-            _end.Keep(exception);
-        }
-
-        try
-        {
-            await CloseSessionAsync(session, deadline?.Token ?? new CancellationToken(canceled: true), rest, DeliveryTime).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException exception)
-        {
-            throw new LatticeException(LatticeErrorEnum.Unavailable,
-                $"The durable store did not confirm the release of its leadership within {_options.OpenTimeout}.", exception);
-        }
-        finally
-        {
-            deadline?.Dispose();
-        }
     }
 }

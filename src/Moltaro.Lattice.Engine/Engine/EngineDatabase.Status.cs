@@ -20,13 +20,14 @@ internal sealed partial class EngineDatabase
             var position = parts?.Clock.Position;
             var pending = child ? null : parts?.Delivery.PendingBytes;
             var queued = child ? follower?.QueuedWrites : parts?.Coordinator.QueuedWrites;
-            var checkpointFailures = ready ? Volatile.Read(ref _checkpoint)?.Failures : null;
+            var durable = ready ? Volatile.Read(ref _durable) : null;
+            var checkpointFailures = durable?.Checkpoint.Failures;
             long? limit = hasBudget ? _budget.Limit : null;
             long? used = hasBudget ? _budget.Charged : null;
             // On disconnect the follower records loss before clearing a pause.
             // Read the pause first so its removal cannot hide the loss.
             var reason = follower?.Pause ?? LatticeStatusReasonEnum.None;
-            if (ready && Volatile.Read(ref _store) is { IsNotConfirming: true })
+            if (durable is { IsNotConfirming: true })
             {
                 reason = LatticeStatusReasonEnum.StoreNotConfirming;
             }

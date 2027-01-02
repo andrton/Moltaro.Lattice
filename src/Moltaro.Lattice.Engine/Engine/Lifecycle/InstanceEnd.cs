@@ -25,6 +25,19 @@ internal sealed class InstanceEnd
         }
     }
 
+    // Runs one step that may have to be waited for. One that gives no task is done when it returns.
+    public async Task RunAsync<T>(T part, Func<T, Task?> step)
+    {
+        try
+        {
+            await (step(part) ?? Task.CompletedTask).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            Keep(exception);
+        }
+    }
+
     // Keeps the failure, unless there is none or one came before it.
     public void Keep(Exception? failure) => Interlocked.CompareExchange(ref _failure, failure, null);
 }

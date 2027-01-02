@@ -466,7 +466,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // 5. Close the child's barrier only now, so application of the master's changes can continue
     //    until the child is Closed. For either role, wait for the operations inside the barrier to end.
     // 6. On a Durable master the checkpoint in progress ends, then its other work on the store, and a last checkpoint
-    //    saves what the base is missing, unless the store had ended (Persistence.Checkpoint.SaveAtCloseAsync). A call
+    //    saves what the base is missing, unless the store had ended (Persistence.RunningDurableMaster.FinishWorkAsync). A call
     //    that was given up is not waited for. Stop the listener after step 5, or join the stop a fault began. The open of
     //    a master is an operation while it starts its listener, and an orderly finish first sends the child every reply
     //    of its admitted writes.
@@ -493,7 +493,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             {
                 _closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _lifecycle.TryClose();
-                _endsSince ??= DeliveryTime.GetTimestamp();
+                _durable?.BeginEnd();
 
                 // Without parts nothing can be read, and none are published any more (Build, PublishLoad).
                 readMark = _instance?.Parts?.Epochs.Close() ?? 0;
@@ -616,20 +616,14 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         Task? loaded;
         Task? following;
         Task? maintaining;
-        Task? checkpointing;
-        Persistence.Checkpoint? checkpoint;
-        Task? watching;
-        DurableStore? store;
+        RunningDurableMaster? durable;
 
         lock (_stateLock)
         {
             listener = _listener;
             loaded = _loaded?.Task;
             maintaining = _maintaining;
-            checkpointing = _checkpointing;
-            checkpoint = _checkpoint;
-            watching = _watching;
-            store = _store;
+            durable = _durable;
         }
 
         try
@@ -644,48 +638,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _end.Keep(exception);
         }
 
-        // The checkpoint reads the arena and calls the session: it ends before either is let go. The
-        // worker finishes the checkpoint in progress.
-        try
-        {
-            if (checkpointing is not null)
-            {
-                await checkpointing.ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception)
-        {
-            _end.Keep(exception);
-        }
-
-        // So does the master's own work on the store, which calls the session under its turn, and a call in a turn
-        // whose caller stopped waiting (WriteCoordinator.InTurnAsync).
-        try
-        {
-            if (watching is not null)
-            {
-                await watching.ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception)
-        {
-            _end.Keep(exception);
-        }
-
-        // With no write left, the close saves what the base is still missing. A store that had ended has just left a call
-        // without an answer: a save would cost the close another attempt, and the journal keeps what the base misses. No save
-        // either when the store could not be ended.
-        try
-        {
-            if (store is not null && await store.EndAsync().ConfigureAwait(false) && checkpointing is not null)
-            {
-                await checkpoint!.SaveAtCloseAsync().ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception)
-        {
-            _end.Keep(exception);
-        }
+        await _end.RunAsync(durable, static durable => durable?.FinishWorkAsync()).ConfigureAwait(false);
 
         try
         {
@@ -771,30 +724,13 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _end.Keep(exception);
         }
 
-        ILatticePersistenceSession? session;
-        Task? releasing;
         lock (_stateLock)
         {
-            session = _persistenceSession;
-            _persistenceSession = null;
-            releasing = _releasing;
+            // From now on no fault begins a release of the store.
+            _durable = null;
         }
 
-        try
-        {
-            if (releasing is not null)
-            {
-                await releasing.ConfigureAwait(false);
-            }
-            else if (session is not null)
-            {
-                await ReleaseLeadershipAsync(session).ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception)
-        {
-            _end.Keep(exception);
-        }
+        await _end.RunAsync(durable, static durable => durable?.ReleaseAsync()).ConfigureAwait(false);
 
         // Nothing uses the parts any more: every member reaches them only once it has found the state
         // Ready, through the barrier, which admits nothing now, or through Part. So an instance kept
@@ -807,11 +743,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _followingLoop = null;
             _following = null;
             _maintaining = null;
-            _checkpointing = null;
-            _checkpoint = null;
-            _watching = null;
-            _store = null;
-            _releasing = null;
         }
 
         _end.Run(this,
@@ -1422,6 +1353,15 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _end.Run(this,
                 static database => database._followingLoop?.Current?.EndRequests(),
                 static database => database._closing.Cancel());
+        }
+    }
+
+    // Nothing happens before the open has set what the master has, which looks for a fault itself then.
+    private void ReleaseAfterFault()
+    {
+        lock (_stateLock)
+        {
+            _durable?.ReleaseAfterFault();
         }
     }
 
