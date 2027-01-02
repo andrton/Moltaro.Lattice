@@ -18,6 +18,19 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Left by S43, 2 January 2027
+
+- **B35, open; a measurement.** Some lines of an ordinary index came out slower than before S43 and no cause was found for the rest; the
+  [record](epic-1/sprints/s43.md#record-of-part-1) has the figures. Whoever next changes the publication of a write or the step of a search measures them again:
+  one caller that replaces without changing a key, alone, in `write-callers`; the condition on a second index that keeps 1 of 10 and 1 of 100 matches, in
+  `index-search-conditions`; the ranges of 100 entries over distinct Int64 keys, in `index-search`.
+
+- **B36, open; tests, not a refactoring.** Four classes of the breaker are worth keeping as short tests; no fault stands behind them now:
+  `DeletesNearTheLimitProbes` (random writes near the memory limit, where no single delete may be refused),
+  `MembersUnderEveryWriterProbes` (searches beside several writers and compaction, on a master and a child that loads again),
+  `GrowingMembersProbes` (a collection in every form) and `EqualSpellingsProbes`. They are on the branch `probes/s43-breaker`. The first found a fault that no test of
+  the product had seen. Wanted: a case of each that runs in a few seconds, or the name of the test that has it. The branch goes then.
+
 ## Left by S34E, 1 January 2027
 
 - **B29, open; a test, not a refactoring.** No test fails without the counting of a new maintenance connection
