@@ -37,11 +37,21 @@ path says otherwise.
 
 ## Found in S34R, 2 January 2027
 
-- **B38, open; not a refactoring.** When a wait of the close itself fails for want of memory inside one of its steps, the step is taken for ended and the next
-  one runs (`InstanceEnd.RunAsync`; the waits of `RunningDurableMaster.FinishWorkAsync` and of `EngineDatabase.LeaveMasterAsync` and `FreeArenaAsync`). So the
-  arena can be freed while a checkpoint or the maintenance still works on it. Older than S34G, by reading; not seen in a run. The direction is the
-  rule of the wait for the operations (`EngineDatabase.FreeAfterOperationsAsync`): a step that failed is over, so the next one may run; a wait that could
-  not be made says nothing about what it waited for, so nothing behind it may be freed.
+- **B38, open; not a refactoring.** What a want of memory at a wait can still do. Since S34R a wait that the close makes itself ends the close
+  (`EngineDatabase.FreeAfterOperationsAsync`). These three stand inside the work that it waits for. Older than S34G, by reading; not seen in a run.
+  - A checkpoint that cannot wait for its own copying ends while the copying goes on, and the close frees the arena under it. The same when
+    `Checkpoint.SaveAtCloseAsync` cannot wait for the last save. The direction: once the checkpoints are over, refuse `EnterForCheckpoint` and take
+    the mark of the reads again, so that the arena depends on none of these waits.
+  - When `DurableStore.EndAsync` cannot wait for the turn, its place in the queue is given the turn later and never leaves it. The next
+    `EndAsync` waits for ever, and a close with it.
+  - When `Follower.FollowAsync` fails before its `try`, nobody closes the link to the master or ends its sender, also not the close.
+- **B39, taken; not a refactoring.** A step of the maintenance that fails halfway has to fault the instance, since it can have changed text storage or freed
+  part of a root, and no later holder can resume its work. `WriteCoordinator.FaultMaintenance` makes the action it returns before it marks the fault: the
+  compiler allocates what the action captures at the head of the method. Where the step failed for want of memory, that allocation most likely
+  fails too. The fault is then never marked, and the instance stays `Ready` and answers from storage that may be damaged. On either role and in
+  either mode; older than S34G, by reading. The mend, a change of its own on the light track: under the lock of the writes the mark alone, which allocates
+  nothing; after the lock the rest, through a member as plain as `FaultStore`, which takes the lock again. Everybody who comes to that lock looks at the
+  mark first, so nothing can go wrong between the two. The returned action goes.
 
 ## Found in S34G, 2 January 2027
 
