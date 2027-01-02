@@ -19,6 +19,29 @@ learned: one clock (`ControlledTime`) and one link (`LoopbackLink`) under the ot
   the provider, not a write.
 - **Refused: a further split of `WriteCoordinator`.** Without B11 the rest shares one lock and one state.
 
+## Left by S34E, 1 January 2027
+
+- **B29, done in [S34G](epic-1/sprints/s34g.md#record); a test, not a refactoring.** No test fails without the counting of a new maintenance connection
+  (`PostgreSqlSession.CountConnectionAsync`): the count that each transaction of the base asks for already decides between two of them
+  ([checkpoint and loading](../design/checkpoint-and-load.md#checkpoint), 4). By reading, the counting gives three other things. It waits
+  for a transaction still open, it learns the count when a reply was lost, and it gives the session a confirmed transaction that lies
+  behind every earlier one, which a synchronous standby needs. Wanted: one short test that shows the second or the third.
+  The run of S34G corrected the first sentence. Without the counting 22 older tests fail. What none of them noticed is a count that is read and
+  not advanced. Both tests of `CountedConnectionTests` fail on that.
+- **B30, done in [S34G](epic-1/sprints/s34g.md#record); tests, not a refactoring.** The breaker named five of his classes as worth keeping; no fault stands behind them:
+  `LateCountProbes` and `LateBehindACountProbes` (a save given up that arrives late, against the count of the next
+  one), the commands of `TokenAtAnyMomentProbes` (a token at any moment of every call), `CloseBesideALookupProbes` and
+  `OpenBehindAnOpenTransactionProbes`. They are on the branch `probes/s34e-part2-breaker`. Whether a test of the product has
+  them already was not looked into. Wanted: the shortest case of each as a test, or the name of the test that has it. The branch goes then.
+
+  | Probe | Test of the product |
+  | --- | --- |
+  | `LateCountProbes` | `CountedConnectionTests`, the second, new |
+  | `LateBehindACountProbes` | `CountedConnectionTests`, the first, new; `LateBaseSaveProbes` |
+  | `TokenAtAnyMomentProbes`, the commands | `SilentServerTests`, `GivenUpBaseTests` |
+  | `OpenBehindAnOpenTransactionProbes` | `BaseTests`, `UnconfirmedOpenTests`, `FailedOpenProbes` |
+  | `CloseBesideALookupProbes` | `CloseBesideACallTests`, `CloseBesideABaseCallTests` with a new case |
+
 ## Left by S25Q, 31 December 2026
 
 - **B28, refused.** One separator rule for every split between two keys,

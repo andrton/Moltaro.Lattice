@@ -5,7 +5,7 @@ own PostgreSQL tables in memory, such as a warehouse and its catalog: [S43](spri
 [S44](sprints/s44.md) and [S45](sprints/s45.md). What serves only data that Lattice itself stores moved to
 [Epic 3](../epic-3/README.md). [Why](decisions.md#the-new-order-of-1-january-2027).
 
-**State of `main` · 2 January 2027.** Done through [S34F](sprints/s34f.md#record): a durable
+**State of `main` · 2 January 2027.** Done through [S34G](sprints/s34g.md#record): a durable
 master in PostgreSQL that starts fast from a saved base and recovers under failure
 ([S29](sprints/s29.md#record)), bounded delivery to children ([S33](sprints/s33.md#record)),
 advisory locks ([S34A](sprints/s34a.md#record)), the refactoring after them, and the fixes of the review of
@@ -36,11 +36,12 @@ write that is reported as successful only once the synchronous standby has it, w
 master that stays Ready while that standby is away ([S34D](sprints/s34d.md#record)), searches by a set of values and by
 conditions on several indexes, with reads by the full key of a unique index ([S25Q](sprints/s25q.md#record)), a
 stated time in which a commit, an open and a close end although PostgreSQL never answers
-([S34E](sprints/s34e.md#record)), and a master whose children hear of its fault at once, with the true outcome of every
-write they sent it ([S34F](sprints/s34f.md#record)).
+([S34E](sprints/s34e.md#record)), a master whose children hear of its fault at once, with the true outcome of every
+write they sent it ([S34F](sprints/s34f.md#record)), and a close that ends and lets the store go whatever failed before it
+([S34G](sprints/s34g.md#record)).
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. The [architect's review](../refactoring.md#architects-review-after-s34f-2-january-2027)
-of the work since 18 December is done. Next are [S34G](sprints/s34g.md), which mends the faults it met, [S34R](sprints/s34r.md), its
+of the work since 18 December is done, and the faults it met are mended. Next are [S34R](sprints/s34r.md), its
 refactoring, and then [S44](sprints/s44.md). [S43](sprints/s43.md) runs beside them.
 
 ## Goal
@@ -297,7 +298,7 @@ S34F, S34G and S34R: it changes how a master opens and ends, as they do. S43R fo
 | [S25Q](sprints/s25q.md) | Several values and several indexes in one search | Full, critical | Done on 31 December 2026. [Record](sprints/s25q.md#record) |
 | [S34E](sprints/s34e.md) | A call to the store that does not return ([Q108](../open-questions-answered.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)) | Full, critical | Done on 1 January 2027, in four parts. [Record](sprints/s34e.md#record) |
 | [S34F](sprints/s34f.md) | A Faulted master ends the connections of its children ([Q111](../open-questions-answered.md#q111-does-a-faulted-master-keep-its-children-connected)); a child says why it has no master ([Q109](../open-questions-answered.md#q109-should-a-child-say-why-it-has-no-master)) | Full | Done on 2 January 2027. [Record](sprints/s34f.md#record) |
-| [S34G](sprints/s34g.md) | A close that always ends, and a told outcome that is told once: the faults the [architect's review](../refactoring.md#architects-review-after-s34f-2-january-2027) and S34F named | Full | Not started |
+| [S34G](sprints/s34g.md) | A close that always ends, and a told outcome that is told once: the faults the [architect's review](../refactoring.md#architects-review-after-s34f-2-january-2027) and S34F named | Full | Done on 2 January 2027. [Record](sprints/s34g.md#record) |
 | [S34R](sprints/s34r.md) | A running Durable master in one place (B31), the store's own work in the store (B11) | Refactoring | Not started |
 | [S43](sprints/s43.md) | An entity is found by a member of its collection; text that begins with; a count of matches | Full, critical | Not started. May run beside S34E and S34F. Its contract goes to the owner after its study |
 | [S43R](../refactoring.md#architects-review-after-s34f-2-january-2027) | The short entries of the backlog in the folders S43 changes | Refactoring | Not started. Begins after S43 |

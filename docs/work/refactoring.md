@@ -40,19 +40,6 @@ faults it met are mended by [S34G](epic-1/sprints/s34g.md). Paths are in `src/Mo
 **S43R** is the short refactoring sprint after [S43](epic-1/sprints/s43.md), which changes the same folders: B13, B14, B16, B17, B21, B23 and B33, one commit series each. B13 is on
 the path of a read: the listing of `EntityTable.Step` and the lines of `index-search` are compared, as [Order](#order) says.
 
-## Left by S34E, 1 January 2027
-
-- **B29, joined to [S34G](epic-1/sprints/s34g.md); a test, not a refactoring.** No test fails without the counting of a new maintenance connection
-  (`PostgreSqlSession.CountConnectionAsync`): the count that each transaction of the base asks for already decides between two of them
-  ([checkpoint and loading](../design/checkpoint-and-load.md#checkpoint), 4). By reading, the counting gives three other things. It waits
-  for a transaction still open, it learns the count when a reply was lost, and it gives the session a confirmed transaction that lies
-  behind every earlier one, which a synchronous standby needs. Wanted: one short test that shows the second or the third.
-- **B30, joined to [S34G](epic-1/sprints/s34g.md); tests, not a refactoring.** The breaker named five of his classes as worth keeping; no fault stands behind them:
-  `LateCountProbes` and `LateBehindACountProbes` (a save given up that arrives late, against the count of the next
-  one), the commands of `TokenAtAnyMomentProbes` (a token at any moment of every call), `CloseBesideALookupProbes` and
-  `OpenBehindAnOpenTransactionProbes`. They are on the branch `probes/s34e-part2-breaker`. Whether a test of the product has
-  them already was not looked into. Wanted: the shortest case of each as a test, or the name of the test that has it. The branch goes then.
-
 ## Found in S34D, 29 December 2026
 
 For the architect's review, from the planner.
