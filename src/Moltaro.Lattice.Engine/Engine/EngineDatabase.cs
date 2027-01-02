@@ -69,6 +69,8 @@ namespace Moltaro.Lattice.Engine;
 // for synchronous work in memory only. The lock of the state is taken alone. No thread that holds a
 // lock takes the other one. The master listener's connection lock and the child follower's
 // suspension lock are each taken alone, and so is the lock of the turn of the store (Writes.StoreTurn).
+// The gate of the writes of unknown outcome (Locks.AdvisoryLocks) is taken inside the lock of the writes, inside the
+// gate of a segment of names, or alone, and nobody who holds it takes another lock.
 // The two readings of the tests, InspectHeld and UnderWay, take the locks of the parts they read inside the lock of the
 // writes: no thread that holds one of those locks takes the lock of the writes.
 // The lock of the replies owed to one child (Delivery.RecordedReplies) is the last one taken: inside the
@@ -531,7 +533,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     public void Dispose() => CloseAsync().AsTask().GetAwaiter().GetResult();
 
     // Runs the steps of a fault or of a close in their order, each whatever became of the one before. A step is given the
-    // instance and captures nothing, since a fault can come of a want of memory.
+    // instance and captures nothing, so only its first run makes a delegate: a fault can come of a want of memory.
     private void RunSteps(params ReadOnlySpan<Action<EngineDatabase>> steps)
     {
         foreach (var step in steps)
@@ -624,8 +626,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // Steps 6 to 11 of the close (CloseAsync), once the operations in progress have ended. When nothing
     // is in progress it runs to its end before it returns. The wait for the reads runs on a thread of the
     // pool, because a read may be held by a test while its caller goes on; it ends as
-    // ReadEpochs.WaitForReadsBefore says. So does a wait for the lock of the writes, which another thread can hold. A step
-    // that fails does not keep the next from running, and the close reports the first failure once everything is freed.
+    // ReadEpochs.WaitForReadsBefore says. What needs the lock of the writes runs there too while another thread holds it. A
+    // step that fails does not keep the next from running, and the close reports the first failure once everything is freed.
     private async Task FreeAfterOperationsAsync(Task operationsEnded, long mark, TaskCompletionSource closed)
     {
         await operationsEnded.ConfigureAwait(false);
@@ -1408,11 +1410,11 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         };
     }
 
-    // A publication or storage mutation failed (docs/design/write-path.md, "A fault"):
-    // the rest of the fault, after the lock of the writes under which the mark was set in the lifecycle,
-    // on a master by the write coordinator and on a child by ReceivedChanges. Writes, reads and State saw
-    // the mark at once; State shows Closed over it. Here, inside the barrier of the close, the switch of
-    // the tests runs on a master (a child offers it under the lock of the writes,
+    // A publication, a storage mutation, the maintenance or the master's own work failed
+    // (docs/design/write-path.md, "A fault"): the rest of the fault, after the lock of the writes under which
+    // the mark was set in the lifecycle, on a master by the write coordinator and on a child by ReceivedChanges.
+    // Writes, reads and State saw the mark at once; State shows Closed over it. Here, where the close waits for it,
+    // the switch of the tests runs on a master (a child offers it under the lock of the writes,
     // Entities.ChangePublisher.OfferFaultSwitch), a Durable master begins to release its store
     // (ReleaseAfterFault), the waits for a position are woken, and a master begins to end the connections of its children
     // (EndChildren). It waits for none of them. Every step runs whatever became of the one before, because the outcomes of

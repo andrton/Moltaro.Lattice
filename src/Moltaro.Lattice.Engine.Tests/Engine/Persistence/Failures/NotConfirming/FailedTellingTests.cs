@@ -92,6 +92,12 @@ public sealed class FailedTellingTests
 
             var releasing = handle.DisposeAsync().AsTask();
             var state = master.State;
+            if (state == LatticeDatabaseStateEnum.Faulted)
+            {
+                // The fault has ended the locks. On a Ready master the release waits for the group, which only the close ends here.
+                Assert.Null(await Eventually.EndsAsync(releasing, "the release of the lock on the faulted master"));
+            }
+
             Assert.Null(await Eventually.EndsAsync(master.CloseAsync().AsTask(), "the close of the master"));
             Assert.Null(await Eventually.EndsAsync(releasing, "the release of the lock"));
             await firstLink.ChildEndedAsync();
