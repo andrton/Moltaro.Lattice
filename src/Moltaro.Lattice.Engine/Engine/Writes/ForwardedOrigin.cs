@@ -153,7 +153,8 @@ internal sealed class ForwardedOrigin
         }
         catch (Exception)
         {
-            // The write stays registered (ReleaseInput).
+            // Until the master ends, the write stays registered (ReleaseInput), with its charges and that of its reply. The
+            // advisory locks of its connection, which wait for it, stay held too.
             _untold = true;
         }
     }

@@ -22,7 +22,8 @@ namespace Moltaro.Lattice.Engine.Delivery;
 // this connection takes them to send; the thread that ends the connection takes those left and drops them
 // (End). The lock of the queue is the last one taken (EngineDatabase, "The order of the locks").
 //
-// A method that records and throws has recorded nothing, so that another reply can be recorded in its place.
+// A method that records and throws has recorded nothing, so that another reply can be recorded in its place, but for the
+// reset of another connection that fails behind the wake (DeliveryTail.Wake).
 internal sealed class RecordedReplies(DeliveryTail tail, MemoryBudget budget)
 {
     // Two places of the queue, which doubles as it grows.
