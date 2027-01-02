@@ -590,29 +590,30 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
                 return true;
             }
-            catch when (automatic && parts is not null)
+            catch (Exception failure) when (automatic && parts is not null)
             {
                 // Even a turn that never moved a block can have changed text storage
-                // or freed part of a root. No later holder can resume its work. Under the lock the
-                // mark alone, which allocates nothing: the step can have failed for want of memory.
-                _lifecycle.FaultStorage(maintenance: true);
+                // or freed part of a root. No later holder can resume its work.
                 faulted = true;
+                try
+                {
+                    parts.Coordinator.FaultMaintenance();
+                }
+                catch (Exception rest)
+                {
+                    // For the close, the cause first. The caller gets the failure of the step.
+                    _end.Keep(failure);
+                    _end.Keep(rest);
+                }
+
                 throw;
             }
             finally
             {
-                _writes.Exit();
-                if (faulted)
+                // The fault has left the lock already.
+                if (!faulted)
                 {
-                    try
-                    {
-                        parts!.Coordinator.FinishMaintenanceFault();
-                    }
-                    catch (Exception exception)
-                    {
-                        // Kept for the close: the caller gets the failure of the step.
-                        _end.Keep(exception);
-                    }
+                    _writes.Exit();
                 }
             }
         }

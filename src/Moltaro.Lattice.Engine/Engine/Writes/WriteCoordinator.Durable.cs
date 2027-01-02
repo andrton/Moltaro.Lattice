@@ -467,16 +467,21 @@ internal sealed partial class WriteCoordinator
             ? StoreTurn.TimedOut
             : () => NotExecutedFailure.Because("The write could not wait for its turn at the store.", cause);
         RejectAdmissions(refusal, ref hold);
-        RejectPrepared(refusal, ref hold);
+        RejectPrepared(refusal, giveBack: true, ref hold);
         StartReadyAndCommit(ref hold);
     }
 
-    // Under the lock: the prepared writes, which no group has taken, are refused and give back what they reserved.
-    private void RejectPrepared(Func<Exception> refusal, ref Hold hold)
+    // Under the lock: the prepared writes, which no group has taken, are refused; what they reserved is given back
+    // unless the state of the retirement is uncertain.
+    private void RejectPrepared(Func<Exception> refusal, bool giveBack, ref Hold hold)
     {
         while (_prepared.TakeFirst() is { } prepared)
         {
-            GiveBack(prepared.Prepared!);
+            if (giveBack)
+            {
+                GiveBack(prepared.Prepared!);
+            }
+
             DecideFailure(prepared, refusal(), ref hold);
         }
     }

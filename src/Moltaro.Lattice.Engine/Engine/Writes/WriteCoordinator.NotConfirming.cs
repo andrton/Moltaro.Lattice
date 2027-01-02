@@ -19,7 +19,7 @@ internal sealed partial class WriteCoordinator
         var hold = default(Hold);
         lock (_writes)
         {
-            RejectUndispatched(Refusal, () => NotConfirmingFailure.OfRepeat(answer), ref hold);
+            RejectUndispatched(Refusal, () => NotConfirmingFailure.OfRepeat(answer), giveBack: true, ref hold);
             _memory.RefuseWaitingForReads(Refusal());
 
             // What the refusals made ready waited as well.

@@ -60,8 +60,8 @@ internal sealed partial class WriteCoordinator
 
         public bool Delivered;
 
-        // FaultPreparation or FaultGroup marks the fault under the lock, a failed step of the maintenance in a hold
-        // before (FinishMaintenanceFault). CarryOutDecisions finishes notifying the database after unlocking.
+        // FaultMaintenance, FaultPreparation or FaultGroup marks the fault under the lock.
+        // CarryOutDecisions finishes notifying the database after unlocking.
         public bool Faulted;
 
         // AdvanceChain, ReleaseWaitersOf, RejectUndispatched and MemoryRefusal release waiters
@@ -698,15 +698,9 @@ internal sealed partial class WriteCoordinator
     }
 
     // Under the lock, for a prepared write that is never encoded: gives back what its preparation took, its
-    // journal charge included. If retirement is uncertain, all of it is left to the final disposal of the arena,
-    // since walking it could touch a structure that is partly released.
+    // journal charge included.
     private void GiveBack(PreparedWrite prepared)
     {
-        if (_lifecycle.Read().RetirementUncertain)
-        {
-            return;
-        }
-
         _changes.Release(prepared.Changes);
         var charged = prepared.TakeJournalCharge();
         if (charged != 0)
@@ -1268,22 +1262,21 @@ internal sealed partial class WriteCoordinator
         _group.Clear();
     }
 
-    // On either role, after the hold in which a failed step of the maintenance marked the fault: refuses the writes that
-    // were not dispatched and notifies the database.
-    public void FinishMaintenanceFault()
+    // Under the lock, which it leaves, for either role: a step of the maintenance failed halfway. That can be for want of
+    // memory, so nothing is allocated before the mark, and the lock is left and the database told also when a refusal fails.
+    public void FaultMaintenance()
     {
+        _lifecycle.FaultStorage(maintenance: true);
         var hold = default(Hold);
         hold.Faulted = true;
         try
         {
-            lock (_writes)
-            {
-                RejectUndispatched(ref hold);
-                StartReadyAndCommit(ref hold);
-            }
+            RejectUndispatched(ref hold);
+            StartReadyAndCommit(ref hold);
         }
         finally
         {
+            _writes.Exit();
             CarryOutDecisions(ref hold);
         }
     }
@@ -1336,14 +1329,16 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // Under the lock, after a fault: the writes made ready start, and end with Unavailable (Start).
+    // Under the lock, after a fault: the writes made ready start, and end with Unavailable (Start). If retirement is
+    // uncertain, abandon the prepared storage to the final disposal of the arena instead of walking it to give it back.
     private void RejectUndispatched(ref Hold hold) =>
-        RejectUndispatched(NotExecutedFailure.OfFault, NotExecutedFailure.OfFault, ref hold);
+        RejectUndispatched(NotExecutedFailure.OfFault, NotExecutedFailure.OfFault,
+            giveBack: !_lifecycle.Read().RetirementUncertain, ref hold);
 
     // Under the lock: nothing here was dispatched. Refuses the writes that wait for the store or for memory, those that
     // wait for the lookup of their receipt with a refusal of their own, and makes ready the deferred writes, the writes
     // that wait for another write and the writes of every chain.
-    private void RejectUndispatched(Func<Exception> refusal, Func<Exception> lookupRefusal, ref Hold hold)
+    private void RejectUndispatched(Func<Exception> refusal, Func<Exception> lookupRefusal, bool giveBack, ref Hold hold)
     {
         RejectAdmissions(lookupRefusal, ref hold);
 
@@ -1360,7 +1355,7 @@ internal sealed partial class WriteCoordinator
             waiter = newer;
         }
 
-        RejectPrepared(refusal, ref hold);
+        RejectPrepared(refusal, giveBack, ref hold);
         _memory.RejectWaitingForPreparedWrites(refusal, ref hold);
 
         for (var waiter = _oldestWaiter; waiter is not null; waiter = waiter.Newer)

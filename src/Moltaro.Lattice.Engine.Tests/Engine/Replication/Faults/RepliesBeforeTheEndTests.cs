@@ -305,11 +305,7 @@ public sealed class RepliesBeforeTheEndTests
     private static void LoseTheRetirement(EngineDatabase master)
     {
         var parts = master.Parts!;
-        lock (parts.Writes)
-        {
-            parts.Epochs.Lifecycle.FaultStorage(maintenance: true);
-        }
-
-        parts.Coordinator.FinishMaintenanceFault();
+        parts.Writes.Enter();
+        parts.Coordinator.FaultMaintenance();
     }
 }
