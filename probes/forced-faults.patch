@@ -1,0 +1,266 @@
+diff --git a/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/Search/Counting/Probes/CountsBesideWritersProbes.cs b/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/Search/Counting/Probes/CountsBesideWritersProbes.cs
+index 67bd4fd3..48b389e1 100644
+--- a/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/Search/Counting/Probes/CountsBesideWritersProbes.cs
++++ b/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/Search/Counting/Probes/CountsBesideWritersProbes.cs
+@@ -99,6 +99,27 @@ public sealed class CountsBesideWritersProbes(ITestOutputHelper output)
+         Report(entities, readers);
+     }
+ 
++    // TEMPORARY FAULTS
++    [Theory]
++    [InlineData(4)]
++    [InlineData(8)]
++    public async Task A_forced_fault_is_noticed(int fault)
++    {
++        BreakerFault.Now = fault;
++
++        try
++        {
++            var failure = await Record.ExceptionAsync(() => fault == 4 ? Count_beside_several_writers_lies_between_what_matched_all_the_time_and_what_matched_at_some_time() : Count_on_a_child_that_loads_again_is_of_one_load_or_is_refused());
++            output.WriteLine($"FAULT {fault}: {(failure is null ? "NOT NOTICED" : failure.GetType().Name + ": " + failure.Message[..Math.Min(900, failure.Message.Length)])}");
++            Assert.NotNull(failure);
++        }
++        finally
++        {
++            BreakerFault.Now = 0;
++        }
++    }
++    // END OF TEMPORARY FAULTS
++
+     private static CountingReader ReaderOf(CountedEntities entities, EngineDatabase node, int reader, bool isMaster, Func<LatticeException, bool> isExpected) =>
+         new(entities, node, $"Seed {Seed}, reader {reader} on the {(isMaster ? "master" : "child")}", isMaster, isExpected, new Random((Seed * 100) + reader));
+ 
+diff --git a/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/Search/Counting/Probes/WhatACountHoldsProbes.cs b/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/Search/Counting/Probes/WhatACountHoldsProbes.cs
+index 3d25c861..fcb08418 100644
+--- a/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/Search/Counting/Probes/WhatACountHoldsProbes.cs
++++ b/src/Moltaro.Lattice.Engine.Tests/Engine/Indexes/Search/Counting/Probes/WhatACountHoldsProbes.cs
+@@ -62,6 +62,27 @@ public sealed class WhatACountHoldsProbes(ITestOutputHelper output)
+         Assert.True(said > Rounds, "Too few counts went on after the write to say much.");
+     }
+ 
++    // TEMPORARY FAULTS
++    [Theory]
++    [InlineData(6)]
++    [InlineData(7)]
++    public async Task A_forced_fault_is_noticed(int fault)
++    {
++        BreakerFault.Now = fault;
++
++        try
++        {
++            var failure = await Record.ExceptionAsync(() => fault == 6 ? Counts_that_a_limit_or_a_close_ends_give_back_all_they_held() : Count_leaves_the_protection_of_reads_after_no_more_roots_than_a_round_has());
++            output.WriteLine($"FAULT {fault}: {(failure is null ? "NOT NOTICED" : failure.GetType().Name + ": " + failure.Message[..Math.Min(900, failure.Message.Length)])}");
++            Assert.NotNull(failure);
++        }
++        finally
++        {
++            BreakerFault.Now = 0;
++        }
++    }
++    // END OF TEMPORARY FAULTS
++
+     private async Task<(int Answers, int Refused)> CountUnderLimitsAsync(int seed)
+     {
+         var random = new Random(seed);
+diff --git a/src/Moltaro.Lattice.Engine/Engine/BreakerFault.cs b/src/Moltaro.Lattice.Engine/Engine/BreakerFault.cs
+new file mode 100644
+index 00000000..72f9492c
+--- /dev/null
++++ b/src/Moltaro.Lattice.Engine/Engine/BreakerFault.cs
+@@ -0,0 +1,7 @@
++namespace Moltaro.Lattice.Engine;
++
++// Temporary: the fault of a probe, never committed.
++internal static class BreakerFault
++{
++    public static volatile int Now = int.TryParse(System.Environment.GetEnvironmentVariable("LATTICE_FAULT"), out var fault) ? fault : 0;
++}
+diff --git a/src/Moltaro.Lattice.Engine/Engine/Entities/EntityTable.cs b/src/Moltaro.Lattice.Engine/Engine/Entities/EntityTable.cs
+index cc3b9c10..808cfa8e 100644
+--- a/src/Moltaro.Lattice.Engine/Engine/Entities/EntityTable.cs
++++ b/src/Moltaro.Lattice.Engine/Engine/Entities/EntityTable.cs
+@@ -781,10 +781,12 @@ internal sealed class EntityTable
+ 
+                 // As in a pass: this table was taken before.
+                 var protection = EnterProtection(index, ref search, cancellationToken);
++                var late = BreakerFault.Now == 6;
+ 
+                 try
+                 {
+                     search.CheckRound(started, cancellationToken, entityName, indexName);
++                    late = false;
+ 
+                     var passed = 0;
+                     var exhausted = true;
+@@ -794,7 +796,7 @@ internal sealed class EntityTable
+                         var identity = IndexLayout.IdentityOf(entry);
+ 
+                         // The bound of the work of a round: the next round goes on at this entry.
+-                        if (++passed > EntriesPerRound)
++                        if (++passed > EntriesPerRound && !(BreakerFault.Now == 7 && search.Offset > int.MaxValue / 2))
+                         {
+                             entrySize = StandAt(index, entry, identity, full, ref search);
+                             exhausted = false;
+@@ -908,7 +910,7 @@ internal sealed class EntityTable
+                             search.Offset--;
+ 
+                             // The value has no other owner: another root with it took it from this one.
+-                            if (search.EndsAtItsEntity)
++                            if (search.EndsAtItsEntity && BreakerFault.Now != 9)
+                             {
+                                 search.EndsAt = at;
+ 
+@@ -974,7 +976,14 @@ internal sealed class EntityTable
+                 }
+                 finally
+                 {
+-                    index.Epochs.Exit(protection);
++                    if (late)
++                    {
++                        LeaveLate(index, protection);
++                    }
++                    else
++                    {
++                        index.Epochs.Exit(protection);
++                    }
+                 }
+ 
+                 // The first entity of a lazy search by a full key, returned with its key, which is stored now
+@@ -1017,6 +1026,9 @@ internal sealed class EntityTable
+         }
+     }
+ 
++    private static void LeaveLate(SecondaryIndex index, int protection) =>
++        _ = Task.Delay(1000).ContinueWith(_ => index.Epochs.Exit(protection), TaskScheduler.Default);
++
+     // Outside the protection, at the second step of a search that kept the key of its first entity: makes the
+     // set of the keys the walk returns, counted against the memory limit as any room a walk makes, with the key
+     // kept beside it, which is live until the set holds it, and begins the set with that key.
+diff --git a/src/Moltaro.Lattice.Engine/Engine/Indexes/SearchKey.cs b/src/Moltaro.Lattice.Engine/Engine/Indexes/SearchKey.cs
+index c309e3a3..e67af261 100644
+--- a/src/Moltaro.Lattice.Engine/Engine/Indexes/SearchKey.cs
++++ b/src/Moltaro.Lattice.Engine/Engine/Indexes/SearchKey.cs
+@@ -170,7 +170,7 @@ internal readonly ref struct SearchKey
+ 
+     // Whether the text of the part is the beginning the search asks for and the key is its upper end, which comes after every
+     // text that begins with it. The lower end is the text itself, as that of a range.
+-    public bool EndsBeginning(in EntryPart part) => _key.HasPrefix && part.FieldPosition == _key.Count && From == AfterEvery;
++    public bool EndsBeginning(in EntryPart part) => (_key.HasPrefix || BreakerFault.Now == 5) && part.FieldPosition == _key.Count && From == AfterEvery && !(BreakerFault.Now == 1 && part.FieldPosition >= 4);
+ 
+     // Only a scalar text can have its UTF-8 bytes in the scratch.
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+diff --git a/src/Moltaro.Lattice.Engine/Engine/Indexes/SecondaryIndex.Members.cs b/src/Moltaro.Lattice.Engine/Engine/Indexes/SecondaryIndex.Members.cs
+index 10d0c6d3..00327413 100644
+--- a/src/Moltaro.Lattice.Engine/Engine/Indexes/SecondaryIndex.Members.cs
++++ b/src/Moltaro.Lattice.Engine/Engine/Indexes/SecondaryIndex.Members.cs
+@@ -317,8 +317,9 @@ internal sealed partial class SecondaryIndex
+ 
+         EndsWritten?.Invoke();
+         var beginning = IndexWalk.Upper(Layout, bound, scratch);
++        var looked = BreakerFault.Now == 3 && reader.Count > 8 ? reader.Count - 1 : reader.Count;
+ 
+-        for (var ordinal = 0; ordinal < reader.Count; ordinal++)
++        for (var ordinal = 0; ordinal < looked; ordinal++)
+         {
+             reader.Ordinal = ordinal;
+ 
+diff --git a/src/Moltaro.Lattice.Engine/Engine/Sets/SearchByKeys.cs b/src/Moltaro.Lattice.Engine/Engine/Sets/SearchByKeys.cs
+index 42652055..9f63578f 100644
+--- a/src/Moltaro.Lattice.Engine/Engine/Sets/SearchByKeys.cs
++++ b/src/Moltaro.Lattice.Engine/Engine/Sets/SearchByKeys.cs
+@@ -124,7 +124,15 @@ internal struct SearchByKeys
+         do
+         {
+             _search.Offset = int.MaxValue;
+-            _operations.HasMore(ref _search, _indexOfLoad!, _keys.Key, _conditions!, default);
++            try
++            {
++                _operations.HasMore(ref _search, _indexOfLoad!, _keys.Key, _conditions!, default);
++            }
++            catch (LatticeException cut) when (BreakerFault.Now == 8 && cut.Error == LatticeErrorEnum.Unavailable)
++            {
++                return counted + int.MaxValue - _search.Offset;
++            }
++
+             counted += int.MaxValue - _search.Offset;
+         }
+         while (TryStartNextKey());
+@@ -171,7 +179,7 @@ internal struct SearchByKeys
+             return false;
+         }
+ 
+-        if (_begun == 0)
++        if (_begun == 0 || (BreakerFault.Now == 4 && _search.Offset > int.MaxValue / 2))
+         {
+             _search.Progress = new WalkProgress(_operations.Table.Keys);
+             Hold(BytesOfSets());
+diff --git a/src/Moltaro.Lattice.Engine/Storage/Values/ValueComparer.cs b/src/Moltaro.Lattice.Engine/Storage/Values/ValueComparer.cs
+index 97b09fb6..cf4dbe25 100644
+--- a/src/Moltaro.Lattice.Engine/Storage/Values/ValueComparer.cs
++++ b/src/Moltaro.Lattice.Engine/Storage/Values/ValueComparer.cs
+@@ -346,6 +346,8 @@ internal static class ValueComparer
+     // differ decides, and a text that ends first comes first.
+     private static int Compare(scoped ref Units left, scoped ref Units right)
+     {
++        var compared = 0;
++
+         while (true)
+         {
+             var leftEnds = left.Current.IsEmpty && !left.Next();
+@@ -358,6 +360,11 @@ internal static class ValueComparer
+ 
+             if (rightEnds)
+             {
++                if (Engine.BreakerFault.Now == 2 && compared > 0 && compared % PieceLength == 0)
++                {
++                    return 1;
++                }
++
+                 return -LeftEndsFirst;
+             }
+ 
+@@ -369,6 +376,7 @@ internal static class ValueComparer
+                 return order;
+             }
+ 
++            compared += length;
+             left.Current = left.Current[length..];
+             right.Current = right.Current[length..];
+         }
+diff --git a/src/Moltaro.Lattice.Tests/Indexes/BeginsWith/Probes/BeginningsProbes.cs b/src/Moltaro.Lattice.Tests/Indexes/BeginsWith/Probes/BeginningsProbes.cs
+index b9096c49..aafd269a 100644
+--- a/src/Moltaro.Lattice.Tests/Indexes/BeginsWith/Probes/BeginningsProbes.cs
++++ b/src/Moltaro.Lattice.Tests/Indexes/BeginsWith/Probes/BeginningsProbes.cs
+@@ -1,3 +1,4 @@
++using Moltaro.Lattice.Engine;
+ using Moltaro.Lattice.TestSupport.Lanes;
+ 
+ namespace Moltaro.Lattice.Tests.Indexes.BeginsWith.Probes;
+@@ -28,4 +29,27 @@ public sealed class BeginningsProbes(ITestOutputHelper output)
+         output.WriteLine($"{encoding}, seeds {Seed} to {Seed + Rounds - 1}: {asked} questions, of which {matched} found something.");
+         Assert.True(matched > asked / 4, "Too few questions found something to say much.");
+     }
++
++    // TEMPORARY FAULTS
++    [Theory]
++    [InlineData(1)]
++    [InlineData(2)]
++    [InlineData(3)]
++    [InlineData(5)]
++    public async Task A_forced_fault_is_noticed(int fault)
++    {
++        BreakerFault.Now = fault;
++
++        try
++        {
++            var failure = await Record.ExceptionAsync(() => Every_key_finds_what_a_look_at_the_letters_of_every_text_finds(fault == 2 ? "Utf16" : "Utf8"));
++            output.WriteLine($"FAULT {fault}: {(failure is null ? "NOT NOTICED" : failure.GetType().Name + ": " + failure.Message[..Math.Min(900, failure.Message.Length)])}");
++            Assert.NotNull(failure);
++        }
++        finally
++        {
++            BreakerFault.Now = 0;
++        }
++    }
++    // END OF TEMPORARY FAULTS
+ }
