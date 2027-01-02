@@ -245,7 +245,7 @@ internal sealed partial class EngineDatabase
                 }
                 catch (Exception exception)
                 {
-                    KeepFailure(exception);
+                    _end.Keep(exception);
                 }
 
                 await ReleaseLeadershipAsync(session).ConfigureAwait(false);
@@ -273,7 +273,7 @@ internal sealed partial class EngineDatabase
         catch (Exception exception)
         {
             // The release then has no time of its own: the provider discards its connection at once, within the attempt.
-            KeepFailure(exception);
+            _end.Keep(exception);
         }
 
         try

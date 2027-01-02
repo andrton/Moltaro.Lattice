@@ -114,8 +114,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // of the state by the call that sets Closed, and never changed afterwards.
     private TaskCompletionSource? _closed;
 
-    // The first failure on the way out of this instance, which its close reports (KeepFailure).
-    private Exception? _failure;
+    private readonly InstanceEnd _end = new();
 
     // What the open database is made of (OpenInstance). Published by the open before the state becomes
     // Ready, which a member reads first, and let go of by the close once it has freed the arena
@@ -510,7 +509,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         if (readMark is { } mark)
         {
-            RunSteps(
+            _end.Run(this,
                 static database => database._testInputs?.AfterCloseStatePublication?.Invoke(),
                 static database => database._locks.Stop(),
                 static database => database._reloads.End(),
@@ -531,26 +530,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     public ValueTask DisposeAsync() => CloseAsync();
 
     public void Dispose() => CloseAsync().AsTask().GetAwaiter().GetResult();
-
-    // Runs the steps of a fault or of a close in their order, each whatever became of the one before. A step is given the
-    // instance and captures nothing, so only its first run makes a delegate: a fault can come of a want of memory.
-    private void RunSteps(params ReadOnlySpan<Action<EngineDatabase>> steps)
-    {
-        foreach (var step in steps)
-        {
-            try
-            {
-                step(this);
-            }
-            catch (Exception exception)
-            {
-                KeepFailure(exception);
-            }
-        }
-    }
-
-    // Keeps the failure for the close to report, unless there is none or one came before it.
-    private void KeepFailure(Exception? failure) => Interlocked.CompareExchange(ref _failure, failure, null);
 
     internal bool TryRunMaintenanceTurn()
     {
@@ -662,7 +641,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            KeepFailure(exception);
+            _end.Keep(exception);
         }
 
         // The checkpoint reads the arena and calls the session: it ends before either is let go. The
@@ -676,7 +655,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            KeepFailure(exception);
+            _end.Keep(exception);
         }
 
         // So does the master's own work on the store, which calls the session under its turn, and a call in a turn
@@ -690,7 +669,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            KeepFailure(exception);
+            _end.Keep(exception);
         }
 
         // With no write left, the close saves what the base is still missing. A store that had ended has just left a call
@@ -705,7 +684,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            KeepFailure(exception);
+            _end.Keep(exception);
         }
 
         try
@@ -717,7 +696,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            KeepFailure(exception);
+            _end.Keep(exception);
         }
 
         try
@@ -745,7 +724,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            KeepFailure(exception);
+            _end.Keep(exception);
         }
 
         try
@@ -768,7 +747,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 {
                     try
                     {
-                        KeepFailure(FreeLoad(parts));
+                        _end.Keep(FreeLoad(parts));
                     }
                     finally
                     {
@@ -781,7 +760,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                     {
                         lock (_writes)
                         {
-                            KeepFailure(FreeLoad(parts));
+                            _end.Keep(FreeLoad(parts));
                         }
                     }).ConfigureAwait(false);
                 }
@@ -789,7 +768,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            KeepFailure(exception);
+            _end.Keep(exception);
         }
 
         ILatticePersistenceSession? session;
@@ -814,7 +793,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            KeepFailure(exception);
+            _end.Keep(exception);
         }
 
         // Nothing uses the parts any more: every member reaches them only once it has found the state
@@ -835,12 +814,12 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _releasing = null;
         }
 
-        RunSteps(
+        _end.Run(this,
             // An attempt to come back can have attached its connection after the locks were stopped.
             static database => database._locks.Attach(null),
             static database => database._budget.Close());
 
-        if (_failure is { } failure)
+        if (_end.Failure is { } failure)
         {
             closed.SetException(failure);
         }
@@ -1328,7 +1307,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _testInputs?.BeforeForwardedReply,
                 _locks.ObserveUncertain,
                 Fault,
-                KeepFailure)
+                _end.Keep)
             {
                 BeforeToldRefusal = _testInputs?.BeforeToldRefusal,
                 BeforeToldAnswer = _testInputs?.BeforeToldAnswer,
@@ -1420,27 +1399,27 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // works. A MemoryOnly instance that faulted has lost its data.
     private void Fault()
     {
-        RunSteps(
+        _end.Run(this,
             static database => database._testInputs?.BeforeFaultNotification?.Invoke(),
             static database => database._locks.Stop(),
             static database => database._reloads.End());
 
         if (_options.Role == LatticeRoleEnum.Master)
         {
-            RunSteps(
+            _end.Run(this,
                 static database => database._instance?.Parts?.Publisher.OfferFaultSwitch(),
                 static database => database.ReleaseAfterFault());
         }
 
         // A child that loads again can have no parts, and a close beside a call in a turn can have let go of the instance.
-        RunSteps(
+        _end.Run(this,
             static database => database._instance?.Clock.WakeAll(),
             static database => database._instance?.Parts?.Coordinator.WakeAdmissions(),
             static database => database.EndChildren());
 
         if (_lifecycle.Read().RetirementUncertain && _followingLoop is not null)
         {
-            RunSteps(
+            _end.Run(this,
                 static database => database._followingLoop?.Current?.EndRequests(),
                 static database => database._closing.Cancel());
         }
