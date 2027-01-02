@@ -145,7 +145,7 @@ internal sealed class IndexedItems : IDisposable
 
     // A write of MemoryOnly completes within its call; AsTask would allocate a task for it, which the
     // managed bytes of a write would count.
-    private static void Wait(ValueTask<LatticeWriteResult> write)
+    internal static void Wait(ValueTask<LatticeWriteResult> write)
     {
         if (write.IsCompletedSuccessfully)
         {

@@ -186,8 +186,9 @@ bound once to the type of its field by the allowlist of
 [Q07.3.6](../decisions/queries.md): the same number given in another type is accepted,
 nothing is rounded, no floating-point or Decimal value binds to an integer field, a
 Decimal never binds to a floating-point field or the reverse, and an Enum value has to be one its enum type allows. Every node builds its indexes locally
-before readiness and maintains them with entity changes. Indexes over the members of a
-collection, automatic index choice and keyset continuation are not in this milestone.
+before readiness and maintains them with entity changes. An index can go through one List, Set or Map, and
+then finds an entity [by each of its members](ordered-index.md#an-index-over-the-members-of-a-collection).
+Automatic index choice and keyset continuation are not in this milestone.
 
 **Unique is explicit.** The master validates the final state before effects commit.
 A conflict rejects the whole operation or WriteBatch. Keys with any null component
@@ -214,7 +215,8 @@ same for a partial update. A successful update reports each command's outcome in
 A master refuses a write before publication if it cannot reserve the required memory
 or address a usable root slot. The exception reports `WriteRejected` with `Memory` or
 `RootSlots`, respectively. A single delete takes a reserve the master keeps for it, bytes
-in its headroom and blocks of the size of its index nodes, when nothing else is left. A resource failure of a batch has no operation index.
+in its headroom and blocks of the size of its index nodes, when nothing else is left. With an index over the
+members of a collection that reserve grows with the most members one entity has. A resource failure of a batch has no operation index.
 
 After open the master ends a provider attempt that makes no progress for
 `PersistenceAttemptTimeout` (five seconds by default); a large commit or save of the base
@@ -439,7 +441,7 @@ hosting decision.
   epoch reclamation and collection shrink. A Durable master also saves its base in the
   background and drops the journal partitions the base covers.
 - **Planned:** a master that keeps the application's own PostgreSQL tables in memory
-  ([proposal](questions/application-tables.md)), and indexes over the members of a collection.
+  ([proposal](questions/application-tables.md)).
 - **Deferred:** OQL, joins, taking part in external transactions, cross-call graph snapshots, lazy
   schema conversion, manual maintenance commands and a management UI.
 - **Not part of the design:** a partition layer, and election or promotion of a master.

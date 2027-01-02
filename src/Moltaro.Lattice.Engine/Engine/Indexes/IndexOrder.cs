@@ -96,13 +96,18 @@ internal sealed class IndexOrder
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool SameKey(in RootReader left, in RootReader right) => CompareKeys(left, right) == 0;
 
-    // The order of the keys the two roots contribute to entries, read from their stored fields as the
-    // entries would hold them: a copy of a text or the text entry its root references is the text the root
+    // The order of the keys two sources contribute to entries, read from their stored fields as the
+    // entries would hold them: a copy of a text or the text entry its root references is the text the source
     // stores, and a fixed part its stored bytes; below zero when the first comes first. For the publishing
     // thread, which also sorts the values the changes of one publication set in a unique index
     // (Entities.ChangePublisher); under the lock of the writes. Allocates nothing.
-    public int CompareKeys(in RootReader left, in RootReader right)
+    public int CompareKeys<TSource>(in TSource leftSource, in TSource rightSource)
+        where TSource : struct, IKeySource, allows ref struct
     {
+        // By reference: each call through the type parameter would copy a source taken as in.
+        ref var left = ref Unsafe.AsRef(in leftSource);
+        ref var right = ref Unsafe.AsRef(in rightSource);
+
         foreach (ref readonly var part in _layout.Parts)
         {
             var leftNull = left.IsNull(part.Stored);
@@ -131,30 +136,32 @@ internal sealed class IndexOrder
         return 0;
     }
 
-    // For a search inside the protection of reads: whether the root, the current state of the entity an
+    // For a search inside the protection of reads: whether the source, the current state of the entity an
     // entry of the run names, has the key of the search: whether the order of its key against the key of the
-    // search is zero, part by part as the order compares an entry, with the stored values of the root in
+    // search is zero, part by part as the order compares an entry, with the stored values of the source in
     // place of the parts of an entry. Allocates nothing.
-    public bool HasKey(in RootReader root, scoped in SearchKey key)
+    public bool HasKey<TSource>(in TSource source, scoped in SearchKey key)
+        where TSource : struct, IKeySource, allows ref struct
     {
+        ref var stored = ref Unsafe.AsRef(in source);
         Span<byte> scratch = stackalloc byte[16];
         foreach (ref readonly var part in _layout.Parts)
         {
-            var rootNull = root.IsNull(part.Stored);
+            var storedNull = stored.IsNull(part.Stored);
             var keyNull = key.IsNull(part);
             int order;
 
-            if (rootNull || keyNull)
+            if (storedNull || keyNull)
             {
-                order = NullOrder(rootNull, keyNull);
+                order = NullOrder(storedNull, keyNull);
             }
             else if (part.IsText)
             {
-                order = CompareRootText(part, root, key);
+                order = CompareStoredText(part, ref stored, key);
             }
             else
             {
-                order = ValueComparer.CompareStored(part.Type, root.StoredBytes(part.Stored), key.FixedAt(part, scratch));
+                order = ValueComparer.CompareStored(part.Type, stored.StoredBytes(part.Stored), key.FixedAt(part, scratch));
             }
 
             if (order != 0)
@@ -193,18 +200,19 @@ internal sealed class IndexOrder
         return -ValueComparer.CompareText(_layout.ReadText(_arena, entry), probe.TextAt(part), part.Comparison!);
     }
 
-    // The order of the String field of a root against the part of a search key at the place given, as
-    // CompareText orders a part of an entry: the text the root stores is the text its entry holds.
-    private static int CompareRootText(in EntryPart part, in RootReader root, scoped in SearchKey key)
+    // The order of the String field of a source against the part of a search key at the place given, as
+    // CompareText orders a part of an entry: the text the source stores is the text its entry holds.
+    private static int CompareStoredText<TSource>(in EntryPart part, ref TSource stored, scoped in SearchKey key)
+        where TSource : struct, IKeySource, allows ref struct
     {
-        var descriptor = root.ReadDescriptor(part.Stored);
+        var descriptor = stored.ReadDescriptor(part.Stored);
 
         if (key.TryTextBytes(part, out var given) && !ValueBlocks.LiesInChunks(descriptor))
         {
-            return ValueComparer.CompareUtf8Ordinal(root.TextBytes(descriptor), given);
+            return ValueComparer.CompareUtf8Ordinal(stored.TextBytes(part.Stored, descriptor), given);
         }
 
-        return ValueComparer.CompareText(root.ReadText(part.Stored), key.TextAt(part), part.Comparison!);
+        return ValueComparer.CompareText(stored.ReadText(part.Stored), key.TextAt(part), part.Comparison!);
     }
 
     // Whether a String part is compared as bytes: Ordinal in a UTF-8 database (ValueComparer).
@@ -230,8 +238,8 @@ internal sealed class IndexOrder
     private static ulong IdentityOf(ReadOnlySpan<byte> entry) => MemoryMarshal.Read<ulong>(entry);
 
     // The order of two parts of which one at least is null: a null after every value, and equal to a null. For ValueOrder
-    // and the four loops here, which stay four because each reads other sources, and a source made generic would cost more
-    // than it removes on the hottest path.
+    // and the four loops here, which stay four because each compares another pair: two entries, a search key and an entry,
+    // two stored keys, a stored key and a search key.
     public static int NullOrder(bool leftNull, bool rightNull) => leftNull == rightNull ? 0 : leftNull ? 1 : -1;
 
     // The parts of two entries, one after the other (see the class).

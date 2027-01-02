@@ -1,9 +1,9 @@
 namespace Moltaro.Lattice.Engine.Indexes;
 
-// What one write does to one secondary index: the entry the old state of the entity contributes
+// What one write does to one index over fields: the entry the old state of the entity contributes
 // against the entry its new state contributes (SecondaryIndex.ChangeOf). A state of a root contributes
-// one entry to each index, a null part included; an index on the members of a collection, whose states
-// would contribute sets of entries, is not built.
+// one entry to each, a null part included. A state contributes any number of entries to an index over
+// the members of a collection, so what a write does to one is a MemberChange.
 internal enum IndexChangeEnum
 {
     // The two entries are the same bytes: the index does not change.

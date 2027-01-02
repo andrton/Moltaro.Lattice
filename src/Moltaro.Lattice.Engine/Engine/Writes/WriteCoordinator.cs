@@ -609,7 +609,9 @@ internal sealed partial class WriteCoordinator
     // releases (MarkCompleted): a refusal of the estimate is a refusal for memory, before anything is
     // prepared. A structure that cannot grow in the budget refuses with BudgetRefusedException, after the
     // preparation gave back what it took: a refusal for memory, or for a root slot the table cannot address.
-    // On a Durable master a try that ends Prepared reserves the journal charge last (TryReserveJournal).
+    // A try that ends Prepared reserves last the journal charge on a Durable master (TryReserveJournal), and then, in a
+    // database with an index over members, what a delete of its entities can take (TryRaiseDeleteReserve). Nothing after
+    // them refuses the write for memory.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private PreparationEnum TryPrepare(PendingWrite write, ref Hold hold, out PreparedWrite? prepared, out LatticeException? refusal)
     {
@@ -630,7 +632,8 @@ internal sealed partial class WriteCoordinator
         try
         {
             var preparation = PrepareWrite(write, ref hold, out prepared, out refusal);
-            if (preparation == PreparationEnum.Prepared && _store is not null && !TryReserveJournal(prepared!))
+            if (preparation == PreparationEnum.Prepared &&
+                ((_store is not null && !TryReserveJournal(prepared!)) || (_changes.DeleteDemand is { } demand && !TryRaiseDeleteReserve(demand, prepared!))))
             {
                 prepared = null;
                 refusal = WriteRejection.Of(LatticeLimitEnum.Memory);
@@ -647,7 +650,7 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // Under the lock, the last step of a preparation that ends Prepared on a Durable master: reserves what the
+    // Under the lock, for a preparation that ends Prepared on a Durable master: reserves what the
     // pieces of the write's journal entry charge, but for an entry of a fixed envelope (docs/design/write-path.md,
     // "The refusal"). False, with what the preparation took given back, when the budget cannot hold it: a refusal
     // for memory.
@@ -669,11 +672,34 @@ internal sealed partial class WriteCoordinator
         return true;
     }
 
-    // Under the lock, for a preparation that does not go on: gives back the changes it took, before it holds a
-    // journal charge, and withdraws it.
+    // Under the lock, the last step of a preparation that ends Prepared in a database with an index over members: the
+    // reserve for one delete rises to what a delete of an entity the write leaves can take. False, with what the
+    // preparation took given back, when the memory cannot hold it; an exception gives it back too.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryRaiseDeleteReserve(DeleteDemand demand, PreparedWrite prepared)
+    {
+        var raised = false;
+
+        try
+        {
+            raised = demand.TryRaiseFor(prepared.Changes);
+
+            return raised;
+        }
+        finally
+        {
+            if (!raised)
+            {
+                WithdrawPreparation(prepared);
+            }
+        }
+    }
+
+    // Under the lock, for a preparation that does not go on: gives back what it took and withdraws it, since the write is
+    // tried again with the same record.
     private void WithdrawPreparation(PreparedWrite prepared)
     {
-        _changes.Release(prepared.Changes);
+        GiveBack(prepared);
         prepared.Withdraw();
     }
 
@@ -1012,6 +1038,11 @@ internal sealed partial class WriteCoordinator
         _waitingEntities.ReportHeld(held);
         _receipts?.ReportHeld(held);
         _store?.Unsaved.ReportHeld(held);
+
+        foreach (var prepared in PreparedNow)
+        {
+            ChangePublisher.ReportMembers(prepared.Changes, held);
+        }
     }
 
     // Under the lock, for the tests (EngineDatabase.UnderWay).

@@ -40,9 +40,9 @@ internal static class IndexCriteria
             throw new ArgumentException($"Index '{index.Name}' has no field left for a range: the key gives a value to every field.", nameof(key));
         }
 
-        var rangeField = parts[key.Count].Field;
+        var ranged = parts[key.Count];
 
-        return new IndexKey(key.Count, value1, value2, value3, value4, Range(rangeField, key.From), Range(rangeField, key.To), key.HasSet);
+        return new IndexKey(key.Count, value1, value2, value3, value4, Range(ranged, key.From), Range(ranged, key.To), key.HasSet);
     }
 
     // Checks as Prepare does, and that at most one entity can match: the index is unique and every field of it has a
@@ -70,12 +70,12 @@ internal static class IndexCriteria
         {
             if (place >= bound.Count)
             {
-                throw SeveralCouldMatch(index, $"the key gives no value to field '{index.Parts[place].Field.Name}'");
+                throw SeveralCouldMatch(index, $"the key gives no value to field '{index.Parts[place].ValueName}'");
             }
 
             if (bound.ValueAt(place).IsNull)
             {
-                throw SeveralCouldMatch(index, $"the value of field '{index.Parts[place].Field.Name}' is null");
+                throw SeveralCouldMatch(index, $"the value of field '{index.Parts[place].ValueName}' is null");
             }
         }
 
@@ -100,7 +100,7 @@ internal static class IndexCriteria
         // A value with a type is no null and no set.
         if (value.Type != 0)
         {
-            return value.Bind(part.Field, nameof(key));
+            return value.Bind(part.Declaration, part.ValueName, nameof(key));
         }
 
         return value.Several is { } set ? BindSet(index, part, set) : BindOne(index, part, value);
@@ -151,19 +151,19 @@ internal static class IndexCriteria
 
     private static IndexValue BindOne(LatticeIndex index, LatticeIndexPart part, in IndexValue value)
     {
-        // A part can be null when its field is nullable or when an owned value on its path is, which
-        // is then absent; a null that can stand there is bound as a value is, by the type it was given
-        // as. A Reference is given as the key of its target.
+        // Where a part can be null is its own to say (LatticeIndexPart.CanBeNull); a null that can
+        // stand there is bound as a value is, by the type it was given as. A Reference is given as
+        // the key of its target.
         if (value.IsNull && !part.CanBeNull)
         {
-            throw new ArgumentException($"Index '{index.Name}': field '{part.Field.Name}' is never null.", "key");
+            throw new ArgumentException($"Index '{index.Name}': field '{part.ValueName}' is never null.", "key");
         }
 
-        return value.Bind(part.Field, "key");
+        return value.Bind(part.Declaration, part.ValueName, "key");
     }
 
     // A bound of the range bound to the field after the equal ones; a bound always has a value.
-    private static IndexBound? Range(LatticeField field, IndexBound? bound)
+    private static IndexBound? Range(LatticeIndexPart part, IndexBound? bound)
     {
         if (bound is not { } given)
         {
@@ -172,9 +172,9 @@ internal static class IndexCriteria
 
         if (given.Held.IsNull)
         {
-            throw new ArgumentException($"A bound of a range on field '{field.Name}' has no value; IndexBound.Inclusive and IndexBound.Exclusive make one.", "key");
+            throw new ArgumentException($"A bound of a range on field '{part.ValueName}' has no value; IndexBound.Inclusive and IndexBound.Exclusive make one.", "key");
         }
 
-        return new IndexBound(given.Held.Bind(field, "key"), given.IsInclusive);
+        return new IndexBound(given.Held.Bind(part.Declaration, part.ValueName, "key"), given.IsInclusive);
     }
 }

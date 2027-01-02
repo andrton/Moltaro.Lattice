@@ -60,10 +60,10 @@ internal static class EveryAnswer
     }
 
     // Without conditions by the forms that take none.
-    private static IEnumerable<TEntity> Find<TEntity>(ILatticeIndex<TEntity> index, IndexKey key, LatticeIndexCondition<TEntity>[] conditions)
+    public static IEnumerable<TEntity> Find<TEntity>(ILatticeIndex<TEntity> index, IndexKey key, LatticeIndexCondition<TEntity>[] conditions)
         where TEntity : class => conditions.Length == 0 ? index.Find(key) : index.Find(key, conditions);
 
-    private static LatticeFindResult<TEntity> Find<TEntity>(ILatticeIndex<TEntity> index, IndexKey key, LatticeFindOptions options, LatticeIndexCondition<TEntity>[] conditions)
+    public static LatticeFindResult<TEntity> Find<TEntity>(ILatticeIndex<TEntity> index, IndexKey key, LatticeFindOptions options, LatticeIndexCondition<TEntity>[] conditions)
         where TEntity : class => conditions.Length == 0 ? index.Find(key, options) : index.Find(key, options, conditions);
 
     // The whole answer, its ends, and the borders of two values with one place before and after them.

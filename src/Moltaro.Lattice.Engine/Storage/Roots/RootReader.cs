@@ -32,7 +32,7 @@ namespace Moltaro.Lattice.Storage.Roots;
 // it. The values of String and Binary fields lie outside the fixed part; a reader of a copy refuses
 // GetString, GetBinary and ReadText with InvalidOperationException. GetLength interprets the
 // immutable resident metadata at its original block offset.
-internal readonly ref struct RootReader
+internal readonly ref struct RootReader : IKeySource
 {
     // Null for a reader of a copy.
     private readonly Arena? _arena;
@@ -231,6 +231,18 @@ internal readonly ref struct RootReader
         var arena = ArenaOfValues();
         return ValueBlocks.Contiguous(arena, ValueBlocks.ResolveText(arena, descriptor), _payload);
     }
+
+    // The entries of a collection of this root, for a caller that holds where the layout of this reader stores it: none
+    // when the collection or an owned value before it is absent.
+    public CollectionKeys Entries(in StoredField collection, StructureLayout entry)
+    {
+        var descriptor = HoldsNull(collection) ? default : ReadDescriptor(collection);
+
+        return new CollectionKeys(ArenaOfValues(), entry, descriptor, _payload, _layout.StringEncoding);
+    }
+
+    // Every text of a root lies relative to the root block, whatever its place.
+    ReadOnlySpan<byte> IKeySource.TextBytes(in StoredField stored, in ValueDescriptor descriptor) => TextBytes(descriptor);
 
     // The number of encoded bytes of the value of a String or Binary field, as stored: for a String,
     // its bytes in the database encoding, UTF-8 or UTF-16.

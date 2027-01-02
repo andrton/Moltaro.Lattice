@@ -31,7 +31,7 @@ internal sealed class SortedEntries : IDisposable
 
     private int _used;
 
-    // Room for the entries of the layout of at most capacity roots, at least one.
+    // Room for at most capacity entries of the layout, at least one.
     public SortedEntries(MemoryBudget budget, IndexLayout layout, int capacity)
     {
         _budget = budget;
@@ -44,7 +44,7 @@ internal sealed class SortedEntries : IDisposable
 
         try
         {
-            _pieces = budget.Allocate<byte[]>((capacity + perPiece - 1) / perPiece);
+            _pieces = budget.Allocate<byte[]>((int)(((long)capacity + perPiece - 1) / perPiece));
         }
         catch
         {
@@ -63,8 +63,9 @@ internal sealed class SortedEntries : IDisposable
         return _pieces[entry.Piece].AsSpan(entry.Start, entry.Length);
     }
 
-    // Writes the entry the root contributes, under the identity given (IndexLayout.WriteEntry).
-    public void Add(in RootReader root, RootHandle identity)
+    // Writes the entry the source contributes, under the identity given (IndexLayout.WriteEntry).
+    public void Add<TSource>(in TSource source, RootHandle identity)
+        where TSource : struct, IKeySource, allows ref struct
     {
         if (_piece < 0 || _pieceBytes - _used < _layout.WidestEntryBytes)
         {
@@ -73,9 +74,9 @@ internal sealed class SortedEntries : IDisposable
             _used = 0;
         }
 
-        var length = _layout.WriteEntry(root, identity, _pieces[_piece].AsSpan(_used));
+        var length = _layout.WriteEntry(source, identity, _pieces[_piece].AsSpan(_used));
 
-        _places[_count++] = new Place(_piece, _used, length);
+        _places[_count++] = new Place(_piece, (ushort)_used, (ushort)length);
         _used += length;
     }
 
@@ -98,6 +99,23 @@ internal sealed class SortedEntries : IDisposable
         }
     }
 
+    // Once sorted: of entries of one key and one identity, which equal members of an entity make, one stays.
+    public void LeaveOutRepeated(IndexOrder order)
+    {
+        var byOrder = new ByOrder(order, _pieces);
+        var kept = 1;
+
+        for (var place = 1; place < _count; place++)
+        {
+            if (byOrder.Compare(_places[kept - 1], _places[place]) != 0)
+            {
+                _places[kept++] = _places[place];
+            }
+        }
+
+        _count = kept;
+    }
+
     public void Dispose()
     {
         for (var piece = 0; piece <= _piece; piece++)
@@ -109,7 +127,8 @@ internal sealed class SortedEntries : IDisposable
         _budget.Release(_places);
     }
 
-    private readonly record struct Place(int Piece, int Start, int Length);
+    // Eight bytes: a piece has at most 64 KiB, and an entry starts where the widest still fits.
+    private readonly record struct Place(int Piece, ushort Start, ushort Length);
 
     private readonly struct ByOrder(IndexOrder order, byte[][] pieces) : IComparer<Place>
     {

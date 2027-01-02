@@ -22,15 +22,17 @@ internal readonly struct StoredField
 
     // A place of the type given that holds a value of the declaration: the declaration of the field, or of
     // the element of a List for the one place of the record of such an element, whose Field is the List that
-    // holds it. Indexed when the place is part of a secondary index: a field of the entity type, or a
-    // field inside an owned value at the position the path of the part names.
-    public StoredField(LatticeField field, LatticeValueDeclaration declaration, StoredTypeEnum type, int width, int offset, int nullBit, bool indexed)
+    // holds it. Indexed when the place is part of a secondary index: a field of the entity type, a
+    // field inside an owned value at the position the path of the part names, or a value of the entry of a
+    // collection, in whose record the place then lies.
+    public StoredField(LatticeField field, LatticeValueDeclaration declaration, StoredTypeEnum type, int width, int offset, int nullBit, bool indexed, bool inEntry)
     {
         Field = field;
         Type = type;
         Width = width;
         Offset = offset;
         NullBit = nullBit;
+        LiesInEntry = inEntry;
         _shared = type == StoredTypeEnum.String && declaration.StringStorage == LatticeStringStorageEnum.Dictionary;
         _indexed = type == StoredTypeEnum.String && indexed;
     }
@@ -57,6 +59,9 @@ internal readonly struct StoredField
     public int NullBit { get; }
 
     public bool IsNullable => NullBit != NoNullBit;
+
+    // Whether the place lies in the record of an entry of a collection, one for each entry, and not in the root block.
+    public bool LiesInEntry { get; }
 
     // A String or a Binary field, whose fixed part is a descriptor and whose value lies inline or in
     // blocks of its own, or for a Dictionary text in the entry of the text table.

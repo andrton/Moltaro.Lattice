@@ -236,6 +236,13 @@ than one frame. On a full master such a request waits for memory as any request 
 the master cannot hold and ends `Unavailable` at its deadline, not executed. A delete made
 on the master itself is not bounded by this.
 
+**The reserve follows the data too, approved by the owner on 1 January 2027** with the contract of
+[S43](../work/epic-1/sprints/s43.md#what-it-amends); built ([how](../design/storage-and-maintenance.md#the-memory-budget), "The reserve for one
+delete"). The guarantee stays as it is. An index over the members of a
+collection has an entry for each different member, so a delete can need more than the schema tells. The reserve then also covers
+the most members one entity has in such an index. A write that raises that number, or adds a level to the tree, takes the larger reserve,
+and may itself be refused for memory. The reserve does not fall until the database is opened again.
+
 What a delete frees is not bytes of the budget. The slots it frees inside segments are
 reused by later writes of their size class; the budget gets bytes back only when
 maintenance empties a segment beyond the one it keeps

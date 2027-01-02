@@ -3,8 +3,8 @@ namespace Moltaro.Lattice.Schema;
 /// <summary>
 /// A secondary index of an entity type, as declared in the schema: an identity, a name, the
 /// parts of its key, in order, and whether it is unique. Entities are found through it by the
-/// values of the fields those parts cover: fields of the entity type, or fields inside its
-/// owned values.
+/// values those parts cover: fields of the entity type, fields inside its owned values, or the
+/// members of one collection.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -15,10 +15,21 @@ namespace Moltaro.Lattice.Schema;
 /// not by Name alone.
 /// </para>
 /// <para>
+/// An index whose parts name the members of a collection, see <see cref="LatticeIndexPart"/>, finds an
+/// entity by each of its members. Members with the same key count once. All parts of a key that go
+/// through the collection are compared with one member; fields of the entity may stand beside them, in any
+/// place. An entity whose collection is absent or empty is not in the index, and no key finds it. A write
+/// changes the entries whose key came or went and no others: another order of a List, or another spelling
+/// of an equal text, changes none, and another value in a field of the entity that stands in the key
+/// changes all entries of that entity. The time and the memory of a write grow with the number of members,
+/// which has no limit.
+/// </para>
+/// <para>
 /// By default several entities may have the same values. A unique index allows a complete
 /// set of values to at most one entity: the master refuses a write that would give it to a
 /// second one. A set of values in which any field has no value is not complete, and is not
-/// compared: any number of entities may have it.
+/// compared: any number of entities may have it. An index over the members of a collection cannot be
+/// unique: the schema is refused with <see cref="LatticeErrorEnum.InvalidSchema"/>, with the index named.
 /// </para>
 /// <para>
 /// How wide an index may be is a rule of the schema language, the same on every node. A node
@@ -43,6 +54,7 @@ public sealed class LatticeIndex
         Name = name;
         Parts = new ReadOnlyArray<LatticeIndexPart>(parts);
         IsUnique = isUnique;
+        CollectionPart = Array.Find(parts, part => part.CollectionStep >= 0);
     }
 
     /// <summary>
@@ -56,11 +68,12 @@ public sealed class LatticeIndex
 
     /// <summary>
     /// The parts of the index key, in the order that defines the index order: each a field of
-    /// the entity type or a field inside an owned value of it, see
+    /// the entity type, a field inside an owned value of it or the members of a collection, see
     /// <see cref="LatticeIndexPart"/>. An index names a part once: the same path twice, in
     /// either spelling of the descriptor, is refused with
     /// <see cref="LatticeErrorEnum.InvalidSchema"/>, with the index named, as the same field
-    /// twice is. Two paths that differ in any step are different parts.
+    /// twice is. Two paths that differ in any step, a word after the field of a collection
+    /// included, are different parts.
     /// </summary>
     public IReadOnlyList<LatticeIndexPart> Parts { get; }
 
@@ -87,6 +100,10 @@ public sealed class LatticeIndex
     /// </para>
     /// </remarks>
     public bool IsUnique { get; }
+
+    // The first part that goes through a collection, which every other such part goes through by the same
+    // path; null for an index over no members.
+    internal LatticeIndexPart? CollectionPart { get; }
 
     /// <summary>Returns the index name.</summary>
     public override string ToString() => Name;

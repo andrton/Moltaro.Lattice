@@ -94,7 +94,7 @@ internal readonly ref struct SearchKey
 
             if (part.KeyPart >= 0)
             {
-                physical += layout.Index.Parts[place].Field.Declaration.Target!.PrimaryKey.Count;
+                physical += layout.Index.Parts[place].Declaration.Target!.PrimaryKey.Count;
             }
             else
             {
@@ -105,7 +105,7 @@ internal readonly ref struct SearchKey
 
         for (var place = PlacesInScratch; place < fields; place++)
         {
-            physical += layout.Index.Parts[place].Field.Declaration.Target?.PrimaryKey.Count ?? 1;
+            physical += layout.Index.Parts[place].Declaration.Target?.PrimaryKey.Count ?? 1;
         }
 
         Parts = physical;

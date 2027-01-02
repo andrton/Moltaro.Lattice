@@ -35,7 +35,8 @@ Works today:
   values, Lists, Maps, Sets and references.
 - Reads of owned copies by primary key or by a value of a unique index, reading in place, and
   searches through declared indexes, by conditions on one index or on several, with paging in
-  either direction.
+  either direction. An index can also find an entity by a member of a List, a Set or a Map, such as
+  a product by [any of its barcodes](docs/guide/reading.md#one-of-several-values-an-entity-has).
 - Whole-entity writes, field assignments and collection edits, alone or in atomic batches;
   unique indexes; a version on the entity that refuses saving a stale copy; an ID for every
   write to look up its outcome or repeat it safely.

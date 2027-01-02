@@ -52,6 +52,10 @@ internal sealed class WalkProgress
 
     public bool HasRoomFor(PartSizes size) => size.Length == 0 || PartBuffer<byte>.Fits(_staged, size);
 
+    // Whether the room for the entry would take the place of what is there and not grow it, since one of the two is in segments:
+    // neither takes an entry of the other (PartBuffer.Fits).
+    public bool ReplacesRoomFor(PartSizes entry) => entry.Segments != 0 || _staged is not byte[];
+
     // The peak of making room for the key, then for the position.
     // The buffers replaced by a growth are still live during it.
     public long BytesWithRoomFor(PartSizes? key, PartSizes entry)

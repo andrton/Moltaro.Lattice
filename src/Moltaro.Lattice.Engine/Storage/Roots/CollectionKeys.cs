@@ -5,7 +5,8 @@ using Moltaro.Lattice.Storage.Values;
 
 namespace Moltaro.Lattice.Storage.Roots;
 
-// Protected access to collection entries and to the first member of each for a lookup.
+// Protected access to collection entries, to the first member of each for a lookup and to any place of one
+// for the key of an index over them (MemberReader).
 // Packed records may cross a byte chunk. EntryParts keeps both slices, and key comparison
 // uses scratch only for a split key. A record with descriptors lies whole in a block and
 // its inline locations are relative to that block. See docs/design/arena-protocol.md.
@@ -225,26 +226,53 @@ internal readonly ref struct CollectionKeys : ICollectionKeySource
 
     public static uint NullHash(ulong seed) => ValueComparer.IntegerHash(-1, seed);
 
-    private bool IsNull(int ordinal)
+    public bool IsNull(int ordinal, in StoredField place)
     {
-        if (!Key.IsNullable)
+        if (!place.IsNullable)
         {
             return false;
         }
 
         Span<byte> scratch = stackalloc byte[1];
-        var bits = Bytes(ordinal, Key.NullBit / 8, 1, scratch);
-        return (bits[0] & (1 << (Key.NullBit % 8))) != 0;
+        var bits = Bytes(ordinal, place.NullBit / 8, 1, scratch);
+        return (bits[0] & (1 << (place.NullBit % 8))) != 0;
     }
 
-    private StoredTextReader Text(int ordinal, int offset)
+    public StoredTextReader Text(int ordinal, int offset)
     {
-        var payload = RecordPayload(ordinal, out var start);
-        var text = ResidentDescriptor.Read(payload[(start + offset)..]);
+        var text = Descriptor(ordinal, offset, out var payload);
         return new StoredTextReader(_arena, text, payload, _encoding);
     }
 
-    private ReadOnlySpan<byte> Bytes(int ordinal, int offset, int length, Span<byte> scratch)
+    // The descriptor of a text of an entry, and the payload its inline bytes lie in.
+    public ValueDescriptor Descriptor(int ordinal, int offset, out ReadOnlySpan<byte> payload)
+    {
+        payload = RecordPayload(ordinal, out var start);
+        return ResidentDescriptor.Read(payload[(start + offset)..]);
+    }
+
+    // Whether both hold the entries of one collection: in the same blocks, or the same bytes inline, where a descriptor
+    // says only where they lie.
+    public bool HasEntriesOf(in CollectionKeys other)
+    {
+        if (_entries.Kind != other._entries.Kind || _entries.Length != other._entries.Length)
+        {
+            return false;
+        }
+
+        return _entries.Kind == DescriptorKindEnum.Inline
+            ? ValueBlocks.Contiguous(_arena, _entries, _payload).SequenceEqual(ValueBlocks.Contiguous(other._arena, other._entries, other._payload))
+            : _entries.Location == other._entries.Location;
+    }
+
+    // The bytes of the text of that descriptor of an entry, which does not lie in chunks.
+    public ReadOnlySpan<byte> TextBytes(int ordinal, in ValueDescriptor descriptor) =>
+        ValueBlocks.Contiguous(_arena, ValueBlocks.ResolveText(_arena, descriptor), RecordPayload(ordinal, out _));
+
+    private bool IsNull(int ordinal) => IsNull(ordinal, Key);
+
+    // The bytes at the offset in the record of an entry; through the scratch when two chunks hold them.
+    public ReadOnlySpan<byte> Bytes(int ordinal, int offset, int length, Span<byte> scratch)
     {
         if (_entry.HoldsDescriptors)
         {

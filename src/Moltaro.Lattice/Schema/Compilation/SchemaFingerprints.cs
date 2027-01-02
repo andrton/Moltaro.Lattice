@@ -17,8 +17,9 @@ namespace Moltaro.Lattice.Schema.Compilation;
 // Nothing is written in the order of a dictionary or a set.
 //
 // Every part delimits itself. Field identities and storage types are nonzero,
-// so a zero in place of either unambiguously introduces a list. A single-field
-// primary key and a closed enum retain their original encoding.
+// so a zero in place of either unambiguously introduces a list, or in the path of an index part
+// the word after the field of a collection. A single-field primary key, a closed enum and
+// an index over no members retain their original encoding.
 //   primary key: uint32 field identity, or uint32 zero, uint32 count and
 //                uint32 field identities in key order.
 //
@@ -34,9 +35,10 @@ namespace Moltaro.Lattice.Schema.Compilation;
 //              uint32 index count; per index, by identity:
 //                uint32 identity, byte Unique mark,
 //                uint32 part count; per part, in index order:
-//                  uint32 step count (1: a part is a field of the entity type);
-//                  per step, from the field of the entity type to the indexed field:
-//                    uint32 field identity
+//                  uint32 step count (1: a part is a field of the entity type), a word counted as a step;
+//                  per step, from the field of the entity type to the indexed value:
+//                    uint32 field identity, or uint32 zero and the word after the field of a collection,
+//                    byte (1 Element, 2 Key, 3 Value)
 //   only when the schema declares owned types:
 //   uint32   owned type count; per owned type, by identity:
 //              uint32 identity,
@@ -127,10 +129,15 @@ internal static class SchemaFingerprints
                 encoding.Count(index.Parts.Count);
                 foreach (var part in index.Parts)
                 {
-                    encoding.Count(part.Path.Count);
-                    foreach (var step in part.Path)
+                    var steps = part.Steps();
+                    encoding.Count(steps.Length);
+                    foreach (var step in steps)
                     {
-                        encoding.Identity(step.Id);
+                        encoding.Identity(step.FieldId);
+                        if (!step.IsField)
+                        {
+                            encoding.Byte((byte)step.Member);
+                        }
                     }
                 }
             }
@@ -348,7 +355,7 @@ internal static class SchemaFingerprints
 
         public void Mark(bool value) => Byte(value ? (byte)1 : (byte)0);
 
-        // Field ids, the zero that introduces a composite key and counts fit a UInt32.
+        // Field ids, the zero that introduces a composite key or a word of a path, and counts fit a UInt32.
         public void Identity(int value) => UInt32(checked((uint)value));
 
         public void Count(int value) => UInt32(checked((uint)value));

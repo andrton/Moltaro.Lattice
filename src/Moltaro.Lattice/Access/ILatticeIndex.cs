@@ -24,9 +24,10 @@ namespace Moltaro.Lattice.Access;
 /// not a snapshot: entities written while it runs may or may not be included. A search
 /// returns an entity at most once, also one that is deleted and created again while it runs
 /// or whose indexed values move it ahead of the search, and every entity that keeps its
-/// indexed values for the whole search, in the order of the index or its reverse. A search
-/// by the full key of a unique index, with no part null, returns at most one entity, also
-/// when writes move the value while it runs. A search by leading parts or by a range that runs
+/// indexed values for the whole search, in the order of the index or its reverse. Through an index over
+/// the members of a collection it returns every entity that keeps one matching member for the whole
+/// search. A search by the full key of a unique index, with no part null, returns at most one entity,
+/// also when writes move the value while it runs. A search by leading parts or by a range that runs
 /// while a batch exchanges values of a unique index may return two entities with one value, one
 /// as it was before the batch and one as after.
 /// </para>
@@ -40,6 +41,11 @@ namespace Moltaro.Lattice.Access;
 /// with the entities without a value in a field after those with one. In reverse it is the
 /// exact mirror of that order, so the entities without a value come first there. Entities
 /// with the same indexed values come in no particular order among themselves.
+/// </para>
+/// <para>
+/// An index over the members of a collection has an entity at the place of each of its members. An entity
+/// that matches by several of them comes once, at the first of them in the direction of the search, so
+/// there the reverse is not the mirror of the index order.
 /// </para>
 /// <para>
 /// Every search and every read answers from what this node has, and at once, except while a child
@@ -90,6 +96,10 @@ public interface ILatticeIndex<TEntity>
     /// While a batch moves a value of a unique index from one entity to another, the search may find
     /// neither the old owner nor the new one. To read the one entity that has the value, use
     /// <see cref="Get"/>, which finds one of them.
+    /// </para>
+    /// <para>
+    /// It is the same when a batch moves a member, such as a barcode, from the collection of one entity to
+    /// that of another: search once more before answering that nobody has it.
     /// </para>
     /// </remarks>
     /// <param name="key">What to look for.</param>
@@ -153,10 +163,17 @@ public interface ILatticeIndex<TEntity>
     /// over the fields of both.
     /// </para>
     /// <para>
+    /// On an index over the members of a collection the search looks through the members of each candidate
+    /// until one matches, for its own key and for every condition. An entity that a condition rejected is
+    /// not remembered, so its conditions may be asked again at each further match of it. Of two such indexes
+    /// with equally few matches, call it on the one over the longer collection. The key and a condition may
+    /// be met by two members or by the same one.
+    /// </para>
+    /// <para>
     /// Every entity returned matches the key and every condition in the state it is returned in, and
     /// is returned once. The search is not a snapshot, as <see cref="Find(IndexKey)"/> says. It returns
-    /// every entity that keeps its values in this index and matches the conditions for the whole
-    /// search. An entity that a write moves from one value of a set to another meanwhile may be missed.
+    /// every entity that keeps its values, or one matching member, in this index and matches the conditions
+    /// for the whole search. An entity that a write moves from one value of a set to another meanwhile may be missed.
     /// </para>
     /// <para>
     /// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/> applies from the first step on, so an answer of

@@ -18,6 +18,22 @@ that changes the same code; *refused* — with its reason; *done* — with the c
 Line numbers are those of `main` at `e7b6e0e`, in `src/Moltaro.Lattice.Engine` unless a
 path says otherwise.
 
+## Left by S43, 2 January 2027
+
+- **B35, open; a measurement.** Some lines of an ordinary index came out slower than before S43 and no cause was found for the rest; the
+  [record](epic-1/sprints/s43.md#record-of-part-1) has the figures. Whoever next changes the publication of a write or the step of a search measures them again:
+  one caller that replaces, in `write-callers`, in `index-writes`, where it costs most without any index, and in `unique-writes`; 4 callers that replace users with a
+  String version, in `write-callers`; the condition on a second index that keeps 1 of 10 and 1 of 100 matches, in `index-search-conditions`; the ranges of 100 entries
+  over distinct Int64 keys, in `index-search`. One build differs by 3 to 5 % from process to process, so one figure for a process is compared, and for a replace
+  windows of the same form, which the bytes of a write tell apart. To look at first: `PreparedChange` holds a reference more, `Members`, and the publication tests
+  `_overMembers` at each of its steps.
+
+- **B36, open; tests, not a refactoring.** Four classes of the breaker are worth keeping as short tests; no fault stands behind them now:
+  `DeletesNearTheLimitProbes` (random writes near the memory limit, where no single delete may be refused),
+  `MembersUnderEveryWriterProbes` (searches beside several writers and compaction, on a master and a child that loads again),
+  `GrowingMembersProbes` (a collection in every form) and `EqualSpellingsProbes`. They are on the branch `probes/s43-breaker`. The first found a fault that no test of
+  the product had seen. Wanted: a case of each that runs in a few seconds, or the name of the test that has it. The branch goes then.
+
 ## Architect's review after S34F, 2 January 2027
 
 Architectural review of what was built since 18 December 2026, at `65a1629b`, by reading. The system has stayed manageable: the new

@@ -22,6 +22,12 @@ namespace Moltaro.Lattice.Access;
 /// <item><c>IndexKey.All</c> — the whole index in its order.</item>
 /// </list>
 /// <para>
+/// On an index over the members of a collection, see <see cref="Schema.LatticeIndexPart"/>, an entity
+/// matches when one of its members does: all values of a key that are given for members are compared with
+/// the same member. To ask for two different members, give one in the key and the other as a condition.
+/// No key finds an entity without members, <see cref="All"/> included.
+/// </para>
+/// <para>
 /// <c>Equal</c> gives values to up to four leading fields, and <see cref="ThenEqual{T}"/> to one field
 /// more at each call, so a key can be as wide as its index. One field of a key, whichever you
 /// choose, may have a set of values, made by <see cref="In{T}"/> or <see cref="ThenIn{T}"/>; values of
@@ -43,7 +49,8 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// A composite Reference is one field. Supply its complete <see cref="PrimaryKey"/>.
 /// Each part follows the target's key rules, including integer fit and text comparison.
-/// Values are given in the order of the index fields and have the types of those fields. A
+/// Values are given in the order of the index fields and have the types of those fields, a value for a
+/// member the type of the element, key or value of the collection. A
 /// number of another type is accepted when it is the same number in the type of the field: an
 /// integer of another width that fits; any integer for a Decimal field; an integer that a
 /// Float32 or a Float64 field holds exactly; a Float32 for a Float64 field; a Float64 for a
@@ -60,7 +67,9 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// A value may be <see langword="null"/> exactly where a value of that part of the index can
 /// be null: the indexed field is nullable, or a step of the path of the part is a nullable
-/// owned value, which is absent in such an entity, see <see cref="Schema.LatticeIndexPart"/>.
+/// owned value, which is absent in such an entity, see <see cref="Schema.LatticeIndexPart"/>. For a part
+/// that goes into a collection, the member, the indexed value or an owned value between the two has to be
+/// nullable. It does not matter whether the collection, or an owned value before it, can be absent.
 /// <see langword="null"/> for any other part is an <see cref="ArgumentException"/>. A
 /// <see langword="null"/> that has a type, a <see cref="Nullable{T}"/> without a value or a null
 /// <see cref="string"/>, is accepted only where a value of that type would be. A null given as
@@ -127,7 +136,8 @@ public readonly struct IndexKey
     }
 
     /// <summary>
-    /// The whole index, in its order: the key of every entry. It is not the default value of
+    /// The whole index, in its order: the key of every entry. An entity without members is not in an index
+    /// over the members of a collection, so it does not find that entity. It is not the default value of
     /// <see cref="IndexKey"/>, which is no key.
     /// </summary>
     public static IndexKey All => new(0, default, default, default, default, null, null);

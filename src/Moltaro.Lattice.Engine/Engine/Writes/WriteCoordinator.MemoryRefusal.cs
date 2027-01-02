@@ -429,10 +429,10 @@ internal sealed partial class WriteCoordinator
                 }
 
                 // A token cancelled while it was tried ends it as cancelled, not refused. A single delete refused
-                // with the reserve open is refused as any write is: the bytes of the reserve bound what a single
-                // delete of the schema can charge, and the blocks the arena holds the nodes it can take
-                // (Headroom.DeleteReserveBytes, Storage.Arena.HoldNodeBlocks), so that only what they do not
-                // count can bring it here.
+                // with the reserve open is refused as any write is: the bytes of the reserve bound what a delete
+                // of any entity stored now can charge, and the blocks the arena holds the nodes it can take
+                // (Entities.DeleteDemand, Storage.Arena.HoldNodeBlocks), so that only what they do not count can
+                // bring it here.
                 write.Token.ThrowIfCancellationRequested();
                 coordinator.DecideFailure(write, refusal!, ref hold);
             }

@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Access.Batches;
 using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Indexes;
 using Moltaro.Lattice.Engine.Locks;
 using Moltaro.Lattice.Engine.Protection;
 using Moltaro.Lattice.Replication;
@@ -36,10 +35,10 @@ namespace Moltaro.Lattice.Engine;
 //
 // The headroom of a master also holds the bytes of the reserve for one delete (DeleteReserveBytes), which no
 // structure takes: they are computed from the schema, not measured, and the budget lends them only to the
-// one try of a single delete that its resolution refused for memory (MemoryBudget.OpenReserve). The other
-// part of that reserve is not bytes but blocks: the type also makes the arena of a master hold the blocks of
-// the index nodes one delete needs (HoldDeleteNodeBlocks). A child holds a reserve of its own for the single
-// delete it forwards (ChildDeleteReserveBytes).
+// one try of a single delete that its resolution refused for memory (MemoryBudget.OpenReserve). What one delete
+// takes, and the other part of that reserve, blocks of the arena, are in Entities.DeleteDemand, which also raises
+// both as the entities of an index over members grow. A child holds a reserve of its own for the single delete it
+// forwards (ChildDeleteReserveBytes).
 internal static class Headroom
 {
     // The common fixed part, excluding read slots and the master's lock segments. Beside its type and
@@ -76,24 +75,22 @@ internal static class Headroom
     public static long ReadSlotArrayBytes() => MemoryBudget.ArrayBytes<EpochSlot>(ReadEpochs.HostSlotCount());
 
     // The bytes of the reserve for one delete, which only a master holds, since a child admits no write
-    // (docs/design/write-path.md, "The refusal"): what a single delete can charge the budget. Its estimate,
-    // that of every write (BatchInputCharge.WriteBytes); and the growth of the queue of what is retired, whose
-    // ring is empty after the drain of the resolution, at its largest (RetiredQueue.MostGrowthBytes). A delete
-    // uses P places there, P = 1 + NodePool.PlacesOfOneRemove(NodePool.MostLevelsOfAnyTree) for each secondary
-    // index of its entity type: its root, and in each index the places of one remove at the most levels any
-    // tree reaches. P is the largest over the entity types of the schema. Nothing else of a delete is
-    // charged: an index node is a block of a segment (HoldDeleteNodeBlocks). On the reference
-    // fixture, whose User has three secondary indexes, the reserve is 32,704 bytes; for a schema without a
-    // secondary index, 3,928 bytes.
+    // (docs/design/write-path.md, "The refusal"): what a single delete can charge the budget while no entity has a
+    // member in an index over members (Entities.DeleteDemand.BytesOf), the largest over the entity types of the
+    // schema. On the reference fixture, whose User has three secondary indexes, the reserve is 32,704 bytes; for a
+    // schema without a secondary index, 3,928 bytes.
     public static long DeleteReserveBytes(LatticeSchema schema)
     {
-        var secondaryIndexes = 0;
+        var most = 0L;
+
         foreach (var entityType in schema.EntityTypes)
         {
-            secondaryIndexes = Math.Max(secondaryIndexes, entityType.Indexes.Count);
+            var overMembers = entityType.Indexes.Count(index => index.CollectionPart is not null);
+
+            most = Math.Max(most, DeleteDemand.BytesOf(entityType.Indexes.Count - overMembers, new MemberDemand[overMembers]));
         }
 
-        return DeleteReserveBytes(secondaryIndexes);
+        return most;
     }
 
     // The bytes of the reserve for one delete of a child (Child.Forwarding.DeleteReserve): the estimate of a
@@ -101,29 +98,8 @@ internal static class Headroom
     // The child takes nothing else for a write it forwards; 69,244 bytes.
     public static long ChildDeleteReserveBytes => BatchInputCharge.WriteBytes(0) + Protocol.MaxDataPayload;
 
-    // The reserve for the entity type with the most secondary indexes. Only the estimate of the ring
-    // is bounded by the largest possible array. An actual request still has to fit.
-    internal static long DeleteReserveBytes(int secondaryIndexes)
-    {
-        var placesOfOneIndex = NodePool.PlacesOfOneRemove(NodePool.MostLevelsOfAnyTree);
-        var places = 1 + (secondaryIndexes * placesOfOneIndex);
-        return BatchInputCharge.WriteBytes(0) + RetiredQueue<RetiredItem>.MostGrowthBytes(places);
-    }
-
-    // For the build of a master: the arena holds blocks of the size of the index nodes for one delete
-    // (Storage.Arena.HoldNodeBlocks; docs/design/write-path.md, "The refusal"), for each size as many for each
-    // index of the entity type with the most indexes of that node size as one remove takes from an index
-    // (Indexes.NodePool.NodesOfOneRemove).
-    public static void HoldDeleteNodeBlocks(Arena arena, EntityTables tables)
-    {
-        foreach (var table in tables.InSchemaOrder)
-        {
-            foreach (var size in table.Indexes.ToArray().GroupBy(index => index.Layout.NodeBytes))
-            {
-                arena.HoldNodeBlocks(size.First().Layout.PayloadBytes, NodePool.NodesOfOneRemove * size.Count());
-            }
-        }
-    }
+    // For the tests of the engine: the reserve of an entity type with as many indexes over fields and none over members.
+    internal static long DeleteReserveBytes(int plainIndexes) => DeleteDemand.BytesOf(plainIndexes, []);
 
     // What a child holds as long as it is open, whichever load it has: ChildBytes and the reserve for one delete. The rest
     // belongs to its load (OfLoad).

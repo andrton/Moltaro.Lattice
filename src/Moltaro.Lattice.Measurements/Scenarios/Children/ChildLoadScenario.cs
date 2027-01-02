@@ -117,7 +117,7 @@ internal static class ChildLoadScenario
         return $"Bytes of one load: {Number(toChild)} from the master to the child, {Number(toMaster)} from the child to the master; on the wire {PerEntity(toChild, count)} bytes per entity, against {PerEntity(master.Arena.LiveBytes, count)} live and {PerEntity(master.Arena.LiveBytes + master.Arena.ClassSlackBytes, count)} retained per entity on the master";
     }
 
-    private static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
+    internal static LatticeDatabaseOptions ChildOptions(Uri masterUri) => new()
     {
         DatabaseName = TestOptions.DatabaseName,
         Role = LatticeRoleEnum.Child,
