@@ -47,6 +47,18 @@ public sealed class MemberMemoryTests
         allocator.ExpectEverythingReturned();
     }
 
+    // The standing reserve (docs/design/ordered-index.md), of an entity type that has no other index. The first leaf takes the one
+    // node that the insert needs itself, so what is left was topped up.
+    [Fact]
+    public async Task Index_over_members_keeps_nodes_for_the_next_write_once_a_write_changed_it()
+    {
+        await using var database = await EngineMaster.OpenAsync(CodedSchema.Schema);
+
+        await database.Set("Coded").InsertAsync(CodedSchema.RecordOf(database, id: 1, codes: [10]));
+
+        Assert.True(database.ReservedNodeBytes() > 0, "The pool of the index was not topped up.");
+    }
+
     // The room under the limit grows step by step from none until the write goes through, so that it is refused at one step of its
     // preparation after the other. Every write has as many members as the largest entity, so none raises the reserve of a delete.
     [Theory]
