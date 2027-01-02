@@ -327,7 +327,7 @@ after reading it. The wait can succeed if that observation is within its origina
 budget and its token has not been cancelled. An already satisfied first check uses the
 local sequence and the lifecycle word without a gate or time sample. A forwarded write
 waits for its own position on the child, so what a registered wait allocates is kept
-small: 616 bytes on .NET 10, with its target, its signal, its timer and one asynchronous
+small: 584 bytes on .NET 10, with its target, its signal, its timer and one asynchronous
 method. With 16 callers on 16 cores just under one forwarded write in a hundred meets a
 garbage collection, so their 99th percentile stands at that edge: 160 bytes more for a wait
 made it 15% longer.
@@ -364,9 +364,9 @@ every registered wait. Each goes on with the next clock and is decided again: it
 to, and otherwise registers within the budget it began with. The new clock publishes while the
 load is still incomplete, so a wait registered during the reload has the target 2^64 - 1. Once
 the child is Ready all waits are completed once more and registered with their own target. So a
-wait succeeds only when the reads of the new load see its position. A wait that begins when the
-child is Ready and before that wake is completed by it too, though nothing has changed for it.
-Its target has left the clock, where no publication reaches it any more, so a completed wait
+wait succeeds only when the reads of the new load see its position. That wake also completes a
+wait that began after the child became Ready, though nothing has changed for it. The target of
+that wait has left the clock, where no publication reaches it any more, so a completed wait
 whose target was not reached registers again, within the budget it began with.
 
 Close sets `Closed` in the lifecycle word first; from then on new reads, and new
