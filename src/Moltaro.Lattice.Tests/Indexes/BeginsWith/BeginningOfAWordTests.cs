@@ -100,6 +100,24 @@ public sealed class BeginningOfAWordTests
         Assert.False(second.HasMore);
     }
 
+    // A condition looks at the words where they lie, one after the other, until one begins so.
+    [Fact]
+    public async Task Condition_finds_a_product_of_many_words_by_the_beginning_of_any_of_them()
+    {
+        await using var database = await OpenAsync();
+        string[] words = [.. Enumerable.Range(0, 20).Select(place => $"{(char)('a' + place)}-word")];
+        await database.Set<Product>().InsertAsync(new Product { Id = 6, Kind = "nail", Words = [.. words], Characteristics = [new() { Feature = Material }] });
+        var byWord = database.Set<Product>().Index("ByWord");
+        var byKind = database.Set<Product>().Index("ByKindAndNumber");
+
+        foreach (var word in words)
+        {
+            Assert.Equal([6L], Ids(byKind.Find(IndexKey.Equal("nail"), byWord.Condition(IndexKey.StartsWith(word[..3])))));
+        }
+
+        Assert.Empty(byKind.Find(IndexKey.Equal("nail"), byWord.Condition(IndexKey.StartsWith("z-w"))));
+    }
+
     // Through the class, by name and the other way round, and counted.
     private static void ExpectFound(ILatticeDatabase database, string index, IndexKey key, long[] ids)
     {

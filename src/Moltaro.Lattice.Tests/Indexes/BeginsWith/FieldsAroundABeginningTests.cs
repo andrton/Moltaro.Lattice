@@ -18,6 +18,10 @@ public sealed class FieldsAroundABeginningTests
         ("Exact", "Utf16", "alone"),
         ("Folded", "Utf16", "alone"),
         ("Region", "Utf8", "alone"),
+
+        // A step writes the texts of the first five places of a key as bytes, and compares one after them as it was given.
+        ("Exact", "Utf8", "after five values"),
+        ("Folded", "Utf8", "after five values"),
     ];
 
     public static TheoryData<string, string> Fields => new MatrixTheoryData<string, string>(["Exact", "Folded"], ["Utf8", "Utf16"]);
@@ -32,6 +36,7 @@ public sealed class FieldsAroundABeginningTests
         {
             "alone" => [text],
             "after two values" => [number, count, text],
+            "after five values" => [FieldOf("Int8"), FieldOf("Int16"), FieldOf("Int64"), number, count, text],
             "before another field" => [text, count],
             _ => [count, text],
         };
@@ -45,6 +50,7 @@ public sealed class FieldsAroundABeginningTests
             {
                 "after a value" => new EverySearch(index, [Given], null, [], null, null, beginning),
                 "after two values" => new EverySearch(index, [null, Given], null, [], null, null, beginning),
+                "after five values" => new EverySearch(index, [null, null, null, null, Given], null, [], null, null, beginning),
                 "after a set" => new EverySearch(index, [], [Other, 7, Given], [], null, null, beginning),
                 _ => new EverySearch(index, [], null, [], null, null, beginning),
             }, random);
