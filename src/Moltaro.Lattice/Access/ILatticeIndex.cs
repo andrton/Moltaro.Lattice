@@ -34,7 +34,8 @@ namespace Moltaro.Lattice.Access;
 /// <para>
 /// To read the one entity that has a value in a unique index, use <see cref="Get"/>, <c>TryGet</c> or
 /// <c>TryView</c>: they find it also while a batch moves the value to another entity, when a search may
-/// not, see <see cref="Find(IndexKey)"/>. Use <c>Find</c> for everything that can match several entities.
+/// not, see <see cref="Find(IndexKey)"/>. Use <c>Find</c> for everything that can match several entities,
+/// and <see cref="Count(IndexKey)"/> to know only how many there are.
 /// </para>
 /// <para>
 /// The order is the order of the index: by its first field, then by its second, and so on,
@@ -232,6 +233,66 @@ public interface ILatticeIndex<TEntity>
     LatticeFindResult<TEntity> Find(IndexKey key, LatticeFindOptions options, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions);
 
     /// <summary>
+    /// Counts the entities that match the key in what this node has now: as many as <c>Find</c> returns for
+    /// the same key, each once, also one that matches by several members of its collection. It copies none.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The count is not a snapshot, as a search is none. It counts every entity that keeps its indexed
+    /// values, or one matching member, for the whole call, and none twice; an entity written meanwhile may be
+    /// counted or not. So a count and a page read one after the other may differ.
+    /// </para>
+    /// <para>
+    /// It looks at every match, as a search to the end does, so it takes the longer the more there are. To
+    /// show "more than 1,000", search with an <see cref="LatticeFindOptions.Offset"/> of 1,000 and a
+    /// <see cref="LatticeFindOptions.Limit"/> of 1 instead: an entity comes when there are more.
+    /// </para>
+    /// <para>
+    /// <see cref="LatticeDatabaseOptions.ReadMemoryLimit"/> counts the keys it remembers so that no entity
+    /// counts twice, and <see cref="LatticeDatabaseOptions.ReadTimeLimit"/> the time of the whole call.
+    /// </para>
+    /// </remarks>
+    /// <param name="key">What to look for: any key that <c>Find</c> takes.</param>
+    /// <returns>How many entities match; 0 when none does.</returns>
+    /// <exception cref="ArgumentException">
+    /// The index cannot serve the key, or the key is the default of <see cref="IndexKey"/>, which
+    /// is no key.
+    /// </exception>
+    /// <exception cref="LatticeException">
+    /// <see cref="LatticeErrorEnum.ReadLimitExceeded"/>: the count would have exceeded a read limit of the
+    /// options, which <see cref="LatticeException.Limit"/> names; it returns nothing.
+    /// <see cref="LatticeErrorEnum.Unavailable"/>: the child began to load the database again during the
+    /// count, or the count began during such a load, and the load took longer than
+    /// <see cref="LatticeDatabaseOptions.ReloadReadTimeout"/>.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The database was closed.</exception>
+    int Count(IndexKey key);
+
+    /// <summary>
+    /// Counts the entities that match the key and every condition in what this node has now: as many as
+    /// <c>Find</c> returns for the same key and conditions, each once. It copies none.
+    /// </summary>
+    /// <remarks>
+    /// The count looks at every match of its own key, so call it on the index with the fewest matches. What
+    /// else it costs and what it promises is said at <see cref="Count(IndexKey)"/>; what a condition costs, at
+    /// <see cref="Find(IndexKey, ReadOnlySpan{LatticeIndexCondition{TEntity}})"/>.
+    /// </remarks>
+    /// <param name="key">What to look for in this index: any key that <c>Find</c> takes.</param>
+    /// <param name="conditions">
+    /// What else an entity has to match, made by <see cref="Condition"/> of any index of the same entity
+    /// type and database. One index may be named more than once, and the number has no limit. With none,
+    /// this is <see cref="Count(IndexKey)"/>.
+    /// </param>
+    /// <returns>How many entities match; 0 when none does.</returns>
+    /// <exception cref="ArgumentException">
+    /// As for <see cref="Count(IndexKey)"/>; or a condition is <see langword="null"/>, or it was made by an
+    /// index of another entity type or another database.
+    /// </exception>
+    /// <exception cref="LatticeException">As for <see cref="Count(IndexKey)"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The database was closed.</exception>
+    int Count(IndexKey key, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions);
+
+    /// <summary>
     /// Reads the one entity that has these values in the fields of this unique index from what this
     /// node has now, as a set reads an entity by its primary key.
     /// </summary>
@@ -255,7 +316,8 @@ public interface ILatticeIndex<TEntity>
     /// </returns>
     /// <exception cref="ArgumentException">
     /// The index cannot serve the key, or more than one entity could match it: the index is not unique, or
-    /// the key leaves out a field or has a <see langword="null"/>, a set of values or a range.
+    /// the key leaves out a field or has a <see langword="null"/>, a set of values, a range or the beginning of
+    /// a text.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The database was closed.</exception>
     /// <exception cref="LatticeException">

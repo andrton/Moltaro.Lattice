@@ -120,6 +120,16 @@ internal sealed class SetIndex<TCopy, TEntity> : ILatticeIndex<TEntity>
         return FindByKeys(key, options, conditions.ToArray());
     }
 
+    public int Count(IndexKey key) => Count(key, []);
+
+    public int Count(IndexKey key, params ReadOnlySpan<LatticeIndexCondition<TEntity>> conditions)
+    {
+        // Checks the key and the conditions.
+        _ = _operations.PrepareSearch(_place, _operations.BindKeys(_place, key), conditions);
+
+        throw new NotSupportedException($"Counting the matches of a key, here in index '{Definition.Name}', is not implemented yet.");
+    }
+
     public TEntity? Get(IndexKey key) =>
         TryGet(key, out var entity, out _) ? entity : null;
 
