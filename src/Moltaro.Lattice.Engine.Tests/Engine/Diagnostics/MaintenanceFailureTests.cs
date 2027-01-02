@@ -122,16 +122,22 @@ public sealed class MaintenanceFailureTests
             long prepared;
             lock (parts.Writes)
             {
-                prepared = parts.Arena.Counters.LiveBytes;
+                prepared = parts.Arena.Counters.PreparedBytes;
                 parts.Epochs.Lifecycle.FaultStorage(maintenance: true);
             }
 
             await cancellation.CancelAsync();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(Bound));
-            Assert.False(waiting.IsCompleted);
+            var afterCancellation = parts.Arena.Counters.PreparedBytes;
+            var stillWaits = !waiting.IsCompleted;
+
+            // Before what is asserted: until then the waiting write keeps the close from ending.
             parts.Coordinator.FinishMaintenanceFault();
             await ExpectFailureAsync(waiting, LatticeErrorEnum.Unavailable);
-            Assert.Equal(prepared, parts.Arena.Counters.LiveBytes);
+            Assert.True(stillWaits, "The waiting write ended before the end of the writes.");
+            Assert.NotEqual(0, prepared);
+            Assert.Equal(prepared, afterCancellation);
+            Assert.Equal(prepared, parts.Arena.Counters.PreparedBytes);
             storage.ReleaseAll();
             await ExpectFailureAsync(dispatched, LatticeErrorEnum.IndeterminateOutcome);
         }
