@@ -60,6 +60,9 @@ internal struct ReadLimits
     // failure is kept. The names, of the entity type and of the index of a search, null for an enumeration,
     // go into the message, which is made only when the read fails. The failure is returned, for the holder
     // to let go of what it remembers before it throws it, and null when the round may go on.
+    // Inlined into the look of a search, which is itself a call of every round: left out of line, it was a second
+    // one (JIT listing of IndexSearch.CheckRound).
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LatticeException? FailureOfRound(long started, string entityName, string? indexName)
     {
         if (_failed is { } failed)
@@ -79,6 +82,9 @@ internal struct ReadLimits
 
     // The look at the memory: whether the read would hold more bytes than the memory limit, which fails the
     // step; the failure is kept and returned, as by FailureOfRound, null when the read may hold the bytes.
+    // Inlined into the step of a search, which looks for an entity it returns and whose inline budget left it out
+    // of line (JIT listing of EntityTable.Step).
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LatticeException? FailureOfMemory(long bytes, string entityName, string? indexName)
     {
         if (bytes > _settings.MemoryLimit)

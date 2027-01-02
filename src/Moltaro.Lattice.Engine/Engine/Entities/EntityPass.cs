@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Moltaro.Lattice.Engine.Protection;
 
 namespace Moltaro.Lattice.Engine.Entities;
@@ -49,6 +50,9 @@ internal sealed class EntityPass
 
     // The look of a round of the step that started at the timestamp (ReadLimits.FailureOfRound): a
     // failure the pass kept and the time limit; on a failure of a limit the pass lets its keys go.
+    // Inlined into the step of an enumeration, whose inline budget left it out of line: a call for every round
+    // (JIT listing of EntityTable.TryReadNext).
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void CheckRound(long started)
     {
         if (_limits.FailureOfRound(started, _entityName, null) is { } failure)

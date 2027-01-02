@@ -695,6 +695,8 @@ internal sealed class EntityTable
     // Enters the protection of the reads of the load the index belongs to, for a round of a step of the search. After the
     // close, once the database is faulted and once that load has ended, every step fails here, so the search is over for
     // good and lets go of what it remembers, as when a read limit fails it.
+    // Inlined into the step, whose inline budget left it out of line: a call for every round (JIT listing of Step).
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int EnterProtection(SecondaryIndex index, ref IndexSearch search)
     {
         var protection = index.Epochs.TryEnter();
