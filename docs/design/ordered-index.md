@@ -1143,8 +1143,8 @@ A key can ask for the texts that begin with a given one, on a field or on a memb
    constant for each comparison of keys that differ, and the order of two entries knows nothing of a beginning.
 4. **What is read.** Under Ordinal in UTF-8, of a text that lies in one place, the bytes as far as the shorter one goes.
    A beginning above 256 bytes and a text in chunks are read by pieces of 256 code units there too, as every text is without
-   case and in UTF-16: at most one piece further than the beginning goes, since a letter can take more bytes in one case than
-   in the other, so that lengths in bytes say nothing. No text is copied.
+   case and in UTF-16: at most one piece further than the beginning goes. Without case, lengths in bytes say nothing, since a
+   letter can take more bytes in one case than in the other. No text is copied.
 5. **A condition** by a beginning over members compares one key with the entry of each member, since both ends are the same
    text (`SecondaryIndex.HasMemberWithBeginning`). Over fields it compares the two ends, as for a range: an entity is asked
    once, and a test there would be paid by every condition.
