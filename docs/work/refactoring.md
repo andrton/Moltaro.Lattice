@@ -34,6 +34,18 @@ path says otherwise.
   `GrowingMembersProbes` (a collection in every form) and `EqualSpellingsProbes`. They are on the branch `probes/s43-breaker`. The first found a fault that no test of
   the product had seen. Wanted: a case of each that runs in a few seconds, or the name of the test that has it. The branch goes then.
 
+## Found in S34G, 2 January 2027
+
+From the random plays of the breaker and the planner's reading of `Writes/StoreRecovery` and `Writes/DurableStore.Recovery.cs`.
+
+- **B37, open; not a refactoring.** A master can become Faulted with "The store could not be reached within the storage recovery wait" and name no cause,
+  although the engine had one. The silence of the store goes on over the end of a window, and a failure heard in the window before is forgotten
+  (`StoreRecovery.Reason`). Shown by a test with a wait of 200 and of 250 ms, on `65a1629b` as well. With the default of 30 s, by reading: a commit is not
+  confirmed once, and its window begins; a second later the server goes away, and every question of the next 29 s fails with a cause; the window ends as
+  "not confirming", because of that one answer; the silence ends in the first pause of the next window. A failover of a server with a synchronous standby
+  can look like that, and the cause is what an operator asks for first. The direction: the silence keeps the last failure beside the moment it began, and
+  the end of the store names it.
+
 ## Architect's review after S34F, 2 January 2027
 
 Architectural review of what was built since 18 December 2026, at `65a1629b`, by reading. The system has stayed manageable: the new

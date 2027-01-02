@@ -37,12 +37,13 @@ master that stays Ready while that standby is away ([S34D](sprints/s34d.md#recor
 conditions on several indexes, with reads by the full key of a unique index ([S25Q](sprints/s25q.md#record)), a
 stated time in which a commit, an open and a close end although PostgreSQL never answers
 ([S34E](sprints/s34e.md#record)), a master whose children hear of its fault at once, with the true outcome of every
-write they sent it ([S34F](sprints/s34f.md#record)), and a close that ends and lets the store go whatever failed before it
-([S34G](sprints/s34g.md#record)).
+write they sent it ([S34F](sprints/s34f.md#record)), a close that ends and lets the store go whatever failed before it, but for
+one want of memory that its record names ([S34G](sprints/s34g.md#record)), and a search by a member of a collection
+([S43, part 1](sprints/s43.md#record-of-part-1)).
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. The [architect's review](../refactoring.md#architects-review-after-s34f-2-january-2027)
 of the work since 18 December is done, and the faults it met are mended. Next are [S34R](sprints/s34r.md), its
-refactoring, and then [S44](sprints/s44.md). [S43](sprints/s43.md) runs beside them.
+refactoring, and then [S44](sprints/s44.md). Part 2 of [S43](sprints/s43.md) runs beside them.
 
 ## Goal
 
