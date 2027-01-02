@@ -138,7 +138,6 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         cancellationToken.ThrowIfCancellationRequested();
         StoreConnection? connection = null;
         Exception? refusal = null;
-        var inTransaction = false;
         try
         {
             connection = await StoreConnection.ConnectAsync(_connectionString, "", cancellationToken).ConfigureAwait(false);
@@ -167,13 +166,11 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
 
             var begin = new NpgsqlCommand("BEGIN");
             await connection.ExecuteAsync(begin, cancellationToken).ConfigureAwait(false);
-            inTransaction = true;
             var session = stored is null
                 ? await CreateAsync(connection, initialCatalog!.Value, leadershipNonce, cancellationToken).ConfigureAwait(false)
                 : await LeadAsync(connection, stored, leadershipNonce, cancellationToken).ConfigureAwait(false);
             var commit = new NpgsqlCommand("COMMIT");
             await connection.ChangeAsync(commit, cancellationToken).ConfigureAwait(false);
-            inTransaction = false;
             await session.CreateAheadAtOpenAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return session;
@@ -184,7 +181,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             var cancelled = cancellationToken.IsCancellationRequested;
             if (connection is not null)
             {
-                await ReleaseAsync(connection, inTransaction, cancellationToken).ConfigureAwait(false);
+                await ReleaseAsync(connection, cancellationToken).ConfigureAwait(false);
             }
 
             // Passes unchanged: what the engine refused, a cancellation, and what already says why the open failed.
@@ -227,18 +224,14 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
     // The store of an open that failed is free when the open returns, as after a close, while the connection still answers.
     // Its transaction ends first: it may hold the row of the leadership. Once the open is cancelled or out of time, the
     // connection ends behind it, which the driver can hold up on a silent path, and the store is free when the server notices.
-    private static async Task ReleaseAsync(StoreConnection connection, bool inTransaction, CancellationToken cancellationToken)
+    private static async Task ReleaseAsync(StoreConnection connection, CancellationToken cancellationToken)
     {
         try
         {
             if (connection.IsOpen)
             {
-                if (inTransaction)
-                {
-                    var rollback = new NpgsqlCommand("ROLLBACK");
-                    await connection.ExecuteAsync(rollback, cancellationToken).ConfigureAwait(false);
-                }
-
+                var rollback = new NpgsqlCommand("ROLLBACK");
+                await connection.ExecuteAsync(rollback, cancellationToken).ConfigureAwait(false);
                 await connection.UnlockAsync(cancellationToken).ConfigureAwait(false);
             }
         }
