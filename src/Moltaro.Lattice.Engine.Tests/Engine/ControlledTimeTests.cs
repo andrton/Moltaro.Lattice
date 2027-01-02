@@ -28,6 +28,24 @@ public sealed class ControlledTimeTests
     }
 
     [Fact]
+    public void A_timer_that_is_to_fail_is_not_made_and_no_other_fails()
+    {
+        var time = new ControlledTime();
+        var failure = new InvalidOperationException("No timer could be made.");
+        var failing = new object();
+        ITimer Arm(object state) => time.CreateTimer(_ => { }, state, TimeSpan.FromHours(1), Timeout.InfiniteTimeSpan);
+        var failed = time.FailNextTimerAsync(state => state == failing, failure);
+
+        using var other = Arm(new object());
+        Assert.False(failed.IsCompleted);
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => Arm(failing)));
+        Assert.True(failed.IsCompleted);
+        Assert.Equal(1, time.LiveTimers);
+        using var later = Arm(failing);
+        Assert.Equal(2, time.LiveTimers);
+    }
+
+    [Fact]
     public async Task Asynchronous_disposal_waits_for_every_running_callback_and_prevents_rearming()
     {
         var time = new ControlledTime();

@@ -31,6 +31,9 @@ internal sealed class ControlledTime : TimeProvider
     // The move that waits until every timer of its own has ended (AdvanceOnceEndedAsync).
     private (TimeSpan Elapsed, Func<object?, bool> IsWaitedFor, TaskCompletionSource Moved)? _move;
 
+    // The timer that is not made (FailNextTimerAsync).
+    private (Func<object?, bool> IsAskedFor, Exception Failure, TaskCompletionSource Failed)? _failing;
+
     // The clock notes itself for the test that makes it, whose failure then tells how it stood.
     public ControlledTime(Action? afterFirstTimer = null)
     {
@@ -61,6 +64,19 @@ internal sealed class ControlledTime : TimeProvider
     public void OnNextTimestamp(Action callback) => Interlocked.Exchange(ref _afterNextTimestamp, callback);
 
     public void OnNextTimer(Action callback) => Interlocked.Exchange(ref _afterFirstTimer, callback);
+
+    // Whoever asks for the next timer whose state the condition holds for gets the failure, and no timer is made. Completes
+    // once that has happened; every other timer is made as always.
+    public Task FailNextTimerAsync(Func<object?, bool> isAskedFor, Exception failure)
+    {
+        lock (_gate)
+        {
+            Assert.Null(_failing);
+            var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _failing = (isAskedFor, failure, failed);
+            return failed.Task;
+        }
+    }
 
     // Called by whoever disposes the next timer, before the timer has gone.
     public void OnNextDisposal(Action callback) => Interlocked.Exchange(ref _beforeNextDisposal, callback);
@@ -211,6 +227,13 @@ internal sealed class ControlledTime : TimeProvider
         var timer = new Expiry(this, callback, state);
         lock (_gate)
         {
+            if (_failing is { } failing && failing.IsAskedFor(state))
+            {
+                _failing = null;
+                failing.Failed.SetResult();
+                throw failing.Failure;
+            }
+
             _timers.Add(timer);
             timer.Change(dueTime, period);
         }

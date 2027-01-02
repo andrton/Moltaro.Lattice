@@ -75,6 +75,10 @@ internal sealed class EngineTestInputs
     // that has not begun when its attempt ends.
     public Action? BeforeStoreCall { get; init; }
 
+    // Outside locks, each time a Durable master is about to end its store, after a fault and at its close: a test fails that
+    // end there.
+    public Action? BeforeStoreEnds { get; init; }
+
     // The source of the timestamps a read takes for its time limit, in ticks of Stopwatch, so that a test
     // decides how much time a step spends inside the engine, and when, without the clock of the machine and
     // without waiting (Entities.ReadSettings). It is called on the thread of the read, inside the step, and
