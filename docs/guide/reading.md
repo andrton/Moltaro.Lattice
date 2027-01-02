@@ -381,13 +381,13 @@ What to know about every such index:
 **What it costs.** The index has an entry for each member of each product. 50,000 products with 20 words
 make a million entries. A write changes only the entries of members that came or went, but a new value in a field that
 stands beside them, such as `Kind` above, changes every entry of the product in that index. A write that changes one member
-costs more the larger the collection is: one word replaced in a product took 10 ms with 1,000 words and 280 ms with
-20,000, against 0.3 ms and 7 ms without the index. A search looks through the members of each product it meets until
-one matches.
+costs more the larger the collection is: one word replaced in a product took 7 ms with 1,000 words and 200 ms with
+20,000, against 0.25 ms and 5 ms without the index, on one ARM64 machine with 16 cores. The other writes of the database
+wait that long. A search looks through the members of each product it meets until one matches.
 
 Opening the database and loading a child take clearly longer with such an index, because its entries are not stored: each time
 they are made from the members and sorted. 50,000 products with 38 members each in three indexes were ready after 6 s, and
-after 0.5 s without the indexes, on one ARM64 machine with 16 cores. The time grows with the number of members.
+after 0.5 s without the indexes, on the same machine. The time grows with the number of members.
 
 Choose it when people look for an entity by things it has several of. If one entity would have many thousands of
 them and they change often, consider making them entities of their own, with an index over the field that names the owner.
