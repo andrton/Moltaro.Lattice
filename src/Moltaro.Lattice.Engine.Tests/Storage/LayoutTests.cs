@@ -66,7 +66,7 @@ public sealed class LayoutTests
     {
         var entry = new RootEntry();
 
-        // Root address (8), last mutation position (8), key-descriptor address (8), stored-root id
+        // Root address (8), last mutation position (8), key-descriptor address (8), lifetime number
         // (8), generation (4), type id (4), state (4), and the four bytes the contract gives to the
         // claims of lookups, reserved since reads are protected by epochs (4).
         Assert.Equal(0, OffsetOf(ref entry, ref entry.Root));

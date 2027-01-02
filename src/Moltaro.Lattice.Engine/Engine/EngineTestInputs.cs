@@ -47,7 +47,7 @@ internal sealed class EngineTestInputs
     public Func<uint>? LeadershipNonce { get; init; }
 
     // Seed the durable reservation counter after replay so a small fixture can
-    // exercise exhaustion of stored root IDs without synthesizing the journal.
+    // exercise exhaustion of the numbers of lifetimes without synthesizing the journal.
     public long? InitialLastNumber { get; init; }
 
     // The clock of the whole instance. Each clock named below is that of its part alone, for a test that needs it apart.

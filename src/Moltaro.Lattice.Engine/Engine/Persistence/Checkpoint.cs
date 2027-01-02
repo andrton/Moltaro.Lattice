@@ -451,8 +451,8 @@ internal sealed class Checkpoint
                 return false;
             }
 
-            // The type and the stored root ID of a lifetime found live, which stays that lifetime while the
-            // protection is held.
+            // The type and the number of a lifetime found live, which stays that lifetime while the protection
+            // is held. In the base the number is the stored root ID of the row.
             var table = _parts.Tables.Stored(entry.TypeId);
             batch.Add(table, entry.LifetimeNumber, lastMutation, memberMark, root, _parts.Arena);
         }

@@ -32,7 +32,7 @@ public sealed class DurableCommitTests
             Assert.Equal(long.MaxValue, parts.Roots.Entry(handle).LifetimeNumber);
         }
 
-        // A two-member batch starts with one ID still available. Its first
+        // A two-member batch starts with one number still available. Its first
         // reservation must not survive the overflow on its second member.
         var before = provider.Head;
         var commits = provider.Commits.Count;

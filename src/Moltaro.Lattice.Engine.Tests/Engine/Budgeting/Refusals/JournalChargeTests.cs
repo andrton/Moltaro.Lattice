@@ -516,7 +516,7 @@ public sealed class JournalChargeTests
     }
 
     // What the buffer of the journal entry of an insert of Reused charges, from the layout of the entry: a header of
-    // 72 bytes; the envelope of its one effect, 25 bytes of its kind, type, member, stored root ID and last
+    // 72 bytes; the envelope of its one effect, 25 bytes of its kind, type, member, lifetime number and last
     // mutation; the length of the image, 8 bytes, and the image; and a SHA-256 digest of 32 bytes. The image is
     // that of the insert of Reused at position 1, the same entity.
     private static long InsertJournalCharge(ControlledProvider provider)

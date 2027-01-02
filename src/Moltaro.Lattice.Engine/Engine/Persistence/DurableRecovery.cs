@@ -31,11 +31,11 @@ internal sealed class DurableRecovery
 
     private readonly UnsavedChanges _unsaved;
 
-    // The reverse lookup from stored root ID to handle, one handle per live lifetime, so that a delete of a key
-    // of any length takes a fixed journal record. Only recovery holds it.
+    // The reverse lookup from the number of a lifetime to its handle, one handle per live lifetime, so that a delete
+    // of a key of any length takes a fixed journal record. Only recovery holds it.
     private readonly ChargedSet<(long Number, RootHandle Handle)> _live;
 
-    // The stored root IDs whose state the base lost and whose delete the journal still owes.
+    // The numbers of the lifetimes whose state the base lost and whose delete the journal still owes.
     private readonly ChargedSet<long> _missing;
 
     private readonly BlockImport _import;
@@ -48,7 +48,7 @@ internal sealed class DurableRecovery
 
     private readonly TransactionKeys _runKeys;
 
-    // The stored root IDs given out up to the position of the base, and since, as the journal gives them.
+    // The last number given to a lifetime up to the position of the base, and since, as the journal gives them.
     // Unlike the lookup, the counter counts deleted lifetimes too.
     private readonly long _baseLastNumber;
 

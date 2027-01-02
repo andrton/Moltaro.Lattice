@@ -50,7 +50,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     public RootTable Roots => parts.Roots;
     public int SchemaVersion => parts.Schema.Version;
 
-    // Set under the coordinator's write lock: the last stored root ID the journal gave, set before the roots it
+    // Set under the coordinator's write lock: the last number the journal gave a lifetime, set before the roots it
     // numbered are published. The root table holds it as the mark a pass takes (RootTable.LastNumber).
     public long LastNumber
     {

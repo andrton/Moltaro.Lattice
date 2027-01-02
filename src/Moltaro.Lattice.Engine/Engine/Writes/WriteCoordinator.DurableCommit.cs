@@ -10,7 +10,7 @@ internal sealed partial class WriteCoordinator
 {
     // One session turn and one provider transaction: the admissions, effects and receipts of
     // the group commit together. The group owns its unpublished roots while the provider borrows
-    // the encoded records. No other group can reserve an ID or publish until this turn installs
+    // the encoded records. No other group can number a lifetime or publish until this turn installs
     // the confirmed counter, gives the group back after a definite failure or faults the instance. A
     // failure of another kind is recovered inside the store within its window (DurableStore), and a group that may be in a
     // store that does not confirm is settled here, in as many windows as it takes (SettleAsync).

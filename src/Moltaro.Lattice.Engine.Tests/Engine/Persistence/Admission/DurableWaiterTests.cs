@@ -25,7 +25,7 @@ public sealed class DurableWaiterTests
         var blocker = pieces.DeleteAsync(9L).AsTask();
         await first.ReachedAsync(blocker);
 
-        // The insert can prepare, but cannot reserve its durable root ID.
+        // The insert can prepare, but cannot reserve the number of its lifetime.
         // Both forms of dependent wait until that reservation fails.
         var insert = pieces.InsertAsync(PieceSchema.Of(1, 4)).AsTask();
         using var writes = master.CreateWriteBatch();
