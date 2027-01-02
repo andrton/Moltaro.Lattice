@@ -2831,7 +2831,9 @@ middle of a later window. What the end of a window means for the writes and for 
   master then has a window of its own. A request of a child that still waits for memory for its input is no
   write yet and ends by its own deadline.
 - A group that may have committed is told and kept (`Writes.ToldGroup`). Telling: each caller gets
-  `IndeterminateOutcome`, once. Letting go comes only with the settlement. Until then the group is
+  `IndeterminateOutcome`, once. Every answer is built before the first one is given: when one cannot be built, for
+  want of memory, the group ends as any other of unknown outcome, and the master becomes Faulted. Letting go comes only
+  with the settlement. Until then the group is
   unpublished and holds its place in the order of its entities, its memory, its inputs with their charge, its
   IDs and the [advisory locks](../decisions/advisory-locks.md#release-uncertain-writes-and-loss) of its callers.
 - The master settles that group before anything else of its own goes to the store: it holds the turn over

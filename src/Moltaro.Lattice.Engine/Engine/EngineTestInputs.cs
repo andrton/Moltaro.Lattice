@@ -313,7 +313,7 @@ internal sealed class EngineTestInputs
     // for a new generation. A test fails the wake there.
     public Action? BeforeSendersWake { get; init; }
 
-    // On a Durable master whose store does not confirm, outside the lock of the writes, before the answer of each write of a
+    // On a Durable master whose store does not confirm, under the lock of the writes, before the answer of each write of a
     // group it has sent is built: a test fails that.
     public Action? BeforeToldRefusal { get; init; }
 

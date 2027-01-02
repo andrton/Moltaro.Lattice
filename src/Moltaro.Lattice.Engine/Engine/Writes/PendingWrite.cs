@@ -305,14 +305,9 @@ internal sealed class PendingWrite : IValueTaskSource<LatticeWriteResult>, IThre
         scope.Dispose();
     }
 
-    // Under the lock, for a write whose caller is told that the outcome is unknown: hands over what forwarded it, so that
-    // no later outcome is a second reply (ToldGroup).
-    public ForwardedOrigin? TakeOrigin()
-    {
-        var origin = Forwarded;
-        Forwarded = null;
-        return origin;
-    }
+    // Under the lock, for a write whose caller is told that the outcome is unknown: what forwarded it belongs to those who
+    // tell it (ToldGroup), so that no later outcome is a second reply.
+    public void LetGoOfOrigin() => Forwarded = null;
 
     public void CompleteCall() => CompleteCall(Failure);
 
