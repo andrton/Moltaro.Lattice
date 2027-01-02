@@ -1,6 +1,5 @@
 using Moltaro.Lattice.Engine.Positions;
 using Moltaro.Lattice.Engine.Writes.Calls;
-using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.Storage;
 using Moltaro.Lattice.Storage.Roots;
 
@@ -9,8 +8,8 @@ namespace Moltaro.Lattice.Engine.Writes;
 // The provider session of a Durable master, used in one turn at a time (_turn), and the admission state its last
 // commit installed (docs/design/operation-retry-protocol.md#one-durable-transition). A failed transaction ends as
 // docs/design/milestone-1-engine-contract.md, "How a failure of the store ends", says; no attempt of the call starts
-// after its window (StoreRecovery). EngineDatabase releases the session after the close barrier and the child
-// senders. Lock order: the turn first, then the write lock (parts.Writes), never the reverse.
+// after its window (StoreRecovery). Persistence.RunningDurableMaster releases the session after the close barrier and the
+// child senders. Lock order: the turn first, then the write lock (parts.Writes), never the reverse.
 internal sealed partial class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
     CancellationToken closing, UnsavedChanges unsaved, Action? waitingForTurn, Action? beforeCall, Action? beforeEnd)
@@ -43,9 +42,6 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
     // Whether the store answers and does not confirm what it is sent, for the status of the master.
     public bool IsNotConfirming => _unconfirmed is not null;
-
-    // Ends with the close of the master.
-    public CancellationToken Closing => closing;
 
     // Under the coordinator's write lock. No retained receipt lives here.
     public DurableAdmissions Admissions { get; } = new(parts.Arena.Budget, time);
@@ -139,7 +135,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
     // Under the turn. Before reporting an expiry, persist the evidence for that decision.
     // A restart after a UTC correction must not make the ID usable again.
-    public async ValueTask AdvanceAsync(long floor)
+    private async ValueTask AdvanceAsync(long floor)
     {
         if (floor <= _state.Floor)
         {
@@ -157,7 +153,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
     // Under the turn: marks retired, by a commit of its own, the generations the candidate state has let go, before
     // any of their receipts is removed (RemoveRetiredAsync).
-    public async ValueTask MarkRetiredAsync()
+    private async ValueTask MarkRetiredAsync()
     {
         AdmissionState candidate;
         lock (parts.Writes)
@@ -173,7 +169,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
     // Under the turn: removes at most limit receipts of the retired generations, and returns how many; 0 once every
     // one is removed. A removal that lost the store recovers and removes again, which removes the same rows or none.
-    public async ValueTask<int> RemoveRetiredAsync(int limit)
+    private async ValueTask<int> RemoveRetiredAsync(int limit)
     {
         var retired = _state.Retired;
         if (_removedThrough == retired)
@@ -306,42 +302,6 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
     {
         var receipts = await LookUpAsync(new[] { first }, recovery).ConfigureAwait(false);
         return receipts[0] is not null;
-    }
-
-    // For the check of the leadership: waits for the next one; false once the close has begun.
-    public ValueTask<bool> WaitForCheckAsync() => WaitAsync(interval, leadershipTime);
-
-    // For the rotation of the master's own work: waits until the current generation is due by the UTC clock, or a
-    // generation duration when it is due already or not within one, and no longer than until an absence of the store ends
-    // with a rotation due (ConfirmAsync); false once the close has begun. The clock, not Now, which stands still while the
-    // clock is behind the confirmed floor; the bound measures again a clock that is far behind or is corrected.
-    public async ValueTask<bool> WaitForRotationAsync()
-    {
-        var left = _state.UntilDue(time.GetUtcNow().UtcTicks);
-        var period = WriteCoordinator.GenerationDuration;
-        var delay = left > 0 && left < period.Ticks ? TimeSpan.FromTicks(left) : period;
-        using var timer = new CancellationTokenSource(PeerDeadline.TimerDelay(delay), time);
-        using var either = CancellationTokenSource.CreateLinkedTokenSource(closing, timer.Token);
-        await _rotation.WaitAsync(either.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        return !closing.IsCancellationRequested;
-    }
-
-    // For the retirement of the master's own work: waits a generation duration; false once the close has begun.
-    public ValueTask<bool> WaitForRetirementAsync() => WaitAsync(WriteCoordinator.GenerationDuration, time);
-
-    private async ValueTask<bool> WaitAsync(TimeSpan delay, TimeProvider clock)
-    {
-        try
-        {
-            // Task.Delay with a TimeProvider truncates to whole milliseconds: a rest below one would end at once, and
-            // a rotation due in less than a millisecond would loop without a timer until that time.
-            await Task.Delay(PeerDeadline.TimerDelay(delay), clock, closing).ConfigureAwait(false);
-            return true;
-        }
-        catch (OperationCanceledException)
-        {
-            return false;
-        }
     }
 
     // Every call of the turn to the session starts here, with an attempt of its own, PersistenceAttemptTimeout from its last

@@ -35,6 +35,29 @@ path says otherwise.
   the product had seen. Three more are on the branch `probes/s43-breaker-2`: `BeginningsProbes` (searches, conditions and counts by the beginning of a text against a
   model), `CountsBesideWritersProbes` and `WhatACountHoldsProbes`. Wanted: a case of each that runs in a few seconds, or the name of the test that has it. The branches go then.
 
+## Found in S34R, 2 January 2027
+
+- **B38, open; not a refactoring.** What a want of memory can still do to an end. Since S34R a close that cannot wait for one of its steps ends there
+  (`EngineDatabase.FreeAfterOperationsAsync`). These five places do not follow that rule. Older than S34G, by reading; not seen in a run.
+  - A checkpoint that cannot wait for its own copying ends while the copying goes on, and the close frees the arena under it. The same when
+    `Checkpoint.SaveAtCloseAsync` cannot wait for the last save. The direction: once the checkpoints are over, refuse `EnterForCheckpoint` and take
+    the mark of the reads again, so that the arena depends on none of these waits.
+  - When the close cannot begin to stop the listener, it goes on and lets the store go, while the connections stand. The children still hear from
+    the closed master and answer reads as current, and another master can open the store and write. The direction: this ends the close too, so that
+    the store stays.
+  - When `DurableStore.EndAsync` cannot wait for the turn, its place in the queue is given the turn later and never leaves it. The next
+    `EndAsync` waits for ever, and a close with it.
+  - When `Follower.FollowAsync` fails before its `try`, nobody closes the link to the master or ends its sender, also not the close.
+  - When the first call of `CloseAsync` fails after it has set `_closed`, or the failure cannot be given to that task, every later close waits for ever.
+- **B39, taken; not a refactoring.** A step of the maintenance that fails halfway has to fault the instance, since it can have changed text storage or freed
+  part of a root, and no later holder can resume its work. `WriteCoordinator.FaultMaintenance` makes the action it returns before it marks the fault: the
+  compiler allocates what the action captures at the head of the method. Where the step failed for want of memory, that allocation most likely
+  fails too. The fault is then never marked, and the instance stays `Ready` and answers from storage that may be damaged. On either role and in
+  either mode; older than S34G, by reading. The mend, a change of its own on the light track: under the lock of the writes the mark alone, which allocates
+  nothing; after the lock the rest, through a member as plain as `FaultStore`, which takes the lock again. Who writes or
+  commits looks at the mark first. A checkpoint in progress and the capture for the children do not, but touch only managed state; the mend goes
+  through every holder of that lock. The returned action goes.
+
 ## Found in S34G, 2 January 2027
 
 From the random plays of the breaker and the planner's reading of `Writes/StoreRecovery` and `Writes/DurableStore.Recovery.cs`.
@@ -54,9 +77,6 @@ parts each have one job and one owner. It is worst where a Durable master begins
 is in the [archive](refactoring-archive.md#architects-review-after-s34f-2-january-2027); what it said of the older entries stands with each of them. The
 faults it met are mended by [S34G](epic-1/sprints/s34g.md). Paths are in `src/Moltaro.Lattice.Engine/Engine`.
 
-- **B31, taken ([S34R](epic-1/sprints/s34r.md)).** Seven fields of `EngineDatabase.Persistence.cs` are set together when a Durable master becomes Ready, used
-  together, and copied out, awaited and cleared one by one in the close, which repeats its error handling for each step. One type with the two
-  moments the close needs, and one helper that runs a step and keeps the first failure.
 - **B32, joined to [S44](epic-1/sprints/s44.md), its first commit.** The engine takes what is not Durable for MemoryOnly (`WriteCoordinator`) or asks whether a
   provider is there (`EngineDatabase`); only the options refuse an unknown mode. A third mode let in there would open as MemoryOnly and accept
   writes. A `switch` where a master opens, and a coordinator that is told what it has.
@@ -147,19 +167,6 @@ Paths are in `src/Moltaro.Lattice.Engine`, lines at `b5f31376`.
   decides whether a parameter goes with its comment: the capture of a child's load still passes
   one to `Enter`.
 
-## Review of 21 December 2026
-
-From the [review of `fb205359`](epic-1/decisions.md#the-review-of-21-december-2026). Paths are in
-`src/Moltaro.Lattice.Engine`.
-
-- **B11, taken ([S34R](epic-1/sprints/s34r.md)): the store's own work moves to `DurableStore`; any further split is refused, since the rest shares one lock and one state.** `WriteCoordinator` has about
-  3,400 lines in five partial files that share all their private state (`_group`, `_groupPending`,
-  `_prepared`, `_running`), so the split draws no boundary. `WriteCoordinator.Durable.cs` also does
-  the store's own work beside coordinating writes: the rotation of admission generations, the
-  retirement of receipts, the check of the leadership and the lookups of a status. After
-  [S33S](epic-1/sprints/s33s.md) gives the store's turn one way, that work moves to `DurableStore`
-  or to one type of its own in `Engine/Writes`, and `WriteCoordinator` keeps the admission,
-  preparation and publication of writes.
 ## Review of 18 December 2026
 
 From the independent review of `0730040f`, part "architecture, code health and tests"

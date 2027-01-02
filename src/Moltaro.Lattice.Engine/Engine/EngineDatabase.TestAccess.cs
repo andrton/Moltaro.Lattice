@@ -83,7 +83,7 @@ internal sealed partial class EngineDatabase
         // One is this reading.
         activity.AddIf(_barrier.Operations > 1, "an operation of the database has not ended");
         parts.Coordinator.ReportActivity(activity);
-        activity.AddIf(_checkpoint?.IsRunning == true, "a checkpoint runs");
+        activity.AddIf(_durable?.Checkpoint.IsRunning == true, "a checkpoint runs");
         _listener?.ReportActivity(activity);
 
         if (_options.Role == LatticeRoleEnum.Child)
@@ -561,7 +561,7 @@ internal sealed partial class EngineDatabase
 
         using (scope)
         {
-            var checkpoint = _checkpoint ?? throw new InvalidOperationException("Only a Durable master that is Ready saves a base.");
+            var checkpoint = _durable?.Checkpoint ?? throw new InvalidOperationException("Only a Durable master that is Ready saves a base.");
             using var either = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
             // At once, without the pauses of its schedule, as the CHECKPOINT command of PostgreSQL.
             return await checkpoint.RunAsync(new CancellationToken(canceled: true), either.Token).ConfigureAwait(false);
@@ -570,8 +570,12 @@ internal sealed partial class EngineDatabase
 
     // For the tests of the engine: runs the retirement of the receipts of expired generations of a Durable master
     // once now, as the master's own work does, and returns how many receipts it removed.
-    internal Task<int> RetireReceiptsAsync(CancellationToken cancellationToken = default) =>
-        ReadyParts().Coordinator.RetireReceiptsAsync(cancellationToken);
+    internal Task<int> RetireReceiptsAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfNotReady();
+
+        return Part(_durable).Store.RetireReceiptsAsync(cancellationToken);
+    }
 
     // For the tests of the engine and the measurement program: what the open of a Durable master loaded;
     // null on any other instance. Set before the state becomes Ready and never changed afterwards.
@@ -579,13 +583,13 @@ internal sealed partial class EngineDatabase
 
     // For the measurement program: the slots of the root table that the last checkpoint which moved the base
     // scanned for changed roots; 0 on any instance that has not made one.
-    internal int CheckpointScannedSlots => _checkpoint?.ScannedSlots ?? 0;
+    internal int CheckpointScannedSlots => _durable?.Checkpoint.ScannedSlots ?? 0;
 
     // For the measurement program: the position of the saved base of a Durable master that is Ready.
-    internal ulong? CheckpointPosition => _checkpoint?.Position;
+    internal ulong? CheckpointPosition => _durable?.Checkpoint.Position;
 
     // For the tests of the engine: UnsavedChanges.UnlistedSince of a Durable master that is Ready, read under the
     // lock of the writes.
     internal ulong? UnlistedSince => InTestWriteLock(_ =>
-        (_checkpoint ?? throw new InvalidOperationException("Only a Durable master lists its unsaved changes.")).Unsaved.UnlistedSince);
+        (_durable?.Checkpoint ?? throw new InvalidOperationException("Only a Durable master lists its unsaved changes.")).Unsaved.UnlistedSince);
 }

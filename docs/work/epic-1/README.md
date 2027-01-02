@@ -42,8 +42,8 @@ one want of memory that its record names ([S34G](sprints/s34g.md#record)), and a
 the beginning of a text, with a count of the matches ([S43](sprints/s43.md#record-of-part-1)).
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. The [architect's review](../refactoring.md#architects-review-after-s34f-2-january-2027)
-of the work since 18 December is done, and the faults it met are mended. Next are [S34R](sprints/s34r.md), its
-refactoring, then S43R, the short one after [S43](sprints/s43.md), and [S44](sprints/s44.md).
+of the work since 18 December is done, and the faults it met are mended. Its refactoring
+is done too ([S34R](sprints/s34r.md#record)). Next are S43R, the short one after [S43](sprints/s43.md), and [S44](sprints/s44.md).
 
 ## Goal
 
@@ -300,7 +300,7 @@ S34R: it changes how a master opens and ends, as S34R does. S43R follows S43 and
 | [S34E](sprints/s34e.md) | A call to the store that does not return ([Q108](../open-questions-answered.md#q108-what-does-a-master-do-when-a-call-to-its-store-never-returns)) | Full, critical | Done on 1 January 2027, in four parts. [Record](sprints/s34e.md#record) |
 | [S34F](sprints/s34f.md) | A Faulted master ends the connections of its children ([Q111](../open-questions-answered.md#q111-does-a-faulted-master-keep-its-children-connected)); a child says why it has no master ([Q109](../open-questions-answered.md#q109-should-a-child-say-why-it-has-no-master)) | Full | Done on 2 January 2027. [Record](sprints/s34f.md#record) |
 | [S34G](sprints/s34g.md) | A close that always ends, and a told outcome that is told once: the faults the [architect's review](../refactoring.md#architects-review-after-s34f-2-january-2027) and S34F named | Full | Done on 2 January 2027. [Record](sprints/s34g.md#record) |
-| [S34R](sprints/s34r.md) | A running Durable master in one place (B31), the store's own work in the store (B11) | Refactoring | Not started |
+| [S34R](sprints/s34r.md) | A running Durable master in one place (B31), the store's own work in the store (B11) | Refactoring | Done on 2 January 2027. [Record](sprints/s34r.md#record) |
 | [S43](sprints/s43.md) | An entity is found by a member of its collection; text that begins with; a count of matches | Full, critical | Done on 2 January 2027, in two parts. [Record of part 1](sprints/s43.md#record-of-part-1), [of part 2](sprints/s43.md#record-of-part-2) |
 | [S43R](../refactoring.md#architects-review-after-s34f-2-january-2027) | The short entries of the backlog in the folders S43 changes | Refactoring | Not started. Begins after S43 |
 | [S44](sprints/s44.md) | A master keeps the application's tables in memory and follows their changes | Full, critical | Not started. Its study is done and its contract approved on 1 January 2027. Begins after S34R |

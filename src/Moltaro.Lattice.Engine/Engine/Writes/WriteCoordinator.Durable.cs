@@ -250,7 +250,7 @@ internal sealed partial class WriteCoordinator
         Exception failure;
         try
         {
-            await ConfirmTimeAsync(store, observed, cancellationToken).ConfigureAwait(false);
+            await store.ConfirmTimeAsync(observed, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             failure = OperationReceipts.Expired(id);
         }
@@ -356,7 +356,7 @@ internal sealed partial class WriteCoordinator
                     _running = false;
                     if (store.Ended)
                     {
-                        FaultStore(ref hold);
+                        FaultAndReject(ref hold);
                     }
                     else
                     {
@@ -410,7 +410,7 @@ internal sealed partial class WriteCoordinator
 
                     if (store.Admissions.HasWaiting || !_prepared.IsEmpty)
                     {
-                        FaultStore(ref hold);
+                        FaultAndReject(ref hold);
                     }
 
                     _running = false;
@@ -424,44 +424,30 @@ internal sealed partial class WriteCoordinator
         }
     }
 
-    // Confirms at every LeadershipCheckInterval, under the turn, that this master still leads its store, so
-    // that a master whose session ended notices it even when nobody writes: it takes the store back while it
-    // can, goes on while the store does not confirm and faults otherwise (DurableStore.CheckLeadershipAsync). Ends with the
-    // close or the fault.
-    private async Task WatchLeadershipAsync()
+    // Faults the master, because its store has ended or work it does for itself has failed, and carries out what the fault
+    // decided, once it has left the turn of the store for a caller that holds it. Nothing is allocated before the mark.
+    public void FaultStore(bool leavesTurn)
     {
-        var store = _store!;
-        while (await store.WaitForCheckAsync().ConfigureAwait(false) && !_lifecycle.Read().IsFaulted)
+        var hold = default(Hold);
+        try
         {
-            try
+            lock (_writes)
             {
-                await store.CheckLeadershipAsync().ConfigureAwait(false);
+                FaultAndReject(ref hold);
             }
-            catch (Exception) when (store.Ended)
+        }
+        finally
+        {
+            if (leavesTurn)
             {
-                // A close that ended the wait leaves nothing to fault.
-                if (_lifecycle.Read().IsClosed)
-                {
-                    return;
-                }
+                _store!.Leave();
+            }
 
-                var hold = default(Hold);
-                lock (_writes)
-                {
-                    FaultStore(ref hold);
-                }
-
-                CarryOutDecisions(ref hold);
-                return;
-            }
-            catch (Exception)
-            {
-                // The close, or a turn not had within its deadline: the next check tries again.
-            }
+            CarryOutDecisions(ref hold);
         }
     }
 
-    private void FaultStore(ref Hold hold)
+    private void FaultAndReject(ref Hold hold)
     {
         if (_lifecycle.TryFault())
         {
@@ -543,7 +529,7 @@ internal sealed partial class WriteCoordinator
 
                 if (store.Ended)
                 {
-                    FaultStore(ref hold);
+                    FaultAndReject(ref hold);
                 }
                 else
                 {
@@ -560,7 +546,7 @@ internal sealed partial class WriteCoordinator
             // prepared for a store that has ended.
             if (store.Ended)
             {
-                FaultStore(ref hold);
+                FaultAndReject(ref hold);
             }
 
             foreach (var attempt in attempts)
@@ -650,163 +636,12 @@ internal sealed partial class WriteCoordinator
         DecideSuccess(write, answer.Result, ref hold);
     }
 
-    // The receipts one call of the retirement removes, each call in a turn of its own so that the writes go on
-    // between two of them. A group of writes adds at most CommitGroup.MaxOperations receipts in its turn, so a
-    // removal that runs whenever a backlog is left keeps up with sustained writes.
-    private const int ReceiptsPerRemoval = 1_000;
-
     // The local observer and a write see only confirmed generations, and rotate a due one before an ID is issued;
-    // the child stream reads AdvertisedGeneration, which the master's own work rotates (RotateGenerationsAsync).
+    // the child stream reads AdvertisedGeneration, which the master's own work rotates (DurableStore.RotateGenerationsAsync).
     public ValueTask<long> GenerationAsync(CancellationToken cancellationToken) =>
         _store is { RotationDue: true } store
-            ? ConfirmTimeAsync(store, store.Now, cancellationToken)
+            ? store.ConfirmTimeAsync(store.Now, cancellationToken)
             : ValueTask.FromResult(Generation);
-
-    private ValueTask<long> ConfirmTimeAsync(DurableStore store, long observed, CancellationToken cancellationToken) =>
-        InTurnAsync(store, async () =>
-        {
-            await store.AdvanceAsync(observed).ConfigureAwait(false);
-            return store.Generation;
-        }, cancellationToken);
-
-    // The master's own work on its store until the close, each part on its own so that none holds up another: the
-    // check of the leadership, the rotation of a due generation and the retirement of the expired ones
-    // (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
-    public Task WatchStoreAsync() => Task.WhenAll(
-        StartOwnWork(WatchLeadershipAsync),
-        StartOwnWork(RotateGenerationsAsync),
-        StartOwnWork(RetireGenerationsAsync));
-
-    // Starts work that the master does for itself until its close, on its store or for its base. Nobody does that work
-    // again, so a failure that ends it faults the master, unless the close has begun, and the close reports it.
-    public Task StartOwnWork(Func<Task> work) => InstanceWorker.Start(async () =>
-    {
-        try
-        {
-            await work().ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            // Before the fault, one of whose steps can fail too.
-            _keepFailure(exception);
-            if (!_lifecycle.Read().IsClosed)
-            {
-                var hold = default(Hold);
-                lock (_writes)
-                {
-                    FaultStore(ref hold);
-                }
-
-                CarryOutDecisions(ref hold);
-            }
-
-            throw;
-        }
-    });
-
-    // Rotates the generation when it is due, whatever the interval of the check of the leadership, and as soon as a store
-    // that was away confirms, so the generation a child reads is one this master admits. The children learn it at once: a
-    // child gives a new write the one it was told last, which a long absence leaves behind.
-    private Task RotateGenerationsAsync() =>
-        RepeatAsync(store => store.WaitForRotationAsync(), async closing =>
-        {
-            await GenerationAsync(closing).ConfigureAwait(false);
-            _delivery.Wake();
-        });
-
-    // Once a generation duration, retires the expired generations and removes their receipts, however long that takes.
-    private Task RetireGenerationsAsync() =>
-        RepeatAsync(store => store.WaitForRetirementAsync(), RetireReceiptsAsync);
-
-    // Runs the work after each wait until the close or a fault. A store that ended has faulted the master
-    // (InTurnAsync); any other failure of the work, a turn not had in time or a store that refused, is tried again after
-    // the next wait. A wait that fails ends it (StartOwnWork).
-    private async Task RepeatAsync(Func<DurableStore, ValueTask<bool>> wait, Func<CancellationToken, Task> work)
-    {
-        var store = _store!;
-        while (await wait(store).ConfigureAwait(false) && !_lifecycle.Read().IsFaulted)
-        {
-            try
-            {
-                await work(store.Closing).ConfigureAwait(false);
-            }
-            catch (Exception) when (store.Ended)
-            {
-                return;
-            }
-            catch (Exception)
-            {
-                // Tried again after the next wait.
-            }
-        }
-    }
-
-    // Marks the expired generations retired by a commit of its own, then removes their receipts, ReceiptsPerRemoval
-    // at a time; the number removed.
-    public async Task<int> RetireReceiptsAsync(CancellationToken cancellationToken)
-    {
-        var store = _store!;
-        await InTurnAsync(store, async () =>
-        {
-            await store.MarkRetiredAsync().ConfigureAwait(false);
-            return 0;
-        }, cancellationToken).ConfigureAwait(false);
-
-        var removed = 0;
-        while (true)
-        {
-            var count = await InTurnAsync(store, () => store.RemoveRetiredAsync(ReceiptsPerRemoval), cancellationToken)
-                .ConfigureAwait(false);
-            removed += count;
-            if (count < ReceiptsPerRemoval)
-            {
-                return removed;
-            }
-        }
-    }
-
-    // Runs work in a turn of the store. The token ends the wait for the turn and the caller's wait for the work, never
-    // the work, which its attempts bound: a token that fires during a call ends the connection that holds the store. A
-    // turn not had in time, or before a window ended in which the store did not confirm, gives Unavailable (StoreTurn).
-    private async ValueTask<T> InTurnAsync<T>(DurableStore store, Func<ValueTask<T>> work, CancellationToken cancellationToken)
-    {
-        await store.EnterAsync(cancellationToken, endsWithWindow: true).ConfigureAwait(false);
-
-        return await RunInTurnAsync(store, work).WaitOrLeaveAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    // Under the turn, which it leaves once the work has ended. The turn may be held through a recovery of the store,
-    // which a write waits for; a failure that ended the store faults the master.
-    private async Task<T> RunInTurnAsync<T>(DurableStore store, Func<ValueTask<T>> work)
-    {
-        var hold = default(Hold);
-        try
-        {
-            if (_lifecycle.Read().IsFaulted)
-            {
-                throw InstanceLifecycle.FaultedRefusal();
-            }
-
-            return await work().ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            if (store.Ended)
-            {
-                lock (_writes)
-                {
-                    FaultStore(ref hold);
-                }
-            }
-
-            throw store.StorageFailure(exception, dispatched: false);
-        }
-        finally
-        {
-            store.Leave();
-            CarryOutDecisions(ref hold);
-        }
-    }
 
     // With a slot, for a write made here: its new ID waits for the due generation to rotate. A refusal carries no ID.
     private async ValueTask<LatticeWriteResult> AdmitAfterRotationAsync(DurableStore store, WriteSubmission submission,
@@ -870,7 +705,7 @@ internal sealed partial class WriteCoordinator
     }
 
     // A status request has one deadline, PersistenceAttemptTimeout, from its start to its answer, an expiry it
-    // commits included. The deadline and the caller's token end the waits, never a call to the session (InTurnAsync).
+    // commits included. The deadline and the caller's token end the waits, never a call to the session (DurableStore.InTurnAsync).
     private async ValueTask<LatticeOperationStatus> LookupReceiptAsync(DurableStore store, LatticeOperationId id,
         CancellationToken cancellationToken)
     {

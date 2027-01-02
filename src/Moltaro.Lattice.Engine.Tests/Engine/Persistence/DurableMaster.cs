@@ -103,7 +103,7 @@ internal static class DurableMaster
         }
     }
 
-    // The master's own work on its store arms its first waits after the open returns (WriteCoordinator.WatchStoreAsync):
+    // The master's own work on its store arms its first waits after the open returns (RunningDurableMaster.WatchStoreAsync):
     // the rotation and the retirement on the operation clock, the check of the leadership on its own, which a test may
     // make the same. A test waits for them before it takes a clock's next timer, counts its arms or moves it: a timer
     // armed after the clock was moved is due only when it moves again.

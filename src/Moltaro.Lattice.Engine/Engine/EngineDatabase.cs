@@ -110,12 +110,11 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // Where the reads of a child wait while it loads again. Nothing waits there on a master.
     private readonly ReloadWaits _reloads;
 
-    // The close, once a call has begun it: completes when the arena has been freed. Set under the lock
-    // of the state by the call that sets Closed, and never changed afterwards.
+    // The close, once a call has begun it: completes at its end. Set under the lock of the state by the call that sets
+    // Closed, and never changed afterwards.
     private TaskCompletionSource? _closed;
 
-    // The first failure on the way out of this instance, which its close reports (KeepFailure).
-    private Exception? _failure;
+    private readonly InstanceEnd _end = new();
 
     // What the open database is made of (OpenInstance). Published by the open before the state becomes
     // Ready, which a member reads first, and let go of by the close once it has freed the arena
@@ -450,7 +449,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     }
 
     // The close is one operation: the first call, of this or of DisposeAsync, begins it, and every later one waits for the
-    // same task, so no call completes before the arena is freed. The token ends only the wait of its call. How the network
+    // same task, so no call completes before the close has ended. The token ends only the wait of its call. How the network
     // ends is said in Children.ChildListener and Child.Forwarding.Forwarder. A suspension of the application held at the
     // close does not keep it from completing.
     //
@@ -467,7 +466,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // 5. Close the child's barrier only now, so application of the master's changes can continue
     //    until the child is Closed. For either role, wait for the operations inside the barrier to end.
     // 6. On a Durable master the checkpoint in progress ends, then its other work on the store, and a last checkpoint
-    //    saves what the base is missing, unless the store had ended (Persistence.Checkpoint.SaveAtCloseAsync). A call
+    //    saves what the base is missing, unless the store had ended (Persistence.RunningDurableMaster.FinishWorkAsync). A call
     //    that was given up is not waited for. Stop the listener after step 5, or join the stop a fault began. The open of
     //    a master is an operation while it starts its listener, and an orderly finish first sends the child every reply
     //    of its admitted writes.
@@ -481,7 +480,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // 10. The parts of the database are let go of, so that an instance kept alive holds none of them.
     // 11. The close completes, with the first failure of a step when one failed: every step from 3 on runs
     //     whatever became of the one before. A failure before the close counts too: of a step of the fault
-    //     (Fault), and of the master's own work that faulted it (WriteCoordinator.StartOwnWork).
+    //     (Fault), and of the master's own work that faulted it (Persistence.RunningDurableMaster.StartOwnWork). One
+    //     exception: when the close cannot wait for one of its steps, for want of memory, it ends there, and what it has not
+    //     let go of by then, the network, the arena and the store, can stay until the process ends.
     public ValueTask CloseAsync(CancellationToken cancellationToken = default)
     {
         TaskCompletionSource closed;
@@ -494,7 +495,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             {
                 _closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _lifecycle.TryClose();
-                _endsSince ??= DeliveryTime.GetTimestamp();
+                _durable?.BeginEnd();
 
                 // Without parts nothing can be read, and none are published any more (Build, PublishLoad).
                 readMark = _instance?.Parts?.Epochs.Close() ?? 0;
@@ -510,7 +511,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         if (readMark is { } mark)
         {
-            RunSteps(
+            _end.Run(this,
                 static database => database._testInputs?.AfterCloseStatePublication?.Invoke(),
                 static database => database._locks.Stop(),
                 static database => database._reloads.End(),
@@ -531,26 +532,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     public ValueTask DisposeAsync() => CloseAsync();
 
     public void Dispose() => CloseAsync().AsTask().GetAwaiter().GetResult();
-
-    // Runs the steps of a fault or of a close in their order, each whatever became of the one before. A step is given the
-    // instance and captures nothing, so only its first run makes a delegate: a fault can come of a want of memory.
-    private void RunSteps(params ReadOnlySpan<Action<EngineDatabase>> steps)
-    {
-        foreach (var step in steps)
-        {
-            try
-            {
-                step(this);
-            }
-            catch (Exception exception)
-            {
-                KeepFailure(exception);
-            }
-        }
-    }
-
-    // Keeps the failure for the close to report, unless there is none or one came before it.
-    private void KeepFailure(Exception? failure) => Interlocked.CompareExchange(ref _failure, failure, null);
 
     internal bool TryRunMaintenanceTurn()
     {
@@ -627,226 +608,153 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // is in progress it runs to its end before it returns. The wait for the reads runs on a thread of the
     // pool, because a read may be held by a test while its caller goes on; it ends as
     // ReadEpochs.WaitForReadsBefore says. What needs the lock of the writes runs there too while another thread holds it. A
-    // step that fails does not keep the next from running, and the close reports the first failure once everything is freed.
+    // step that fails does not keep the next from running; a wait that cannot be made does (step 11).
     private async Task FreeAfterOperationsAsync(Task operationsEnded, long mark, TaskCompletionSource closed)
     {
-        await operationsEnded.ConfigureAwait(false);
-
-        ChildListener? listener;
-        MasterLink? master;
-        Task? loaded;
-        Task? following;
-        Task? maintaining;
-        Task? checkpointing;
-        Persistence.Checkpoint? checkpoint;
-        Task? watching;
-        DurableStore? store;
-
-        lock (_stateLock)
-        {
-            listener = _listener;
-            loaded = _loaded?.Task;
-            maintaining = _maintaining;
-            checkpointing = _checkpointing;
-            checkpoint = _checkpoint;
-            watching = _watching;
-            store = _store;
-        }
-
         try
         {
-            if (maintaining is not null)
-            {
-                await maintaining.ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception)
-        {
-            KeepFailure(exception);
-        }
+            await operationsEnded.ConfigureAwait(false);
 
-        // The checkpoint reads the arena and calls the session: it ends before either is let go. The
-        // worker finishes the checkpoint in progress.
-        try
-        {
-            if (checkpointing is not null)
-            {
-                await checkpointing.ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception)
-        {
-            KeepFailure(exception);
-        }
+            ChildListener? listener;
+            Task? loaded;
+            Task? maintaining;
+            RunningDurableMaster? durable;
 
-        // So does the master's own work on the store, which calls the session under its turn, and a call in a turn
-        // whose caller stopped waiting (WriteCoordinator.InTurnAsync).
-        try
-        {
-            if (watching is not null)
-            {
-                await watching.ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception)
-        {
-            KeepFailure(exception);
-        }
-
-        // With no write left, the close saves what the base is still missing. A store that had ended has just left a call
-        // without an answer: a save would cost the close another attempt, and the journal keeps what the base misses. No save
-        // either when the store could not be ended.
-        try
-        {
-            if (store is not null && await store.EndAsync().ConfigureAwait(false) && checkpointing is not null)
-            {
-                await checkpoint!.SaveAtCloseAsync().ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception)
-        {
-            KeepFailure(exception);
-        }
-
-        try
-        {
-            if (listener is not null)
-            {
-                await listener.StopAsync().ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception)
-        {
-            KeepFailure(exception);
-        }
-
-        try
-        {
-            if (loaded is not null)
-            {
-                await loaded.ConfigureAwait(false);
-            }
-
-            // The follower is set before the open ends, so it is known once the open has ended; the close
-            // ended its waits when it began, and its task ends at once.
             lock (_stateLock)
             {
-                master = _master;
-                following = _following;
+                listener = _listener;
+                loaded = _loaded?.Task;
+                maintaining = _maintaining;
+                durable = _durable;
             }
 
-            if (following is not null)
+            await _end.WaitAsync(maintaining).ConfigureAwait(false);
+
+            if (durable is not null)
             {
-                await following.ConfigureAwait(false);
+                await durable.FinishWorkAsync().ConfigureAwait(false);
             }
 
-            master?.Dispose();
-            master?.ReleaseBacking();
+            Task? stopping = null;
+            try
+            {
+                stopping = listener?.StopAsync();
+            }
+            catch (Exception exception)
+            {
+                // A stop that did not begin is a step that failed.
+                _end.Keep(exception);
+            }
+
+            await _end.WaitAsync(stopping).ConfigureAwait(false);
+            await LeaveMasterAsync(loaded).ConfigureAwait(false);
+            await _end.WaitAsync(FreeArenaAsync(mark)).ConfigureAwait(false);
+
+            lock (_stateLock)
+            {
+                // From now on no fault begins a release of the store.
+                _durable = null;
+            }
+
+            await _end.WaitAsync(durable?.ReleaseAsync()).ConfigureAwait(false);
+
+            // Nothing uses the parts any more: every member reaches them only once it has found the state
+            // Ready, through the barrier, which admits nothing now, or through Part. So an instance kept
+            // alive after its close holds none of them, nor its network.
+            lock (_stateLock)
+            {
+                _instance = null;
+                _listener = null;
+                _master = null;
+                _followingLoop = null;
+                _following = null;
+                _maintaining = null;
+            }
+
+            _end.Run(this,
+                // An attempt to come back can have attached its connection after the locks were stopped.
+                static database => database._locks.Attach(null),
+                static database => database._budget.Close());
         }
         catch (Exception exception)
         {
-            KeepFailure(exception);
+            // A wait of the close could not be made, for want of memory. A step that failed is over, so the next one may run;
+            // such a wait says nothing about what it was for, so nothing behind it may be freed.
+            _end.Keep(exception);
         }
 
-        try
-        {
-            // The parts are set only when the open, or a later load, published them; one that the close
-            // overtook frees its own arena (Build, LoadAgainAsync). The arena is the only native memory of
-            // the database; everything else is managed.
-            if (_instance is { Parts: { } parts })
-            {
-                if (parts.Epochs.HasReadsBefore(mark))
-                {
-                    _testInputs?.BeforeCloseReadWait?.Invoke();
-                    await Task.Run(() => parts.Epochs.WaitForReadsBefore(mark, givesUp: null, CancellationToken.None)).ConfigureAwait(false);
-                }
-
-                // The barrier has drained every counted operation, the network has stopped, and the
-                // reads have left. Only a recovery that its open gave up can still come to this lock. While it
-                // holds it, the caller of the close does not wait.
-                if (_writes.TryEnter())
-                {
-                    try
-                    {
-                        KeepFailure(FreeLoad(parts));
-                    }
-                    finally
-                    {
-                        _writes.Exit();
-                    }
-                }
-                else
-                {
-                    await Task.Run(() =>
-                    {
-                        lock (_writes)
-                        {
-                            KeepFailure(FreeLoad(parts));
-                        }
-                    }).ConfigureAwait(false);
-                }
-            }
-        }
-        catch (Exception exception)
-        {
-            KeepFailure(exception);
-        }
-
-        ILatticePersistenceSession? session;
-        Task? releasing;
-        lock (_stateLock)
-        {
-            session = _persistenceSession;
-            _persistenceSession = null;
-            releasing = _releasing;
-        }
-
-        try
-        {
-            if (releasing is not null)
-            {
-                await releasing.ConfigureAwait(false);
-            }
-            else if (session is not null)
-            {
-                await ReleaseLeadershipAsync(session).ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception)
-        {
-            KeepFailure(exception);
-        }
-
-        // Nothing uses the parts any more: every member reaches them only once it has found the state
-        // Ready, through the barrier, which admits nothing now, or through Part. So an instance kept
-        // alive after its close holds none of them, nor its network.
-        lock (_stateLock)
-        {
-            _instance = null;
-            _listener = null;
-            _master = null;
-            _followingLoop = null;
-            _following = null;
-            _maintaining = null;
-            _checkpointing = null;
-            _checkpoint = null;
-            _watching = null;
-            _store = null;
-            _releasing = null;
-        }
-
-        RunSteps(
-            // An attempt to come back can have attached its connection after the locks were stopped.
-            static database => database._locks.Attach(null),
-            static database => database._budget.Close());
-
-        if (_failure is { } failure)
+        if (_end.Failure is { } failure)
         {
             closed.SetException(failure);
         }
         else
         {
             closed.SetResult();
+        }
+    }
+
+    // Step 7 of the close. On a master there is nothing to leave.
+    private async Task LeaveMasterAsync(Task? loaded)
+    {
+        MasterLink? master;
+        Task? following;
+
+        await _end.WaitAsync(loaded).ConfigureAwait(false);
+
+        // The follower is set before the open ends, so it is known once the open has ended; the close
+        // ended its waits when it began, and its task ends at once.
+        lock (_stateLock)
+        {
+            master = _master;
+            following = _following;
+        }
+
+        await _end.WaitAsync(following).ConfigureAwait(false);
+
+        if (master is not null)
+        {
+            _end.Run(master, static master => master.Dispose(), static master => master.ReleaseBacking());
+        }
+    }
+
+    // Steps 8 and 9 of the close. When the wait for the reads cannot be made, the step fails and frees nothing.
+    private async Task FreeArenaAsync(long mark)
+    {
+        // The parts are set only when the open, or a later load, published them; one that the close
+        // overtook frees its own arena (Build, LoadAgainAsync). The arena is the only native memory of
+        // the database; everything else is managed.
+        if (_instance is { Parts: { } parts })
+        {
+            if (parts.Epochs.HasReadsBefore(mark))
+            {
+                _testInputs?.BeforeCloseReadWait?.Invoke();
+                await Task.Run(() => parts.Epochs.WaitForReadsBefore(mark, givesUp: null, CancellationToken.None)).ConfigureAwait(false);
+            }
+
+            // The barrier has drained every counted operation, the network has stopped, and the
+            // reads have left. Only a recovery that its open gave up can still come to this lock. While it
+            // holds it, the caller of the close does not wait.
+            if (_writes.TryEnter())
+            {
+                try
+                {
+                    _end.Keep(FreeLoad(parts));
+                }
+                finally
+                {
+                    _writes.Exit();
+                }
+            }
+            else
+            {
+                await Task.Run(() =>
+                {
+                    lock (_writes)
+                    {
+                        _end.Keep(FreeLoad(parts));
+                    }
+                }).ConfigureAwait(false);
+            }
         }
     }
 
@@ -1327,8 +1235,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _testInputs?.OperationTime ?? TimeProvider.System,
                 _testInputs?.BeforeForwardedReply,
                 _locks.ObserveUncertain,
-                Fault,
-                KeepFailure)
+                Fault)
             {
                 BeforeToldRefusal = _testInputs?.BeforeToldRefusal,
                 BeforeToldAnswer = _testInputs?.BeforeToldAnswer,
@@ -1420,29 +1327,38 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // works. A MemoryOnly instance that faulted has lost its data.
     private void Fault()
     {
-        RunSteps(
+        _end.Run(this,
             static database => database._testInputs?.BeforeFaultNotification?.Invoke(),
             static database => database._locks.Stop(),
             static database => database._reloads.End());
 
         if (_options.Role == LatticeRoleEnum.Master)
         {
-            RunSteps(
+            _end.Run(this,
                 static database => database._instance?.Parts?.Publisher.OfferFaultSwitch(),
                 static database => database.ReleaseAfterFault());
         }
 
         // A child that loads again can have no parts, and a close beside a call in a turn can have let go of the instance.
-        RunSteps(
+        _end.Run(this,
             static database => database._instance?.Clock.WakeAll(),
             static database => database._instance?.Parts?.Coordinator.WakeAdmissions(),
             static database => database.EndChildren());
 
         if (_lifecycle.Read().RetirementUncertain && _followingLoop is not null)
         {
-            RunSteps(
+            _end.Run(this,
                 static database => database._followingLoop?.Current?.EndRequests(),
                 static database => database._closing.Cancel());
+        }
+    }
+
+    // Nothing happens before the open has set what the master has, which looks for a fault itself then.
+    private void ReleaseAfterFault()
+    {
+        lock (_stateLock)
+        {
+            _durable?.ReleaseAfterFault();
         }
     }
 
