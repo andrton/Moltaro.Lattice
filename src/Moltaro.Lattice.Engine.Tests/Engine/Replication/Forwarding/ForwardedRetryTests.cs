@@ -12,6 +12,7 @@ using Moltaro.Lattice.Replication.Forwarding;
 using Moltaro.Lattice.Schema;
 using Moltaro.Lattice.TestSupport.PartialUpdates;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.ForwardingDeadline;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;

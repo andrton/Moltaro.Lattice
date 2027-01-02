@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.MasterSilence;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
@@ -82,10 +83,10 @@ public sealed class HeartbeatHandshakeTests
         await AwaitReceiveAsync(time);
         Assert.Equal(milliseconds, ReadInterval(relay.FromChild[0]));
         var original = child.Position;
-        time.Advance(timeout - TimeSpan.FromTicks(1));
+        time.Advance(timeout - Tick);
         Assert.Equal(0, time.DeliverDueTimers());
         Assert.Equal(LatticeConnectionStateEnum.Connected, child.GetLocalStatus().Connection);
-        time.Advance(TimeSpan.FromTicks(1));
+        time.Advance(Tick);
         Assert.Equal(1, time.DeliverDueTimers());
         await ExpectLossAsync(child, time, original);
     }

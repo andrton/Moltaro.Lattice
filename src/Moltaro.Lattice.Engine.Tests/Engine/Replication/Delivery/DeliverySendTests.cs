@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery.DeliveryInventory;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
@@ -12,7 +13,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
 public sealed class DeliverySendTests
 {
     private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     [Theory]
     [InlineData(false)]

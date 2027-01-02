@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies;
@@ -117,7 +118,7 @@ public sealed class RequestBehindAnUnchargedDeleteTests
         await held.ReachedAsync();
         await nodes.Peer.SendRequestAsync(2, DeleteOfFiller());
         await Eventually.HoldsAsync(() => nodes.Paused, "The master did not pause its reading behind the delete.");
-        nodes.Advance(Bounded - TimeSpan.FromTicks(1));
+        nodes.Advance(Bounded - Tick);
         held.Release();
 
         Assert.Null((await nodes.Peer.ReceiveReplyAsync(1)).Refusal);

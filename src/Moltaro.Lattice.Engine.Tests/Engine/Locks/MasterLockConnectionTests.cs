@@ -2,6 +2,7 @@ using Moltaro.Lattice.Replication.Locks;
 using static Moltaro.Lattice.Engine.Tests.Engine.Locks.LockPeer;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
 using static Moltaro.Lattice.Engine.Tests.Replication.Locks.LockCodecTests;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
@@ -174,7 +175,6 @@ public sealed class MasterLockConnectionTests
         var child = new LockPeer(master.Position.History);
         var local = await master.Locks.AcquireExclusiveAsync("team").AsTask().WaitAsync(Bound);
         var timeout = TimeSpan.FromSeconds(2);
-        var tick = TimeSpan.FromTicks(1);
         var pending = child.Request(mode: mode, timeout: timeout, tryOnly: tryOnly);
         var request = await child.NextAsync();
         Assert.Equal(Acquire(1, mode: mode, timeout: timeout), request);
@@ -182,14 +182,14 @@ public sealed class MasterLockConnectionTests
         var waiting = connection.AcceptAsync(request).AsTask();
         Assert.True(time.ArmCount > arms);
 
-        time.Advance(timeout - tick);
+        time.Advance(timeout - Tick);
         time.DeliverDueTimers();
-        child.Advance(timeout - tick);
+        child.Advance(timeout - Tick);
         Assert.False(waiting.IsCompleted);
         Assert.False(pending.IsCompleted);
 
-        time.Advance(tick);
-        child.Advance(tick);
+        time.Advance(Tick);
+        child.Advance(Tick);
         await local.DisposeAsync();
         var reply = await waiting.WaitAsync(Bound);
         Assert.Equal(new LockReply(LockReplyKindEnum.Busy, request.Id), reply);
@@ -220,11 +220,11 @@ public sealed class MasterLockConnectionTests
         var limit = TimeSpan.FromSeconds(2);
         var pending = child.Request(timeout: limit, tryOnly: true);
         var waiting = connection.AcceptAsync(await child.NextAsync()).AsTask();
-        time.Advance(limit - TimeSpan.FromTicks(1));
+        time.Advance(limit - Tick);
         await local.DisposeAsync();
         var grant = await waiting.WaitAsync(Bound);
         Assert.Equal(LockReplyKindEnum.Granted, grant.Kind);
-        child.Advance(limit + TimeSpan.FromTicks(1));
+        child.Advance(limit + Tick);
         Assert.False(pending.IsCompleted);
         child.Client.Receive(grant);
         var held = await pending.WaitAsync(Bound);

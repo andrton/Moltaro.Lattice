@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.ReplyNodes;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Replies.Breaker;
 
@@ -51,9 +52,9 @@ public sealed class BurstReaderProbes
 
         var flood = nodes.FloodAsync((3 * (ulong)PerBurst) + 1, PerBurst);
         await nodes.SendWaitsAsync();
-        nodes.Advance((2 * Eighth) - TimeSpan.FromTicks(1));
+        nodes.Advance((2 * Eighth) - Tick);
         Assert.False(ConnectionProbe.AnyEnded(nodes.Master), "The peer was ended before the count reached SlowPeerTimeout.");
-        nodes.Advance(TimeSpan.FromTicks(1));
+        nodes.Advance(Tick);
         await Eventually.HoldsAsync(() => ConnectionProbe.Count(nodes.Master) == 0, "The peer was not ended once the count reached SlowPeerTimeout.");
         nodes.Peer.Dispose();
         await flood.WaitAsync(TestWait.Bound);

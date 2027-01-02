@@ -2,6 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory.Breaker;
@@ -15,8 +16,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory.Brea
 // tick.
 public sealed class TimeLeftProbes
 {
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
-
     // A request a child never sends: the master ends the connection, as for any request that is not valid, and
     // replies nothing; the write is not executed, its call ends IndeterminateOutcome, and the child loses its
     // master (ConnectionLost).

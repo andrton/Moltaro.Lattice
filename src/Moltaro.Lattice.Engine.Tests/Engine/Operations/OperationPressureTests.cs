@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Engine.Writes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Operations;
@@ -155,7 +156,7 @@ public sealed class OperationPressureTests
         if (ticks < 0)
         {
             Assert.False(waiting.IsCompleted);
-            time.Advance(TimeSpan.FromTicks(1));
+            time.Advance(Tick);
             time.DeliverDueTimers();
         }
 

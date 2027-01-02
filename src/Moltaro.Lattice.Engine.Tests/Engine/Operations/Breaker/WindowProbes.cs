@@ -2,6 +2,7 @@ using Moltaro.Lattice.Access;
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using Moltaro.Lattice.Engine.Writes;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Operations.Breaker;
@@ -12,8 +13,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Operations.Breaker;
 public sealed class WindowProbes
 {
     private static readonly TimeSpan Retention = TimeSpan.FromMinutes(15);
-
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     private static async Task<EngineDatabase> OpenAsync(bool durable, ControlledProvider provider, ControlledTime time,
         TimeSpan retention) =>

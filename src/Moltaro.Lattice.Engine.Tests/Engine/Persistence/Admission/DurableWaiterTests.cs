@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using static Moltaro.Lattice.Engine.Tests.Engine.Persistence.DurableMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Admission;
@@ -58,7 +59,7 @@ public sealed class DurableWaiterTests
     {
         var provider = new ControlledProvider();
         var time = new ControlledTime();
-        var retention = TimeSpan.FromTicks(1);
+        var retention = Tick;
         var id = default(LatticeOperationId);
         await using var master = await OpenAsync(provider, time, value => id = value, retention);
         using var held = new HeldEngineCallback();

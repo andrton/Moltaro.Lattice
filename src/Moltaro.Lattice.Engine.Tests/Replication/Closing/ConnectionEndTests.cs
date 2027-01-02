@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Replication;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 using Moltaro.Lattice.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Replication.Closing;
@@ -46,12 +47,11 @@ public sealed class ConnectionEndTests
         Assert.True(await secondEnd, "The master reset the connection of the second child instead of ending its side in order.");
 
         await Eventually.HoldsAsync(() => time.ArmedTimers == 1, "The master did not arm one shared close deadline.");
-        var tick = TimeSpan.FromTicks(1);
-        time.Advance(timeout - tick);
+        time.Advance(timeout - Tick);
         Assert.Equal(0, time.DeliverDueTimers());
         Assert.False(closing.IsCompleted);
 
-        time.Advance(tick);
+        time.Advance(Tick);
         Assert.Equal(1, time.DeliverDueTimers());
         await closing.WaitAsync(Bound);
         Assert.Equal(0, time.LiveTimers);

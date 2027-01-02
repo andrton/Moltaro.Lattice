@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding.Memory.Breaker;
@@ -50,11 +51,11 @@ public sealed class LineOfMemoryProbes
             master.Budget.Release(Room);
             filler -= Room;
 
-            nodes.Time.Advance(ForwardingNodes.Deadline - Apart - ForwardingNodes.Tick);
+            nodes.Time.Advance(ForwardingNodes.Deadline - Apart - Tick);
             nodes.Time.DeliverDueTimers();
             Assert.False(big.IsCompleted, "The big piece ended before its deadline.");
 
-            nodes.Time.Advance(ForwardingNodes.Tick);
+            nodes.Time.Advance(Tick);
             await Eventually.HoldsAsync(() =>
             {
                 nodes.Time.DeliverDueTimers();

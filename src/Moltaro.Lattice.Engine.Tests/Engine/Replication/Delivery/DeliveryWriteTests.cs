@@ -2,6 +2,7 @@ using Moltaro.Lattice.Engine.Entities;
 using Moltaro.Lattice.Engine.Tests.Engine.Writes;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Delivery;
@@ -37,11 +38,10 @@ public sealed class DeliveryWriteTests
         // Time spent afterwards counts, even before a timer callback can run.
         if (!afterPosition)
         {
-            var tick = TimeSpan.FromTicks(1);
-            time.Advance(timeout - tick);
+            time.Advance(timeout - Tick);
             time.DeliverDueTimers();
             Assert.Equal(DeliveryStreamTests.Small, master.Counters.PendingDeliveryBytes);
-            time.Advance(tick);
+            time.Advance(Tick);
             time.DeliverDueTimers();
         }
 

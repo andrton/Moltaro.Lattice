@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 
@@ -12,8 +13,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns;
 public sealed class MasterTurnTimeoutTests
 {
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromMinutes(10);
-
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     [Fact]
     public async Task A_connection_waiting_one_tick_less_than_the_masters_OpenTimeout_still_waits_and_at_it_is_reset_holding_nothing()

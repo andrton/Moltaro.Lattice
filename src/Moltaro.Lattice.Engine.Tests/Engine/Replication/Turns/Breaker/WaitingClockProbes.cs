@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence;
 using Moltaro.Lattice.Engine.Tests.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
@@ -10,8 +11,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
 public sealed class WaitingClockProbes
 {
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(10);
-
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     // Turns free every six tenths of the OpenTimeout, on both sides; in all the child waits 2.4 times the
     // OpenTimeout of its master and of its own, and loads.

@@ -3,6 +3,7 @@ using Moltaro.Lattice.Engine.Tests.Engine.Budgeting;
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.Replication;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Turns.Breaker;
@@ -15,8 +16,6 @@ public sealed class MemoryWaitProbes
     private const long Limit = 8L * InstanceBudget.Segment;
 
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromMinutes(10);
-
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     // Three loads wait for memory; room for one load at a time is released, and each time the oldest of those
     // still waiting is the one that loads.

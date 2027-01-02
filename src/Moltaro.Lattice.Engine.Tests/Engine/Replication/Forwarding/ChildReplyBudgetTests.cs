@@ -5,6 +5,7 @@ using Moltaro.Lattice.Replication;
 using Moltaro.Lattice.TestSupport.Memory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.InstanceBudget;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
@@ -121,7 +122,7 @@ public sealed class ChildReplyBudgetTests
         // A refusal read in place has ended the call, and nothing holds the child back: it may pause already, by the clock as it stands.
         if (!writing.IsCompleted)
         {
-            time.Advance(deadline - ForwardingDeadline.Tick);
+            time.Advance(deadline - Tick);
         }
 
         if (end is "deadline" or "late decision")
@@ -136,7 +137,7 @@ public sealed class ChildReplyBudgetTests
                     await decision.ReachedAsync(writing);
                 }
 
-                time.Advance(ForwardingDeadline.Tick);
+                time.Advance(Tick);
                 Assert.Equal(1, time.DeliverDueTimers());
                 await ForwardingDeadline.ExpectFailureAsync(writing, LatticeErrorEnum.IndeterminateOutcome);
                 if (end == "late decision")

@@ -12,7 +12,6 @@ internal sealed class StalledMaster : IAsyncDisposable
     public static readonly TimeSpan Attempt = new LatticeDatabaseOptions().PersistenceAttemptTimeout;
     public static readonly TimeSpan Recovery = new LatticeDatabaseOptions().PersistenceRecoveryTimeout;
     public static readonly TimeSpan Interval = new LatticeDatabaseOptions().LeadershipCheckInterval;
-    public static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     // Covers every pause between two questions of the master.
     public static readonly TimeSpan Step = TimeSpan.FromSeconds(1);

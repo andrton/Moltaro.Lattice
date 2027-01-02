@@ -1,6 +1,7 @@
 using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
@@ -11,8 +12,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 public sealed class AnswerDeadlineTests
 {
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(10);
-
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     [Fact]
     public async Task A_child_that_comes_back_gives_up_a_master_that_never_answers_when_its_OpenTimeout_has_passed_and_tries_again()

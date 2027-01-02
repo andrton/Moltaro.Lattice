@@ -4,6 +4,7 @@ using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting.Returning;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
@@ -13,8 +14,6 @@ namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Reconnecting;
 public sealed class PositionWaitsOverALossTests
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
-
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     // The row of a child that lost its master, and its way back.
     [Fact]

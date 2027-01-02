@@ -6,6 +6,7 @@ using Moltaro.Lattice.Engine.Tests.Replication.Forwarding;
 using Moltaro.Lattice.Engine.Tests.Storage;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Budgeting.HeldInventory;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Forwarding;
 
@@ -17,8 +18,6 @@ public sealed class TricklingRequestTests
 {
     // Less than the time after which the master ends a child for its silence.
     private static readonly TimeSpan TimeLeft = TimeSpan.FromSeconds(10);
-
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
 
     // The end comes with the resolution of the engine's timers: none is armed for less (PeerDeadline.TimerDelay).
     private static readonly TimeSpan TimerResolution = TimeSpan.FromMilliseconds(1);

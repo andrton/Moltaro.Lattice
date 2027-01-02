@@ -1,5 +1,6 @@
 using Moltaro.Lattice.Engine.Tests.Engine.Persistence;
 using static Moltaro.Lattice.Engine.Tests.Engine.Operations.OperationMaster;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
@@ -287,12 +288,11 @@ public sealed class LockSettlementTests
                 return;
             }
 
-            var tick = TimeSpan.FromTicks(1);
-            time.Advance(new LatticeDatabaseOptions().SlowPeerTimeout - tick);
+            time.Advance(new LatticeDatabaseOptions().SlowPeerTimeout - Tick);
             time.DeliverDueTimers();
             Assert.False(release.IsCompleted);
             Assert.False(lost.IsCancellationRequested);
-            time.Advance(tick);
+            time.Advance(Tick);
             time.DeliverDueTimers();
             await release.WaitAsync(Bound);
             Assert.True(lost.IsCancellationRequested);

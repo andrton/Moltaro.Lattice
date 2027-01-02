@@ -5,6 +5,7 @@ using Moltaro.Lattice.Engine.Tests.Replication;
 using Moltaro.Lattice.TestSupport.Replication;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Locks.LockWire;
 using static Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.ChildSilence;
+using static Moltaro.Lattice.TestSupport.Concurrency.ControlledTime;
 using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Replication.Silence.Breaker;
@@ -49,7 +50,7 @@ public sealed class LockHandoffRaceProbes(ITestOutputHelper output)
 
             // The master has the confirmation of this change by the child behind the link, the last that child owes: it waited
             // for both before, and waits at a later time only for one that has sent since.
-            await silence.AdvanceOnceArmedAsync(SilenceTimeout, ChildSilence.Tick, timers: 2);
+            await silence.AdvanceOnceArmedAsync(SilenceTimeout, Tick, timers: 2);
             await other.Set<PieceSchema.Piece>().UpsertAsync(PieceSchema.Of(1, 8)).AsTask().WaitAsync(Bound);
             await MasterWaitsAsync(silence, children: 2);
             link.SeverToMaster();
