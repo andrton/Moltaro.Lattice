@@ -20,7 +20,7 @@ path says otherwise.
 
 ## Left by S43, 2 January 2027
 
-- **B35, open; a measurement.** Some lines of an ordinary index came out slower than before S43 and no cause was found for the rest; the
+- **B35, joined to the first series of [S44](epic-1/sprints/s44.md) on the rented machine; a measurement.** Some lines of an ordinary index came out slower than before S43 and no cause was found for the rest; the
   [record](epic-1/sprints/s43.md#record-of-part-1) has the figures. Whoever next changes the publication of a write or the step of a search measures them again:
   one caller that replaces, in `write-callers`, in `index-writes`, where it costs most without any index, and in `unique-writes`; 4 callers that replace users with a
   String version, in `write-callers`; the condition on a second index that keeps 1 of 10 and 1 of 100 matches, in `index-search-conditions`; the ranges of 100 entries
@@ -28,7 +28,7 @@ path says otherwise.
   windows of the same form, which the bytes of a write tell apart. To look at first: `PreparedChange` holds a reference more, `Members`, and the publication tests
   `_overMembers` at each of its steps.
 
-- **B36, open; tests, not a refactoring.** Seven classes of the breaker are worth keeping as short tests; no fault stands behind them now:
+- **B36, taken ([S43R](epic-1/sprints/s43r.md)); tests, not a refactoring.** Seven classes of the breaker are worth keeping as short tests; no fault stands behind them now:
   `DeletesNearTheLimitProbes` (random writes near the memory limit, where no single delete may be refused),
   `MembersUnderEveryWriterProbes` (searches beside several writers and compaction, on a master and a child that loads again),
   `GrowingMembersProbes` (a collection in every form) and `EqualSpellingsProbes`. They are on the branch `probes/s43-breaker`. The first found a fault that no test of
@@ -60,14 +60,14 @@ faults it met are mended by [S34G](epic-1/sprints/s34g.md). Paths are in `src/Mo
 - **B32, joined to [S44](epic-1/sprints/s44.md), its first commit.** The engine takes what is not Durable for MemoryOnly (`WriteCoordinator`) or asks whether a
   provider is there (`EngineDatabase`); only the options refuse an unknown mode. A third mode let in there would open as MemoryOnly and accept
   writes. A `switch` where a master opens, and a coordinator that is told what it has.
-- **B33, taken (S43R).** Two comments of `WriteCoordinator.cs` point to sections that are gone, and `Locks/MasterLockConnection` no longer says by its name that it also
+- **B33, taken ([S43R](epic-1/sprints/s43r.md)).** Two comments of `WriteCoordinator.cs` point to sections that are gone, and `Locks/MasterLockConnection` no longer says by its name that it also
   counts the unsettled writes of a child. A name that says it, and why one lock serves both. Moving the count to a type of its own is refused: it
   needs the same lock.
 - **B34, joined to the next change of CI.** A test whose node never closes stops the run until the 45 minutes of the job are up, and nothing names it. The runner can name a
   long running test, or write a dump when it hangs; neither was tried.
 
-**S43R** is the short refactoring sprint after [S43](epic-1/sprints/s43.md), which changes the same folders: B13, B14, B16, B17, B21, B23 and B33, one commit series each. B13 is on
-the path of a read: the listing of `EntityTable.Step` and the lines of `index-search` are compared, as [Order](#order) says.
+**[S43R](epic-1/sprints/s43r.md)** is the short refactoring sprint after [S43](epic-1/sprints/s43.md), which changes the same folders: B13, B14, B16, B17, B21, B23 and B33, one commit series each. B13 is on
+the path of a read: the listing of `EntityTable.Step` is compared in the sprint, and the lines of `index-search` in the first series of S44, as [Order](#order) says.
 
 ## Found in S34D, 29 December 2026
 
@@ -84,7 +84,7 @@ For the architect's review, from the planner.
 Named by the implementer of [S34, part 2](epic-1/sprints/s34.md#record) as the places hardest to follow. Paths are in
 `src/Moltaro.Lattice.PostgreSql`.
 
-- **B23, taken (S43R).** `LatticePostgreSqlProvider.ReopenAsync` is right only by the order of its statements: the stored catalog is
+- **B23, taken ([S43R](epic-1/sprints/s43r.md)).** `LatticePostgreSqlProvider.ReopenAsync` is right only by the order of its statements: the stored catalog is
   checked before the number of the leadership advances, so that a refused open changes nothing, and the head is read in a
   statement after that advance, which waits for an earlier master. Each step gives its own reason, spread over 140 lines
   of SQL; no place states the order as a whole. Since [S34D](epic-1/sprints/s34d.md) the transactions of an open are spread over two
@@ -110,7 +110,7 @@ brief. Paths are in `src/Moltaro.Lattice.Engine/Engine` unless a path says other
 - **B20, open; not a refactoring.** *(Easy for a `LatticeException`, handed on in one place, `Writes/OperationAnswer`; an exception of the application cannot be copied.)* A repeat that joins a refused attempt rethrows the very exception object of the
   original caller, so the original's stack trace shows the joiner's frames, and both callers share
   one mutable object.
-- **B21, taken (S43R); 27 files by now.** `Tick = TimeSpan.FromTicks(1)` is declared in sixteen files of
+- **B21, taken ([S43R](epic-1/sprints/s43r.md)); 27 files by now.** `Tick = TimeSpan.FromTicks(1)` is declared in sixteen files of
   `src/Moltaro.Lattice.Engine.Tests`, for example `Replication/Forwarding/ForwardingDeadline.cs`,
   `Locks/LockDeadlineTests.cs` and `Replication/Delivery/DeliveryDeadlineTests.cs`; one shared place
   would serve them all.
@@ -120,15 +120,15 @@ brief. Paths are in `src/Moltaro.Lattice.Engine/Engine` unless a path says other
 Found by the reviews of [S33E](epic-1/sprints/s33e.md), outside its brief. Paths are in
 `src/Moltaro.Lattice.Engine` unless a path says otherwise.
 
-- **B14, taken (S43R).** Since S33E the field `RootEntry.StoredRootId` numbers every lifetime in insert order in
+- **B14, taken ([S43R](epic-1/sprints/s43r.md)).** Since S33E the field `RootEntry.StoredRootId` numbers every lifetime in insert order in
   every mode, and an enumeration skips by it; only a Durable master stores it. A name for what it holds,
   the number of the lifetime, would read plainly at both its users: `RootTable`, `Journal`,
   `DurableRecovery`, `Checkpoint` and `DurableStore.LastRootId` on one side, `EntityPass` and
   `EntityTable.TryReadNext` on the other.
-- **B16, taken (S43R).** `PublicationAtEachTake` at the root of `src/Moltaro.Lattice.Engine.Tests/Engine` is
+- **B16, taken ([S43R](epic-1/sprints/s43r.md)).** `PublicationAtEachTake` at the root of `src/Moltaro.Lattice.Engine.Tests/Engine` is
   named for its mechanism; a name for what it does for a test (it lets a writer publish once at each
   take of a read's protection) would say why a test uses it.
-- **B17, taken (S43R), with a fifth copy in `src/Moltaro.Lattice.TestNode/Program.cs`.** `TestSupport/Persistence/DurableSchema.Item` builds a record of the Durable test schema since
+- **B17, taken ([S43R](epic-1/sprints/s43r.md)), with a fifth copy in `src/Moltaro.Lattice.TestNode/Program.cs`.** `TestSupport/Persistence/DurableSchema.Item` builds a record of the Durable test schema since
   S33E; older inline copies of it remain in `src/Moltaro.Lattice.PostgreSql.Tests/Failures/FailureMaster.cs`,
   `src/Moltaro.Lattice.Engine.Tests/Persistence/DurableIsolationTests.cs`,
   `src/Moltaro.Lattice.Engine.Tests/Storage/Probes/JournalPartitionProbes.cs` and
@@ -138,7 +138,7 @@ Found by the reviews of [S33E](epic-1/sprints/s33e.md), outside its brief. Paths
 Found by the implementer and the reviewer of [S33C](epic-1/sprints/s33c.md), outside its brief.
 Paths are in `src/Moltaro.Lattice.Engine`, lines at `b5f31376`.
 
-- **B13, taken (S43R).** *(No search and no enumeration passes a token any more, and 22 signatures still carry one; `TakeEntry` and `Enter` keep theirs for a capture and the checkpoint.)* Since S33F, part 5 no read and no enumeration of the contract is asynchronous,
+- **B13, taken ([S43R](epic-1/sprints/s43r.md)).** *(No search and no enumeration passes a token any more, and 22 signatures still carry one; `TakeEntry` and `Enter` keep theirs for a capture and the checkpoint.)* Since S33F, part 5 no read and no enumeration of the contract is asynchronous,
   yet comments still speak of the token of an asynchronous read or enumeration:
   `Engine/Entities/EntityTable.cs` about lines 395 and 940, `Engine/Protection/ReadEpochs.cs`
   about line 112, `Engine/Sets/SetOperations.cs` about line 134, and two sentences of

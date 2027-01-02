@@ -43,7 +43,7 @@ the beginning of a text, with a count of the matches ([S43](sprints/s43.md#recor
 The [status](#status) lists every sprint, and the [current contract](contract-today.md) and the
 [architecture](../../design/architecture.md) say what exists. The [architect's review](../refactoring.md#architects-review-after-s34f-2-january-2027)
 of the work since 18 December is done, and the faults it met are mended. Next are [S34R](sprints/s34r.md), its
-refactoring, then S43R, the short one after [S43](sprints/s43.md), and [S44](sprints/s44.md).
+refactoring, then [S43R](sprints/s43r.md), the short one after [S43](sprints/s43.md), and [S44](sprints/s44.md).
 
 ## Goal
 
@@ -106,7 +106,7 @@ specification tests, become a check of the finished engine when Epic 2 runs.
 - A sprint on the full track has its own branch, `epic-1/sprint-NN-name`, cut from
   `main` and merged back when the sprint closes, as [branches and releases](../branches.md)
   says; the light sprint S01 uses a light-track branch. One sprint runs at a time, except S43, which ran
-  [beside S34E to S34G](#beside-the-main-line). `main` stays green after every merge: what is not implemented refuses and
+  beside S34E to S34G, and S43R ([beside the main line](#beside-the-main-line)). `main` stays green after every merge: what is not implemented refuses and
   its tests are skipped.
 - Use the accepted decisions and amendments at the sprint's starting
   revision. If a guarantee changes, reconcile the affected plan before
@@ -205,7 +205,8 @@ S43 ran while S34E to S34G were finished, by another coordinator in a worktree o
 indexes and on how a write keeps them; S34E to S34G worked on the calls to the store, on open and close, and on
 the connections of children. What both touched was merged by the later one. They shared the rented machine, one
 series at a time. The study and the contract of S44 and S45 were written in the same time. S44 itself waits for
-S34R: it changes how a master opens and ends, as S34R does. S43R follows S43 and waits for no other.
+S34R: it changes how a master opens and ends, as S34R does. S43R follows S43 and may run beside S34R, but for its
+last two entries, which touch the same files.
 
 ### Status
 
@@ -302,7 +303,7 @@ S34R: it changes how a master opens and ends, as S34R does. S43R follows S43 and
 | [S34G](sprints/s34g.md) | A close that always ends, and a told outcome that is told once: the faults the [architect's review](../refactoring.md#architects-review-after-s34f-2-january-2027) and S34F named | Full | Done on 2 January 2027. [Record](sprints/s34g.md#record) |
 | [S34R](sprints/s34r.md) | A running Durable master in one place (B31), the store's own work in the store (B11) | Refactoring | Not started |
 | [S43](sprints/s43.md) | An entity is found by a member of its collection; text that begins with; a count of matches | Full, critical | Done on 2 January 2027, in two parts. [Record of part 1](sprints/s43.md#record-of-part-1), [of part 2](sprints/s43.md#record-of-part-2) |
-| [S43R](../refactoring.md#architects-review-after-s34f-2-january-2027) | The short entries of the backlog in the folders S43 changes | Refactoring | Not started. Begins after S43 |
+| [S43R](sprints/s43r.md) | The short entries of the backlog in the folders S43 changed, and the probes of its breaker as tests | Refactoring | Not started. Two of its entries wait for S34R |
 | [S44](sprints/s44.md) | A master keeps the application's tables in memory and follows their changes | Full, critical | Not started. Its study is done and its contract approved on 1 January 2027. Begins after S34R |
 | [S45](sprints/s45.md) | A caller waits until its own change is in memory | Full, critical | Not started. Its contract was approved on 1 January 2027 with that of S44 |
 | [S35](sprints/s35.md) | Cluster verification | Full | Not started |
