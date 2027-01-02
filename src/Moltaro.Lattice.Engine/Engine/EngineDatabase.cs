@@ -124,10 +124,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // the task of its open, made when the open begins.
     private ChildListener? _listener;
 
-    // An integrity fault stops the listener inside the operation barrier. Close
-    // joins that stop after the barrier drains, without starting an orderly finish.
-    private Task? _aborting;
-
     private MasterLink? _master;
 
     private TaskCompletionSource? _loaded;
@@ -171,7 +167,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         _budget = new MemoryBudget { BeforeArrayRetirement = testInputs?.BeforeArrayRetirement };
         _barrier = new CloseBarrier(this);
         _lifecycle = new InstanceLifecycle(this);
-        _locks = new AdvisoryLocks(options, _lifecycle, testInputs?.OperationTime ?? TimeProvider.System);
+        _locks = new AdvisoryLocks(options, _lifecycle, testInputs?.OperationTime ?? TimeProvider.System, () => _followingLoop?.AttemptFailure);
         _reloads = new ReloadWaits(_lifecycle, options.ReloadReadTimeout, testInputs?.ReloadReadTime ?? TimeProvider.System, () => _followingLoop?.LoadFailure);
     }
 
@@ -467,9 +463,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     //    until the child is Closed. For either role, wait for the operations inside the barrier to end.
     // 6. On a Durable master the checkpoint in progress ends, then its other work on the store, and a last checkpoint
     //    saves what the base is missing, unless the store had ended (Persistence.Checkpoint.SaveAtCloseAsync). A call
-    //    that was given up is not waited for. Join a listener already aborted by a storage fault, or
-    //    stop it after step 5. The open of a master is an operation while it starts its listener, and an
-    //    orderly finish first sends the child every reply of its admitted writes.
+    //    that was given up is not waited for. Stop the listener after step 5, or join the stop a fault began. The open of
+    //    a master is an operation while it starts its listener, and an orderly finish first sends the child every reply
+    //    of its admitted writes.
     // 7. The open of a child ends, then its following with a load in progress, whose own memory that load
     //    frees, then its connection to the master closes; the master is not waited for.
     // 8. The reads that entered before the mark leave: after the network, whose copies of roots read
@@ -678,7 +674,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         {
             if (listener is not null)
             {
-                await (_aborting ?? listener.StopAsync()).ConfigureAwait(false);
+                await listener.StopAsync().ConfigureAwait(false);
             }
         }
         catch (Exception exception)
@@ -773,7 +769,6 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         {
             _instance = null;
             _listener = null;
-            _aborting = null;
             _master = null;
             _followingLoop = null;
             _following = null;
@@ -982,6 +977,12 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             lock (_stateLock)
             {
                 _listener = listener;
+            }
+
+            // A child can write here already: a fault that came before the listener was set has left its end to this look.
+            if (_lifecycle.Read().IsFaulted)
+            {
+                EndChildren(listener);
             }
         }
 
@@ -1265,6 +1266,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 schema.Fingerprint,
                 _options,
                 _testInputs?.OperationTime ?? TimeProvider.System,
+                _testInputs?.BeforeForwardedReply,
                 _locks.ObserveUncertain,
                 Fault);
             var received = child
@@ -1319,7 +1321,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
 
         var forwarder = child
-            ? new Forwarder(parts.Clock, _lifecycle, _options.SynchronizationTimeout, _options.SlowPeerTimeout, _budget, _testInputs)
+            ? new Forwarder(parts.Clock, _lifecycle, _options.SynchronizationTimeout, _options.SlowPeerTimeout, _budget, _testInputs,
+                () => _followingLoop?.AttemptFailure)
             : null;
         var reads = new ReadSettings(_options, _testInputs?.ReadTimestamps);
         var operations = new Dictionary<LatticeEntityType, SetOperations>();
@@ -1347,9 +1350,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // the mark at once; State shows Closed over it. Here, inside the barrier of the close, the switch of
     // the tests runs on a master (a child offers it under the lock of the writes,
     // Entities.ChangePublisher.OfferFaultSwitch), a Durable master begins to release its store
-    // (ReleaseAfterFault), and the waits for a position are woken. The writes in
-    // progress end as the write coordinator says, and a close works. A MemoryOnly instance that faulted has
-    // lost its data.
+    // (ReleaseAfterFault), the waits for a position are woken, and a master begins to end the connections of its children
+    // (EndChildren). It waits for none of them. The writes in progress end as the write coordinator says, and a close
+    // works. A MemoryOnly instance that faulted has lost its data.
     private void Fault()
     {
         _testInputs?.BeforeFaultNotification?.Invoke();
@@ -1359,6 +1362,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         // A child that loads again can have no parts.
         var instance = Part(_instance);
         var parts = instance.Parts;
+        ChildListener? listener = null;
 
         if (_options.Role == LatticeRoleEnum.Master)
         {
@@ -1366,23 +1370,29 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             lock (_stateLock)
             {
                 ReleaseAfterFault();
+                listener = _listener;
             }
         }
 
         instance.Clock.WakeAll();
         parts?.Coordinator.WakeAdmissions();
 
-        if (_lifecycle.Read().RetirementUncertain)
+        if (listener is not null)
         {
-            // Never promise a child that every missing reply means non-execution.
-            _aborting = _listener?.StopAsync(abort: true);
-            if (_followingLoop is { } following)
-            {
-                following.Current?.EndRequests();
-                _closing.Cancel();
-            }
+            EndChildren(listener);
+        }
+
+        if (_lifecycle.Read().RetirementUncertain && _followingLoop is { } following)
+        {
+            following.Current?.EndRequests();
+            _closing.Cancel();
         }
     }
+
+    // After a fault of this master: its children hear of it as of a close, or lose their connections at once when the
+    // master cannot say which memory is in use. The close joins this work.
+    private void EndChildren(ChildListener listener) =>
+        _ = listener.StopAsync(abort: _lifecycle.Read().RetirementUncertain);
 
     // 64 bits from the random source of the system (RandomNumberGenerator).
     private static ulong DrawSeed()

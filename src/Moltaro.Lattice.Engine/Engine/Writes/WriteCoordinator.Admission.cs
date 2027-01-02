@@ -143,7 +143,7 @@ internal sealed partial class WriteCoordinator
                 : RequestEncoding.Fingerprint(SchemaFingerprint, submission.Table!, submission.Kind, submission.Key,
                     submission.Values, submission.Update, submission.Expected, submission.KeyWidths));
 
-    private static ValueTask<LatticeWriteResult> RefuseBeforeAdmission(ForwardedOrigin? forwarded, CloseBarrier.Scope scope,
+    private ValueTask<LatticeWriteResult> RefuseBeforeAdmission(ForwardedOrigin? forwarded, CloseBarrier.Scope scope,
         LatticeOperationId id, Exception failure)
     {
         if (failure is BudgetRefusedException rejected)
@@ -194,7 +194,12 @@ internal sealed partial class WriteCoordinator
                 throw failure;
             }
 
-            if (forwarded is null && answer.Updates.Count != 0)
+            if (forwarded is not null)
+            {
+                _beforeForwardedReply?.Invoke();
+                forwarded.Replay(answer);
+            }
+            else if (answer.Updates.Count != 0)
             {
                 updates ??= UpdateReplies.Of(submission.Members!);
                 updates!.Apply(answer.Updates.Bits);
@@ -206,12 +211,6 @@ internal sealed partial class WriteCoordinator
             // it, unless it is the application's own exception from OperationSubmitting, left as it is (DurableAttempt.Complete).
             var stamp = ReferenceEquals(failure, answer.Transient) ? default : id;
             return await RefuseBeforeAdmission(forwarded, scope, stamp, failure).ConfigureAwait(false);
-        }
-
-        if (forwarded is not null)
-        {
-            forwarded.ReleaseInput();
-            forwarded.Replies.Replay(forwarded.CorrelationId, forwarded.ReplyCharge, answer.Result, answer.Updates);
         }
 
         scope.Dispose();
@@ -250,7 +249,7 @@ internal sealed partial class WriteCoordinator
 
             if (_lifecycle.Read().IsFaulted)
             {
-                throw InstanceLifecycle.FaultedRefusal();
+                throw NotExecutedFailure.OfFault();
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -337,12 +336,13 @@ internal sealed partial class WriteCoordinator
     // (Admit). A forwarded write has its refusal recorded as its reply before it leaves, and its success
     // was recorded by the hold that published it; its task carries nothing, since no one looks at it
     // (Forward).
-    private static ValueTask<LatticeWriteResult> ReturnOwnOutcome(ForwardedOrigin? forwarded, LatticeWriteResult result, Exception? failure)
+    private ValueTask<LatticeWriteResult> ReturnOwnOutcome(ForwardedOrigin? forwarded, LatticeWriteResult result, Exception? failure)
     {
         if (forwarded is not null)
         {
             if (failure is not null)
             {
+                _beforeForwardedReply?.Invoke();
                 forwarded.Refuse(failure);
             }
 

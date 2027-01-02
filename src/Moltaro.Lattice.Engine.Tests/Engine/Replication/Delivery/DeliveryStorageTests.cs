@@ -69,7 +69,12 @@ public sealed class DeliveryStorageTests
         {
             lock (tail.Writes)
             {
-                Assert.Equal(1, tail.CursorCount);
+                // A child that has everything leaves the Faulted master, at a moment of its own.
+                if (remaining > 0)
+                {
+                    Assert.Equal(1, tail.CursorCount);
+                }
+
                 Assert.Equal(remaining * DeliveryStreamTests.Small, tail.PendingBytes);
                 Assert.Null(tail.TakenBlock);
                 Check(tail);

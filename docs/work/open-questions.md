@@ -186,16 +186,6 @@ in the meantime.
 | **Until when** | Before the close of Epic 1. |
 | **Decides** | The planner of Epic 1. |
 
-### Q109. Should a child say why it has no master?
-
-| | |
-| --- | --- |
-| **Found** | 31 December 2026, during [S25Q](epic-1/sprints/s25q.md). |
-| **Question** | A child that lost its master refuses a write and an advisory lock with `Unavailable`, and does not say why it could not connect again. While the child still serves its data, `FollowingLoop.Failed` drops the failure of an attempt. The refusals are made in `Forwarder.NoMaster` and in `AdvisoryLocks`, which do not see the loop. Should they carry the last failure? |
-| **Until answered** | Nothing changes. The local status gives a reason, such as `ConnectionLost`, and not the failure of the last attempt. |
-| **Answers** | A field that keeps the last failure until the child is back, given as the inner exception of both refusals. |
-| **Decides** | The planner. |
-
 ### Q110. Does a master go on when a group sent again loses its connection after the recovery?
 
 | | |
@@ -206,15 +196,5 @@ in the meantime.
 | **The more common case** | Added on 1 January 2027: a small write on a store that comes and goes ends the same way, without a commit of 30 seconds. An answer inside the window does not move its end. In one run the store said 20.9 seconds after the start that the master leads, and the master was `Faulted` at 44.0. In another it answered at 37.8 seconds, and the master was `Faulted` at 47.9. The guide covers it with the two short outages that can count as one. |
 | **Answers** | S34E made the silence of the store a time of its own. So the end of the window could tell the callers and leave the master `Ready`, and the silence alone would stop it. |
 | **Decides** | The planner, before the first release. |
-
-### Q111. Does a Faulted master keep its children connected?
-
-| | |
-| --- | --- |
-| **Found** | 1 January 2027, during [S34E](epic-1/sprints/s34e.md). |
-| **Question** | A master that becomes `Faulted` leaves the connections of its children open and goes on sending heartbeats. Only a fault whose retirement is uncertain ends them (`EngineDatabase.Fault`). So a child stays `Ready` and `Connected`, without a reason, and answers from the old data until the master is closed. The holder of an advisory lock on a child is not told that its lock is gone, while another master may have granted the same name. Should the fault end the connections? |
-| **Until done** | Nothing changes. The guide says it as it is, and says to close a Faulted master at once. |
-| **Decided** | By the planner on 1 January 2027: yes. `Connected` says that the child follows its master, and a Faulted master publishes nothing any more. A fault ends the connections as a close does, and a forwarded write under way keeps its outcome first. The child becomes `Disconnected`, goes on reading and looks for its master, and its holders hear that their locks are gone. |
-| **Where** | S34F, a sprint of its own after S34E. It takes [Q109](#q109-should-a-child-say-why-it-has-no-master) along. |
 
 Answered entries are kept in the [answered questions](open-questions-answered.md).

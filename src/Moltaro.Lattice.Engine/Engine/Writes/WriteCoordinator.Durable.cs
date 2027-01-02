@@ -183,12 +183,12 @@ internal sealed partial class WriteCoordinator
         var state = _lifecycle.Read();
         if (waited && state.IsClosed)
         {
-            throw new LatticeException(LatticeErrorEnum.Unavailable, "The master closed before durable admission.");
+            throw NotExecutedFailure.Because("The master closed before durable admission.");
         }
 
         if (state.IsFaulted)
         {
-            throw InstanceLifecycle.FaultedRefusal();
+            throw NotExecutedFailure.OfFault();
         }
 
         if (cancelled)
@@ -579,7 +579,7 @@ internal sealed partial class WriteCoordinator
         {
             if (_lifecycle.Read().IsFaulted)
             {
-                throw InstanceLifecycle.FaultedRefusal();
+                throw NotExecutedFailure.OfFault();
             }
 
             write.Token.ThrowIfCancellationRequested();
@@ -635,12 +635,7 @@ internal sealed partial class WriteCoordinator
             }
         }
 
-        if (write.Forwarded is { } forwarded)
-        {
-            forwarded.ReleaseInput();
-            forwarded.Replies.Replay(forwarded.CorrelationId, forwarded.ReplyCharge, answer.Result, answer.Updates);
-        }
-
+        write.Forwarded?.Replay(answer);
         DecideSuccess(write, answer.Result, ref hold);
     }
 
