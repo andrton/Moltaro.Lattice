@@ -34,6 +34,14 @@ path says otherwise.
   `GrowingMembersProbes` (a collection in every form) and `EqualSpellingsProbes`. They are on the branch `probes/s43-breaker`. The first found a fault that no test of
   the product had seen. Wanted: a case of each that runs in a few seconds, or the name of the test that has it. The branch goes then.
 
+## Found in S34R, 2 January 2027
+
+- **B38, open; not a refactoring.** When a wait of the close itself fails for want of memory inside one of its steps, the step is taken for ended and the next
+  one runs (`InstanceEnd.RunAsync`; the waits of `RunningDurableMaster.FinishWorkAsync` and of `EngineDatabase.LeaveMasterAsync` and `FreeArenaAsync`). So the
+  arena can be freed while a checkpoint or the maintenance still works on it. Older than S34G, by reading; not seen in a run. The direction is the
+  rule of the wait for the operations (`EngineDatabase.FreeAfterOperationsAsync`): a step that failed is over, so the next one may run; a wait that could
+  not be made says nothing about what it waited for, so nothing behind it may be freed.
+
 ## Found in S34G, 2 January 2027
 
 From the random plays of the breaker and the planner's reading of `Writes/StoreRecovery` and `Writes/DurableStore.Recovery.cs`.

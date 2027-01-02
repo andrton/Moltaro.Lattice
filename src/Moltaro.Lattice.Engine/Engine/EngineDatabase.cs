@@ -480,7 +480,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // 10. The parts of the database are let go of, so that an instance kept alive holds none of them.
     // 11. The close completes, with the first failure of a step when one failed: every step from 3 on runs
     //     whatever became of the one before. A failure before the close counts too: of a step of the fault
-    //     (Fault), and of the master's own work that faulted it (WriteCoordinator.StartOwnWork).
+    //     (Fault), and of the master's own work that faulted it (WriteCoordinator.StartOwnWork). One exception: when a
+    //     wait of FreeAfterOperationsAsync itself cannot be made, for want of memory, nothing behind it runs, and the
+    //     arena and the store stay as they are until the process ends.
     public ValueTask CloseAsync(CancellationToken cancellationToken = default)
     {
         TaskCompletionSource closed;
@@ -609,52 +611,61 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // step that fails does not keep the next from running, and the close reports the first failure once everything is freed.
     private async Task FreeAfterOperationsAsync(Task operationsEnded, long mark, TaskCompletionSource closed)
     {
-        await operationsEnded.ConfigureAwait(false);
-
-        ChildListener? listener;
-        Task? loaded;
-        Task? maintaining;
-        RunningDurableMaster? durable;
-
-        lock (_stateLock)
+        try
         {
-            listener = _listener;
-            loaded = _loaded?.Task;
-            maintaining = _maintaining;
-            durable = _durable;
+            await operationsEnded.ConfigureAwait(false);
+
+            ChildListener? listener;
+            Task? loaded;
+            Task? maintaining;
+            RunningDurableMaster? durable;
+
+            lock (_stateLock)
+            {
+                listener = _listener;
+                loaded = _loaded?.Task;
+                maintaining = _maintaining;
+                durable = _durable;
+            }
+
+            await _end.RunAsync(maintaining, static maintaining => maintaining).ConfigureAwait(false);
+            await _end.RunAsync(durable, static durable => durable?.FinishWorkAsync()).ConfigureAwait(false);
+            await _end.RunAsync(listener, static listener => listener?.StopAsync()).ConfigureAwait(false);
+            await _end.RunAsync(loaded, LeaveMasterAsync).ConfigureAwait(false);
+            await _end.RunAsync(mark, FreeArenaAsync).ConfigureAwait(false);
+
+            lock (_stateLock)
+            {
+                // From now on no fault begins a release of the store.
+                _durable = null;
+            }
+
+            await _end.RunAsync(durable, static durable => durable?.ReleaseAsync()).ConfigureAwait(false);
+
+            // Nothing uses the parts any more: every member reaches them only once it has found the state
+            // Ready, through the barrier, which admits nothing now, or through Part. So an instance kept
+            // alive after its close holds none of them, nor its network.
+            lock (_stateLock)
+            {
+                _instance = null;
+                _listener = null;
+                _master = null;
+                _followingLoop = null;
+                _following = null;
+                _maintaining = null;
+            }
+
+            _end.Run(this,
+                // An attempt to come back can have attached its connection after the locks were stopped.
+                static database => database._locks.Attach(null),
+                static database => database._budget.Close());
         }
-
-        await _end.RunAsync(maintaining, static maintaining => maintaining).ConfigureAwait(false);
-        await _end.RunAsync(durable, static durable => durable?.FinishWorkAsync()).ConfigureAwait(false);
-        await _end.RunAsync(listener, static listener => listener?.StopAsync()).ConfigureAwait(false);
-        await _end.RunAsync(loaded, LeaveMasterAsync).ConfigureAwait(false);
-        await _end.RunAsync(mark, FreeArenaAsync).ConfigureAwait(false);
-
-        lock (_stateLock)
+        catch (Exception exception)
         {
-            // From now on no fault begins a release of the store.
-            _durable = null;
+            // A wait here could not be made, for want of memory. A step that failed is over, so the next one may run; such a
+            // wait says nothing about what it waited for, so nothing behind it may be freed.
+            _end.Keep(exception);
         }
-
-        await _end.RunAsync(durable, static durable => durable?.ReleaseAsync()).ConfigureAwait(false);
-
-        // Nothing uses the parts any more: every member reaches them only once it has found the state
-        // Ready, through the barrier, which admits nothing now, or through Part. So an instance kept
-        // alive after its close holds none of them, nor its network.
-        lock (_stateLock)
-        {
-            _instance = null;
-            _listener = null;
-            _master = null;
-            _followingLoop = null;
-            _following = null;
-            _maintaining = null;
-        }
-
-        _end.Run(this,
-            // An attempt to come back can have attached its connection after the locks were stopped.
-            static database => database._locks.Attach(null),
-            static database => database._budget.Close());
 
         if (_end.Failure is { } failure)
         {
