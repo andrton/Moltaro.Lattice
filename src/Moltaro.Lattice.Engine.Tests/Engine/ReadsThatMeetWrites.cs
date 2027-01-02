@@ -3,9 +3,9 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine;
 
-// Makes a publication land inside a read wherever it offers the switch of the engine
-// (EngineDatabase.ArmReadSwitch), inside the protection of reads: the switch waits there until a writer of the
-// test has published once more, for as long as the test says, and is armed again at each offer.
+// Lets every read of the database meet a write at each place it can: where the read offers the switch of the engine
+// (EngineDatabase.ArmReadSwitch), inside the protection of reads, it waits until a writer of the test has published
+// once more, for as long as the test says. The switch is armed again at each offer.
 internal sealed class ReadsThatMeetWrites
 {
     private readonly EngineDatabase _database;
