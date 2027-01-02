@@ -12,12 +12,15 @@ namespace Moltaro.Lattice.Measurements.Scenarios.Indexes.Members;
 // - by one word, one of 100 that are in few products and one of 10 that are in many;
 // - by two words of one product, as somebody types them: the one in fewer products is searched, the other is a condition;
 // - by the type and three characteristics of one product: the first is searched, the other two are conditions;
-// - a page of 50 products in the order of their words: from a word on, and from a word down.
-// A read is one search, enumerated to its end. A line gives how many products its key has on average and how many of them
-// the search returns. The conditions are made before the windows, which are those of index-search. Every search by a key
-// checks the number of the products and the sum of their Ids, a page its size and its first product.
+// - a page of 50 products in the order of their words: from a word on, and from a word down;
+// - what somebody has typed so far, three letters of a word or of two words of one product: a page of 20 products;
+// - a count, by a word of about 2,500 products and by three letters of a word.
+// A read is one search, enumerated to its end, or one count. A line gives how many products its key has on average and how
+// many of them the search returns. The conditions are made before the windows, which are those of index-search. Every search
+// by a key checks the number of the products and the sum of their Ids, a page its size, and its first product when it begins
+// at a word, and a count its number.
 //
-// The windows of a start take 35 seconds, after one load of the products.
+// The windows of a start take 55 seconds, after one load of the products.
 internal static class MembersSearchScenario
 {
     public const string Name = "index-members-search";
@@ -25,6 +28,14 @@ internal static class MembersSearchScenario
     private const int Searches = 10_000;
 
     private const int PageSize = 50;
+
+    // The products on a page of what was typed, and the letters typed of a word.
+    private const int TypedPageSize = 20;
+
+    private const int TypedLetters = 3;
+
+    // The products of a word that is counted, of which the ones nearest to it are taken.
+    private const int Counted = 2_500;
 
     // The places in the vocabulary of the words of few products and of many.
     private const int Rare = 6_000;
@@ -41,7 +52,7 @@ internal static class MembersSearchScenario
 
         var random = new FixtureRandom(Seed);
         var places = IndexSearchScenario.Places(Searches, Seed, ReadSeries.Reads);
-        var having = ByWord(catalog);
+        var having = ByText(catalog, product => product.Words);
 
         List<string> lines =
         [
@@ -56,14 +67,14 @@ internal static class MembersSearchScenario
             ("by a barcode", ProductCatalog.ByBarcode, Drawn(() => Barcode(catalog, random))),
             ("by one word of few products", ProductCatalog.ByWord, Drawn(() => Word(having, ProductCatalog.Vocabulary[Rare + random.Below(100)]))),
             ("by one word of many products", ProductCatalog.ByWord, Drawn(() => Word(having, ProductCatalog.Vocabulary[Common + random.Below(10)]))),
-            ("by two words, one searched and one a condition", ProductCatalog.ByWord, Drawn(() => TwoWords(items, catalog, having, random))),
+            ("by two words, one searched and one a condition", ProductCatalog.ByWord, Drawn(() => TwoWords(items, catalog, having, random, product => product.Words, word => IndexKey.Equal(word)))),
             ("by type and three characteristics, one searched and two conditions", ProductCatalog.ByTypeAndCharacteristic, Characteristics(items, catalog, random)),
         ];
 
         foreach (var (title, name, searches) in kinds)
         {
             var index = items.ByClass.Index(name);
-            var matches = $"{Average(searches, search => search.Matches)} products of the key and {Average(searches, search => search.Found)} returned on average";
+            var matches = Matches(searches);
 
             foreach (var readers in IndexSearchScenario.Readers)
             {
@@ -83,23 +94,50 @@ internal static class MembersSearchScenario
             }
         }
 
+        var typed = ByText(catalog, Typed);
+        string[] counted = [.. having.OrderBy(word => Math.Abs(word.Value.Count - Counted)).ThenBy(word => word.Key, StringComparer.Ordinal).Take(10).Select(word => word.Key)];
+        var byLetters = Drawn(() => Beginning(catalog, typed, random));
+
+        (string Title, Search[] Searches, bool Counts)[] asTyped =
+        [
+            ($"a page of {TypedPageSize} by three letters of a word", byLetters, false),
+            ($"a page of {TypedPageSize} by three letters of each of two words, one searched and one a condition", Drawn(() => TwoWords(items, catalog, typed, random, Typed, IndexKey.StartsWith)), false),
+            ("a count by one word", Drawn(() => Word(having, counted[random.Below(counted.Length)])), true),
+            ("a count by three letters of a word", byLetters, true),
+        ];
+
+        foreach (var (title, searches, counts) in asTyped)
+        {
+            foreach (var readers in IndexSearchScenario.Readers)
+            {
+                lines.Add($"{title}, {Matches(searches)}, {IndexSearchScenario.Threads(readers)}: {IndexSearchScenario.Series(readers, start => new TypedReader(items.ByClass.Index(ProductCatalog.ByWord), searches, counts, places, start), writer: null)}");
+            }
+        }
+
         return lines;
     }
 
+    private static string Matches(Search[] searches) =>
+        $"{Average(searches, search => search.Matches)} products of the key and {Average(searches, search => search.Found)} found on average";
+
+    // What somebody typed for each word of a product, each once.
+    private static IEnumerable<string> Typed(CatalogProduct product) => product.Words.Select(word => word[..TypedLetters]).Distinct();
+
     private static Search[] Drawn(Func<Search> draw) => [.. Enumerable.Range(0, Searches).Select(_ => draw())];
 
-    private static Dictionary<string, List<CatalogProduct>> ByWord(ProductCatalog catalog)
+    // The products that have each text, of the different texts the function gives for a product.
+    private static Dictionary<string, List<CatalogProduct>> ByText(ProductCatalog catalog, Func<CatalogProduct, IEnumerable<string>> textsOf)
     {
         var having = new Dictionary<string, List<CatalogProduct>>();
 
         foreach (var product in catalog.Products)
         {
-            foreach (var word in product.Words)
+            foreach (var text in textsOf(product))
             {
-                if (!having.TryGetValue(word, out var products))
+                if (!having.TryGetValue(text, out var products))
                 {
                     products = [];
-                    having.Add(word, products);
+                    having.Add(text, products);
                 }
 
                 products.Add(product);
@@ -123,18 +161,34 @@ internal static class MembersSearchScenario
         return Of(IndexKey.Equal(word), [], products.Count, products);
     }
 
-    private static Search TwoWords(LoadedItems<CatalogProduct> items, ProductCatalog catalog, Dictionary<string, List<CatalogProduct>> having, FixtureRandom random)
+    private static Search Beginning(ProductCatalog catalog, Dictionary<string, List<CatalogProduct>> typed, FixtureRandom random)
     {
-        string[] words = [.. catalog.Products[random.Below(catalog.Products.Length)].Words];
+        string[] letters = [.. Typed(catalog.Products[random.Below(catalog.Products.Length)])];
+        var beginning = letters[random.Below(letters.Length)];
+        var products = typed[beginning];
+
+        return Of(IndexKey.StartsWith(beginning), [], products.Count, products);
+    }
+
+    // Two of the texts of one product, its words or what was typed of them: the one fewer products have is searched.
+    private static Search TwoWords(
+        LoadedItems<CatalogProduct> items,
+        ProductCatalog catalog,
+        Dictionary<string, List<CatalogProduct>> having,
+        FixtureRandom random,
+        Func<CatalogProduct, IEnumerable<string>> textsOf,
+        Func<string, IndexKey> keyOf)
+    {
+        string[] words = [.. textsOf(catalog.Products[random.Below(catalog.Products.Length)])];
         var first = random.Below(words.Length);
         var second = (first + 1 + random.Below(words.Length - 1)) % words.Length;
         var (rarer, other) = having[words[first]].Count <= having[words[second]].Count ? (words[first], words[second]) : (words[second], words[first]);
 
         return Of(
-            IndexKey.Equal(rarer),
-            [items.ByClass.Index(ProductCatalog.ByWord).Condition(IndexKey.Equal(other))],
+            keyOf(rarer),
+            [items.ByClass.Index(ProductCatalog.ByWord).Condition(keyOf(other))],
             having[rarer].Count,
-            having[rarer].Where(product => product.Words.Contains(other)));
+            having[rarer].Where(product => textsOf(product).Contains(other)));
     }
 
     private static Search[] Characteristics(LoadedItems<CatalogProduct> items, ProductCatalog catalog, FixtureRandom random)
@@ -200,6 +254,36 @@ internal static class MembersSearchScenario
 
         private static void NotTheProducts(Search search, int found, long ids) =>
             throw new InvalidOperationException($"The search for {search.Key} found {found} products whose Ids add up to {ids}, not {search.Found} and {search.Ids}.");
+    }
+
+    // A reader that takes the first page of the search of each place in turn, or only the number of its products, from its
+    // start on.
+    private struct TypedReader(ILatticeIndex<CatalogProduct> index, Search[] searches, bool counts, int[] places, int start) : IWindowStep
+    {
+        private readonly LatticeFindOptions _options = new() { Limit = TypedPageSize };
+
+        private int _next = start;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int Run(bool counting, long counted)
+        {
+            var search = searches[places[_next]];
+
+            _next = _next + 1 == places.Length ? 0 : _next + 1;
+
+            var expected = counts ? search.Found : Math.Min(search.Found, TypedPageSize);
+            var found = counts ? index.Count(search.Key, search.Conditions) : index.Find(search.Key, _options, search.Conditions).Items.Count;
+
+            if (found != expected)
+            {
+                NotAsMany(search, found, expected);
+            }
+
+            return 1;
+        }
+
+        private static void NotAsMany(Search search, int found, int expected) =>
+            throw new InvalidOperationException($"The search for {search.Key} gave {found} products, not {expected}.");
     }
 
     // A reader that takes the page from the word of each place in turn, from its start on.

@@ -832,7 +832,8 @@ public sealed class LatticeDatabaseOptions
     /// entity whose step saw the end of the search and that passed over no match is not counted,
     /// as a read by key is not; once the search remembers anything, an entity returned without
     /// seeing the end or a match passed over by Offset, everything the answer holds counts, the
-    /// first entity included.
+    /// first entity included. <see cref="ILatticeIndex{TEntity}.Count(IndexKey)"/> is such a search without a
+    /// result: the identities it counted and the values it stands after count.
     /// </para>
     /// <para>
     /// A search by two or more different values of a set (<see cref="IndexKey.In{T}"/>), or with conditions

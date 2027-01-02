@@ -20,6 +20,8 @@ a set of values (`In`, `ThenIn`), and a range can follow on the next field (S25Q
 its primary key, also while a batch moves the value (S25Q, part 3). A search can take
 conditions on other indexes of its entity type and copies only what meets them all (S25Q, part 4).
 An index over the members of a collection finds an entity by each of them, once (S43, part 1).
+A key can ask for the texts that begin with a given one, and `Count` gives the number of matches
+without a copy (S43, part 2).
 Searches support both directions and pages with Offset and Limit (S15, part 1).
 A write batch can span entity types (S17). Partial updates assign fields and edit
 Lists, Maps and Sets, alone or in a batch (S20). A write through a child succeeds
@@ -226,7 +228,6 @@ Ordinary reads and writes do not consult the lock table.
 
 | Feature | Sprint |
 | --- | --- |
-| Text that begins with, a count of matches | S43, part 2 |
 | The application's own tables as the source | S44, S45 |
 | Activation of a restored database | S36, Epic 3 |
 | Schema migration | S37, Epic 3 |

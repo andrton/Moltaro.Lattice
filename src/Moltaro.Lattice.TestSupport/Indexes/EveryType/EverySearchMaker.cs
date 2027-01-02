@@ -6,13 +6,17 @@ internal sealed class EverySearchMaker(Random random, Func<EveryField, object[]>
 {
     public static EverySearch Whole(EveryIndex index) => new(index, [], null, [], null, null);
 
-    // By the values of the key in the first fields of the index, as many as the count, with a range after them or none.
+    // By the values of the key in the first fields of the index, as many as the count, with a range after them or none; now and
+    // then by the beginning of the last of them, when it is a text.
     public EverySearch Around(EveryIndex index, IReadOnlyList<object?> key, int count)
     {
+        var beginning = random.Next(3) == 0 ? BeginningOf(index.Fields[count - 1], key[count - 1]) : null;
+        count -= beginning is null ? 0 : 1;
+
         object?[] values = [.. key.Take(count)];
-        var hasSet = random.Next(5) != 0;
+        var hasSet = count > 0 && random.Next(5) != 0;
         var place = hasSet ? random.Next(count) : count;
-        var ranged = count < index.Fields.Count && random.Next(5) < 2;
+        var ranged = beginning is null && count < index.Fields.Count && random.Next(5) < 2;
 
         return new EverySearch(
             index,
@@ -20,7 +24,24 @@ internal sealed class EverySearchMaker(Random random, Func<EveryField, object[]>
             hasSet ? SetWith(index.Fields[place], values[place]) : null,
             hasSet ? values[(place + 1)..] : [],
             ranged ? End(index.Fields[count], isNeeded: false) : null,
-            ranged ? End(index.Fields[count], isNeeded: true) : null);
+            ranged ? End(index.Fields[count], isNeeded: true) : null,
+            beginning);
+    }
+
+    // The first characters of the text, none or all of them as well, or of another text of the field; null when the field
+    // holds no texts.
+    private string? BeginningOf(EveryField field, object? value)
+    {
+        if (field.Pool[0] is not string)
+        {
+            return null;
+        }
+
+        var text = value is string held && random.Next(4) != 0 ? held : (string)OneOf(field.Pool);
+        var length = random.Next(4) == 0 ? text.Length : random.Next(text.Length + 1);
+        var endsInside = length > 0 && length < text.Length && char.IsSurrogatePair(text[length - 1], text[length]);
+
+        return text[..(endsInside ? length + 1 : length)];
     }
 
     private object?[] SetWith(EveryField field, object? value)

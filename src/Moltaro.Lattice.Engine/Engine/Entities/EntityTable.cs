@@ -610,7 +610,7 @@ internal sealed class EntityTable
 
     // For Find with options, once it has returned its Limit: whether a match follows where the search stands, by a
     // step that copies nothing and moves nothing; false without a descent when a step saw the end of the
-    // search.
+    // search. For a count, which gives the search an Offset that no number of matches uses up (Sets.SearchByKeys.Count).
     public bool SearchHasMore(SecondaryIndex index, in IndexKey key, ref IndexSearch search, CancellationToken cancellationToken)
     {
         if (search.EndsAt != 0)
@@ -906,6 +906,14 @@ internal sealed class EntityTable
                         {
                             progress!.Remember(hash, reader, bound);
                             search.Offset--;
+
+                            // The value has no other owner: another root with it took it from this one.
+                            if (search.EndsAtItsEntity)
+                            {
+                                search.EndsAt = at;
+
+                                return false;
+                            }
 
                             continue;
                         }

@@ -4,8 +4,8 @@ namespace Moltaro.Lattice.Access;
 
 /// <summary>
 /// What to look for in an index: a value for each of its first fields, in their order, and
-/// optionally a range on the field after them. One of the fields may be given several values, any
-/// of which matches.
+/// optionally a range on the field after them or the beginning of its text. One of the fields may be
+/// given several values, any of which matches.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,6 +19,8 @@ namespace Moltaro.Lattice.Access;
 /// <item><c>IndexKey.In(["mail", "chat"])</c> — the entities of both sections.</item>
 /// <item><c>IndexKey.Equal("mail").ThenIn(["sender", "reply"])</c> — those of one section with
 /// either name.</item>
+/// <item><c>IndexKey.Equal("mail").ThenStartsWith("se")</c> — those of one section whose name begins
+/// with "se".</item>
 /// <item><c>IndexKey.All</c> — the whole index in its order.</item>
 /// </list>
 /// <para>
@@ -31,8 +33,18 @@ namespace Moltaro.Lattice.Access;
 /// <c>Equal</c> gives values to up to four leading fields, and <see cref="ThenEqual{T}"/> to one field
 /// more at each call, so a key can be as wide as its index. One field of a key, whichever you
 /// choose, may have a set of values, made by <see cref="In{T}"/> or <see cref="ThenIn{T}"/>; values of
-/// further fields or a range can follow it. For a set on a second field, give a condition to a
-/// <c>Find</c> of <see cref="ILatticeIndex{TEntity}"/>. Nothing can follow a range.
+/// further fields, a range or the beginning of a text can follow it. For a set on a second field, give a
+/// condition to a <c>Find</c> of <see cref="ILatticeIndex{TEntity}"/>. Nothing can follow a range or the
+/// beginning of a text.
+/// </para>
+/// <para>
+/// The beginning of a text, made by <see cref="StartsWith"/> or <see cref="ThenStartsWith"/>, stands where
+/// a range stands: last, after values or a set. It finds the texts that begin with it, a text equal to it
+/// included, by the comparison of the field, character by character: without case "SCR" finds "screw", and
+/// "STRASSE" does not find "straße", as for equality. The empty text finds every entity that has a value in
+/// that field and none with <see langword="null"/>. If an empty search box means "nothing" in the
+/// application, do not search. The field has to take a text as a value: a String, or a Reference to an
+/// entity type with a String key.
 /// </para>
 /// <para>
 /// A set finds what a search for each of its values would find together, each entity once, in the
@@ -60,9 +72,10 @@ namespace Moltaro.Lattice.Access;
 /// value for an Enum field is its integer, and it has to be one the enum type allows; a .NET
 /// enum value is not accepted. A String value that is not well-formed
 /// text, with a surrogate without its pair, is an <see cref="ArgumentException"/> when the key
-/// is used, as a value of another type is. A key that an index cannot serve, such as a value
-/// for the second field without one for the first or more values than the index has fields, is
-/// rejected when it is used; nothing falls back to reading every entity.
+/// is used, as a value of another type is. The same holds for the beginning of a text. A key
+/// that an index cannot serve, such as a value for the second field without one for the first or more
+/// values than the index has fields, is rejected when it is used; nothing falls back to reading every
+/// entity.
 /// </para>
 /// <para>
 /// A value may be <see langword="null"/> exactly where a value of that part of the index can
@@ -90,14 +103,14 @@ namespace Moltaro.Lattice.Access;
 /// Binding it to an index and reusing it never box the arguments again.
 /// </para>
 /// <para>
-/// A key starts with <see cref="All"/>, an <c>Equal</c> or <see cref="In{T}"/>. The default value
-/// of <see cref="IndexKey"/>, which none of them makes, is no key, and is an error wherever it is
-/// used, as the default of <see cref="IndexBound"/> is: given to a member of
-/// <see cref="ILatticeIndex{TEntity}"/>, it is an <see cref="ArgumentException"/>; a value, a set
-/// or a range added to it is an <see cref="InvalidOperationException"/>. <see cref="All"/> is the key
-/// of every entry of an index, and is not the default. What every struct inherits from <see cref="object"/>,
-/// <c>Equals</c>, <c>GetHashCode</c> and <c>ToString</c>, does not read the key and refuses
-/// nothing.
+/// A key starts with <see cref="All"/>, an <c>Equal</c>, <see cref="In{T}"/> or
+/// <see cref="StartsWith"/>. The default value of <see cref="IndexKey"/>, which none of them makes, is
+/// no key, and is an error wherever it is used, as the default of <see cref="IndexBound"/> is: given to
+/// a member of <see cref="ILatticeIndex{TEntity}"/>, it is an <see cref="ArgumentException"/>; a value,
+/// a set, a range or the beginning of a text added to it is an <see cref="InvalidOperationException"/>.
+/// <see cref="All"/> is the key of every entry of an index, and is not the default. What every struct
+/// inherits from <see cref="object"/>, <c>Equals</c>, <c>GetHashCode</c> and <c>ToString</c>, does not
+/// read the key and refuses nothing.
 /// </para>
 /// </remarks>
 public readonly struct IndexKey
@@ -113,6 +126,8 @@ public readonly struct IndexKey
 
     private readonly bool _hasSet;
 
+    private readonly bool _hasPrefix;
+
     private readonly IndexValue _value1;
 
     private readonly IndexValue _value2;
@@ -122,11 +137,12 @@ public readonly struct IndexKey
     // The fourth value; in a key of more, the array of the fourth and all after it (IndexValue.Several).
     private readonly IndexValue _value4;
 
-    internal IndexKey(int count, IndexValue value1, IndexValue value2, IndexValue value3, IndexValue value4, IndexBound? from, IndexBound? to, bool hasSet = false)
+    internal IndexKey(int count, IndexValue value1, IndexValue value2, IndexValue value3, IndexValue value4, IndexBound? from, IndexBound? to, bool hasSet = false, bool hasPrefix = false)
     {
         _count = count;
         _made = true;
         _hasSet = hasSet;
+        _hasPrefix = hasPrefix;
         _value1 = value1;
         _value2 = value2;
         _value3 = value3;
@@ -150,6 +166,10 @@ public readonly struct IndexKey
 
     // Whether the value of one field is a set of values, any of which matches (IndexValue.Several).
     internal bool HasSet => _hasSet;
+
+    // Whether the next field is a text that begins with the value of both ends, which are inclusive and the same: a text is
+    // compared with the upper one only as far as that goes.
+    internal bool HasPrefix => _hasPrefix;
 
     // The fourth value; in a key of more, the array of the fourth and all after it.
     internal IndexValue FourthOrFurther => _value4;
@@ -220,6 +240,15 @@ public readonly struct IndexKey
     /// <param name="values">The values of the first index field, in any order; equal ones count once.</param>
     public static IndexKey In<T>(ReadOnlySpan<T> values) => All.ThenIn(values);
 
+    /// <summary>Entities whose first index field is a text that begins with this.</summary>
+    /// <remarks>
+    /// The comparison is that of the field, character by character. The empty text finds every entity that
+    /// has a value in the field. What else holds is said at <see cref="IndexKey"/>.
+    /// </remarks>
+    /// <param name="prefix">The beginning of the text, such as what a person has typed so far.</param>
+    /// <exception cref="ArgumentNullException">The beginning is <see langword="null"/>.</exception>
+    public static IndexKey StartsWith(string prefix) => All.ThenStartsWith(prefix);
+
     /// <summary>
     /// Narrows the key to the entities whose next index field, the one after the fields that already
     /// have a value, has one of these values.
@@ -231,8 +260,8 @@ public readonly struct IndexKey
     /// <typeparam name="T">The type of the values: the type of the next index field, or one the remarks accept for it.</typeparam>
     /// <param name="values">The values of the next index field, in any order; equal ones count once.</param>
     /// <exception cref="InvalidOperationException">
-    /// The key already has a set of values or a range, or it is the default of <see cref="IndexKey"/>,
-    /// which is no key.
+    /// The key already has a set of values, a range or the beginning of a text, or it is the default of
+    /// <see cref="IndexKey"/>, which is no key.
     /// </exception>
     public IndexKey ThenIn<T>(ReadOnlySpan<T> values)
     {
@@ -265,7 +294,8 @@ public readonly struct IndexKey
     /// <typeparam name="T">The type of the value: the type of the next index field, or one the remarks accept for it.</typeparam>
     /// <param name="value">The value of the next index field.</param>
     /// <exception cref="InvalidOperationException">
-    /// The key already has a range, or it is the default of <see cref="IndexKey"/>, which is no key.
+    /// The key already has a range or the beginning of a text, or it is the default of
+    /// <see cref="IndexKey"/>, which is no key.
     /// </exception>
     public IndexKey ThenEqual<T>(T value)
     {
@@ -273,6 +303,32 @@ public readonly struct IndexKey
         ThrowIfRanged();
 
         return Then(IndexValue.Of(value), _hasSet);
+    }
+
+    /// <summary>
+    /// Narrows the key to the entities whose next index field, the one after the fields that already
+    /// have a value, is a text that begins with this.
+    /// </summary>
+    /// <remarks>
+    /// The key it is called on does not change. The comparison is that of the field, character by
+    /// character. The empty text finds every entity that has a value in the field. What else holds is said
+    /// at <see cref="IndexKey"/>.
+    /// </remarks>
+    /// <param name="prefix">The beginning of the text, such as what a person has typed so far.</param>
+    /// <exception cref="ArgumentNullException">The beginning is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The key already has a range or the beginning of a text, or it is the default of
+    /// <see cref="IndexKey"/>, which is no key.
+    /// </exception>
+    public IndexKey ThenStartsWith(string prefix)
+    {
+        ThrowIfDefault();
+        ArgumentNullException.ThrowIfNull(prefix);
+        ThrowIfRanged();
+
+        var bound = IndexBound.Inclusive(prefix);
+
+        return new IndexKey(_count, _value1, _value2, _value3, _value4, bound, bound, _hasSet, hasPrefix: true);
     }
 
     /// <summary>
@@ -286,7 +342,8 @@ public readonly struct IndexKey
     /// <param name="from">Where the range starts; <see langword="null"/> for no lower end.</param>
     /// <param name="to">Where the range ends; <see langword="null"/> for no upper end.</param>
     /// <exception cref="InvalidOperationException">
-    /// The key already has a range, or it is the default of <see cref="IndexKey"/>, which is no key.
+    /// The key already has a range or the beginning of a text, or it is the default of
+    /// <see cref="IndexKey"/>, which is no key.
     /// </exception>
     /// <exception cref="ArgumentException">Both ends are <see langword="null"/>.</exception>
     public IndexKey Range(IndexBound? from, IndexBound? to)
@@ -321,7 +378,7 @@ public readonly struct IndexKey
         {
             _value4.Several![place - (MostWithoutArray - 1)] = value;
 
-            return new IndexKey(_count, _value1, _value2, _value3, _value4, From, To);
+            return new IndexKey(_count, _value1, _value2, _value3, _value4, From, To, hasPrefix: _hasPrefix);
         }
 
         return new IndexKey(
@@ -331,14 +388,15 @@ public readonly struct IndexKey
             place == 2 ? value : _value3,
             place == 3 ? value : _value4,
             From,
-            To);
+            To,
+            hasPrefix: _hasPrefix);
     }
 
     // The key with an array of its own when WithValueAt writes one, for a search by the key of a condition, which other
     // searches use at the same time.
     internal IndexKey WithOwnArray() =>
         _hasSet && _count > MostWithoutArray
-            ? new IndexKey(_count, _value1, _value2, _value3, IndexValue.OfSeveral([.. _value4.Several!]), From, To, _hasSet)
+            ? new IndexKey(_count, _value1, _value2, _value3, IndexValue.OfSeveral([.. _value4.Several!]), From, To, _hasSet, _hasPrefix)
             : this;
 
     // The key with the value of one field more.
@@ -383,16 +441,16 @@ public readonly struct IndexKey
     {
         if (!_made)
         {
-            throw new InvalidOperationException("The key is the default of IndexKey, which is no key: make one with IndexKey.All, IndexKey.Equal or IndexKey.In.");
+            throw new InvalidOperationException("The key is the default of IndexKey, which is no key: make one with IndexKey.All, IndexKey.Equal, IndexKey.In or IndexKey.StartsWith.");
         }
     }
 
-    // A range ends a key: nothing can follow it.
+    // A range ends a key, and so does the beginning of a text: nothing can follow either.
     private void ThrowIfRanged()
     {
         if (From is not null || To is not null)
         {
-            throw new InvalidOperationException("The key already has a range.");
+            throw new InvalidOperationException(_hasPrefix ? "The key already has the beginning of a text, which nothing can follow." : "The key already has a range.");
         }
     }
 }

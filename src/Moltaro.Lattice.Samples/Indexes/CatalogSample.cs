@@ -66,8 +66,8 @@ internal static class CatalogSample
         FindByBarcode(products);
         FindByCharacteristics(products);
         FindByPrice(products);
-        FindByWords(products);
         await ChangeBarcodeAsync(products);
+        FindWhileTyping(products);
         Console.WriteLine();
     }
 
@@ -105,18 +105,6 @@ internal static class CatalogSample
         Console.WriteLine($"10 to 20 euro: {Describe(products.Index("ByPrice").Find(tenToTwenty))}");
     }
 
-    // Each word typed has to be among the words of the product. One is searched and the others are conditions on the same
-    // index. A product comes once, however many of its words match.
-    private static void FindByWords(ILatticeSet<Product> products)
-    {
-        var byWord = products.Index("ByWord");
-        string[] typed = ["HEX", "steel"];
-        var others = typed[1..].Select(word => byWord.Condition(IndexKey.Equal(word))).ToArray();
-        var page = byWord.Find(IndexKey.Equal(typed[0]), new LatticeFindOptions { Limit = 20 }, others);
-
-        Console.WriteLine($"\"{string.Join(' ', typed)}\": {Describe(page.Items)}");
-    }
-
     // An update of the collection changes by what the product is found, as a replace does.
     private static async Task ChangeBarcodeAsync(ILatticeSet<Product> products)
     {
@@ -129,6 +117,23 @@ internal static class CatalogSample
 
         Console.WriteLine($"The old barcode: {Describe(byBarcode.Find(IndexKey.Equal("4006381333931")))}");
         Console.WriteLine($"The new barcode: {Describe(byBarcode.Find(IndexKey.Equal("4006381333948")))}");
+    }
+
+    // What a search box asks at every letter: each word typed so far begins a word of the product, in any order. Equal finds
+    // whole words only. The longest word is searched, since it is likely to match the fewest, and the others are conditions on
+    // the same index. The page has the first twenty, and Count says how many there are and copies none of them. When no word
+    // is left, do not search: StartsWith("") finds every product that has one.
+    private static void FindWhileTyping(ILatticeSet<Product> products)
+    {
+        const string Typed = "HE scr";
+        var byWord = products.Index("ByWord");
+        string[] words = [.. Typed.Split(' ', StringSplitOptions.RemoveEmptyEntries).OrderByDescending(word => word.Length)];
+        var longest = IndexKey.StartsWith(words[0]);
+        var others = words[1..].Select(word => byWord.Condition(IndexKey.StartsWith(word))).ToArray();
+        var page = byWord.Find(longest, new LatticeFindOptions { Limit = 20 }, others);
+        var found = byWord.Count(longest, others);
+
+        Console.WriteLine($"\"{Typed}\": {found} found, {Describe(page.Items)}");
     }
 
     private static async Task FillAsync(ILatticeSet<Product> products)

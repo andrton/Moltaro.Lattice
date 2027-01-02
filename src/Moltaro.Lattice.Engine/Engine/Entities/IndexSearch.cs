@@ -42,9 +42,9 @@ internal struct IndexSearch
     // run (From), any other after the entry of the entity it returned last (WalkProgress.Last).
     public bool FullKey { get; }
 
-    // Whether a step that returns an entity ends the search: by the full key of a unique index with no null part, whose
-    // value has one owner at most (docs/design/ordered-index.md, "The search by a full key"). Decided once for a search, and
-    // anew for each value of a set (StartOver).
+    // Whether the entity a step returns, or passes over by Offset, ends the search: by the full key of a unique index with no
+    // null part, whose value has one owner at most (docs/design/ordered-index.md, "The search by a full key"). Decided once for
+    // a search, and anew for each value of a set (StartOver).
     public bool EndsAtItsEntity { get; private set; }
 
     // For a search by a full key: in the index order, the identity the next step starts at, after the last

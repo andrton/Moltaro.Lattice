@@ -47,6 +47,15 @@ internal abstract class ShelfAccess(EveryField member)
         IReadOnlyList<(string Index, IndexKey Key)> conditions) =>
         Find(database.Set("Shelf").Index, record => record.Get<long>("Id"), options, search, conditions);
 
+    public abstract int Count(ILatticeDatabase database, (string Index, IndexKey Key) search, IReadOnlyList<(string Index, IndexKey Key)> conditions);
+
+    public static int CountByName(ILatticeDatabase database, (string Index, IndexKey Key) search, IReadOnlyList<(string Index, IndexKey Key)> conditions) =>
+        Count(database.Set("Shelf").Index, search, conditions);
+
+    protected static int Count<TEntity>(Func<string, ILatticeIndex<TEntity>> indexes, (string Index, IndexKey Key) search, IReadOnlyList<(string Index, IndexKey Key)> conditions)
+        where TEntity : class =>
+        EveryAnswer.Count(indexes(search.Index), search.Key, [.. conditions.Select(condition => indexes(condition.Index).Condition(condition.Key))]);
+
     protected static (List<long> Ids, bool HasMore) Find<TEntity>(Func<string, ILatticeIndex<TEntity>> indexes, Func<TEntity, long> idOf, LatticeFindOptions? options,
         (string Index, IndexKey Key) search, IReadOnlyList<(string Index, IndexKey Key)> conditions)
         where TEntity : class

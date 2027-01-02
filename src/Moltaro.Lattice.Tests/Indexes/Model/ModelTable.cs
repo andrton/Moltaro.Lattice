@@ -26,10 +26,15 @@ internal sealed class ModelTable<TEntity>
     public required Func<IReadOnlyList<object?>, IndexKey> Equal { get; init; }
 
     // The key of the search: its leading values and its range, made with the value of each bound as its
-    // own .NET type (TypedValues).
+    // own .NET type (TypedValues), or the beginning of a text after them.
     public IndexKey KeyOf(ModelSearch search)
     {
         var key = Equal(search.Leading);
+
+        if (search.Beginning is { } beginning)
+        {
+            return key.ThenStartsWith(beginning);
+        }
 
         return search.HasRange ? key.Range(search.From?.Bound(), search.To?.Bound()) : key;
     }

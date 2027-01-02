@@ -31,6 +31,8 @@ public sealed class RefusedReadTests
     [InlineData("no value at all", "ByLogin", "'Login'")]
     [InlineData("a value that is null", "ByTenantAndEmail", "'Email'")]
     [InlineData("a range", "ByTenantAndEmail", "range")]
+    [InlineData("the beginning of a text", "ByTenantAndEmail", "beginning")]
+    [InlineData("the beginning of its only field", "ByLogin", "beginning")]
     public async Task Key_that_more_than_one_entity_could_match_is_refused_by_every_read(string what, string index, string reason)
     {
         var key = what switch
@@ -38,6 +40,8 @@ public sealed class RefusedReadTests
             "a value that is null" => IndexKey.Equal("acme", (string?)null),
             "no value at all" => IndexKey.All,
             "a range" => IndexKey.Equal("acme").Range(IndexBound.Inclusive("a"), IndexBound.Inclusive("a")),
+            "the beginning of a text" => IndexKey.Equal("acme").ThenStartsWith("ada@acme"),
+            "the beginning of its only field" => IndexKey.StartsWith("ada"),
             _ => IndexKey.Equal("acme"),
         };
 
