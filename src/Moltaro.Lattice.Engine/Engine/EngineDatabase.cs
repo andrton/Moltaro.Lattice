@@ -833,9 +833,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             _releasing = null;
         }
 
-        // An attempt to come back can have attached its connection after the locks were stopped.
-        _locks.Attach(null);
-        _budget.Close();
+        RunSteps(
+            // An attempt to come back can have attached its connection after the locks were stopped.
+            static database => database._locks.Attach(null),
+            static database => database._budget.Close());
 
         if (_failure is { } failure)
         {
