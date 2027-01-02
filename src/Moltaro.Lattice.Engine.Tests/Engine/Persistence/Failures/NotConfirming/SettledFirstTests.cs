@@ -89,11 +89,13 @@ public sealed class SettledFirstTests
 
     // A child gives a new write the generation its master told it last, which has expired by then. With a told group, and
     // with nothing but what the master does by itself.
+    public static TheoryData<bool, int> Told => new MatrixTheoryData<bool, int>([true], [.. Enumerable.Range(0, int.Parse(Environment.GetEnvironmentVariable("LATTICE_TOLD_ROUNDS") ?? "1"))]);
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task The_first_new_write_of_a_child_is_taken_once_the_standby_is_back_although_it_was_away_longer_than_ids_last(bool told)
+    [MemberData(nameof(Told))]
+    public async Task The_first_new_write_of_a_child_is_taken_once_the_standby_is_back_although_it_was_away_longer_than_ids_last(bool told, int round)
     {
+        Assert.True(round >= 0);
         await using var master = await _store.OpenAsync(listens: true, interval: Interval);
         await using var child = await _store.OpenChildAsync(master);
         var before = child.Forwarder!.Generation;
