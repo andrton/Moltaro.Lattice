@@ -480,9 +480,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // 10. The parts of the database are let go of, so that an instance kept alive holds none of them.
     // 11. The close completes, with the first failure of a step when one failed: every step from 3 on runs
     //     whatever became of the one before. A failure before the close counts too: of a step of the fault
-    //     (Fault), and of the master's own work that faulted it (WriteCoordinator.StartOwnWork). One exception: when a
-    //     wait of FreeAfterOperationsAsync itself cannot be made, for want of memory, nothing behind it runs, and the
-    //     arena and the store stay as they are until the process ends.
+    //     (Fault), and of the master's own work that faulted it (Persistence.RunningDurableMaster.StartOwnWork). One
+    //     exception: when a wait of FreeAfterOperationsAsync itself cannot be made, for want of memory, nothing behind it
+    //     runs, and the arena and the store stay as they are until the process ends.
     public ValueTask CloseAsync(CancellationToken cancellationToken = default)
     {
         TaskCompletionSource closed;

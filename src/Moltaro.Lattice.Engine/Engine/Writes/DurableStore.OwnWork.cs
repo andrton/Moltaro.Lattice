@@ -17,7 +17,7 @@ internal sealed partial class DurableStore
 
     // Confirms at every LeadershipCheckInterval, under the turn, that this master still leads its store, so
     // that a master whose session ended notices it even when nobody writes: it takes the store back while it
-    // can, goes on while the store does not confirm and faults otherwise (DurableStore.CheckLeadershipAsync). Ends with the
+    // can, goes on while the store does not confirm and faults otherwise (CheckLeadershipAsync). Ends with the
     // close or the fault.
     public async Task WatchLeadershipAsync()
     {
@@ -61,7 +61,7 @@ internal sealed partial class DurableStore
 
     // Runs the work after each wait until the close or a fault. A store that ended has faulted the master
     // (InTurnAsync); any other failure of the work, a turn not had in time or a store that refused, is tried again after
-    // the next wait. A wait that fails ends it (StartOwnWork).
+    // the next wait. A wait that fails ends it (Persistence.RunningDurableMaster.StartOwnWork).
     private async Task RepeatAsync(Func<ValueTask<bool>> wait, Func<CancellationToken, Task> work)
     {
         while (await wait().ConfigureAwait(false) && !_lifecycle.Read().IsFaulted)
@@ -104,6 +104,7 @@ internal sealed partial class DurableStore
         }
     }
 
+    // AdvanceAsync in a turn of its own; the generation after it.
     public ValueTask<long> ConfirmTimeAsync(long observed, CancellationToken cancellationToken) =>
         InTurnAsync(async () =>
         {

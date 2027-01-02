@@ -637,7 +637,7 @@ internal sealed partial class WriteCoordinator
     }
 
     // The local observer and a write see only confirmed generations, and rotate a due one before an ID is issued;
-    // the child stream reads AdvertisedGeneration, which the master's own work rotates (RotateGenerationsAsync).
+    // the child stream reads AdvertisedGeneration, which the master's own work rotates (DurableStore.RotateGenerationsAsync).
     public ValueTask<long> GenerationAsync(CancellationToken cancellationToken) =>
         _store is { RotationDue: true } store
             ? store.ConfirmTimeAsync(store.Now, cancellationToken)
@@ -705,7 +705,7 @@ internal sealed partial class WriteCoordinator
     }
 
     // A status request has one deadline, PersistenceAttemptTimeout, from its start to its answer, an expiry it
-    // commits included. The deadline and the caller's token end the waits, never a call to the session (InTurnAsync).
+    // commits included. The deadline and the caller's token end the waits, never a call to the session (DurableStore.InTurnAsync).
     private async ValueTask<LatticeOperationStatus> LookupReceiptAsync(DurableStore store, LatticeOperationId id,
         CancellationToken cancellationToken)
     {

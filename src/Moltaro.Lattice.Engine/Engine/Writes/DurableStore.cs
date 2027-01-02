@@ -8,8 +8,8 @@ namespace Moltaro.Lattice.Engine.Writes;
 // The provider session of a Durable master, used in one turn at a time (_turn), and the admission state its last
 // commit installed (docs/design/operation-retry-protocol.md#one-durable-transition). A failed transaction ends as
 // docs/design/milestone-1-engine-contract.md, "How a failure of the store ends", says; no attempt of the call starts
-// after its window (StoreRecovery). EngineDatabase releases the session after the close barrier and the child
-// senders. Lock order: the turn first, then the write lock (parts.Writes), never the reverse.
+// after its window (StoreRecovery). Persistence.RunningDurableMaster releases the session after the close barrier and the
+// child senders. Lock order: the turn first, then the write lock (parts.Writes), never the reverse.
 internal sealed partial class DurableStore(ILatticePersistenceSession session, DatabaseParts parts,
     TimeProvider time, TimeSpan timeout, TimeSpan recoveryWait, TimeSpan interval, TimeProvider leadershipTime,
     CancellationToken closing, UnsavedChanges unsaved, Action? waitingForTurn, Action? beforeCall, Action? beforeEnd)
@@ -42,9 +42,6 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
     // Whether the store answers and does not confirm what it is sent, for the status of the master.
     public bool IsNotConfirming => _unconfirmed is not null;
-
-    // Ends with the close of the master.
-    public CancellationToken Closing => closing;
 
     // Under the coordinator's write lock. No retained receipt lives here.
     public DurableAdmissions Admissions { get; } = new(parts.Arena.Budget, time);
@@ -138,7 +135,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
     // Under the turn. Before reporting an expiry, persist the evidence for that decision.
     // A restart after a UTC correction must not make the ID usable again.
-    public async ValueTask AdvanceAsync(long floor)
+    private async ValueTask AdvanceAsync(long floor)
     {
         if (floor <= _state.Floor)
         {
@@ -156,7 +153,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
     // Under the turn: marks retired, by a commit of its own, the generations the candidate state has let go, before
     // any of their receipts is removed (RemoveRetiredAsync).
-    public async ValueTask MarkRetiredAsync()
+    private async ValueTask MarkRetiredAsync()
     {
         AdmissionState candidate;
         lock (parts.Writes)
@@ -172,7 +169,7 @@ internal sealed partial class DurableStore(ILatticePersistenceSession session, D
 
     // Under the turn: removes at most limit receipts of the retired generations, and returns how many; 0 once every
     // one is removed. A removal that lost the store recovers and removes again, which removes the same rows or none.
-    public async ValueTask<int> RemoveRetiredAsync(int limit)
+    private async ValueTask<int> RemoveRetiredAsync(int limit)
     {
         var retired = _state.Retired;
         if (_removedThrough == retired)

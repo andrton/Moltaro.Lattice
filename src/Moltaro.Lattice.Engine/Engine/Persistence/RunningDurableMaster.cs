@@ -14,7 +14,7 @@ internal sealed class RunningDurableMaster(ILatticePersistenceSession session, D
     // The worker that starts the checkpoints, unless maintenance is off.
     private Task? _checkpointing;
 
-    // Its own work on the store (WriteCoordinator.WatchStoreAsync).
+    // Its own work on the store (WatchStoreAsync).
     private Task? _watching;
 
     // After a fault: the release of its store.
@@ -93,7 +93,7 @@ internal sealed class RunningDurableMaster(ILatticePersistenceSession session, D
         await end.RunAsync(_checkpointing, static checkpointing => checkpointing).ConfigureAwait(false);
 
         // So does the master's own work on the store, which calls the session under its turn, and a call in a turn
-        // whose caller stopped waiting (WriteCoordinator.InTurnAsync).
+        // whose caller stopped waiting (DurableStore.InTurnAsync).
         await end.RunAsync(_watching, static watching => watching).ConfigureAwait(false);
 
         // With no write left, the close saves what the base is still missing. A store that had ended has just left a call
