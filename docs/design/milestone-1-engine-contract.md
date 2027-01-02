@@ -2589,12 +2589,10 @@ An open refused for the stored catalog changes nothing (decided by the owner on
 19 December 2026). Once the provider holds the store exclusively it reads the catalog
 and calls the engine's check (`ILatticePersistenceProvider.OpenAsync`), and only then
 advances the leadership number. A catalog that is unreadable, of another database name
-or of another schema ends the open there: the provider's transaction rolls back, the
-lock is released, and the error reaches the caller unchanged. The leadership number is
-the one it was, so a master running on the store, or taking its leadership back after
-its session ended, keeps leading. The PostgreSQL provider reads the catalog alone, after
-the check of the layout. It then has PostgreSQL confirm a commit that changes no value (What
-an open has confirmed, below), and enters the leadership and reads the head after the advance.
+or of another schema ends the open there: the provider releases the lock, and the error
+reaches the caller unchanged. The leadership number is the one it was, so a master running on
+the store, or taking its leadership back after its session ended, keeps leading (How the
+provider opens a store, below).
 
 The number has two halves of 32 bits. The high one advances at each open, from 1 in a new
 store. The low one is random, drawn by the engine for the open, so that a leadership lost by a
@@ -2980,14 +2978,39 @@ there proves nothing.
 A new connection of the base counts only once the transaction by which it advances the count is
 confirmed.
 
+**How the provider opens a store.** On its connection, in this order, in which no step may change places with
+another. The statements of steps 1 to 3 stand alone, each its own transaction; steps 4 to 6 are one transaction.
+
+1. The advisory lock, which the session holds from here on, between the transactions too. Nobody else opens the
+   store or advances its leadership number meanwhile. It does not hold back a transaction that an earlier master
+   still has under way.
+2. The layout, and then the stored catalog, which the engine checks. Both only read. The catalog is written only
+   when the store is created, so it is what the open would read later.
+3. A commit that changes no value. A server that does not confirm it keeps its number, as said below.
+4. BEGIN, and the advance of the number. It waits for every transaction of an earlier master that holds the
+   number, a move of the base among them, and no later one of that master can commit.
+5. The entry of the leadership, and then the head. Each is a statement after the advance, so its snapshot holds
+   what the earlier master committed while the advance waited. A snapshot taken before would hold an older base
+   position, behind partitions that the earlier master may drop after its move.
+6. COMMIT.
+7. The partitions of the journal that the next commits need and that are missing, each in a transaction of its own.
+
+What a refusal leaves in the store: at steps 1 and 2 nothing has changed. At step 3 no value has. At steps 4 and
+5 the transaction rolls back, and the number with it; so it does when PostgreSQL refuses the COMMIT with an
+error. A COMMIT that is not confirmed may stand, and at step 7 it does: the store then has the number of an open
+that leads nobody, and the next open goes on from there.
+
+A schema that does not exist has nothing to check and no row for step 3. One transaction creates it, takes its
+lock and writes an empty store; a refusal there leaves no schema, unless the COMMIT was not confirmed. Step 7
+follows.
+
 **What an open has confirmed.** An open leads only once each of its commits is confirmed; otherwise it
 fails with `Unavailable`. When its own token fired while a commit waited, the open of the provider ends as
 cancelled, and the engine tells an open that ran out of time as `Unavailable`. Both name the standby that
 may be away, the engine by the inner exception.
 
-The first of these commits is the one of step 3, once at each open, after the check of the catalog and
-before the leadership number advances. It needs no check of the number, which nobody advances without the
-lock that the open holds. A server that does not confirm it keeps its number, so an open that is refused
+The first of these commits is step 3 of the open. It needs no check of the number, which nobody advances
+without the lock that the open holds. A server that does not confirm it keeps its number, so an open that is refused
 there ends no master: not the one that runs while a second instance tries to open, nor the one that later
 meets an old primary on which an open was tried.
 

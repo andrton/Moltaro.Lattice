@@ -141,6 +141,8 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         try
         {
             connection = await StoreConnection.ConnectAsync(_connectionString, "", cancellationToken).ConfigureAwait(false);
+
+            // No step may change places with another: docs/design/milestone-1-engine-contract.md, "How the provider opens a store".
             var locked = await TryLockAsync(connection, cancellationToken).ConfigureAwait(false);
             if (locked is false)
             {
@@ -153,8 +155,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
                 stored = await ReadCatalogAsync(connection, cancellationToken).ConfigureAwait(false);
                 Check(stored);
 
-                // A server that confirms nothing keeps its number: a later one would end the master that may still run on this store.
-                // Without the lock of the store nobody advances the number, so there is none to check.
+                // It changes no value: a server that confirms nothing is found out while it still has its number.
                 var nothing = new NpgsqlCommand($"UPDATE ONLY {_quotedSchema}.control SET commits = commits");
                 await connection.ChangeAsync(nothing, cancellationToken).ConfigureAwait(false);
             }
@@ -221,9 +222,9 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         }
     }
 
-    // The store of an open that failed is free when the open returns, as after a close, while the connection still answers.
-    // Its transaction ends first: it may hold the row of the leadership. Once the open is cancelled or out of time, the
-    // connection ends behind it, which the driver can hold up on a silent path, and the store is free when the server notices.
+    // The store of an open that failed is free when the open returns, while the connection still answers. A transaction ends
+    // first, since an aborted one refuses the unlock; without one PostgreSQL only warns. Once the open is cancelled or out of
+    // time, the connection ends behind it, and the store is free when the server notices.
     private static async Task ReleaseAsync(StoreConnection connection, CancellationToken cancellationToken)
     {
         try
@@ -392,26 +393,18 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
             throw Incomplete();
         }
 
-        // The engine checks the stored catalog before anything changes, so that a refused open leaves the store and
-        // its leadership number as they were. The catalog is written only when the store is created, so it is what
-        // the open would read after the advance.
         var stored = new NpgsqlCommand($"SELECT (SELECT data FROM ONLY {_quotedSchema}.catalog)");
         return await connection.ReadScalarAsync(stored, cancellationToken).ConfigureAwait(false) as byte[] ?? throw Incomplete();
     }
 
-    // Takes the leadership of an existing store in the transaction of the open.
+    // Takes the leadership of an existing store in the transaction of the open. The advance is a statement of its own: it can
+    // wait for an earlier master, and what follows has to see what that master committed meanwhile.
     private async Task<PostgreSqlSession> LeadAsync(StoreConnection connection, byte[] catalog, uint leadershipNonce,
         CancellationToken cancellationToken)
     {
-        // Scalar subqueries reject duplicate rows and report a missing row as NULL.
-        // ONLY confines the single-row tables to this store even if inheritance changes
-        // after validation; the journal is read with its partitions. Any failure rolls
-        // back the advance, also when the high half of the number runs out.
-        // The advance waits for every transaction of an earlier master that still holds
-        // the leadership, a move of the base among them. The head is read by a later
-        // statement, whose snapshot holds what that transaction committed; a snapshot
-        // taken before the wait would hold an older base position, behind partitions that
-        // the earlier master may drop after its move.
+        // Scalar subqueries reject duplicate rows and report a missing row as NULL. ONLY confines the single-row tables to
+        // this store even if inheritance changes after validation; the journal is read with its partitions. A number whose
+        // high half has run out is refused too.
         var advance = new NpgsqlCommand($"""
             WITH advanced AS (UPDATE ONLY {_quotedSchema}.leadership SET number = (((number >> 32) + 1) << 32) | $1 RETURNING number)
             SELECT (SELECT number FROM advanced)
@@ -423,7 +416,7 @@ public sealed class LatticePostgreSqlProvider : ILatticePersistenceProvider
         }
 
         // The leadership of this open, in the place of one that wrote nothing. Its start is the last commit of the
-        // earlier master, which only a statement after the advance is sure to see.
+        // earlier master.
         var enter = new NpgsqlCommand($"""
             INSERT INTO {_quotedSchema}.leaderships (start_sequence, number)
                 SELECT sequence, number FROM ONLY {_quotedSchema}.control, ONLY {_quotedSchema}.leadership
