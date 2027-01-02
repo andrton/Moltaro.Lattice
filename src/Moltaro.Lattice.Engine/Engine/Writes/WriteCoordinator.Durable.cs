@@ -635,7 +635,14 @@ internal sealed partial class WriteCoordinator
             }
         }
 
-        write.Forwarded?.Replay(answer);
+        if (write.Forwarded is { } forwarded)
+        {
+            forwarded.Replay(answer);
+
+            // No publication wakes the senders for this reply.
+            hold.Delivered = true;
+        }
+
         DecideSuccess(write, answer.Result, ref hold);
     }
 

@@ -1097,7 +1097,8 @@ next transaction, and between the frames of a transaction, since a reply has pri
 there; a refusal as soon as it is recorded. So the child never receives the transaction of
 a write it forwarded before that write's reply (Delivery.RecordedReplies, "The order that
 matters"). A reply is sent whole: the frames of one reply are not interleaved with those
-of another.
+of another. The wake after a record is only a hint: when it fails, the sender finds the reply at the next
+look it takes for its signs of life.
 
 **The end of the master.** The stop of the listener begins at a close once the barrier has drained,
 and at a fault right after its mark. It tells each connection to finish
@@ -1121,7 +1122,8 @@ Writes.ForwardedOrigin). The connection ends its registrations first. So once no
 write it submitted has its reply recorded, and the sender sends all of them before Closed, because it
 reads the finish before it reads the replies (DeliverAsync). When no reply of a write can be recorded
 at all, for want of memory, the connection is reset at once, before the write lets go, and never says
-Closed (Writes.ForwardedOrigin.Tell). A request that was not registered was never submitted. A reply
+Closed (Writes.ForwardedOrigin.Tell). Should that reset fail as well, the write stays registered, so the
+connection says no Closed either. A request that was not registered was never submitted. A reply
 the receiver records itself after the sender has sent its last one, the refusal of a request that
 came too late, is not sent; its request was not executed.
 
@@ -1315,7 +1317,8 @@ owes at most two: the reply of one request in execution, and the refusal of one 
 it. A request whose answer the master holds in memory takes that slot of the refusal with its
 answer: on a MemoryOnly master a status request, or a repeat of an operation whose receipt holds
 its outcome; a Durable master keeps its receipts in its store and has no such request. A reply
-recorded once the connection sends no more is dropped with its charge. A request
+recorded once the connection sends no more is dropped with its charge. One that cannot be recorded
+gives its bytes back, unless another is recorded in its place. A request
 received whole is a submitted write: it runs although the connection ends, and its reply is
 dropped then; an incomplete request is dropped.
 

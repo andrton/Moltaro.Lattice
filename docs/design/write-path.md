@@ -799,7 +799,8 @@ publishes it, a refusal where its outcome is given, after the hold that decided 
 the child takes the reply before the transaction, `Delivery.RecordedReplies` says ("The
 order that matters"). So once the barrier has drained, every forwarded write admitted has
 its reply recorded, or its connection was reset for want of one, and nothing of one runs any
-more: no task of it is awaited. A write
+more: no task of it is awaited. When that reset failed too, the write stays registered with its
+connection, which then never says that what has no reply did not run. A write
 batch a child forwarded is one such write: its members bring their roots, slices of the
 request, and it is prepared, waits, is refused and is published as a batch of this master;
 its reply says Changed when a member changed an entity.

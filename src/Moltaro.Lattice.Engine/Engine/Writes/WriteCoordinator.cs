@@ -55,7 +55,8 @@ internal sealed partial class WriteCoordinator
         public PendingWrite? WaitSwitch;
 
         // PublishGroup requests a position wake after publication and a child wake after
-        // an append to the delivery tail. CarryOutDecisions wakes each after unlocking.
+        // an append to the delivery tail; Replay requests the latter too, for the reply it
+        // records. CarryOutDecisions wakes each after unlocking.
         public bool Published;
 
         public bool Delivered;
