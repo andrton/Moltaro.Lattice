@@ -1112,7 +1112,8 @@ will not be. Then it ends its sending side in order, which the child reads as th
 the stream; the receiver goes on until the child ends its side, and from Closed on it
 reads every frame of a request and drops it, with no reply. A connection before its stream
 ends at once. The listener gives all connections one shared SlowPeerTimeout from the beginning of
-the stop, then resets remaining sockets and joins their tasks. A previously started
+the stop, then resets remaining sockets and joins their tasks. When the timer of that time cannot be made, it
+resets them at once, and the close reports that failure. A previously started
 send or history deadline, or the silence of the child, can end the connection
 sooner.
 
@@ -2794,7 +2795,9 @@ process: while its thread pool has none, an open or a close can end as much late
 - The release waits after its token for one `PersistenceAttemptTimeout`, but for no more than what is left of
   two since the instance began to end, by its close or by a fault, whichever came first. So the calls before it
   and the release together take no more than `OpenTimeout` and those two. A release that was given up is reported as
-  one that the store did not confirm, and the native memory goes all the same.
+  one that the store did not confirm, and the native memory goes all the same. When its timer cannot be made, the
+  release is made with a token that has fired, so that the provider discards its connection, and the close reports
+  that failure.
 - A Ready master releases its store only after its children have ended or their one `SlowPeerTimeout` has passed.
   Otherwise the next master could grant an advisory lock that a child which does not know of the close still believes
   to hold. A Faulted master releases its store beside the end of its children's connections, so there that can

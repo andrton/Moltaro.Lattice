@@ -265,15 +265,29 @@ internal sealed partial class EngineDatabase
         var attempt = _options.PersistenceAttemptTimeout;
         var left = attempt + attempt - DeliveryTime.GetElapsedTime(_endsSince!.Value);
         var rest = TimeSpan.FromTicks(Math.Clamp(left.Ticks, 0, attempt.Ticks));
-        using var deadline = new CancellationTokenSource(_options.OpenTimeout, DeliveryTime);
+        CancellationTokenSource? deadline = null;
         try
         {
-            await CloseSessionAsync(session, deadline.Token, rest, DeliveryTime).ConfigureAwait(false);
+            deadline = new CancellationTokenSource(_options.OpenTimeout, DeliveryTime);
+        }
+        catch (Exception exception)
+        {
+            // The release then has no time of its own: the provider discards its connection at once, within the attempt.
+            KeepFailure(exception);
+        }
+
+        try
+        {
+            await CloseSessionAsync(session, deadline?.Token ?? new CancellationToken(canceled: true), rest, DeliveryTime).ConfigureAwait(false);
         }
         catch (OperationCanceledException exception)
         {
             throw new LatticeException(LatticeErrorEnum.Unavailable,
                 $"The durable store did not confirm the release of its leadership within {_options.OpenTimeout}.", exception);
+        }
+        finally
+        {
+            deadline?.Dispose();
         }
     }
 }

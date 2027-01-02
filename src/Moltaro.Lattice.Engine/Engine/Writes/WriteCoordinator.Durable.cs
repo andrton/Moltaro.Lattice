@@ -347,10 +347,10 @@ internal sealed partial class WriteCoordinator
             {
                 await store.EnterAsync(CancellationToken.None).ConfigureAwait(false);
             }
-            catch (LatticeException)
+            catch (Exception exception)
             {
-                // The turn was not had in time: the writes that wait for it are refused and the master goes on, unless
-                // the store has ended. A write that a refusal makes ready starts the next run.
+                // The turn was not had in time, or the wait for it failed: the writes that wait for it are refused and the
+                // master goes on, unless the store has ended. A write that a refusal makes ready starts the next run.
                 lock (_writes)
                 {
                     _running = false;
@@ -360,7 +360,7 @@ internal sealed partial class WriteCoordinator
                     }
                     else
                     {
-                        RefuseWaitingForTurn(ref hold);
+                        RefuseWaitingForTurn(exception, ref hold);
                     }
                 }
 
@@ -472,12 +472,16 @@ internal sealed partial class WriteCoordinator
         StartReadyAndCommit(ref hold);
     }
 
-    // Under the lock: the turn of the store was not had in time, and the store has not ended. What waits for the
-    // publishing thread is refused, as a write withdrawn before its dispatch: nothing of it was sent.
-    private void RefuseWaitingForTurn(ref Hold hold)
+    // Under the lock: the turn of the store was not had, and the store has not ended. What waits for the publishing
+    // thread is refused, as a write withdrawn before its dispatch: nothing of it was sent. The cause is the bound of the
+    // turn or a failure of the wait itself.
+    private void RefuseWaitingForTurn(Exception cause, ref Hold hold)
     {
-        RejectAdmissions(StoreTurn.TimedOut, ref hold);
-        RejectPrepared(StoreTurn.TimedOut, giveBack: true, ref hold);
+        Func<Exception> refusal = cause is LatticeException
+            ? StoreTurn.TimedOut
+            : () => NotExecutedFailure.Because("The write could not wait for its turn at the store.", cause);
+        RejectAdmissions(refusal, ref hold);
+        RejectPrepared(refusal, giveBack: true, ref hold);
         StartReadyAndCommit(ref hold);
     }
 
