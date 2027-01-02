@@ -139,9 +139,6 @@ internal sealed partial class WriteCoordinator
     // wake of the waits for a position.
     private readonly Action _faultDatabase;
 
-    // Keeps a failure for the close to report (InstanceEnd.Keep).
-    private readonly Action<Exception> _keepFailure;
-
     // The group handed to the persistence step, formed anew for every dispatch.
     private readonly CommitGroup _group;
 
@@ -198,8 +195,7 @@ internal sealed partial class WriteCoordinator
         TimeProvider operationTime,
         Action? beforeForwardedReply,
         Action<Task> uncertainJoin,
-        Action faultDatabase,
-        Action<Exception> keepFailure)
+        Action faultDatabase)
     {
         _writes = writes;
         _executor = executor;
@@ -229,7 +225,6 @@ internal sealed partial class WriteCoordinator
         }
 
         _faultDatabase = faultDatabase;
-        _keepFailure = keepFailure;
     }
 
     public LatticeFingerprint SchemaFingerprint { get; }

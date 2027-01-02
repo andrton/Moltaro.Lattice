@@ -63,7 +63,7 @@ internal sealed partial class EngineDatabase
             var checkpoint = new Checkpoint(session, parts, store, _options.CheckpointAge,
                 _options.PersistenceAttemptTimeout, _testInputs?.CheckpointBatchRoots, _testInputs?.BeforeCheckpointCopy,
                 _testInputs?.BeforeCheckpointRemovals);
-            var durable = new RunningDurableMaster(session, store, checkpoint, _options, time, _end);
+            var durable = new RunningDurableMaster(session, parts, store, checkpoint, _options, time, _end);
             CheckDeadline();
             var addresses = await ResolveListenerAsync(token, cancellationToken).ConfigureAwait(false);
             CheckDeadline();
@@ -73,7 +73,7 @@ internal sealed partial class EngineDatabase
                 CheckDeadline();
                 BecomeReady();
                 _durable = durable;
-                durable.Start(parts.Coordinator, checkpoints: _testInputs?.DisableBackgroundMaintenance != true, _closing.Token);
+                durable.Start(checkpoints: _testInputs?.DisableBackgroundMaintenance != true, _closing.Token);
                 session = null;
 
                 // A child can write before this: a fault that found no store set has left its release to this look.

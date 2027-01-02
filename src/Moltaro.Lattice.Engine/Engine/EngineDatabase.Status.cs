@@ -27,7 +27,7 @@ internal sealed partial class EngineDatabase
             // On disconnect the follower records loss before clearing a pause.
             // Read the pause first so its removal cannot hide the loss.
             var reason = follower?.Pause ?? LatticeStatusReasonEnum.None;
-            if (durable is { IsNotConfirming: true })
+            if (durable is { Store.IsNotConfirming: true })
             {
                 reason = LatticeStatusReasonEnum.StoreNotConfirming;
             }

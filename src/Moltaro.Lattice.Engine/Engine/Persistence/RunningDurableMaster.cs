@@ -8,11 +8,9 @@ namespace Moltaro.Lattice.Engine.Persistence;
 // hands it the session with Ready; from then on nothing else releases the session. The close lets it finish its work before
 // the listener stops (FinishWorkAsync) and release the store once the arena is freed (ReleaseAsync). After a fault it
 // releases the store by itself, and the close joins that. Its state changes under the lock of the state (EngineDatabase).
-internal sealed class RunningDurableMaster(ILatticePersistenceSession session, DurableStore store, Checkpoint checkpoint,
-    LatticeDatabaseOptions options, TimeProvider time, InstanceEnd end)
+internal sealed class RunningDurableMaster(ILatticePersistenceSession session, DatabaseParts parts, DurableStore store,
+    Checkpoint checkpoint, LatticeDatabaseOptions options, TimeProvider time, InstanceEnd end)
 {
-    private readonly DurableStore _store = store;
-
     // The worker that starts the checkpoints, unless maintenance is off.
     private Task? _checkpointing;
 
@@ -26,22 +24,51 @@ internal sealed class RunningDurableMaster(ILatticePersistenceSession session, D
     // before anything of that end is waited for.
     private long? _endsSince;
 
+    public DurableStore Store { get; } = store;
+
     public Checkpoint Checkpoint { get; } = checkpoint;
 
-    public bool IsNotConfirming => _store.IsNotConfirming;
-
-    public void Start(WriteCoordinator coordinator, bool checkpoints, CancellationToken closing)
+    public void Start(bool checkpoints, CancellationToken closing)
     {
         if (checkpoints)
         {
-            _checkpointing = coordinator.StartOwnWork(() => Checkpoint.RunWorkerAsync(closing));
+            _checkpointing = StartOwnWork(() => Checkpoint.RunWorkerAsync(closing));
         }
 
         // The check of the leadership and the rotation and retirement of the generations are no maintenance: the
         // first keeps a master from serving after it lost its store, the others keep the generations a child
         // stamps admitted and the receipts bounded.
-        _watching = InstanceWorker.Start(coordinator.WatchStoreAsync);
+        _watching = InstanceWorker.Start(WatchStoreAsync);
     }
+
+    // The master's own work on its store until the close, each part on its own so that none holds up another: the
+    // check of the leadership, the rotation of a due generation and the retirement of the expired ones
+    // (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
+    private Task WatchStoreAsync() => Task.WhenAll(
+        StartOwnWork(Store.WatchLeadershipAsync),
+        StartOwnWork(Store.RotateGenerationsAsync),
+        StartOwnWork(Store.RetireGenerationsAsync));
+
+    // Starts work that the master does for itself until its close, on its store or for its base. Nobody does that work
+    // again, so a failure that ends it faults the master, unless the close has begun, and the close reports it.
+    private Task StartOwnWork(Func<Task> work) => InstanceWorker.Start(async () =>
+    {
+        try
+        {
+            await work().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            // Before the fault, one of whose steps can fail too.
+            end.Keep(exception);
+            if (!parts.Epochs.Lifecycle.Read().IsClosed)
+            {
+                parts.Coordinator.FaultStore(leavesTurn: false);
+            }
+
+            throw;
+        }
+    });
 
     public void BeginEnd() => _endsSince ??= time.GetTimestamp();
 
@@ -54,7 +81,7 @@ internal sealed class RunningDurableMaster(ILatticePersistenceSession session, D
         _releasing ??= InstanceWorker.Start(async () =>
         {
             // Side by side: each waits for a call of its own to end or to be given up.
-            await end.RunAsync(this, static master => Task.WhenAll(master._store.EndAsync(), master.Checkpoint.StopAsync())).ConfigureAwait(false);
+            await end.RunAsync(this, static master => Task.WhenAll(master.Store.EndAsync(), master.Checkpoint.StopAsync())).ConfigureAwait(false);
             await ReleaseLeadershipAsync().ConfigureAwait(false);
         });
     }
@@ -74,7 +101,7 @@ internal sealed class RunningDurableMaster(ILatticePersistenceSession session, D
         // either when the store could not be ended.
         await end.RunAsync(this, static async master =>
         {
-            if (await master._store.EndAsync().ConfigureAwait(false) && master._checkpointing is not null)
+            if (await master.Store.EndAsync().ConfigureAwait(false) && master._checkpointing is not null)
             {
                 await master.Checkpoint.SaveAtCloseAsync().ConfigureAwait(false);
             }

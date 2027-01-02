@@ -1223,8 +1223,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _testInputs?.OperationTime ?? TimeProvider.System,
                 _testInputs?.BeforeForwardedReply,
                 _locks.ObserveUncertain,
-                Fault,
-                _end.Keep)
+                Fault)
             {
                 BeforeToldRefusal = _testInputs?.BeforeToldRefusal,
                 BeforeToldAnswer = _testInputs?.BeforeToldAnswer,
