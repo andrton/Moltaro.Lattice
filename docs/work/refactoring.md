@@ -28,11 +28,12 @@ path says otherwise.
   windows of the same form, which the bytes of a write tell apart. To look at first: `PreparedChange` holds a reference more, `Members`, and the publication tests
   `_overMembers` at each of its steps.
 
-- **B36, open; tests, not a refactoring.** Four classes of the breaker are worth keeping as short tests; no fault stands behind them now:
+- **B36, open; tests, not a refactoring.** Seven classes of the breaker are worth keeping as short tests; no fault stands behind them now:
   `DeletesNearTheLimitProbes` (random writes near the memory limit, where no single delete may be refused),
   `MembersUnderEveryWriterProbes` (searches beside several writers and compaction, on a master and a child that loads again),
   `GrowingMembersProbes` (a collection in every form) and `EqualSpellingsProbes`. They are on the branch `probes/s43-breaker`. The first found a fault that no test of
-  the product had seen. Wanted: a case of each that runs in a few seconds, or the name of the test that has it. The branch goes then.
+  the product had seen. Three more are on the branch `probes/s43-breaker-2`: `BeginningsProbes` (searches, conditions and counts by the beginning of a text against a
+  model), `CountsBesideWritersProbes` and `WhatACountHoldsProbes`. Wanted: a case of each that runs in a few seconds, or the name of the test that has it. The branches go then.
 
 ## Found in S34G, 2 January 2027
 

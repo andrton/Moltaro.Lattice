@@ -97,8 +97,9 @@ several indexes ([how they work](../design/ordered-index.md#conditions-on-severa
 - A key may give a value to every field of its index, however many the index has.
 
 **Members of a collection, the beginning of a text and a count, approved by the owner on 1 January 2027.**
-The contract is written out in [S43](../work/epic-1/sprints/s43.md#the-contract). The first two points are built
-([how they work](../design/ordered-index.md#an-index-over-the-members-of-a-collection)), the last two not yet.
+The contract is written out in [S43](../work/epic-1/sprints/s43.md#the-contract). All of it is built: [the members of a
+collection](../design/ordered-index.md#an-index-over-the-members-of-a-collection), [the beginning of a
+text](../design/ordered-index.md#the-beginning-of-a-text) and [the count](../design/ordered-index.md#a-count).
 
 - The path of an index part may go through one List, Set or Map. The entity is then found by each of its members, and
   comes once. The fields of one key are compared within one member.
@@ -115,10 +116,14 @@ matches, for its own key and for every condition.
 - An entity that a condition rejected is not remembered, since a write may make it match before the search ends. Its
   conditions are asked again at each further match, before its members are looked at, and once only for matches that
   follow each other while the entity does not change.
-- A condition with one key or a range prepares it once for an entity, however many members the entity has. Of a set of
-  values each member finds its own by halving.
+- A condition with one key, a range or the beginning of a text prepares it once for an entity, however many members the
+  entity has. Of a set of values each member finds its own by halving.
 
 The index with the fewest matches therefore still comes first. Of two alike, search the one over the longer collection.
+
+**Cost of a count**, on any index. It looks at every match of its key, as a search to the end does, and copies none. So that
+no entity counts twice it remembers the key of each, as that search does, and these keys count against `ReadMemoryLimit`.
+Only a count by the full key of a unique index, which is one at most, remembers nothing.
 
 An index on (Section, Name) supports Section equality plus a Name range. It does not
 give an efficient Name-only lookup: declare another index or explicitly enumerate

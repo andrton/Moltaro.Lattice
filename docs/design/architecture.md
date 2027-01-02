@@ -173,12 +173,14 @@ invalidates its handles. A new child must acquire afresh.
 | Application-defined traversal | Explicit, budgeted .NET enumeration |
 
 The caller names the index. A key gives a value to each of as many leading fields as
-the index has, one of them can have a set of values, any of which matches, and a range can
-follow on the next field. A search can carry conditions on further indexes; it walks the index it
+the index has, one of them can have a set of values, any of which matches, and a range or
+[the beginning of a text](ordered-index.md#the-beginning-of-a-text) can follow on the next field.
+A search can carry conditions on further indexes; it walks the index it
 is called on and [checks the conditions](ordered-index.md#conditions-on-several-indexes) on the state
 it returns, before it copies the entity. Master and child support Limit and
 Offset in either direction. A walk returns each entity at most once and remembers
-what it returned within the read limits. The entity that has a value in a unique index is
+what it returned within the read limits. The matches can be [counted](ordered-index.md#a-count)
+without a copy. The entity that has a value in a unique index is
 read by it [as by its primary key](ordered-index.md#the-read-by-the-full-key-of-a-unique-index),
 as a copy or in a view, and is found also while a batch moves the value. A
 named-index lookup never silently becomes a full scan. A value of a key or a bound is

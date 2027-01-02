@@ -3,10 +3,11 @@ using Moltaro.Lattice.Access;
 namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 
 // A search of the model: values for the first fields of the index, a set for the one after them, or no set, then values
-// again and a range. The matches come from the model of the index, and the key is made of other spellings of the values.
-internal sealed record EverySearch(EveryIndex Index, object?[] Before, object?[]? Set, object?[] After, RangeEnd? From, RangeEnd? To)
+// again and a range or the beginning of a text. The matches come from the model of the index, and the key is made of other
+// spellings of the values.
+internal sealed record EverySearch(EveryIndex Index, object?[] Before, object?[]? Set, object?[] After, RangeEnd? From, RangeEnd? To, string? Beginning = null)
 {
-    public ModelSearch Asked { get; } = new(Set is null ? [.. Before, .. After] : [.. Before, new ModelSet(Set), .. After], From, To, Reverse: false);
+    public ModelSearch Asked { get; } = new(Set is null ? [.. Before, .. After] : [.. Before, new ModelSet(Set), .. After], From, To, Reverse: false, Beginning);
 
     public bool Matches(EveryRow row) => Index.Model.Matches(Asked, Index.KeyOf(row));
 
@@ -34,7 +35,7 @@ internal sealed record EverySearch(EveryIndex Index, object?[] Before, object?[]
     }
 
     // The search by one value in the place of the set.
-    public EverySearch For(object? value) => new(Index, [.. Before, value, .. After], null, [], From, To);
+    public EverySearch For(object? value) => new(Index, [.. Before, value, .. After], null, [], From, To, Beginning);
 
     public IndexKey Key(Random random)
     {
@@ -72,6 +73,13 @@ internal sealed record EverySearch(EveryIndex Index, object?[] Before, object?[]
         for (var at = 0; at < After.Length; at++)
         {
             key = key.ThenEqual(Spell(place + 1 + at, After[at], random));
+        }
+
+        if (Beginning is not null)
+        {
+            var beginning = (string)Spell(Asked.Leading.Count, Beginning, random)!;
+
+            return Asked.Leading.Count == 0 ? IndexKey.StartsWith(beginning) : key.ThenStartsWith(beginning);
         }
 
         return From is null && To is null ? key : key.Range(Bound(From, random), Bound(To, random));

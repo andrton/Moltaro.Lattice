@@ -45,6 +45,9 @@ internal sealed class ShelfAccess<TMember, TNullable>(EveryField member) : Shelf
         IReadOnlyList<(string Index, IndexKey Key)> conditions) =>
         Find(database.Set<Shelf<TMember, TNullable>>().Index, shelf => shelf.Id, options, search, conditions);
 
+    public override int Count(ILatticeDatabase database, (string Index, IndexKey Key) search, IReadOnlyList<(string Index, IndexKey Key)> conditions) =>
+        Count(database.Set<Shelf<TMember, TNullable>>().Index, search, conditions);
+
     private static LatticeOwnedValue ToOwned(LatticeSchema schema, ShelfRowLine line)
     {
         schema.TryGetOwnedType("Line", out var lineType);

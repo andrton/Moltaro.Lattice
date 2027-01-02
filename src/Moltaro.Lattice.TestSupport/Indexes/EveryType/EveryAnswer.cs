@@ -4,7 +4,7 @@ using Xunit;
 namespace Moltaro.Lattice.TestSupport.Indexes.EveryType;
 
 // Holds the answers of a node to one search of the model, with the conditions given or none, against a plain filter over the
-// rows, in every form of Find, and a set against the searches by each of its values, one after the other. Rows of equal
+// rows, in every form of Find and by Count, and a set against the searches by each of its values, one after the other. Rows of equal
 // values must come in one order in all of them: the contract states none, but the entries have one
 // (docs/design/ordered-index.md, "Entries and their order" and "A set of values").
 internal static class EveryAnswer
@@ -26,6 +26,10 @@ internal static class EveryAnswer
 
         ExpectMatches(what, search, rows, expected, found);
         ExpectSame($"{what} by name", found, Find(byName, search.Key(random), othersByName).Select(record => record["Id"]!));
+
+        var counted = (Count(byClass, search.Key(random), others), Count(byName, search.Key(random), othersByName));
+
+        Assert.True((expected.Count, expected.Count) == counted, $"{what}: counted {counted.Item1} and by name {counted.Item2}, not {expected.Count}.");
 
         var values = 0;
 
@@ -65,6 +69,9 @@ internal static class EveryAnswer
 
     public static LatticeFindResult<TEntity> Find<TEntity>(ILatticeIndex<TEntity> index, IndexKey key, LatticeFindOptions options, LatticeIndexCondition<TEntity>[] conditions)
         where TEntity : class => conditions.Length == 0 ? index.Find(key, options) : index.Find(key, options, conditions);
+
+    public static int Count<TEntity>(ILatticeIndex<TEntity> index, IndexKey key, LatticeIndexCondition<TEntity>[] conditions)
+        where TEntity : class => conditions.Length == 0 ? index.Count(key) : index.Count(key, conditions);
 
     // The whole answer, its ends, and the borders of two values with one place before and after them.
     private static IEnumerable<(int Offset, int? Limit)> Pages(Random random, EverySearch search, Dictionary<object, EveryRow> rows, List<object> all)

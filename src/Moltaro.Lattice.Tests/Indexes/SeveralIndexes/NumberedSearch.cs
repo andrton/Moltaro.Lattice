@@ -28,7 +28,7 @@ internal sealed record NumberedSearch(string Index, ModelSearch Asked)
     }
 
     // Holds the answers of the database to this search with the conditions, by name and through the class, lazily and page by
-    // page in both directions, against those of the models of the indexes over the rows.
+    // page in both directions, and its count, against those of the models of the indexes over the rows.
     public void Expect(ILatticeDatabase database, IReadOnlyList<Numbered> rows, IReadOnlyList<NumberedSearch> conditions, params ReadOnlySpan<(int Offset, int? Limit)> pages)
     {
         var what = $"{this}{string.Concat(conditions.Select(condition => $" and {condition}"))}";
@@ -47,6 +47,8 @@ internal sealed record NumberedSearch(string Index, ModelSearch Asked)
         LatticeIndexCondition<TEntity>[] made = [.. conditions.Select(condition => index(condition.Index).Condition(condition.Key()))];
 
         Model.Expect(what, Model.Answer(left, Asked), [.. index(Index).Find(Key(), made).Select(entryOf)]);
+
+        Assert.True(index(Index).Count(Key(), made) == Model.Answer(left, Asked).Count, $"{what} counted another number than {Model.Answer(left, Asked).Count}.");
 
         foreach (var reverse in new[] { false, true })
         {

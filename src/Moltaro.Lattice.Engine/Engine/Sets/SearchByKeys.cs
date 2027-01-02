@@ -109,6 +109,29 @@ internal struct SearchByKeys
         return false;
     }
 
+    // How many entities the keys find, each once. An Offset passes over matches and copies none, so a count is a search whose
+    // Offset never runs out.
+    public int Count()
+    {
+        // Nothing can be met again after the one entity of the only key, so that it is not remembered.
+        if (_keys.Count == 1 && _search.EndsAtItsEntity)
+        {
+            return HasMore() ? 1 : 0;
+        }
+
+        var counted = 0;
+
+        do
+        {
+            _search.Offset = int.MaxValue;
+            _operations.HasMore(ref _search, _indexOfLoad!, _keys.Key, _conditions!, default);
+            counted += int.MaxValue - _search.Offset;
+        }
+        while (TryStartNextKey());
+
+        return counted;
+    }
+
     // Counts bytes the answer of Find with options holds (SetOperations.Hold).
     public void Hold(long bytes) => _operations.Hold(ref _search, _indexOfLoad!, bytes, default);
 

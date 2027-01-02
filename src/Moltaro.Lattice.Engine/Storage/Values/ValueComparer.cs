@@ -24,6 +24,11 @@ namespace Moltaro.Lattice.Storage.Values;
 [SkipLocalsInit]
 internal static class ValueComparer
 {
+    // The order of two texts when the right one begins with the left one and goes on; its negative when the left one goes on.
+    // Two texts that differ at a character never compare so, and by that a search for the beginning of a text knows what
+    // begins with it (Engine.Indexes.IndexOrder). Only where one of the two texts is stored.
+    public const int LeftEndsFirst = -int.MaxValue;
+
     // The code units of stored text compared at a time.
     private const int PieceLength = 256;
 
@@ -310,9 +315,14 @@ internal static class ValueComparer
     {
         var common = left.CommonPrefixLength(right);
 
-        if (common == left.Length || common == right.Length)
+        if (common == left.Length)
         {
-            return left.Length.CompareTo(right.Length);
+            return common == right.Length ? 0 : LeftEndsFirst;
+        }
+
+        if (common == right.Length)
+        {
+            return -LeftEndsFirst;
         }
 
         var leftByte = left[common];
@@ -341,9 +351,14 @@ internal static class ValueComparer
             var leftEnds = left.Current.IsEmpty && !left.Next();
             var rightEnds = right.Current.IsEmpty && !right.Next();
 
-            if (leftEnds || rightEnds)
+            if (leftEnds)
             {
-                return leftEnds == rightEnds ? 0 : leftEnds ? -1 : 1;
+                return rightEnds ? 0 : LeftEndsFirst;
+            }
+
+            if (rightEnds)
+            {
+                return -LeftEndsFirst;
             }
 
             var length = Math.Min(left.Current.Length, right.Current.Length);

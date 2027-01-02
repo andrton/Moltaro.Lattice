@@ -218,7 +218,8 @@ internal ref struct IndexWalk
     // The upper end of the search: its leading values and the upper bound of its range, after every entry
     // they equal when the bound is inclusive and before every one when it is exclusive; for a range without
     // an upper end on a part that can be null, the null of that part, before every entry of it, since a
-    // null is in no range; the leading values alone, after every entry they equal, otherwise.
+    // null is in no range; the leading values alone, after every entry they equal, otherwise. The two bounds of a beginning
+    // are its text, which equals here every text that begins with it (SearchKey.EndsBeginning).
     public static SearchKey Upper(IndexLayout layout, in IndexKey bound, Span<byte> scratch)
     {
         if (bound.To is { } to)

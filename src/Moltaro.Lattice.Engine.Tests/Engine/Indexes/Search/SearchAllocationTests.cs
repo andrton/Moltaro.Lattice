@@ -118,6 +118,8 @@ public sealed class SearchAllocationTests
             () => IndexKey.Equal(36, text, guid, 1.5m),
             () => IndexKey.Equal(36).Range(IndexBound.Inclusive(text), IndexBound.Exclusive(text)),
             () => IndexKey.All.Range(IndexBound.Inclusive(1L), null),
+            () => IndexKey.StartsWith(text),
+            () => IndexKey.Equal(36).ThenStartsWith(text),
         ];
 
         for (var index = 0; index < keys.Length; index++)

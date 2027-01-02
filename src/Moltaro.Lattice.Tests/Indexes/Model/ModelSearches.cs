@@ -11,7 +11,8 @@ namespace Moltaro.Lattice.Tests.Indexes.Model;
 //   the entities have there, spread over the order from the least to the greatest, and values never
 //   stored, between the stored ones or beyond either end; each bound inclusive and exclusive as the lower
 //   and as the upper end with the other open, pairs of a low and a high bound in all four kinds, an empty
-//   range, a range of one value and an inverted one; and for no leading part the whole index;
+//   range, a range of one value and an inverted one; and for no leading part the whole index; and on a part of
+//   texts the beginnings of the same values: none of their characters, the first half of them, and all;
 // - pages, for Offset and Limit: the whole index, a range from the middle value of the first part, and the
 //   leading search of the most frequent value of the first part.
 internal static class ModelSearches
@@ -31,10 +32,14 @@ internal static class ModelSearches
 
                 if (leading < model.Parts)
                 {
-                    foreach (var (from, to) in Ranges(model, leading, BoundsOf(model, stored, neverStored, leading)))
+                    var bounds = BoundsOf(model, stored, neverStored, leading);
+
+                    foreach (var (from, to) in Ranges(model, leading, bounds))
                     {
                         searches.AddRange(BothWays(values, from, to));
                     }
+
+                    searches.AddRange(BeginningsOf(bounds).SelectMany(beginning => BothWays(values, null, null, beginning)));
                 }
             }
         }
@@ -66,8 +71,8 @@ internal static class ModelSearches
         return [.. BothWays([], null, null), .. BothWays([], RangeEnd.Including(middle), null), .. BothWays([mostFrequent], null, null)];
     }
 
-    public static IEnumerable<ModelSearch> BothWays(IReadOnlyList<object?> values, RangeEnd? from, RangeEnd? to) =>
-        [new ModelSearch(values, from, to, Reverse: false), new ModelSearch(values, from, to, Reverse: true)];
+    public static IEnumerable<ModelSearch> BothWays(IReadOnlyList<object?> values, RangeEnd? from, RangeEnd? to, string? beginning = null) =>
+        [new ModelSearch(values, from, to, Reverse: false, beginning), new ModelSearch(values, from, to, Reverse: true, beginning)];
 
     public static IEnumerable<(RangeEnd? From, RangeEnd? To)> OneSidedRanges(object value) =>
     [
@@ -135,6 +140,20 @@ internal static class ModelSearches
         bounds.Sort((left, right) => model.ComparePart(part, left, right));
 
         return bounds;
+    }
+
+    private static IEnumerable<string> BeginningsOf(IEnumerable<object> bounds)
+    {
+        string[] texts = [.. bounds.OfType<string>()];
+
+        return texts.Length == 0 ? [] : texts.SelectMany(text => new[] { Half(text), text }).Prepend("").Distinct();
+
+        static string Half(string text)
+        {
+            var length = text.Length / 2;
+
+            return text[..(length > 0 && char.IsSurrogatePair(text[length - 1], text[length]) ? length - 1 : length)];
+        }
     }
 
     private static IEnumerable<(RangeEnd? From, RangeEnd? To)> Ranges(IndexModel model, int part, List<object> bounds)
