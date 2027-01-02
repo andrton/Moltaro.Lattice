@@ -39,7 +39,8 @@ path says otherwise.
 
 - **B38, open; not a refactoring.** What a want of memory can still do to an end. Since S34R a close that cannot wait for one of its steps ends there
   (`EngineDatabase.FreeAfterOperationsAsync`). These five places do not follow that rule. Older than S34G, by reading; not seen in a run.
-  One more is mended, beside B39: a close that cannot begin to stop the listener ends there too.
+  One more is mended, beside B39: a close that cannot begin to stop the listener ends there too. The watch of the leadership has ended by then, so
+  nobody notices when the connection to the store is lost after such a close.
   - A checkpoint that cannot wait for its own copying ends while the copying goes on, and the close frees the arena under it. The same when
     `Checkpoint.SaveAtCloseAsync` cannot wait for the last save. The direction: once the checkpoints are over, refuse `EnterForCheckpoint` and take
     the mark of the reads again, so that the arena depends on none of these waits.
@@ -49,6 +50,11 @@ path says otherwise.
     `EndAsync` waits for ever, and a close with it.
   - When `Follower.FollowAsync` fails before its `try`, nobody closes the link to the master or ends its sender, also not the close.
   - When the first call of `CloseAsync` fails after it has set `_closed`, or the failure cannot be given to that task, every later close waits for ever.
+- **B40, open; not a refactoring.** Three more places from the review of B39, by reading, none seen in a run.
+  - When `WriteCoordinator.FaultStore` or `FaultMaintenance` fails halfway, a write already taken from its queue gets no outcome, and the close waits for ever.
+  - `WriteExecutor.TryPrepareBatch` and `WriteCoordinator.TryRaiseDeleteReserve` may walk the arena after a `RetirementInvariantException`, before
+    `FaultPreparation` marks the fault. Not traced whether it can come from there.
+  - In `EngineDatabase.AcquireMasterAsync` a stop of the listener that cannot begin replaces the error of the open and leaves the session unclosed.
 
 ## Found in S34G, 2 January 2027
 

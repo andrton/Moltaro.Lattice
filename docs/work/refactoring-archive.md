@@ -29,8 +29,8 @@ What is still open is in the [backlog](refactoring.md#found-in-s34r-2-january-20
 - **B39, done in a change of its own; not a refactoring.** A step of the maintenance that fails halfway has to fault the instance, since it can have
   changed text storage or freed part of a root, and no later holder can resume its work. The fault was marked only after an allocation. Where the step
   had failed for want of memory, that allocation most likely failed too, and the instance stayed `Ready` and answered from storage that could be
-  damaged. Now the mark comes first and allocates nothing; the rest follows after the lock (`WriteCoordinator.FinishMaintenanceFault`). A prepared
-  write that is refused or withdrawn between the two leaves its storage to the close (`WriteCoordinator.GiveBack`).
+  damaged. Now the mark comes first and allocates nothing; the rest follows in the same hold (`WriteCoordinator.FaultMaintenance`). That order
+  stands by reading, since no seam of the tests reaches it.
 
 ## Left by S34E, 1 January 2027
 
