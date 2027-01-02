@@ -884,13 +884,23 @@ internal sealed class ChildConnection
             // An idle link still needs the next generation before this one closes. A sender whose child holds another
             // generation than the current one, or a due one, tries again a second later.
             var delay = PeerDeadline.TimerDelay(remaining);
-            var bound = _writes.Coordinator.HasAdvertised(_generation) ? WriteCoordinator.GenerationDuration : DueGenerationRetry;
+            var isAdvertised = _writes.Coordinator.HasAdvertised(_generation);
+            var bound = isAdvertised ? WriteCoordinator.GenerationDuration : DueGenerationRetry;
             if (delay > bound)
             {
                 delay = bound;
             }
 
-            await _capture.Tail.WhenMore(cursor, _replies).WaitAsync(delay, _silenceTime, waitEnds).ConfigureAwait(false);
+            var more = _capture.Tail.WhenMore(cursor, _replies);
+
+            // Once more after the signal is registered: a rotation that came before it has woken nobody here. A sender
+            // that is to try again a second later does so.
+            if (isAdvertised && _writes.Coordinator.AdvertisedGeneration != _generation)
+            {
+                return;
+            }
+
+            await more.WaitAsync(delay, _silenceTime, waitEnds).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {

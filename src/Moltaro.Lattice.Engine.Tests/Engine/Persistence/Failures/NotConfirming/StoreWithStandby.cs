@@ -65,6 +65,9 @@ internal sealed class StoreWithStandby
 
     public Action? BeforeToldAnswer { get; init; }
 
+    // The clock by which a master sends its heartbeats. Null: it stands still.
+    public ControlledTime? SilenceTime { get; init; }
+
     // The clock of the admissions, of the attempts and of the generations.
     public ControlledTime Time { get; } = new();
 
@@ -153,6 +156,7 @@ internal sealed class StoreWithStandby
             IndexSeed = indexSeed,
             OperationTime = Time,
             LeadershipTime = Leadership,
+            SilenceTime = SilenceTime,
             WaitingForTurn = () => Interlocked.Increment(ref _turnWaits),
             BeforeReplyRecord = BeforeReplyRecord,
             BeforeToldRefusal = BeforeToldRefusal,
