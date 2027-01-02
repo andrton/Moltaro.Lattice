@@ -1,8 +1,4 @@
 using Moltaro.Lattice.Access;
-using Moltaro.Lattice.Engine.Entities;
-using Moltaro.Lattice.Engine.Tests.Engine.Batches;
-using Moltaro.Lattice.Storage;
-using Moltaro.Lattice.TestSupport.Indexes;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Indexes.Search.Counting;
 
@@ -15,38 +11,12 @@ public sealed class ValueThatMovesDuringACountTests
     {
         await using var database = await ItemSchema.OpenAsync(ItemSchema.Items(3));
         var moving = Item.Of(1, 0).Code;
-        var met = new List<RootHandle>();
-        var released = false;
 
-        using var held = HeldPublication.Arm(database, PublicationPointEnum.AfterNewEntries);
-        var written = OwnThread.Run(WriteAsync);
-        await held.ReachedAsync();
+        var (counted, met) = await MovedValue.SearchAsync(database, MoveAsync, () => database.Set<Item>().Index("ByCode").Count(IndexKey.Equal(moving)));
 
-        database.ArmReadSwitch(Take);
+        Assert.True(counted == 1, $"The count met {met} roots and counted {counted}.");
 
-        var counted = await OwnThread.Run(() => database.Set<Item>().Index("ByCode").Count(IndexKey.Equal(moving))).WaitAsync(TestWait.Bound);
-
-        held.Release();
-        await written.WaitAsync(TestWait.Bound);
-
-        Assert.True(counted == 1, $"The count met {met.Count} roots and counted {counted}.");
-
-        // On the thread of the count. The batch ends when the count comes to a second root, so that the value is there too.
-        void Take(RootHandle root)
-        {
-            met.Add(root);
-
-            if (root != met[0] && !released)
-            {
-                released = true;
-                held.Release();
-                Assert.True(written.Wait(TestWait.Bound), $"The batch did not end within {TestWait.Bound}.");
-            }
-
-            database.ArmReadSwitch(Take);
-        }
-
-        async Task WriteAsync()
+        async Task MoveAsync()
         {
             using var batch = database.CreateWriteBatch();
             batch.Replace(new Item { Id = 1, Number = ItemSchema.Counted, Code = "x", Tags = [1] });
