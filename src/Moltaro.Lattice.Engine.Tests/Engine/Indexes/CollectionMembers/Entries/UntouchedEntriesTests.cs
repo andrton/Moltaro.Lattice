@@ -51,6 +51,31 @@ public sealed class UntouchedEntriesTests
     public async Task Replace_that_changes_the_spelling_of_a_text_alone_touches_no_entry(string type, string before, string after) =>
         await ExpectUntouchedAsync(type, Spelled(before), AllOf(type), (access, database) => access.ReplaceAsync(database, Spelled(after)), other: Spelled("wood") with { Id = 2 });
 
+    // An entry holds a text of 64 bytes itself and refers to a longer one. In UTF-8 the one letter takes two bytes and its other
+    // case three, so the same text is held in one spelling and referred to in the other.
+    [Theory]
+    [InlineData('\u023A', '\u2C65')]
+    [InlineData('\u2C65', '\u023A')]
+    public async Task Entry_keeps_its_text_when_the_member_is_spelled_in_as_many_bytes_as_an_entry_holds_or_in_more(char before, char after)
+    {
+        var access = ShelfAccess.Of("Folded");
+        var (first, second) = (new string(before, 32), new string(after, 32));
+        await using var database = await EngineMaster.OpenAsync(access.Compile("Utf8"));
+        await access.InsertAsync(database, Spelled(first));
+
+        await access.ReplaceAsync(database, Spelled(second));
+        database.DrainRetired();
+
+        foreach (var name in new[] { "ByElement", "ByMember" })
+        {
+            var entry = Assert.Single(IndexContents.Of(database, "Shelf", name).Entries);
+
+            Assert.Equal(first, entry.Key[0]);
+            Assert.Single(database.Set("Shelf").Index(name).Find(IndexKey.Equal(first)));
+            Assert.Single(database.Set("Shelf").Index(name).Find(IndexKey.Equal(second)));
+        }
+    }
+
     [Fact]
     public async Task Replace_that_changes_the_scale_of_a_Decimal_or_the_sign_of_a_zero_alone_touches_no_entry()
     {
