@@ -274,8 +274,9 @@ publication at the sequence s has three steps:
    sets it.
 3. **The stores after the position.** A delete removes its entry of the primary index, and
    a replace and a delete take their old entries out of the secondary indexes, or rewrite
-   an entry whose key is equal in other bytes. What they replaced or deleted is retired,
-   and freed once no read can reach it.
+   an entry whose key is equal in other bytes. Those of the indexes over the members of a
+   collection go first, of every change, before anything is retired. What they replaced or
+   deleted is retired once its entries are gone, and freed once no read can reach it.
 
 Each store is a release, so a read that sees one sees every store before it, the values
 the preparation wrote included. A read does not take a stamp above the position of the

@@ -280,8 +280,8 @@ internal sealed partial class SecondaryIndex
         return false;
     }
 
-    // The same by one full key, which a member has or has not: it is compared where it lies, and no entry is written for it. That
-    // took 210 ns a member in place of 262 for a word without case.
+    // The same by one full key, which a member has or has not: it is compared where it lies, and no entry is written for it.
+    // Among 1,000 members of which none matches that took 175 ns a member in place of 280 (a rented ARM64 machine, 16 cores).
     [SkipLocalsInit]
     private bool HasMemberWithKey(ref MemberReader reader, in IndexKey bound)
     {

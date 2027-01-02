@@ -1221,8 +1221,10 @@ the entry and the member share it.
 7. **The place of an index in its entity type.** The indexes over fields stand first, in the order of
    their declaration, and those over members after them (`EntityTable.PlainIndexes`,
    `EntityTable.MemberIndexes`). The masks of a write count the former alone ("The entries of one
-   write"); a change of an index over members sets the last bit, so the steps of a write that ask the mask go on to it, and
-   the indexes over fields past the 63rd find again that nothing changed.
+   write"). What a write does to an index over members is kept beside them, and a publication has two passes more for it:
+   the new entries of every change after those of the other indexes, and the old ones before those of the others
+   ([the write path](write-path.md#how-a-publication-is-made)). One test for a publication leaves both out in a database
+   without such an index.
 
 **The most entries.** An entity can give such an index any number of entries, so the number of entities does
 not bound them. The index counts the entries it holds and those reserved for writes, and refuses a write

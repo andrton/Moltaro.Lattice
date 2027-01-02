@@ -67,8 +67,7 @@ internal struct PreparedChange
     //   deletes and the root it publishes, by the same test (ChangePublisher.ChangeAt): neither root changes
     //   between the preparation and the publication or the withdrawal of the change, so the decision taken
     //   again cannot differ from the one the reservation took.
-    // The places count the indexes over fields alone. A change of an index over the members of a collection sets the
-    // shared bit too, which then says only that the change changes an index (Members).
+    // The places count the indexes over fields alone; those over the members of a collection have Members.
     public ulong IndexChanges;
 
     // Among the indexes a replace changes, those whose entry it rewrites at its place, an equal key by the
