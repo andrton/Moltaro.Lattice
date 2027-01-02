@@ -45,7 +45,7 @@ public sealed class LockConnectionLifetimeTests
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static async Task<List<WeakReference>> ObserveAsync(
-        MasterLockConnection connection, LockPeer peer, CancellationToken token)
+        ConnectionHoldings connection, LockPeer peer, CancellationToken token)
     {
         var watched = new List<WeakReference>();
         for (var index = 0; index < 32; index++)

@@ -7,7 +7,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 
 namespace Moltaro.Lattice.Engine.Tests.Engine.Locks;
 
-public sealed class MasterLockConnectionTests
+public sealed class ConnectionHoldingsTests
 {
     private const LatticeLockModeEnum Shared = LatticeLockModeEnum.Shared;
 

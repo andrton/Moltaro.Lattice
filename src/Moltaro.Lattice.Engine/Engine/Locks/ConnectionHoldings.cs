@@ -9,7 +9,7 @@ namespace Moltaro.Lattice.Engine.Locks;
 // A connection ends once. Its gate orders registration, release and end.
 // Publication may enter the gate under the writes lock. The gate can enter
 // a name segment, never the writes lock. No segment calls back into this gate.
-internal sealed class MasterLockConnection(AdvisoryLocks locks, PositionClock clock, MemoryBudget budget)
+internal sealed class ConnectionHoldings(AdvisoryLocks locks, PositionClock clock, MemoryBudget budget)
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<ulong, MasterClaim> _claims = [];

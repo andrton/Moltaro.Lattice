@@ -50,7 +50,7 @@ internal sealed class ChildConnection
 
     // The replies owed to the child, which the sender sends.
     private readonly RecordedReplies _replies;
-    private readonly MasterLockConnection _locks;
+    private readonly ConnectionHoldings _holdings;
     private readonly LockReplies _lockReplies;
 
     // The pause of the reading from the child, which the receiver begins and ends.
@@ -102,7 +102,7 @@ internal sealed class ChildConnection
         _pause = new ReadingPause(writes.OperationTime, capture.Tail.PeerTimeout, Reset);
         _connection = new FrameConnection(socket, writes.Budget, deadline, testInputs?.BeforeMasterSend, CheckDelivery, _pause,
             testInputs?.SocketReceive);
-        _locks = new MasterLockConnection(writes.Locks, writes.Clock, writes.Budget);
+        _holdings = new ConnectionHoldings(writes.Locks, writes.Clock, writes.Budget);
         _lockReplies = new LockReplies(capture.Tail, writes.Budget, testInputs?.BeforeMasterLockReply);
         _replies = new RecordedReplies(capture.Tail, writes.Budget)
         {
@@ -151,7 +151,7 @@ internal sealed class ChildConnection
 
             // End and registration share the lock connection gate. The order
             // here is writes, connection, name segment, never the reverse.
-            _locks.End();
+            _holdings.End();
             _ended = true;
 
             // A child that ended the connection in order has closed. After any other end it may come back, and what it
@@ -215,7 +215,7 @@ internal sealed class ChildConnection
 
         // The charge of a request goes from the receiver to the registration of its write: read in this order, it is not missed.
         activity.AddIf(_requests?.HoldsRequest == true, "the master still holds a request of a child");
-        activity.AddIf(_locks.HasRegistrations, "a write of a child still holds its request");
+        activity.AddIf(_holdings.HasRegistrations, "a write of a child still holds its request");
     }
 
     // The master ends (docs/design/milestone-1-engine-contract.md, "A connection on the master"): the connection takes no
@@ -224,11 +224,11 @@ internal sealed class ChildConnection
     // before that, as one does whose reply could not be recorded, says nothing.
     public async Task FinishAsync()
     {
-        _locks.End();
+        _holdings.End();
 
         try
         {
-            await _locks.Settlement.WaitAsync(_ending.Token).ConfigureAwait(false);
+            await _holdings.Settlement.WaitAsync(_ending.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -464,7 +464,7 @@ internal sealed class ChildConnection
             left -= FrameConnection.FullBufferBytes;
             var descriptors = _writes.Tables.MostDescriptors;
             _requests = new RequestReceiver(_writes, new BlockImport(_writes.Arena, reserved: true, descriptors), _replies, _turn!, _connection,
-                _pause, _capture.Tail.PeerTimeout, _locks, Reset, _inputs);
+                _pause, _capture.Tail.PeerTimeout, _holdings, Reset, _inputs);
             left -= BlockImport.ScratchBytes + BlockImport.StartsBytes(descriptors);
             if (!loads)
             {
@@ -970,7 +970,7 @@ internal sealed class ChildConnection
                         }
 
                         var request = LockCodec.ReadRequest(frame.Payload.Span);
-                        var answer = _locks.AcceptAsync(request, out var credited);
+                        var answer = _holdings.AcceptAsync(request, out var credited);
                         var recording = _lockReplies.RecordAsync(answer, credited);
                         if (!credited)
                         {
