@@ -112,6 +112,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // of the state by the call that sets Closed, and never changed afterwards.
     private TaskCompletionSource? _closed;
 
+    // The first failure on the way out of this instance, which its close reports (KeepFailure).
+    private Exception? _failure;
+
     // What the open database is made of (OpenInstance). Published by the open before the state becomes
     // Ready, which a member reads first, and let go of by the close once it has freed the arena
     // (FreeAfterOperationsAsync); a member reads it once (Part, ReadyParts).
@@ -474,8 +477,9 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     //    No read and no write can reach it any more. A recovery that its open gave up can still come to that lock, and
     //    looks first whether it was ended (Persistence.DurableRecovery).
     // 10. The parts of the database are let go of, so that an instance kept alive holds none of them.
-    // 11. The close completes, with the first failure of a step when one failed: every step runs
-    //     whatever became of the one before.
+    // 11. The close completes, with the first failure of a step when one failed: every step from 3 on runs
+    //     whatever became of the one before. A failure before the close counts too: of a step of the fault
+    //     (Fault), and of the master's own work that faulted it (WriteCoordinator.StartOwnWork).
     public ValueTask CloseAsync(CancellationToken cancellationToken = default)
     {
         TaskCompletionSource closed;
@@ -504,15 +508,15 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
 
         if (readMark is { } mark)
         {
-            _testInputs?.AfterCloseStatePublication?.Invoke();
-            _locks.Stop();
-            _reloads.End();
+            RunSteps(
+                static database => database._testInputs?.AfterCloseStatePublication?.Invoke(),
+                static database => database._locks.Stop(),
+                static database => database._reloads.End(),
 
-            // Steps 3 to 5 (see above).
-            _instance?.Clock.WakeAll();
-            _instance?.Parts?.Coordinator.WakeAdmissions();
-
-            _closing.Cancel();
+                // Steps 3 to 5 (see above).
+                static database => database._instance?.Clock.WakeAll(),
+                static database => database._instance?.Parts?.Coordinator.WakeAdmissions(),
+                static database => database._closing.Cancel());
 
             _ = FreeAfterOperationsAsync(masterOperationsEnded ?? _barrier.Close(), mark, closed);
         }
@@ -525,6 +529,26 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     public ValueTask DisposeAsync() => CloseAsync();
 
     public void Dispose() => CloseAsync().AsTask().GetAwaiter().GetResult();
+
+    // Runs the steps of a fault or of a close in their order, each whatever became of the one before. A step is given the
+    // instance and captures nothing, since a fault can come of a want of memory.
+    private void RunSteps(params ReadOnlySpan<Action<EngineDatabase>> steps)
+    {
+        foreach (var step in steps)
+        {
+            try
+            {
+                step(this);
+            }
+            catch (Exception exception)
+            {
+                KeepFailure(exception);
+            }
+        }
+    }
+
+    // Keeps the failure for the close to report, unless there is none or one came before it.
+    private void KeepFailure(Exception? failure) => Interlocked.CompareExchange(ref _failure, failure, null);
 
     internal bool TryRunMaintenanceTurn()
     {
@@ -600,13 +624,10 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // Steps 6 to 11 of the close (CloseAsync), once the operations in progress have ended. When nothing
     // is in progress it runs to its end before it returns. The wait for the reads runs on a thread of the
     // pool, because a read may be held by a test while its caller goes on; it ends as
-    // ReadEpochs.WaitForReadsBefore says. A task of the network that faulted, which only a defect can make
-    // it, does not keep the arena from being freed; the first such failure is what the close reports, once
-    // everything is freed.
+    // ReadEpochs.WaitForReadsBefore says. So does a wait for the lock of the writes, which another thread can hold. A step
+    // that fails does not keep the next from running, and the close reports the first failure once everything is freed.
     private async Task FreeAfterOperationsAsync(Task operationsEnded, long mark, TaskCompletionSource closed)
     {
-        Exception? failure = null;
-
         await operationsEnded.ConfigureAwait(false);
 
         ChildListener? listener;
@@ -639,7 +660,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            failure = exception;
+            KeepFailure(exception);
         }
 
         // The checkpoint reads the arena and calls the session: it ends before either is let go. The
@@ -653,21 +674,36 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            failure ??= exception;
+            KeepFailure(exception);
         }
 
         // So does the master's own work on the store, which calls the session under its turn, and a call in a turn
         // whose caller stopped waiting (WriteCoordinator.InTurnAsync).
-        if (watching is not null)
+        try
         {
-            await watching.ConfigureAwait(false);
+            if (watching is not null)
+            {
+                await watching.ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception)
+        {
+            KeepFailure(exception);
         }
 
         // With no write left, the close saves what the base is still missing. A store that had ended has just left a call
-        // without an answer: a save would cost the close another attempt, and the journal keeps what the base misses.
-        if (store is not null && await store.EndAsync().ConfigureAwait(false) && checkpointing is not null)
+        // without an answer: a save would cost the close another attempt, and the journal keeps what the base misses. No save
+        // either when the store could not be ended.
+        try
         {
-            await checkpoint!.SaveAtCloseAsync().ConfigureAwait(false);
+            if (store is not null && await store.EndAsync().ConfigureAwait(false) && checkpointing is not null)
+            {
+                await checkpoint!.SaveAtCloseAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception)
+        {
+            KeepFailure(exception);
         }
 
         try
@@ -679,7 +715,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            failure ??= exception;
+            KeepFailure(exception);
         }
 
         try
@@ -707,7 +743,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            failure ??= exception;
+            KeepFailure(exception);
         }
 
         try
@@ -724,17 +760,34 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 }
 
                 // The barrier has drained every counted operation, the network has stopped, and the
-                // reads have left. Only a recovery that its open gave up can still come to this lock.
-                lock (_writes)
+                // reads have left. Only a recovery that its open gave up can still come to this lock. While it
+                // holds it, the caller of the close does not wait.
+                if (_writes.TryEnter())
                 {
-                    var freeing = FreeLoad(parts);
-                    failure ??= freeing;
+                    try
+                    {
+                        KeepFailure(FreeLoad(parts));
+                    }
+                    finally
+                    {
+                        _writes.Exit();
+                    }
+                }
+                else
+                {
+                    await Task.Run(() =>
+                    {
+                        lock (_writes)
+                        {
+                            KeepFailure(FreeLoad(parts));
+                        }
+                    }).ConfigureAwait(false);
                 }
             }
         }
         catch (Exception exception)
         {
-            failure ??= exception;
+            KeepFailure(exception);
         }
 
         ILatticePersistenceSession? session;
@@ -759,7 +812,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         }
         catch (Exception exception)
         {
-            failure ??= exception;
+            KeepFailure(exception);
         }
 
         // Nothing uses the parts any more: every member reaches them only once it has found the state
@@ -784,13 +837,13 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
         _locks.Attach(null);
         _budget.Close();
 
-        if (failure is null)
+        if (_failure is { } failure)
         {
-            closed.SetResult();
+            closed.SetException(failure);
         }
         else
         {
-            closed.SetException(failure);
+            closed.SetResult();
         }
     }
 
@@ -982,7 +1035,7 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
             // A child can write here already: a fault that came before the listener was set has left its end to this look.
             if (_lifecycle.Read().IsFaulted)
             {
-                EndChildren(listener);
+                EndChildren();
             }
         }
 
@@ -1274,7 +1327,8 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
                 _testInputs?.OperationTime ?? TimeProvider.System,
                 _testInputs?.BeforeForwardedReply,
                 _locks.ObserveUncertain,
-                Fault)
+                Fault,
+                KeepFailure)
             {
                 BeforeToldRefusal = _testInputs?.BeforeToldRefusal,
             };
@@ -1360,48 +1414,49 @@ internal sealed partial class EngineDatabase : ILatticeDatabase, IWriteBatchExec
     // the tests runs on a master (a child offers it under the lock of the writes,
     // Entities.ChangePublisher.OfferFaultSwitch), a Durable master begins to release its store
     // (ReleaseAfterFault), the waits for a position are woken, and a master begins to end the connections of its children
-    // (EndChildren). It waits for none of them. The writes in progress end as the write coordinator says, and a close
+    // (EndChildren). It waits for none of them. Every step runs whatever became of the one before, because the outcomes of
+    // the writes come behind them all. The writes in progress end as the write coordinator says, and a close
     // works. A MemoryOnly instance that faulted has lost its data.
     private void Fault()
     {
-        _testInputs?.BeforeFaultNotification?.Invoke();
-        _locks.Stop();
-        _reloads.End();
-
-        // A child that loads again can have no parts.
-        var instance = Part(_instance);
-        var parts = instance.Parts;
-        ChildListener? listener = null;
+        RunSteps(
+            static database => database._testInputs?.BeforeFaultNotification?.Invoke(),
+            static database => database._locks.Stop(),
+            static database => database._reloads.End());
 
         if (_options.Role == LatticeRoleEnum.Master)
         {
-            parts!.Publisher.OfferFaultSwitch();
-            lock (_stateLock)
-            {
-                ReleaseAfterFault();
-                listener = _listener;
-            }
+            RunSteps(
+                static database => database._instance?.Parts?.Publisher.OfferFaultSwitch(),
+                static database => database.ReleaseAfterFault());
         }
 
-        instance.Clock.WakeAll();
-        parts?.Coordinator.WakeAdmissions();
+        // A child that loads again can have no parts, and a close beside a call in a turn can have let go of the instance.
+        RunSteps(
+            static database => database._instance?.Clock.WakeAll(),
+            static database => database._instance?.Parts?.Coordinator.WakeAdmissions(),
+            static database => database.EndChildren());
 
-        if (listener is not null)
+        if (_lifecycle.Read().RetirementUncertain && _followingLoop is not null)
         {
-            EndChildren(listener);
-        }
-
-        if (_lifecycle.Read().RetirementUncertain && _followingLoop is { } following)
-        {
-            following.Current?.EndRequests();
-            _closing.Cancel();
+            RunSteps(
+                static database => database._followingLoop?.Current?.EndRequests(),
+                static database => database._closing.Cancel());
         }
     }
 
-    // After a fault of this master: its children hear of it as of a close, or lose their connections at once when the
-    // master cannot say which memory is in use. The close joins this work.
-    private void EndChildren(ChildListener listener) =>
-        _ = listener.StopAsync(abort: _lifecycle.Read().RetirementUncertain);
+    // After a fault of a master with a listener: its children hear of it as of a close, or lose their connections at once when
+    // the master cannot say which memory is in use. The close joins this work, and begins it when it could not begin here.
+    private void EndChildren()
+    {
+        ChildListener? listener;
+        lock (_stateLock)
+        {
+            listener = _listener;
+        }
+
+        _ = listener?.StopAsync(abort: _lifecycle.Read().RetirementUncertain);
+    }
 
     // 64 bits from the random source of the system (RandomNumberGenerator).
     private static ulong DrawSeed()

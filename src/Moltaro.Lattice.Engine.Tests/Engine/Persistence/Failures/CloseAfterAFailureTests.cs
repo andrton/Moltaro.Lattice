@@ -6,7 +6,7 @@ using static Moltaro.Lattice.TestSupport.Concurrency.TestWait;
 namespace Moltaro.Lattice.Engine.Tests.Engine.Persistence.Failures;
 
 // The close of a Durable master, and the fault before it, run every step, whatever became of the one before, and the close
-// reports the first failure (docs/design/milestone-1-engine-contract.md, "The close of the master"). A step left out would
+// reports the first failure (docs/design/milestone-1-engine-contract.md, "After a mark"). A step left out would
 // keep the application waiting and the store from the next master.
 public sealed class CloseAfterAFailureTests
 {

@@ -97,7 +97,7 @@ internal sealed partial class EngineDatabase
                 _checkpoint = checkpoint;
                 if (_testInputs?.DisableBackgroundMaintenance != true)
                 {
-                    _checkpointing = InstanceWorker.Start(() => checkpoint.RunWorkerAsync(_closing.Token));
+                    _checkpointing = parts.Coordinator.StartOwnWork(() => checkpoint.RunWorkerAsync(_closing.Token));
                 }
 
                 // The check of the leadership and the rotation and retirement of the generations are no maintenance: the
@@ -220,26 +220,40 @@ internal sealed partial class EngineDatabase
             $"The durable store gave leaderships that break the rule of {nameof(LatticePersistenceHead)}.{nameof(LatticePersistenceHead.Leaderships)}.");
     }
 
-    // Under the state lock, after a fault: a Durable master lets its store go as soon as the turn in progress and the
-    // checkpoint in progress end, without waiting for the close, so that another master can open the store at once. A call
-    // that was given up is not waited for. Nothing happens before the open has set the store, which looks for itself then.
+    // After a fault, which the open can find under the state lock already: a Durable master lets its store go as soon as the
+    // turn in progress and the checkpoint in progress end, or fail to, without waiting for the close, so that another master
+    // can open the store at once. A call that was given up is not waited for. Nothing happens before the open has set the
+    // store, which looks for itself then.
     private void ReleaseAfterFault()
     {
-        if (_persistenceSession is not { } session)
+        lock (_stateLock)
         {
-            return;
-        }
+            if (_persistenceSession is not { } session)
+            {
+                return;
+            }
 
-        _persistenceSession = null;
-        _endsSince ??= DeliveryTime.GetTimestamp();
-        var store = _store!;
-        var checkpoint = _checkpoint!;
-        _releasing = InstanceWorker.Start(async () =>
-        {
-            // Side by side: each waits for a call of its own to end or to be given up.
-            await Task.WhenAll(store.EndAsync(), checkpoint.StopAsync()).ConfigureAwait(false);
-            await ReleaseLeadershipAsync(session).ConfigureAwait(false);
-        });
+            _endsSince ??= DeliveryTime.GetTimestamp();
+            var store = _store!;
+            var checkpoint = _checkpoint!;
+            _releasing = InstanceWorker.Start(async () =>
+            {
+                try
+                {
+                    // Side by side: each waits for a call of its own to end or to be given up.
+                    await Task.WhenAll(store.EndAsync(), checkpoint.StopAsync()).ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    KeepFailure(exception);
+                }
+
+                await ReleaseLeadershipAsync(session).ConfigureAwait(false);
+            });
+
+            // Only now: a release that could not begin leaves the session to the close.
+            _persistenceSession = null;
+        }
     }
 
     // Releases the leadership within OpenTimeout, and discards the connection that held it after that; on the system clock

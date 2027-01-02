@@ -102,7 +102,8 @@ internal sealed class Checkpoint
 
     // Starts a checkpoint whenever one is due, until the token, the close of the instance, ends it or the
     // instance faults. A failed checkpoint never faults the instance: it is started again after a pause, and the
-    // failures in a row show in the local status (Failures). A checkpoint the close finds running goes on to its
+    // failures in a row show in the local status (Failures). A wait between two that fails ends the worker, and that
+    // faults the instance (WriteCoordinator.StartOwnWork). A checkpoint the close finds running goes on to its
     // end without its pauses (SaveAtCloseAsync), unless the close gives up a call of the writes: that ends the store, and
     // this checkpoint with it (StopAsync). The close waits for the worker before it frees the arena and
     // closes the session.

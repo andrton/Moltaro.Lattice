@@ -662,9 +662,36 @@ internal sealed partial class WriteCoordinator
     // check of the leadership, the rotation of a due generation and the retirement of the expired ones
     // (docs/design/operation-retry-protocol.md, "Expiry, cleanup and crash ordering").
     public Task WatchStoreAsync() => Task.WhenAll(
-        InstanceWorker.Start(WatchLeadershipAsync),
-        InstanceWorker.Start(RotateGenerationsAsync),
-        InstanceWorker.Start(RetireGenerationsAsync));
+        StartOwnWork(WatchLeadershipAsync),
+        StartOwnWork(RotateGenerationsAsync),
+        StartOwnWork(RetireGenerationsAsync));
+
+    // Starts work that the master does for itself until its close, on its store or for its base. Nobody does that work
+    // again, so a failure that ends it faults the master, unless the close has begun, and the close reports it.
+    public Task StartOwnWork(Func<Task> work) => InstanceWorker.Start(async () =>
+    {
+        try
+        {
+            await work().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            // Before the fault, one of whose steps can fail too.
+            _keepFailure(exception);
+            if (!_lifecycle.Read().IsClosed)
+            {
+                var hold = default(Hold);
+                lock (_writes)
+                {
+                    FaultStore(ref hold);
+                }
+
+                CarryOutDecisions(ref hold);
+            }
+
+            throw;
+        }
+    });
 
     // Rotates the generation when it is due, whatever the interval of the check of the leadership, and as soon as a store
     // that was away confirms, so the generation a child reads is one this master admits. The children learn it at once: a
@@ -681,8 +708,8 @@ internal sealed partial class WriteCoordinator
         RepeatAsync(store => store.WaitForRetirementAsync(), RetireReceiptsAsync);
 
     // Runs the work after each wait until the close or a fault. A store that ended has faulted the master
-    // (InTurnAsync); any other failure, a turn not had in time or a store that refused, is tried again after the next
-    // wait.
+    // (InTurnAsync); any other failure of the work, a turn not had in time or a store that refused, is tried again after
+    // the next wait. A wait that fails ends it (StartOwnWork).
     private async Task RepeatAsync(Func<DurableStore, ValueTask<bool>> wait, Func<CancellationToken, Task> work)
     {
         var store = _store!;

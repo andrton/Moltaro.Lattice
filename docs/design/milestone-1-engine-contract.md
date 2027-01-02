@@ -2230,7 +2230,9 @@ reason not established.
 - `Closed` is set by the close, under the lock of the state, before anything else of the
   close.
 - The writes lock orders a fault against the next write or child application.
-  The master can fault while persisting or publishing a write. The child
+  The master can fault while persisting or publishing a write. It also faults
+  when the work it does for itself until its close, on its store or for its base, ends
+  by a failure, since nobody does that work again. The child
   can fault while applying changes. Either role can fault on an impossible
   retirement handoff or a failure inside automatic maintenance. In those
   cases the engine marks retirement uncertain in the same step as the
@@ -2254,7 +2256,10 @@ its store, then the wake of the waits, and on a master the [stop of its
 listener](#the-listener-of-a-master) (`EngineDatabase.Fault`). The fault begins the release and the
 stop and waits for neither, and neither waits for the other; a close joins both. A fault can come before
 the open has set the store or the listener: the open looks at the word right after it sets each, and
-begins that part itself. On a child the switch runs under the lock of the writes. A waiter
+begins that part itself. Each step of a fault and of a close runs whatever became of the one before,
+and the close reports the first failure of them all. The store is let go also when it could not be ended
+before, and what could not begin at the fault begins at the close. On a child the switch runs under the
+lock of the writes. A waiter
 registers under the gate of the clock and reads the word after that, so a mark set before a
 wake reaches every waiter: those registered before it through the wake, those registered
 after it through their read.
