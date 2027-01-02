@@ -2342,9 +2342,9 @@ read are taken as the table says.
 | --- | --- |
 | Position wait, at the call | cancelled OCE > Closed ODE > Faulted, or not Ready and not Reloading, U > another history, or a leadership the position does not belong to, `HistoryMismatch` > reached and not Reloading, success |
 | Position wait, registered | Another line of leaderships or another load has come: `HistoryMismatch` when the position does not belong to it, else registered again within the same budget. Otherwise Closed U > Faulted U > cancelled OCE > reached within its budget, success > timed out ST |
-| A read, at its entry | Closed ODE > Faulted U > Reloading: it waits, and U once the time of the reload is up. The token counts only while the read waits for a free slot |
+| A read, at its entry | Closed ODE > Faulted U > Reloading: it waits, and U once the time of the reload is up. A read takes no token |
 | An enumeration or a search, at a later step | Closed ODE > Faulted U > its load has ended U |
-| A read inside the protection that waits for a publication in progress | Faulted U > cancelled OCE. Closed is no condition: the close waits for the read and for that publication |
+| A read inside the protection that waits for a publication in progress | Faulted U. A capture for the load of a child and the checkpoint have a token: Faulted U > cancelled OCE. Closed is no condition: the close waits for the read and for that publication |
 | Write of a master, at the call, and a batch whose parts the close let go of | cancelled OCE > Closed ODE (the barrier refuses, or `ExecuteAsync` finds no parts) |
 | Write of a master, inside the barrier, before dispatch | Faulted U > cancelled OCE > another history `HistoryMismatch`. For a durable call waiting for admission capacity, see the next row. Otherwise the close waits for the write. A fault ends every write admitted and not handed to storage with U, and so does the end of a window in which the store did not confirm, which leaves the master Ready |
 | Write of a master, waiting for durable admission capacity | Closed U > Faulted U > cancelled OCE > end of a window in which the store did not confirm U > admission timeout U. Recheck the lifecycle on wake before starting the attempt. Already admitted writes drain during close. |

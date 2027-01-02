@@ -277,8 +277,7 @@ internal sealed class SetOperations : IUpdateExecutor
 
     // The next item of the pass, built from its copy outside the protection of reads and only then
     // committed to the pass, so that an item whose build throws is not taken as returned; null at the
-    // end. The token of an asynchronous enumeration is honored inside the
-    // step (EntityTable.TryReadNext); the synchronous one gives none.
+    // end.
     public TResult? Next<TCopy, TResult>(EntityPass pass, TCopy copy)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
@@ -353,9 +352,6 @@ internal sealed class SetOperations : IUpdateExecutor
     // search remembers; before that, an answer of one entity whose step saw the end and that passed over no
     // match by Offset, nothing of it counts, as a read by key does not, and nothing is counted without a
     // memory limit. Over the limit the search fails with ReadLimitExceeded and lets go of what it remembers.
-    // The check looks at the token first, as every look at a limit does (Entities.ReadLimits), so that a
-    // cancellation is reported before the limit is, also one the code of the application made while it built
-    // the entity just added.
     public void Hold(ref IndexSearch search, SecondaryIndex index, long bytes)
     {
         if (search.Progress is not { } progress || !search.Limits.LimitsMemory)

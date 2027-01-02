@@ -47,7 +47,7 @@ internal sealed class EntityPass
     // The start of a step, for its time: a timestamp, or 0 when there is no time limit.
     public long StartStep() => _limits.StartStep();
 
-    // The look of a round of the step that started at the timestamp (ReadLimits.FailureOfRound): the token, a
+    // The look of a round of the step that started at the timestamp (ReadLimits.FailureOfRound): a
     // failure the pass kept and the time limit; on a failure of a limit the pass lets its keys go.
     public void CheckRound(long started)
     {
@@ -59,7 +59,7 @@ internal sealed class EntityPass
         }
     }
 
-    // The look at the memory (ReadLimits.FailureOfMemory): the token, then whether the keys would take more
+    // The look at the memory (ReadLimits.FailureOfMemory): whether the keys would take more
     // bytes than the memory limit; on a failure of the limit the pass lets its keys go.
     public void CheckMemory(long bytes)
     {

@@ -21,11 +21,8 @@ namespace Moltaro.Lattice.Engine.Entities;
 //
 // A step that would exceed a limit fails with LatticeException, ReadLimitExceeded, and the limit; the
 // failure is kept, so that every later step fails the same way and the read never ends as if it were
-// complete. A cancellation is reported before a limit: the two looks at the limits, that of a round when
-// it enters the protection (FailureOfRound) and that at the memory (FailureOfMemory), take the token of
-// the read and look at it first, so that no place of a step can look at a limit before the token. 24
-// bytes: the settings, the ticks spent and the limit that failed. Mutable, and only the thread that takes
-// a step of its read changes it.
+// complete. 24 bytes: the settings, the ticks spent and the limit that failed. Mutable, and only the
+// thread that takes a step of its read changes it.
 internal struct ReadLimits
 {
     private readonly ReadSettings _settings;
@@ -58,12 +55,11 @@ internal struct ReadLimits
     }
 
     // The look of a round of the step that started at the timestamp, once it has entered the protection of
-    // reads, in this order: the token; a failure the read kept, which fails the step again; and the time
+    // reads, in this order: a failure the read kept, which fails the step again; and the time
     // limit, which fails it when the steps, this one so far included, have spent more than it, and the
     // failure is kept. The names, of the entity type and of the index of a search, null for an enumeration,
-    // go into the message, which is made only when the read fails. A cancellation is thrown here; the
-    // failure of a limit is returned, for the holder to let go of what it remembers before it throws it,
-    // and null when the round may go on.
+    // go into the message, which is made only when the read fails. The failure is returned, for the holder
+    // to let go of what it remembers before it throws it, and null when the round may go on.
     public LatticeException? FailureOfRound(long started, string entityName, string? indexName)
     {
         if (_failed is { } failed)
@@ -81,9 +77,8 @@ internal struct ReadLimits
         return null;
     }
 
-    // The look at the memory: the token, then whether the read would hold more bytes than the memory limit,
-    // which fails the step; the failure is kept. As FailureOfRound, a cancellation is thrown here and the
-    // failure of the limit is returned, null when the read may hold the bytes.
+    // The look at the memory: whether the read would hold more bytes than the memory limit, which fails the
+    // step; the failure is kept and returned, as by FailureOfRound, null when the read may hold the bytes.
     public LatticeException? FailureOfMemory(long bytes, string entityName, string? indexName)
     {
         if (bytes > _settings.MemoryLimit)

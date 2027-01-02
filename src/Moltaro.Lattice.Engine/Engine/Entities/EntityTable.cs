@@ -468,10 +468,7 @@ internal sealed class EntityTable
     // build failed, finds it again at its next step. ObjectDisposedException after the close, at every
     // call, and LatticeException with Unavailable once the load the pass began in has ended;
     // LatticeException with ReadLimitExceeded from a call that would exceed a read limit and from
-    // every call after it (EntityPass). The token of an asynchronous enumeration ends the wait of a
-    // round for a slot of the protection, and every look at a limit looks at it first (ReadLimits), so a
-    // cancellation is reported before a limit is and takes effect between two rounds;
-    // OperationCanceledException then, with the pass as it was before the call.
+    // every call after it (EntityPass).
     public bool TryReadNext<TCopy, TResult>(EntityPass pass, ref TCopy copy)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
@@ -567,8 +564,7 @@ internal sealed class EntityTable
                     pass.Epochs.Exit(protection);
                 }
 
-                // Outside the protection: the room is counted against the memory limit, whose check looks at
-                // the token first, then made.
+                // Outside the protection: the room is counted against the memory limit, then made.
                 if (room is { } size)
                 {
                     if (pass.LimitsMemory)
@@ -594,9 +590,7 @@ internal sealed class EntityTable
     // so the next step reads that entity again (SetOperations.Next). False at the end.
     // ObjectDisposedException after the close, LatticeException with Unavailable once the load of the index has
     // ended, whichever load this table belongs to, and with ReadLimitExceeded from a
-    // step that would exceed a read limit and from every step after it (ReadLimits). The token ends the wait
-    // of a round for a slot of the protection, and every look at a limit looks at it first (ReadLimits), so
-    // a cancellation is reported before a limit is; OperationCanceledException then. Allocates nothing but
+    // step that would exceed a read limit and from every step after it (ReadLimits). Allocates nothing but
     // what the copy makes and what WalkProgress holds, which room made outside the protection grows.
     //
     // docs/design/ordered-index.md, "How a range is walked", says what a step does and why it returns an
@@ -919,9 +913,8 @@ internal sealed class EntityTable
                         }
 
                         // An entity of the answer Find with options holds counts against the memory limit when it is
-                        // added, by everything stored for it, before it is copied; the check looks at the token
-                        // first, which another thread may have cancelled while the round was inside. Nothing of
-                        // it is measured without a memory limit.
+                        // added, by everything stored for it, before it is copied. Nothing of it is
+                        // measured without a memory limit.
                         if (progress is not null && search.HoldsAnswer && search.Limits.LimitsMemory)
                         {
                             var held = reader.EntityBytes();
@@ -994,8 +987,7 @@ internal sealed class EntityTable
                     return true;
                 }
 
-                // Outside the protection: what the round ended for is counted against the memory limit, whose
-                // check looks at the token first, then made.
+                // Outside the protection: what the round ended for is counted against the memory limit, then made.
                 if (keySize is not null || entrySize.Length > 0)
                 {
                     search.Progress ??= new WalkProgress(Keys);
@@ -1219,8 +1211,7 @@ internal sealed class EntityTable
     //   MutationInProgress or the stamp of a later write, never S again: every write stores a sequence
     //   greater than the entry's.
     // The sequence of the database is read between the two loads of the stamp, right after the first, and no
-    // stamp above it is taken (TakeEntry; arena-protocol.md, "What a read sees"). The token of an
-    // asynchronous read ends a wait for the position of a publication.
+    // stamp above it is taken (TakeEntry; arena-protocol.md, "What a read sees").
     private bool TryCopy<TCopy, TResult>(ref RootEntry entry, ref TCopy copy, out LatticeRevision revision)
         where TCopy : struct, IRootCopy<TResult>
         where TResult : class
@@ -1286,7 +1277,8 @@ internal sealed class EntityTable
     // not take it, and waits as it waits at the mark, so no entity of a publication is taken in its new state
     // before its position. The root entry of an insert whose root a publication has not
     // stored yet holds the mark, as its preparation left it (Storage.Roots.RootTable.Add), so it is waited
-    // for as well. The token ends the wait, with OperationCanceledException.
+    // for as well. The token, which only a capture and the checkpoint have, ends the wait, with
+    // OperationCanceledException.
     private static ulong TakeEntry(ref RootEntry entry, ReadEpochs epochs, PositionClock clock, CancellationToken cancellationToken, out RootStateEnum state, out ArenaAddress root, out uint memberMark, out ulong at)
     {
         var backoff = default(SpinWait);

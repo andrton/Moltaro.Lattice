@@ -86,7 +86,7 @@ internal struct IndexSearch
     // saw, and no key kept of a first entity.
     public readonly (RootHandle From, ulong EndsAt, FirstKey? First) Place => (From, EndsAt, null);
 
-    // The look of a round of the step that started at the timestamp (ReadLimits.FailureOfRound): the token, a
+    // The look of a round of the step that started at the timestamp (ReadLimits.FailureOfRound): a
     // failure the search kept and the time limit. On a failure of a limit it lets go of what the search
     // remembers: a search that failed returns nothing more, and every later step fails at the failure the
     // read limits keep before it would read it.
@@ -141,7 +141,7 @@ internal struct IndexSearch
         progress.MakeRoom(key, entry);
     }
 
-    // The look at the memory (ReadLimits.FailureOfMemory): the token, then whether the search would hold more
+    // The look at the memory (ReadLimits.FailureOfMemory): whether the search would hold more
     // bytes than the memory limit; on a failure of the limit it lets go of what it remembers, as CheckRound
     // does. Every place a search looks at the memory limit looks through here.
     public void CheckMemory(long bytes, string entityName, string? indexName)
